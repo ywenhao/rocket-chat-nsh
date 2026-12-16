@@ -1,4 +1,5 @@
-import { expect, open, test, type App, type OpenOptions } from "nsh/test";
+import { expect, open, test, type App, type OpenOptions, type Platform } from "nsh/test";
+import { platform as hostOS } from "os";
 import en from "./locales/en.json";
 import zh from "./locales/zh-CN.json";
 import config from "./nsh.json";
@@ -17,9 +18,13 @@ import {
   type Identity,
 } from "./src/protocol";
 
+const detectedHost = hostOS();
+const hostPlatform: Platform =
+  detectedHost === "macos" || detectedHost === "windows" ? detectedHost : "linux";
+
 const desktop = (options: OpenOptions = {}) =>
   open("./App.tsx", {
-    platform: "linux",
+    platform: hostPlatform,
     locale: "zh-CN",
     width: 1170,
     height: 780,
@@ -1121,6 +1126,40 @@ test("formatting survives a failed send and cannot be sent twice while pending",
   await app.keyboard.press("enter");
   await app.waitUntil(() => app.value("id:composer") === "");
   expect(attempts).toBe(2);
+});
+
+test("composer select-all, clear and formatting shortcuts work on every desktop platform", async () => {
+  for (const target of ["linux", "windows", "macos"] as const) {
+    const sent: string[] = [];
+    const app = await desktop({
+      platform: target,
+      network: {
+        ...routes,
+        ["POST " + v1 + "chat.sendMessage"]: (req) => {
+          const { message } = JSON.parse(req.body!);
+          sent.push(message.msg);
+          return { body: { message: { ...message, ts: 1000 + sent.length, u: user } } };
+        },
+      },
+    });
+    await login(app);
+    await app.waitFor("text:Welcome");
+    await app.type("id:composer", "stale");
+    await app.clear("id:composer");
+    expect(app.value("id:composer")).toBe("");
+    await app.type("id:composer", "Title");
+    await app.keyboard.press("mod+a");
+    await app.keyboard.press("mod+b");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => sent.length === 1);
+    expect(sent[0]).toBe("*Title*");
+    await app.type("id:composer", "code");
+    await app.keyboard.press("mod+a");
+    await app.keyboard.press("mod+e");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => sent.length === 2);
+    expect(sent[1]).toBe("`code`");
+  }
 });
 
 test("the avatar opens a compact menu and modal without moving the conversation", async () => {

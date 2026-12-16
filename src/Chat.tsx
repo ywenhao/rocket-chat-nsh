@@ -29,6 +29,7 @@ import {
   keymap as editorKeymap,
   first,
   focus,
+  selectAll,
   splitListItem,
   starterKeymap,
   baseKeymap,
@@ -103,7 +104,15 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
     plugins: [
       submit,
       history(),
-      editorKeymap({ "Shift-Enter": first([{ command: "newlineInCode" }, splitListItem("listItem")]) }),
+      // Bind Mod-a and Mod-e ahead of starterKeymap/baseKeymap: in NSH 0.9.0,
+      // createRichEditor runs outside the reactive graph so those built-in
+      // keymaps fall back to the host OS, letting macOS Ctrl-a/Ctrl-e
+      // overwrite Mod-a/Mod-e in the non-Apple lookup table.
+      editorKeymap({
+        "Mod-a": selectAll(),
+        "Mod-e": toggleMark("code"),
+        "Shift-Enter": first([{ command: "newlineInCode" }, splitListItem("listItem")]),
+      }),
       starterKeymap(),
       baseKeymap(),
       inputRules([
