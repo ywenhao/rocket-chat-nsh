@@ -12,6 +12,7 @@ import {
   type InputRef,
 } from "nsh";
 import { t } from "nsh/i18n";
+import { windowState } from "nsh/desktop";
 import { AccountMenu, type AccountPage } from "./src/AccountMenu";
 import { Settings } from "./src/Settings";
 import { noticeText, useLanguage, type Notice } from "./src/language";
@@ -22,6 +23,18 @@ import { palette as c, useAppearance } from "./src/theme";
 import { setupTray } from "./src/tray";
 import { Action, Tool } from "./src/ui";
 import type { Workspace } from "./src/workspace";
+
+// A frameless window delegates edge and corner drags to the window manager.
+const resizeHandles = [
+  { edge: "top", style: { top: 0, left: 9, right: 9, height: 4, cursor: "ns-resize" } },
+  { edge: "bottom", style: { bottom: 0, left: 9, right: 9, height: 4, cursor: "ns-resize" } },
+  { edge: "left", style: { left: 0, top: 9, bottom: 9, width: 4, cursor: "ew-resize" } },
+  { edge: "right", style: { right: 0, top: 9, bottom: 9, width: 4, cursor: "ew-resize" } },
+  { edge: "topLeft", style: { top: 0, left: 0, width: 9, height: 9, cursor: "nwse-resize" } },
+  { edge: "topRight", style: { top: 0, right: 0, width: 9, height: 9, cursor: "nesw-resize" } },
+  { edge: "bottomLeft", style: { bottom: 0, left: 0, width: 9, height: 9, cursor: "nesw-resize" } },
+  { edge: "bottomRight", style: { bottom: 0, right: 0, width: 9, height: 9, cursor: "nwse-resize" } },
+] as const;
 
 function App() {
   const selectLanguage = useLanguage();
@@ -228,6 +241,17 @@ function App() {
             </Each>
           </View>
         </View>
+      </If>
+      <If when={windowState()?.mode === "normal"}>
+        <Each of={resizeHandles}>
+          {(handle) => (
+            <View
+              testID={"resize-" + handle().edge}
+              desktop={{ windowResize: handle().edge }}
+              style={{ position: "absolute", ...handle().style }}
+            />
+          )}
+        </Each>
       </If>
     </View>
   );

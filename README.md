@@ -54,6 +54,8 @@ On first launch, the app uses **Simplified Chinese** for any Chinese system lang
 
 Click your avatar and open **Preferences → Theme**. The monitor, sun and moon select **System**, **Light** and **Dark**. System is the default and follows desktop appearance changes. The sign-in screen shares this preference. Your choice is saved between launches.
 
+The workspace tab bar doubles as the title bar. Linux, Windows and macOS share the same minimize, maximize/restore and close buttons at the top right. Drag an empty part of the bar to move the window, or double-click it for the desktop’s title bar action. Drag any edge or corner to resize a window in normal mode.
+
 In the main view, press **Esc** or close the window to hide it. Connections and drafts stay active. When the account menu or settings dialog is open, **Esc** dismisses it first. Click the tray icon once or choose **Show** from its menu to restore the window. Choose **Quit** from the tray menu to exit. Linux desktops need a StatusNotifierItem host to show the icon. On GNOME, enable AppIndicator support.
 
 Click your avatar and choose **Preferences → Tray unread indicator**. The default is **Red dot**. Changes take effect immediately and are saved on this device.

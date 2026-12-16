@@ -11,6 +11,7 @@ import {
   type JSX,
 } from "nsh";
 import { Input } from "nsh/base";
+import { currentWindow } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { noticeText, type Language, type Notice } from "./language";
 import { palette as c, type Theme } from "./theme";
@@ -36,19 +37,25 @@ export function TabStrip(p: {
   activate: (w: Workspace) => void;
   add: () => void;
 }) {
+  const win = currentWindow();
+  const mode = () => win.state()?.mode ?? "normal";
+  const controls = ["minimize", "maximize", "close"] as const;
   return (
     <View
+      testID="title-bar"
+      desktop={{ windowDrag: true }}
       style={{
         height: 41,
         flexDirection: "row",
         alignItems: "center",
         gap: 5,
-        paddingHorizontal: 8,
+        paddingLeft: 8,
         backgroundColor: c().title,
       }}
     >
       <Icon name="chat" color={c().accent} size={23} />
       <Scroll
+        desktop={{ windowDrag: false }}
         horizontal
         scrollbar={false}
         style={{ flexShrink: 1 }}
@@ -94,6 +101,45 @@ export function TabStrip(p: {
         icon={p.adding ? "close" : "plus"}
         action={p.add}
       />
+      <View testID="window-drag" style={{ flex: 1, minWidth: 48, height: "100%" }} />
+      <View desktop={{ windowDrag: false }} style={{ flexDirection: "row", flexShrink: 0 }}>
+        <Each of={controls}>
+          {(control) => {
+            const close = control() === "close";
+            const maximize = control() === "maximize";
+            const exitFullScreen = () => maximize && mode() === "fullScreen";
+            const restore = () => maximize && mode() !== "normal";
+            const label = () =>
+              exitFullScreen()
+                ? t("window.exitFullScreen")
+                : restore()
+                  ? t("window.restore")
+                  : t(`window.${control()}`);
+            const hovered = signal(false);
+            return (
+              <View
+                testID={"window-" + control()}
+                role="button"
+                accessibilityLabel={label()}
+                tooltip={label()}
+                desktop={{ windowControl: exitFullScreen() ? undefined : control() }}
+                onPress={exitFullScreen() ? () => win.setMode("normal") : undefined}
+                onMouseEnter={() => hovered.set(true)}
+                onMouseLeave={() => hovered.set(false)}
+                style={{ width: 46, height: 41, alignItems: "center", justifyContent: "center" }}
+                hoverStyle={{ backgroundColor: close ? "#d8203c" : c().border }}
+                activeStyle={{ opacity: 0.72 }}
+              >
+                <Icon
+                  name={close ? "windowClose" : restore() ? "restore" : control()}
+                  size={14}
+                  color={close && hovered() ? "#ffffff" : c().ink}
+                />
+              </View>
+            );
+          }}
+        </Each>
+      </View>
     </View>
   );
 }

@@ -10,6 +10,13 @@
     "light": "Light",
     "dark": "Dark"
   },
+  "window": {
+    "minimize": "Minimize",
+    "maximize": "Maximize",
+    "restore": "Restore",
+    "exitFullScreen": "Exit full screen",
+    "close": "Close window"
+  },
   "status": {
     "connecting": "Connecting",
     "connected": "Connected",

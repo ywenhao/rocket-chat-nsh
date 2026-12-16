@@ -1,6 +1,7 @@
 import { expect, open, test, type App, type OpenOptions } from "nsh/test";
 import en from "./locales/en.json";
 import zh from "./locales/zh-CN.json";
+import config from "./nsh.json";
 import { displayMessage, messageDocument, messageSource, webLink } from "./src/richText";
 import { initialLanguage } from "./src/language";
 import { trayFrame, trayModes } from "./src/tray";
@@ -366,6 +367,83 @@ test("isolates two accounts with identical room IDs on the same server", async (
   expect(app.value("id:composer")).toBe("first draft");
   await app.press("id:tab-user2");
   expect(app.value("id:composer")).toBe("second draft");
+});
+
+test("all desktops share the same frameless tab bar and localized window controls", async () => {
+  expect(config.window.frame).toBe("none");
+  expect(config.window.closeOnPress).toBe(false);
+  for (const platform of ["linux", "windows", "macos"] as const) {
+    const app = await desktop({ platform });
+    const controls = ["minimize", "maximize", "close"] as const;
+    const checkBar = (width: number, labels: typeof en.window) => {
+      const bar = app.layout("id:title-bar")!;
+      const drag = app.layout("id:window-drag")!;
+      expect(bar.y).toBe(0);
+      expect(drag.width).toBeGreaterThan(0);
+      let x = drag.x + drag.width;
+      for (const control of controls) {
+        const id = "id:window-" + control;
+        const box = app.layout(id)!;
+        expect(box.clipped).toBe(false);
+        expect(box.y).toBe(bar.y);
+        expect(box.height).toBe(bar.height);
+        expect(box.x).toBeGreaterThanOrEqual(x);
+        expect(app.accessibility(id)).toMatchObject({ role: "button", label: labels[control] });
+        x = box.x + box.width;
+      }
+      expect(x).toBe(width);
+    };
+    checkBar(1170, zh.window);
+    await app.setViewport(620, 475);
+    await app.press("id:add");
+    expect(app.shows("id:server")).toBe(true);
+    await app.press("id:language-en");
+    await app.press("id:theme-dark");
+    checkBar(620, en.window);
+    await app.press("id:add");
+    checkBar(620, en.window);
+    for (const edge of [
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "topLeft",
+      "topRight",
+      "bottomLeft",
+      "bottomRight",
+    ]) {
+      expect(app.layout("id:resize-" + edge)!.clipped).toBe(false);
+    }
+  }
+});
+
+test("narrow windows reserve space for dragging and controls even when workspace tabs overflow", async () => {
+  let account = 0;
+  const app = await desktop({
+    width: 620,
+    height: 475,
+    network: {
+      ...routes,
+      ["POST " + v1 + "login"]: () => {
+        account++;
+        return { body: { data: { userId: "u" + account, authToken: "fixture" + account } } };
+      },
+      [v1 + "me"]: () => ({ body: { _id: "u" + account, username: "user" + account } }),
+    },
+  });
+  for (let i = 1; i <= 3; ++i) {
+    await login(app);
+    await app.waitFor("text:Welcome");
+  }
+  const add = app.layout("id:add")!;
+  const drag = app.layout("id:window-drag")!;
+  expect(add.clipped).toBe(false);
+  expect(drag.x).toBeGreaterThanOrEqual(add.x + add.width);
+  expect(drag.width).toBeGreaterThanOrEqual(48);
+  expect(app.layout("id:window-minimize")!.x).toBeGreaterThanOrEqual(drag.x + drag.width);
+  expect(app.layout("id:window-close")!.clipped).toBe(false);
+  await app.press("id:add");
+  expect(app.shows("id:server")).toBe(true);
 });
 
 test("Escape and the close button hide the same window without discarding drafts", async () => {
