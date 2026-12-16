@@ -1,3 +1,111 @@
-# rocket-chat-nsh
+# Rocket Chat NSH
 
-An unofficial [Rocket.Chat](https://www.rocket.chat/) desktop client project using [Native Shell (NSH)](https://github.com/longbridge/nsh), TypeScript, and TSX.
+[简体中文](README.zh-CN.md) · [Implementation progress](PROGRESS.md) · [Desktop CI](.github/workflows/ci.yml)
+
+An unofficial desktop client for [Rocket.Chat](https://www.rocket.chat/). It draws the workspace tabs, room list, timeline and composer with [Native Shell](https://github.com/longbridge/nsh) controls. The TypeScript client talks directly to the server over REST and WebSocket (DDP). The app contains no WebView, Electron shell or custom Rust code.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/dark-en.png">
+  <img src="docs/light-en.png" alt="The native desktop client with a workspace tab, a grouped room list and a conversation in the local sample workspace">
+</picture>
+
+[Light appearance](docs/light-en.png) · [Dark appearance](docs/dark-en.png)
+
+## Try it
+
+To run from source, install Node.js 24.x (24.15 or later), pnpm 12.29.0 and [NSH 0.9.0](https://github.com/longbridge/nsh/releases/tag/v0.9.0) for Linux, macOS or Windows. Run these commands in the repository root.
+
+```sh
+nsh --version
+pnpm install --frozen-lockfile
+nsh run
+```
+
+The **Local demo** tab opens with sample conversations. You can search rooms, compose, edit or delete messages and change themes without a network connection. Sample messages never leave the app.
+
+1. Click **+** or **Connect to a workspace**. Enter a trusted Rocket.Chat base URL, including any deployment subpath, and sign in with your username or email and password. The client requires HTTPS except on loopback.
+2. Switch workspaces in the tab bar. Select a team, channel or direct message in the sidebar. Use the star to pin a conversation to Favorites.
+3. Press Enter to send and Shift+Enter to add a line. Use the paperclip in a connected room to select a file up to 16 MiB. Sending uploads the file and confirms it with the workspace. The server can impose a lower limit.
+4. Use Ctrl+K to find a room and Ctrl+F to filter loaded messages. On macOS use Command. Hover over a message for actions. Click the account avatar to sign out.
+
+## Rich text
+
+In the [native editor](docs/rich-text.png), select text and choose a format, or choose a format before typing. The toolbar offers bold, italic, strikethrough, inline code, code blocks, bulleted and numbered lists, quotes and links. Scroll the toolbar horizontally in narrow windows. Use the link button to add an HTTP or HTTPS address to the selection.
+
+**Enter** sends and **Shift+Enter** adds a line or continues a list. Sending trims surrounding whitespace while preserving internal spaces and line breaks. Without an attachment, blank messages and empty formatting blocks disable Send and Enter has no effect. Drafts retain their formatting across room changes and failed requests.
+
+The client sends Rocket.Chat markup and reads messages with the [official message parser](https://www.npmjs.com/package/@rocket.chat/message-parser). Unsupported markup appears as source text. Web links open in the system browser when clicked.
+
+## Presence and account
+
+Click your avatar to open the [account menu](docs/account.png). Choose **Online**, **Away**, **Busy** or **Offline**, or use **Custom status** to set or clear a message. The tray submenu and the avatar menu share the current workspace’s presence. Choosing Offline keeps the chat connection active.
+
+**Profile** and **Preferences** open a [settings dialog](docs/preferences.png). The conversation and draft stay in place. Automatic read receipts pause while the dialog is open.
+
+- **Profile** lets you edit your name, username, nickname, email and bio. Preview a local image, enter an HTTPS image URL or reset the avatar. Choose **Save avatar** to apply the change. Local PNG, JPEG, GIF and WebP images can be up to 8 MiB, subject to workspace limits.
+- **Security** lets you enter and confirm a new password. When prompted, verify the change with your current password, authenticator code or email code. The client respects published account restrictions. The workspace validates each change.
+- **Preferences** controls language, appearance and tray indicators on this device. **Sign out** in the avatar menu ends the current account session.
+
+In the local demo you can try presence and preferences. Sign in to change your profile or password.
+
+## Language, appearance and tray
+
+On first launch, the app uses **Simplified Chinese** for any Chinese system language, including Traditional Chinese, and **English** for all other languages. Choose **简体中文** or **English** at the top right of the sign-in screen or under **Preferences** in the avatar menu. The choice takes effect immediately and is saved on this device. Switching languages preserves drafts, sign-in fields and workspace content. Only the built-in sample conversations are translated.
+
+Click your avatar and open **Preferences → Theme**. The monitor, sun and moon select **System**, **Light** and **Dark**. System is the default and follows desktop appearance changes. The sign-in screen shares this preference. Your choice is saved between launches.
+
+In the main view, press **Esc** or close the window to hide it. Connections and drafts stay active. When the account menu or settings dialog is open, **Esc** dismisses it first. Click the tray icon once or choose **Show** from its menu to restore the window. Choose **Quit** from the tray menu to exit. Linux desktops need a StatusNotifierItem host to show the icon. On GNOME, enable AppIndicator support.
+
+Click your avatar and choose **Preferences → Tray unread indicator**. The default is **Red dot**. Changes take effect immediately and are saved on this device.
+
+| Option  | Tray icon with unread messages                                                                               |
+| ------- | ------------------------------------------------------------------------------------------------------------ |
+| Red dot | Shows a single red dot.                                                                                      |
+| Number  | Shows the unread total across accounts, capped at 99. An alert without a count shows a dot.                  |
+| Blink   | The app icon alternates with a transparent image until all messages are read. Its tray slot stays clickable. |
+| Off     | Keeps the plain icon and hides unread information from the tooltip.                                          |
+
+Hover over the icon in the first three modes for the full unread total. The setting leaves room and workspace badges unchanged. A hidden window does not mark incoming messages as read.
+
+## Data and compatibility
+
+This is an early implementation targeting the Rocket.Chat 9.1 API. Passwords, session tokens, message history and per-room drafts stay in memory. Sign in again after restarting. Use **Sign out** to request server-side logout before quitting the app. Encrypted rooms block plaintext sending. SSO, two-factor login, offline storage and calls are still pending. See [progress and test boundaries](PROGRESS.md).
+
+On Linux, the stock NSH development host loads GTK 4 and WebKitGTK 6 libraries even for a native-only interface. Fedora provides them as `gtk4`, `webkitgtk6.0` and `javascriptcoregtk6.0`. A trimmed Linux runner built by NSH with GTK development packages can omit the web engine. App code lives in TS and TSX files.
+
+## Develop and package
+
+Use the development tools listed above. The packaged app includes the message parser and runs without Node.js or pnpm.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm run check
+pnpm test
+pnpm build
+```
+
+| Command                             | Purpose                                                                                            |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `pnpm run check`                    | Run the same read-only quality checks as CI.                                                       |
+| `pnpm typecheck`                    | Generate NSH declarations, check the app and tests, then type-check the Node icon tool separately. |
+| `pnpm lint` / `pnpm lint:fix`       | Run type-aware Oxlint or apply safe fixes.                                                         |
+| `pnpm format:check` / `pnpm format` | Check formatting with Oxfmt or format files in place.                                              |
+| `pnpm icons:check` / `pnpm icons`   | Verify or regenerate the PNGs referenced by [nsh.json](nsh.json).                                  |
+
+Run `pnpm typecheck` on a new checkout before using standalone linting or editor diagnostics. NSH generates its local type declarations under `.nsh/`. [EditorConfig](.editorconfig) and [Git attributes](.gitattributes) keep text files consistent across systems.
+
+Keep the [English](locales/en.json) and [Simplified Chinese](locales/zh-CN.json) catalogs in sync. NSH generates typed translation keys and parameters. The test suite checks both catalogs for missing keys, empty translations and mismatched placeholders.
+
+Edit [the SVG icon](assets/icon.svg) and run `pnpm icons`. Commit the source and both generated PNGs together. Linux and Windows share the full-size artwork. The macOS image has an 824 px mark centered on a transparent 1024 px canvas.
+
+Run the matching packaging command on each desktop OS.
+
+| Host    | Command                                   |
+| ------- | ----------------------------------------- |
+| Linux   | `pnpm package:linux`                      |
+| macOS   | `nsh package --target macos --out dist`   |
+| Windows | `nsh package --target windows --out dist` |
+
+The [Linux packaging script](scripts/package-linux.ts) writes `rocketchatnsh.desktop`, `rocketchatnsh.png` and `rocketchatnsh.metainfo.xml` to both the app directory and the archive. It keeps the GTK application ID and window class unchanged.
+
+[GitHub Actions](.github/workflows/ci.yml) uses [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) to install the pinned CLI. After the quality checks pass, each OS runs the headless tests, builds the app and verifies the packaged desktop icon before uploading the archive. The archives are for testing and have no distribution signing or notarization.

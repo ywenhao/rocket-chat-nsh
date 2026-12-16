@@ -1,0 +1,10 @@
+.nsh/
+target/
+dist/
+node_modules/
+.env
+.env.*
+*.log
+.DS_Store
+coverage/
+*.tsbuildinfo

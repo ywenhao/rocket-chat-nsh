@@ -1,0 +1,237 @@
+import { parse, type Inlines, type Root } from "@rocket.chat/message-parser";
+import type {
+  RichMarkJSON as Mark,
+  RichNodeJSON as Node,
+  TextViewInline,
+  TextViewBlock,
+  TextViewDocument,
+} from "nsh/base";
+
+export function webLink(value: unknown): string | undefined {
+  if (typeof value !== "string" || !/^https?:\/\/[^\s]+$/i.test(value)) return;
+  try {
+    const url = new URL(value);
+    return url.hostname && !url.username && !url.password ? value : undefined;
+  } catch {
+    return;
+  }
+}
+
+function text(value: string, marks: Mark[] = []): Node[] {
+  return value ? [{ type: "text", text: value, marks }] : [];
+}
+
+function inline(nodes: Inlines[], marks: Mark[] = []): Node[] {
+  return nodes.flatMap((node): Node[] => {
+    switch (node.type) {
+      case "PLAIN_TEXT":
+        return text(node.value, marks);
+      case "BOLD":
+      case "ITALIC":
+      case "STRIKE":
+        return inline(node.value, [...marks, { type: node.type.toLowerCase() }]);
+      case "INLINE_CODE":
+        return text(node.value.value, [{ type: "code" }]);
+      case "LINK": {
+        const { src, label } = node.value;
+        const href = webLink(src.value);
+        if (!href && !src.value.startsWith("mailto:")) throw new Error("Unsupported link");
+        return inline(
+          Array.isArray(label) ? label : [label],
+          href ? [...marks, { type: "link", attrs: { href } }] : marks,
+        );
+      }
+      case "MENTION_USER":
+      case "MENTION_CHANNEL":
+        return text((node.type === "MENTION_USER" ? "@" : "#") + node.value.value, marks);
+      case "EMOJI":
+        return text(node.value ? ":" + node.shortCode + ":" : node.unicode, marks);
+      default:
+        // Preserve unsupported markup as source instead of silently dropping it on edit.
+        throw new Error("Unsupported inline");
+    }
+  });
+}
+
+function paragraph(content: Node[]): Node {
+  return { type: "paragraph", content };
+}
+
+function block(node: Root[number]): Node {
+  switch (node.type) {
+    case "PARAGRAPH":
+    case "BIG_EMOJI":
+      return paragraph(inline(node.value));
+    case "LINE_BREAK":
+      return paragraph([]);
+    case "QUOTE":
+      return { type: "blockquote", content: joinLines(node.value.map(block)) };
+    case "HEADING":
+      return { type: "heading", attrs: { level: node.level }, content: inline(node.value) };
+    case "CODE":
+      return {
+        type: "codeBlock",
+        attrs: { language: node.language ?? null },
+        content: text(node.value.map((line) => line.value.value).join("\n")),
+      };
+    case "ORDERED_LIST":
+    case "UNORDERED_LIST":
+      return {
+        type: node.type === "ORDERED_LIST" ? "orderedList" : "bulletList",
+        attrs: node.type === "ORDERED_LIST" ? { start: node.value[0]?.number ?? 1 } : undefined,
+        content: node.value.map((item) => ({
+          type: "listItem",
+          content: [paragraph(inline(item.value)), ...(item.nested ?? []).map(block)],
+        })),
+      };
+    default:
+      throw new Error("Unsupported block");
+  }
+}
+
+// A single newline in chat is a soft line break, not a paragraph margin.
+function joinLines(blocks: Node[]): Node[] {
+  const result: Node[] = [];
+  for (const next of blocks) {
+    const last = result.at(-1);
+    if (last?.type === "paragraph" && next.type === "paragraph") {
+      last.content!.push({ type: "hardBreak" }, ...(next.content ?? []));
+    } else result.push(next);
+  }
+  return result;
+}
+
+export function messageDocument(source: string): Node {
+  try {
+    const content = parse(source, { colors: false, emoticons: false }).map(block);
+    if (content.length) return { type: "doc", content: joinLines(content) };
+  } catch {
+    // Malformed or unsupported server content should still be readable and editable.
+  }
+  return { type: "doc", content: source.split(/\r?\n/).map((line) => paragraph(text(line))) };
+}
+
+const markers: Record<string, string> = { bold: "*", italic: "_", strike: "~", code: "`" };
+
+function inlineSource(nodes: Node[]): string {
+  return nodes
+    .map((node) => {
+      if (node.type === "hardBreak") return "\n";
+      let value = node.text ?? "";
+      if (!value.trim()) return value;
+      const marks = node.marks || [];
+      // Keep whitespace outside delimiters so Rocket.Chat recognizes the mark.
+      const leading = value.slice(0, value.length - value.trimStart().length);
+      const trailing = value.slice(value.trimEnd().length);
+      value = value.trim();
+      for (const mark of marks) {
+        const marker = markers[mark.type];
+        if (marker) value = marker + value + marker;
+      }
+      const href = webLink(marks.find((m) => m.type === "link")?.attrs?.href);
+      if (href && value !== href) value = "[" + value + "](" + href + ")";
+      return leading + value + trailing;
+    })
+    .join("");
+}
+
+function codeLanguage(node: Node) {
+  const language = node.attrs?.language;
+  return typeof language === "string" && /^[\w.+#-]+$/.test(language) ? language : "";
+}
+
+function blockSource(node: Node): string {
+  const children = node.content ?? [];
+  switch (node.type) {
+    case "blockquote":
+      return children.map(blockSource).join("\n").replace(/^/gm, "> ");
+    case "codeBlock":
+      return "```" + codeLanguage(node) + "\n" + children.map((n) => n.text).join("") + "\n```";
+    case "orderedList":
+    case "bulletList":
+      return children
+        .map((item, i) => {
+          const prefix = node.type === "bulletList" ? "- " : Number(node.attrs?.start ?? 1) + i + ". ";
+          return prefix + blockSource(item).replaceAll("\n", "\n  ");
+        })
+        .join("\n");
+    case "heading":
+      return "#".repeat(Number(node.attrs?.level ?? 1)) + " " + inlineSource(children);
+    case "paragraph":
+      return inlineSource(children);
+    default:
+      return children.map(blockSource).join("\n");
+  }
+}
+
+function hasText(node: Node): boolean {
+  return !!node.text?.trim() || !!node.content?.some(hasText);
+}
+
+// An empty quote, list, code block or formatted space must not enable Send.
+export function messageSource(doc: Node | null): string {
+  return doc && hasText(doc) ? blockSource(doc).trim() : "";
+}
+
+// Supply structured blocks directly. Re-parsing Rocket.Chat as CommonMark
+// would turn *bold* into italic and could load images from a message.
+function displayInline(node: Node): TextViewInline {
+  if (node.type === "hardBreak") return { type: "break" };
+  const value = node.text ?? "";
+  let span: TextViewInline = { type: "text", text: value };
+  for (const mark of node.marks ?? []) {
+    switch (mark.type) {
+      case "code":
+        span = { type: "code", code: value };
+        break;
+      case "link": {
+        const url = webLink(mark.attrs?.href);
+        if (url) span = { type: "link", url, content: [span] };
+        break;
+      }
+      case "bold":
+      case "italic":
+      case "strike":
+        span = {
+          type: mark.type === "bold" ? "strong" : mark.type === "italic" ? "emphasis" : "strikethrough",
+          content: [span],
+        };
+    }
+  }
+  return span;
+}
+
+function displayBlock(node: Node): TextViewBlock {
+  const children = node.content ?? [];
+  switch (node.type) {
+    case "codeBlock":
+      return {
+        type: "codeBlock",
+        code: children.map((n) => n.text).join(""),
+        language: codeLanguage(node),
+        wrap: true,
+      };
+    case "blockquote":
+      return { type: "blockquote", children: children.map(displayBlock) };
+    case "orderedList":
+    case "bulletList":
+      return {
+        type: "list",
+        ordered: node.type === "orderedList",
+        start: Number(node.attrs?.start ?? 1),
+        items: children.map((item) => ({ children: (item.content ?? []).map(displayBlock) })),
+      };
+    case "heading":
+      return {
+        type: "heading",
+        level: node.attrs?.level as 1 | 2 | 3 | 4,
+        content: children.map(displayInline),
+      };
+    default:
+      return { type: "paragraph", content: children.map(displayInline) };
+  }
+}
+
+export function displayMessage(source: string): TextViewDocument {
+  return { blocks: (messageDocument(source).content ?? []).map(displayBlock) };
+}

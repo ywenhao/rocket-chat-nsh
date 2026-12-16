@@ -1,0 +1,674 @@
+import type { ErrorKey, Notice } from "./language";
+
+export type Section = "teams" | "channels" | "direct";
+export interface Room {
+  id: string;
+  name: string;
+  section: Section;
+  topic: string;
+  announcement: string;
+  private: boolean;
+  encrypted: boolean;
+  readonly: boolean;
+  favorite: boolean;
+  unread: number;
+  alert?: boolean;
+}
+export interface Message {
+  id: string;
+  rid: string;
+  author: string;
+  uid: string;
+  text: string;
+  placeholder?: "message.encrypted" | "message.system";
+  time: number;
+  updated: number;
+  edited?: boolean;
+  attachment?: string;
+}
+export const presences = ["online", "away", "busy", "offline"] as const;
+export type Presence = (typeof presences)[number];
+const presenceCodes: readonly Presence[] = ["offline", "online", "away", "busy"];
+
+// The per-user DDP stream carries [username, numeric status, status text, ...].
+export function decodePresence(value: unknown) {
+  if (!Array.isArray(value)) return;
+  const [, code, message] = value;
+  const status = Number.isInteger(code) ? presenceCodes[code] : undefined;
+  const text = typeof message === "string" ? message : message === null ? "" : undefined;
+  return status || text !== undefined ? { status, text } : undefined;
+}
+export interface Profile {
+  name: string;
+  username: string;
+  nickname: string;
+  email: string;
+  bio: string;
+}
+export interface Identity {
+  id: string;
+  name: string;
+  profile: Profile;
+  presence: Presence;
+  statusText: string;
+  avatarETag?: string;
+  hasPassword?: boolean;
+}
+const accountSettings = [
+  "AllowUserAvatarChange",
+  "AllowUserProfileChange",
+  "AllowRealNameChange",
+  "AllowUsernameChange",
+  "AllowEmailChange",
+  "AllowPasswordChange",
+  "AllowPasswordChangeForOAuthUsers",
+  "RequireNameForSignUp",
+  "AllowUserStatusMessageChange",
+  "AllowInvisibleStatusOption",
+] as const;
+export type AccountPolicy = Partial<Record<(typeof accountSettings)[number], boolean>>;
+export type VerificationMethod = "password" | "totp" | "email";
+export interface Verification {
+  method: VerificationMethod;
+  code: string;
+}
+export const maxAvatarSize = 8 * 1024 * 1024;
+
+export async function avatarData(image: Blob) {
+  const type = image.type.toLowerCase().split(";")[0];
+  if (!/^image\/(png|jpeg|gif|webp)$/.test(type) || !image.size || image.size > maxAvatarSize)
+    throw new RequestError(0, "error.avatarFile");
+  return "data:" + type + ";base64," + Buffer.from(await image.arrayBuffer()).toString("base64");
+}
+
+interface ServerRoom {
+  _id: string;
+  t: string;
+  name?: string;
+  fname?: string;
+  topic?: string;
+  announcement?: string;
+  teamMain?: boolean;
+  encrypted?: boolean;
+  ro?: boolean;
+  archived?: boolean;
+}
+interface Subscription extends Partial<ServerRoom> {
+  rid: string;
+  open?: boolean;
+  f?: boolean;
+  unread?: number;
+  alert?: boolean;
+  unreadAlert?: string;
+}
+
+export type Badge = number | "dot";
+
+export function combineBadges(badges: readonly Badge[]): Badge {
+  let total = 0;
+  let dot = false;
+  for (const value of badges) {
+    if (value === "dot") dot = true;
+    else total += value;
+  }
+  return total || (dot ? "dot" : 0);
+}
+
+export function roomIndex(rooms: ServerRoom[], subs: Subscription[]): Room[] {
+  const index = new Map(rooms.map((room) => [room._id, room]));
+  const visible: Room[] = [];
+  for (const sub of subs) {
+    const room = index.get(sub.rid);
+    if (!room || sub.open === false || room.archived) continue;
+    const dm = room.t === "d";
+    visible.push({
+      id: sub.rid,
+      name: (dm ? sub.fname || sub.name : room.fname || room.name) || sub.name || sub.rid,
+      section: dm ? "direct" : room.teamMain || sub.teamMain ? "teams" : "channels",
+      private: room.t === "p",
+      encrypted: !!(room.encrypted || sub.encrypted),
+      readonly: !!room.ro,
+      topic: room.topic || "",
+      announcement: room.announcement || "",
+      favorite: !!sub.f,
+      unread: sub.unread && Number.isSafeInteger(sub.unread) && sub.unread > 0 ? sub.unread : 0,
+      alert: !!sub.alert && sub.unreadAlert !== "nothing",
+    });
+  }
+  return visible;
+}
+
+type Stamp = string | number | { $date: number };
+function timestamp(value: Stamp) {
+  const date = typeof value === "object" ? value?.$date : value;
+  return (typeof date === "string" ? Date.parse(date) : date) || 0;
+}
+
+export interface WireMessage {
+  _id: string;
+  rid: string;
+  msg?: string;
+  t?: string;
+  ts: Stamp;
+  _updatedAt?: Stamp;
+  editedAt?: Stamp;
+  u?: { _id: string; name?: string; username?: string };
+  file?: { name?: string };
+  tmid?: string;
+  tshow?: boolean;
+}
+export function decodeMessage(m: WireMessage): Message {
+  return {
+    id: m._id,
+    rid: m.rid,
+    author: m.u?.name || m.u?.username || "",
+    uid: m.u?._id || "",
+    text: m.t === "e2e" ? "" : m.msg || "",
+    placeholder: m.t === "e2e" ? "message.encrypted" : !m.msg && !m.file ? "message.system" : undefined,
+    attachment: m.t !== "e2e" && m.file ? m.file.name || "" : undefined,
+    time: timestamp(m.ts),
+    updated: timestamp(m._updatedAt ?? m.ts),
+    edited: !!m.editedAt,
+  };
+}
+
+// HTTP history, send acknowledgements and DDP echoes can arrive in any order.
+export function mergeMessages(current: Message[], incoming: Message[], rid: string) {
+  const byID = new Map(current.map((m) => [m.id, m]));
+  for (const m of incoming) {
+    if (m.rid !== rid || !m.id) continue;
+    const prior = byID.get(m.id);
+    if (!prior || m.updated > prior.updated) byID.set(m.id, m);
+  }
+  return [...byID.values()].sort((a, b) => a.time - b.time);
+}
+
+export function workspaceURL(input: string) {
+  const value = input.trim();
+  if (!value) throw new RequestError(0, "error.missingAddress");
+  let url: URL;
+  try {
+    url = new URL(value.includes("://") ? value : "https://" + value);
+  } catch {
+    throw new RequestError(0, "error.invalidAddress");
+  }
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) {
+    throw new RequestError(0, "error.https");
+  }
+  if (!url.hostname || url.username || url.password || url.search || url.hash) {
+    throw new RequestError(0, "error.unsafeAddress");
+  }
+  return url.href.replace(/\/+$/, "");
+}
+
+export class RequestError extends Error {
+  constructor(
+    public status: number,
+    readonly key: ErrorKey,
+    readonly challenge?: VerificationMethod,
+  ) {
+    super(key);
+  }
+}
+
+export function reason(error: unknown, room?: string): Notice {
+  return error instanceof RequestError
+    ? { key: error.key, status: error.status, room }
+    : { key: "error.generic", room };
+}
+
+function errorKey(status: number, code?: string): ErrorKey {
+  if (code === "restricted-workspace") return "error.restricted";
+  if (code === "totp-required") return "error.twoFactor";
+  if (code === "totp-invalid" || code === "error-invalid-password") return "error.verification";
+  if (code === "totp-max-attempts") return "error.rateLimit";
+  if (
+    code === "error-not-allowed" ||
+    code === "error-status-not-allowed" ||
+    code === "error-presence-disabled"
+  )
+    return "error.forbidden";
+  if (code?.startsWith("error-password-") || code?.startsWith("error-invalid-new-password"))
+    return "error.passwordPolicy";
+  if (code === "error-invalid-username" || code === "error-field-unavailable-username")
+    return "error.username";
+  if (code === "error-invalid-email" || code === "error-email-already-in-use") return "error.email";
+  if (status === 401) return "error.unauthorized";
+  if (status === 403) return "error.forbidden";
+  if (status === 429) return "error.rateLimit";
+  return "error.http";
+}
+
+interface ResponseBody {
+  success?: boolean;
+  status?: string;
+  errorType?: string;
+  error?: string;
+  details?: { method?: string };
+}
+export class Client {
+  private token = "";
+  private uid = "";
+  private abort = new AbortController();
+  constructor(readonly base: string) {}
+
+  private authHeaders(): Record<string, string> {
+    return this.token ? { "X-Auth-Token": this.token, "X-User-Id": this.uid } : {};
+  }
+
+  private async request<T>(path: string, data?: object, verification?: Verification): Promise<T> {
+    const headers = this.authHeaders();
+    if (verification) {
+      headers["X-2FA-Method"] = verification.method;
+      headers["X-2FA-Code"] = verification.code;
+    }
+    const upload = data instanceof FormData;
+    if (data && !upload) headers["Content-Type"] = "application/json";
+    let response: Response;
+    let text: string;
+    try {
+      response = await fetch(this.base + "/api/" + path, {
+        headers,
+        redirect: "error",
+        method: data ? "POST" : "GET",
+        body: upload ? data : data ? JSON.stringify(data) : undefined,
+        signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(upload ? 90000 : 15000)]),
+      });
+      text = await response.text();
+    } catch {
+      throw new RequestError(0, "error.network");
+    }
+    if (path === "v1/logout" && response.ok && !text) return undefined as T;
+    let body: ResponseBody & T;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      throw new RequestError(response.status, "error.invalidResponse");
+    }
+    if (!body || !response.ok || body.success === false || body.status === "error") {
+      const code = body?.errorType || body?.error;
+      const method = body?.details?.method;
+      const challenge =
+        path === "v1/users.updateOwnBasicInfo" &&
+        (code === "totp-required" || code === "totp-invalid") &&
+        (method === "password" || method === "totp" || method === "email")
+          ? method
+          : undefined;
+      throw new RequestError(
+        response.status,
+        errorKey(response.status, typeof code === "string" ? code : undefined),
+        challenge,
+      );
+    }
+    return body;
+  }
+
+  async login(user: string, password: string): Promise<Identity> {
+    const info = await this.request<{ version: string }>("info");
+    if (!info.version) throw new RequestError(0, "error.unknownWorkspace");
+    const { data } = await this.request<{ data: { userId: string; authToken: string } }>("v1/login", {
+      user,
+      password,
+    });
+    if (!data?.authToken || !data.userId) throw new RequestError(0, "error.noToken");
+    this.uid = data.userId;
+    this.token = data.authToken;
+    return this.me();
+  }
+
+  async me(): Promise<Identity> {
+    const me = await this.request<
+      Partial<Profile> & {
+        _id: string;
+        emails?: { address: string }[];
+        avatarETag?: string;
+        status?: string;
+        statusText?: string;
+        statusDefault?: string;
+        services?: { password?: { exists?: boolean } };
+      }
+    >("v1/me");
+    if (me._id !== this.uid) throw new RequestError(0, "error.account");
+    const status = me.status ?? me.statusDefault;
+    return {
+      id: this.uid,
+      name: me.name || me.username || this.uid,
+      profile: {
+        name: me.name ?? "",
+        username: me.username ?? "",
+        nickname: me.nickname ?? "",
+        email: me.email || me.emails?.[0]?.address || "",
+        bio: me.bio ?? "",
+      },
+      avatarETag: me.avatarETag,
+      presence: presences.find((p) => p === status) ?? "online",
+      statusText: me.statusText ?? "",
+      hasPassword: me.services?.password?.exists,
+    };
+  }
+
+  async policy(): Promise<AccountPolicy> {
+    const ids = accountSettings.map((key) => "Accounts_" + key);
+    const { settings } = await this.request<{ settings: { _id: string; value: unknown }[] }>(
+      "v1/settings.public?_id=" + ids.join(",") + "&count=" + ids.length,
+    );
+    const result: AccountPolicy = {};
+    for (const key of accountSettings) {
+      const value = settings.find((setting) => setting._id === "Accounts_" + key)?.value;
+      if (typeof value === "boolean") result[key] = value;
+    }
+    return result;
+  }
+
+  setStatus(change: { status: Presence } | { message: string }) {
+    return this.request("v1/users.setStatus", change);
+  }
+
+  async updateInfo(data: Partial<Profile> | { newPassword: string }, verification?: Verification) {
+    // Rocket.Chat uses the password digest as the fallback second factor. Never
+    // send currentPassword alongside a TOTP or email code, which it overrides.
+    if (verification?.method === "password") {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verification.code));
+      const currentPassword = Buffer.from(digest).toString("hex");
+      await this.request("v1/users.updateOwnBasicInfo", { data: { ...data, currentPassword } });
+    } else {
+      await this.request("v1/users.updateOwnBasicInfo", { data }, verification);
+    }
+  }
+
+  async setAvatar(source: File | string | null) {
+    if (source === null) {
+      await this.request("v1/users.resetAvatar", { userId: this.uid });
+    } else if (typeof source === "string") {
+      let url: URL;
+      try {
+        url = new URL(source);
+      } catch {
+        throw new RequestError(0, "error.avatarUrl");
+      }
+      if (url.protocol !== "https:" || url.username || url.password)
+        throw new RequestError(0, "error.avatarUrl");
+      await this.request("v1/users.setAvatar", { userId: this.uid, avatarUrl: url.href });
+    } else {
+      const body = new FormData();
+      body.append("image", source, source.name);
+      await this.request("v1/users.setAvatar", body);
+    }
+  }
+
+  async avatar(me: Identity) {
+    // Build the URL on the authenticated origin. A server-provided avatarUrl
+    // or a redirect must never receive the workspace token.
+    const username = encodeURIComponent(me.profile.username);
+    if (!username || username === "." || username === "..") return "";
+    const params = new URLSearchParams({ size: "160", etag: me.avatarETag ?? "" });
+    const response = await fetch(this.base + "/avatar/" + username + "?" + params.toString(), {
+      headers: this.authHeaders(),
+      redirect: "error",
+      signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(15000)]),
+    });
+    if (!response.ok || Number(response.headers.get("content-length")) > maxAvatarSize) return "";
+    return avatarData(await response.blob());
+  }
+
+  async rooms() {
+    const [rooms, subs] = await Promise.all([
+      this.request<{ update: ServerRoom[] }>("v1/rooms.get"),
+      this.request<{ update: Subscription[] }>("v1/subscriptions.get"),
+    ]);
+    return roomIndex(rooms.update, subs.update);
+  }
+
+  async history(rid: string, previous?: string) {
+    const params = new URLSearchParams({ roomId: rid, count: "50" });
+    if (previous) params.set("previous", previous);
+    const result = await this.request<{ messages: WireMessage[]; cursor?: { previous?: string } }>(
+      "v1/rooms.history?" + params.toString(),
+    );
+    return { messages: result.messages.map(decodeMessage), previous: result.cursor?.previous || "" };
+  }
+
+  async changes(roomId: string, since: number) {
+    const params = new URLSearchParams({ roomId, lastUpdate: new Date(since).toISOString() });
+    const { result } = await this.request<{ result: { updated: WireMessage[]; deleted: { _id: string }[] } }>(
+      "v1/chat.syncMessages?" + params.toString(),
+    );
+    return {
+      updated: result.updated.filter((m) => !m.tmid || m.tshow).map(decodeMessage),
+      deleted: result.deleted.map((m) => m._id),
+    };
+  }
+
+  async upload(rid: string, file: File, msg: string) {
+    const body = new FormData();
+    body.append("file", file, file.name);
+    const room = encodeURIComponent(rid);
+    const staged = await this.request<{ file: { _id: string } }>("v1/rooms.media/" + room, body);
+    if (!staged.file?._id) throw new RequestError(0, "error.noFileId");
+    const result = await this.request<{ message: WireMessage }>(
+      "v1/rooms.mediaConfirm/" + room + "/" + encodeURIComponent(staged.file._id),
+      { msg },
+    );
+    if (result.message?.rid !== rid || !result.message._id)
+      throw new RequestError(0, "error.uploadUnconfirmed");
+    return decodeMessage(result.message);
+  }
+
+  async send(rid: string, id: string, text: string) {
+    let result: { message: WireMessage };
+    try {
+      result = await this.request("v1/chat.sendMessage", { message: { _id: id, rid, msg: text } });
+    } catch (e) {
+      // A lost response is ambiguous. Verify the original ID without sending twice.
+      if (!(e instanceof RequestError) || (e.status >= 400 && e.status < 500 && e.status !== 409)) throw e;
+      result = await this.request<{ message: WireMessage }>(
+        "v1/chat.getMessage?msgId=" + encodeURIComponent(id),
+      ).catch(() => {
+        throw new RequestError(0, "error.sendUnconfirmed");
+      });
+    }
+    if (result.message?._id !== id || result.message.rid !== rid || result.message.u?._id !== this.uid) {
+      throw new RequestError(0, "error.mismatch");
+    }
+    return decodeMessage(result.message);
+  }
+
+  async edit(roomId: string, msgId: string, text: string) {
+    const { message } = await this.request<{ message: WireMessage }>("v1/chat.update", {
+      roomId,
+      msgId,
+      text,
+    });
+    return decodeMessage(message);
+  }
+  remove(roomId: string, msgId: string) {
+    return this.request("v1/chat.delete", { roomId, msgId });
+  }
+  favorite(roomId: string, favorite: boolean) {
+    return this.request("v1/rooms.favorite", { roomId, favorite });
+  }
+  read(rid: string) {
+    return this.request("v1/subscriptions.read", { rid });
+  }
+
+  subscribe(events: ChatEvents) {
+    return new LiveConnection(this.base, this.uid, this.token, events);
+  }
+  async logout() {
+    try {
+      if (this.token) await this.request("v1/logout", {});
+    } finally {
+      this.abort.abort();
+      this.token = "";
+      this.uid = "";
+    }
+  }
+}
+
+export type Status = "connecting" | "connected" | "reconnecting" | "limited" | "expired" | "demo";
+interface ChatEvents {
+  status: (status: Status) => void;
+  presence: (status?: Presence, text?: string) => void;
+  authenticated: () => void;
+  message: (message: Message) => void;
+  ready: () => void;
+  refreshRooms: () => void;
+}
+
+interface Frame {
+  msg: string;
+  id?: string;
+  result?: { id?: string };
+  error?: unknown;
+  subs?: string[];
+  collection?: string;
+  fields?: { eventName?: string; args?: unknown[] };
+}
+
+export class LiveConnection {
+  private socket?: WebSocket;
+  private authenticated = false;
+  private sequence = 0;
+  private rid = "";
+  private attempt = 0;
+  private timer?: number;
+  private watchdog?: number;
+  private heartbeat?: number;
+  private stopped = false;
+  private roomSub = "";
+
+  constructor(
+    private base: string,
+    private uid: string,
+    private token: string,
+    private events: ChatEvents,
+  ) {
+    this.connect();
+  }
+
+  private write(frame: object) {
+    if (this.socket?.readyState === 1) this.socket.send(JSON.stringify(frame));
+  }
+
+  select(rid: string) {
+    if (this.roomSub) this.write({ msg: "unsub", id: this.roomSub });
+    this.rid = rid;
+    this.roomSub = "";
+    if (!rid || !this.authenticated) return;
+    this.roomSub = "room-" + ++this.sequence;
+    this.write({ msg: "sub", name: "stream-room-messages", id: this.roomSub, params: [rid, false] });
+  }
+
+  private connect() {
+    this.events.status(this.attempt ? "reconnecting" : "connecting");
+    const retry = () => {
+      this.disconnect();
+      if (this.stopped) return;
+      this.timer = setTimeout(() => this.connect(), Math.min(30000, 1200 * 2 ** this.attempt++));
+      this.events.status("reconnecting");
+    };
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(this.base.replace(/^http/, "ws") + "/websocket");
+    } catch {
+      retry();
+      return;
+    }
+    this.socket = socket;
+    const watch = () => {
+      clearTimeout(this.watchdog);
+      this.watchdog = setTimeout(retry, this.authenticated ? 90000 : 15000);
+    };
+    watch();
+    socket.onclose = socket.onerror = () => {
+      if (this.socket === socket) retry();
+    };
+    socket.onopen = () => {
+      if (socket === this.socket)
+        this.write({ msg: "connect", version: "1", support: ["1", "pre2", "pre1"] });
+    };
+    socket.onmessage = (event) => {
+      if (this.socket !== socket || typeof event.data !== "string") return;
+      let frame: Frame;
+      try {
+        frame = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (!frame?.msg) return;
+      this.receive(frame);
+      if (this.socket === socket) watch();
+    };
+  }
+
+  private receive(f: Frame) {
+    if (f.msg === "ping") this.write({ msg: "pong", id: f.id });
+    if (f.msg === "connected")
+      this.write({ msg: "method", method: "login", id: "login", params: [{ resume: this.token }] });
+    if (f.msg === "result" && f.id === "login") {
+      if (f.error || f.result?.id !== this.uid) {
+        this.stop();
+        this.events.status("expired");
+        return;
+      }
+      this.authenticated = true;
+      clearInterval(this.heartbeat);
+      this.heartbeat = setInterval(() => this.write({ msg: "ping", id: String(++this.sequence) }), 30000);
+      this.attempt = 0;
+      this.events.status("connected");
+      this.write({
+        msg: "sub",
+        id: "presence",
+        name: "stream-user-presence",
+        params: ["", { added: [this.uid] }],
+      });
+      this.events.authenticated();
+      this.write({
+        msg: "sub",
+        name: "stream-notify-user",
+        id: "subs",
+        params: [this.uid + "/subscriptions-changed", false],
+      });
+      this.select(this.rid);
+    }
+    if (!this.authenticated) return;
+    if (f.msg === "ready" && f.subs?.includes(this.roomSub)) {
+      this.events.status("connected");
+      this.events.ready();
+    }
+    if (f.msg === "nosub" && f.id === this.roomSub && f.error) this.events.status("limited");
+    if (f.msg !== "changed") return;
+    const fields = f.fields;
+    if (f.collection === "stream-user-presence" && fields?.eventName === this.uid) {
+      const change = decodePresence(fields.args?.[0]);
+      if (change) this.events.presence(change.status, change.text);
+    }
+    if (f.collection === "stream-notify-user" && fields?.eventName === this.uid + "/subscriptions-changed") {
+      this.events.refreshRooms();
+    }
+    if (f.collection === "stream-room-messages" && fields?.eventName === this.rid) {
+      const message = fields.args?.[0] as WireMessage | undefined;
+      if (message?._id && message.rid === this.rid && (!message.tmid || message.tshow)) {
+        this.events.message(decodeMessage(message));
+      }
+    }
+  }
+
+  private disconnect() {
+    clearTimeout(this.watchdog);
+    clearInterval(this.heartbeat);
+    const socket = this.socket;
+    this.socket = undefined;
+    this.authenticated = false;
+    this.roomSub = "";
+    socket?.close();
+  }
+
+  stop() {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    this.disconnect();
+    this.token = "";
+  }
+}

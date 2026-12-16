@@ -1,0 +1,81 @@
+import { colorScheme, setColorScheme, signal, Storage } from "nsh";
+
+export const modes = ["system", "light", "dark"] as const;
+export type Appearance = (typeof modes)[number];
+
+const light = {
+  paper: "#ffffff",
+  title: "#e8ebef",
+  panel: "#f5f7fa",
+  composer: "#f0f2f5",
+  border: "#dde2e9",
+  line: "#c4cad5",
+  ink: "#222935",
+  text: "#394253",
+  muted: "#697485",
+  accent: "#d01b49",
+  solid: "#d91c4e",
+  tint: "#ffeaf0",
+  hover: "#eef1f6",
+  info: "#e0f1ff",
+  infoText: "#1d5b87",
+  code: "#f0ecff",
+  codeText: "#6250a1",
+  bar: "#303642",
+  rail: "#343b47",
+  railActive: "#4e5869",
+  railHover: "#424b5b",
+  railText: "#d8dee9",
+  railMuted: "#acb6c6",
+  field: "#252a33",
+  divider: "#48505f",
+};
+const dark: typeof light = {
+  paper: "#191e28",
+  title: "#10141c",
+  panel: "#212733",
+  composer: "#282f3e",
+  border: "#333c4d",
+  line: "#475167",
+  ink: "#f5f7fc",
+  text: "#dbe1ec",
+  muted: "#acb7cc",
+  accent: "#ff829e",
+  solid: "#d82151",
+  tint: "#492436",
+  hover: "#2b3444",
+  info: "#1b374a",
+  infoText: "#9bd7ff",
+  code: "#332c4b",
+  codeText: "#d3bcff",
+  bar: "#141922",
+  rail: "#141922",
+  railActive: "#363f54",
+  railHover: "#252d3b",
+  railText: "#d2d9e6",
+  railMuted: "#98a7c0",
+  field: "#202635",
+  divider: "#323b4b",
+};
+export const palette = () => (colorScheme() === "dark" ? dark : light);
+
+export function useAppearance() {
+  const preference = signal<Appearance>("system");
+  let selected = false;
+  function apply(mode: Appearance) {
+    preference.set(mode);
+    setColorScheme(mode);
+  }
+  void Storage.getItem("appearance").then((value) => {
+    if (!selected && (value === "light" || value === "dark" || value === "system")) apply(value);
+  });
+  return {
+    preference,
+    select(mode: Appearance) {
+      selected = true;
+      apply(mode);
+      void Storage.setItem("appearance", mode);
+    },
+  };
+}
+export type Theme = ReturnType<typeof useAppearance>;

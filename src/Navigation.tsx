@@ -1,0 +1,484 @@
+import {
+  batch,
+  cleanup,
+  computed,
+  signal,
+  Scroll,
+  Text,
+  View,
+  windowSize,
+  type InputRef,
+  type JSX,
+} from "nsh";
+import { Input } from "nsh/base";
+import { t } from "nsh/i18n";
+import { noticeText, type Language, type Notice } from "./language";
+import { palette as c, type Theme } from "./theme";
+import { Action, Avatar, Icon, LanguageSwitch, ThemeSwitch, Tool, type Glyph } from "./ui";
+import { type Room, reason } from "./protocol";
+import { unreadLabel } from "./tray";
+import { Workspace } from "./workspace";
+
+export function roomIcon(room: Room): Glyph {
+  return room.section === "teams"
+    ? "team"
+    : room.section === "direct"
+      ? "user"
+      : room.private
+        ? "lock"
+        : "hash";
+}
+
+export function TabStrip(p: {
+  spaces: Workspace[];
+  current: Workspace;
+  adding: boolean;
+  activate: (w: Workspace) => void;
+  add: () => void;
+}) {
+  return (
+    <View
+      style={{
+        height: 41,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 5,
+        paddingHorizontal: 8,
+        backgroundColor: c().title,
+      }}
+    >
+      <Icon name="chat" color={c().accent} size={23} />
+      <Scroll
+        horizontal
+        scrollbar={false}
+        style={{ flexShrink: 1 }}
+        contentStyle={{ flexDirection: "row", gap: 5, alignItems: "center", paddingHorizontal: 5 }}
+      >
+        <Each of={p.spaces}>
+          {(w) => (
+            <View
+              role="tab"
+              onPress={() => p.activate(w())}
+              testID={"tab-" + w().me.name}
+              accessibilityState={{ selected: !p.adding && w() === p.current }}
+              tooltip={w().client ? w().client!.base + " · " + w().me.name : t("status.demo")}
+              style={{
+                width: windowSize().width < 850 ? 148 : 205,
+                height: 32,
+                borderRadius: 6,
+                gap: 7,
+                paddingHorizontal: 10,
+                alignItems: "center",
+                flexDirection: "row",
+                cursor: "pointer",
+                backgroundColor: !p.adding && w() === p.current ? c().paper : "transparent",
+              }}
+              hoverStyle={{ backgroundColor: c().panel }}
+            >
+              <Icon name="chat" color={w() === p.current ? c().accent : c().muted} size={17} />
+              <Text style={{ flex: 1, color: c().ink, fontWeight: 500, fontSize: 13, numberOfLines: 1 }}>
+                {p.spaces.filter((other) => other.name === w().name).length > 1
+                  ? w().me.name + " · " + w().name
+                  : w().name}
+              </Text>
+              <If when={!!w().unread()}>
+                <Badge count={w().unread()} />
+              </If>
+            </View>
+          )}
+        </Each>
+      </Scroll>
+      <Tool
+        id="add"
+        label={p.adding ? t("nav.cancelAdd") : t("nav.add")}
+        icon={p.adding ? "close" : "plus"}
+        action={p.add}
+      />
+    </View>
+  );
+}
+
+function Badge(p: { count: number | "dot" }) {
+  return (
+    <View
+      accessibilityLabel={unreadLabel(p.count)}
+      style={{
+        backgroundColor: "#d52958",
+        borderRadius: 10,
+        minWidth: p.count === "dot" ? 9 : 19,
+        height: p.count === "dot" ? 9 : 18,
+        paddingHorizontal: p.count === "dot" ? 0 : 5,
+        justifyContent: "center",
+        alignItems: "center",
+      }}
+    >
+      <Text style={{ color: "#fff", fontWeight: 600, fontSize: 11 }}>
+        {p.count === "dot" ? "" : p.count > 99 ? "99+" : p.count}
+      </Text>
+    </View>
+  );
+}
+
+export function Toolbar(p: {
+  children: JSX.Element;
+  query: string;
+  change: (v: string) => void;
+  toggle: () => void;
+  onRef: (ref: InputRef) => void;
+  open: () => void;
+  go: (by: number) => void;
+  refresh: () => void;
+}) {
+  return (
+    <View
+      style={{
+        height: 46,
+        paddingHorizontal: 10,
+        backgroundColor: c().bar,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+      }}
+    >
+      <View
+        style={{ flexDirection: "row", width: windowSize().width > 900 ? 260 : 75, alignItems: "center" }}
+      >
+        <Tool id="toggle" rail label={t("nav.toggle")} icon="menu" action={p.toggle} />
+        <Tool id="refresh" rail label={t("nav.refreshAll")} icon="refresh" action={p.refresh} />
+      </View>
+      <View
+        style={{
+          flex: 1,
+          height: 31,
+          borderRadius: 6,
+          flexDirection: "row",
+          alignItems: "center",
+          backgroundColor: c().field,
+          borderColor: c().divider,
+          borderWidth: 1,
+          paddingLeft: 10,
+          gap: 8,
+        }}
+        focusWithinStyle={{ borderColor: "#94b1dc" }}
+      >
+        <Icon name="search" color={c().railMuted} size={16} />
+        <Input
+          ref={p.onRef}
+          value={p.query}
+          onChange={(e) => p.change(e.value)}
+          testID="search"
+          placeholder={t("nav.search") + "  (Ctrl+K)"}
+          accessibilityLabel={t("nav.search")}
+          onSubmit={p.open}
+          style={{ color: "#fcfcfe", fontSize: 13, height: 29, flex: 1, placeholderColor: c().railMuted }}
+        />
+        <If when={p.query}>
+          <Tool rail label={t("nav.clear")} icon="close" action={() => p.change("")} />
+        </If>
+      </View>
+      <If when={windowSize().width > 780}>
+        <Tool rail label={t("nav.previous")} icon="left" action={() => p.go(-1)} />
+        <Tool rail label={t("nav.next")} icon="right" action={() => p.go(1)} />
+      </If>
+      <View style={{ width: windowSize().width > 900 ? 200 : 42, alignItems: "flex-end" }}>{p.children}</View>
+    </View>
+  );
+}
+
+const sections = ["favorites", "teams", "channels", "direct"] as const;
+
+export function Sidebar(p: {
+  workspace: Workspace;
+  rooms: Room[];
+  query: string;
+  choose: (id: string) => void;
+  account: () => void;
+}) {
+  const folded = signal<string[]>([]);
+  const groups = computed(() =>
+    sections
+      .map((section) => ({
+        section,
+        rooms: p.rooms.filter((room) =>
+          section === "favorites" ? room.favorite : room.section === section && !room.favorite,
+        ),
+      }))
+      .filter((group) => group.rooms.length),
+  );
+  return (
+    <View
+      testID="sidebar"
+      style={{ width: windowSize().width > 1000 ? 280 : 224, backgroundColor: c().rail }}
+    >
+      <Scroll style={{ flex: 1 }} contentStyle={{ paddingTop: 6, paddingBottom: 12 }}>
+        <Each of={groups()} key={(g) => g.section}>
+          {(group) => {
+            const closed = () => !p.query && folded().includes(group().section);
+            function toggle() {
+              const name = group().section;
+              folded.update((list) =>
+                list.includes(name) ? list.filter((s) => s !== name) : [...list, name],
+              );
+            }
+            return (
+              <View>
+                <View
+                  role="button"
+                  accessibilityState={{ expanded: !closed() }}
+                  onPress={toggle}
+                  style={{
+                    height: 31,
+                    paddingHorizontal: 16,
+                    gap: 7,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    cursor: "pointer",
+                  }}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: 600, color: c().railMuted }}>
+                    {t(`section.${group().section}`)}
+                  </Text>
+                  <Icon name={closed() ? "right" : "down"} size={14} color={c().railMuted} />
+                </View>
+                <If when={!closed()}>
+                  <Each of={group().rooms} key={(r) => r.id}>
+                    {(room) => {
+                      const active = () => p.workspace.selected() === room().id;
+                      return (
+                        <View
+                          role="button"
+                          onPress={() => p.choose(room().id)}
+                          testID={"room-" + room().id}
+                          accessibilityState={{ selected: active() }}
+                          style={{
+                            flexDirection: "row",
+                            height: 39,
+                            alignItems: "center",
+                            gap: 7,
+                            paddingHorizontal: 12,
+                            borderLeftWidth: 3,
+                            borderLeftColor: active() ? "#ff5477" : "transparent",
+                            backgroundColor: active() ? c().railActive : "transparent",
+                            cursor: "pointer",
+                          }}
+                          hoverStyle={{ backgroundColor: active() ? c().railActive : c().railHover }}
+                        >
+                          <Avatar name={room().name} size={27} square />
+                          <Icon name={roomIcon(room())} color={c().railMuted} size={15} />
+                          <Text
+                            style={{
+                              flex: 1,
+                              fontSize: 14,
+                              numberOfLines: 1,
+                              color: active() || room().unread || room().alert ? "#fff" : c().railText,
+                              fontWeight: active() || room().unread || room().alert ? 600 : 400,
+                            }}
+                          >
+                            {room().name}
+                          </Text>
+                          <If when={room().unread > 0 || room().alert}>
+                            <Badge count={room().unread || "dot"} />
+                          </If>
+                        </View>
+                      );
+                    }}
+                  </Each>
+                </If>
+              </View>
+            );
+          }}
+        </Each>
+        <If when={!groups().length}>
+          <Text style={{ padding: 18, color: c().railMuted, fontSize: 13 }}>
+            {p.query ? t("nav.noMatches") : t("nav.noRooms")}
+          </Text>
+        </If>
+      </Scroll>
+      <View
+        role="button"
+        onPress={p.account}
+        style={{ padding: 16, gap: 8, borderTopWidth: 1, borderTopColor: c().divider, cursor: "pointer" }}
+      >
+        <View style={{ flexDirection: "row", gap: 7, alignItems: "center" }}>
+          <Icon name="chat" size={25} color="#ff5576" />
+          <Text style={{ fontWeight: 700, color: "#ff607d", fontSize: 19 }}>Rocket.Chat</Text>
+          <Text style={{ fontWeight: 600, color: c().railMuted, fontSize: 11 }}>NSH</Text>
+        </View>
+        <View style={{ flexDirection: "row", gap: 7, alignItems: "center" }}>
+          <View
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: 4,
+              backgroundColor:
+                p.workspace.status() === "connected" ? "#3cd5a1" : p.workspace.client ? "#ffb961" : "#98a7c0",
+            }}
+          />
+          <Text style={{ color: c().railText, fontSize: 12, numberOfLines: 1, flex: 1 }}>
+            {p.workspace.me.name + "  ·  " + t(`status.${p.workspace.status()}`)}
+          </Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+export function SignIn(p: {
+  theme: Theme;
+  selectLanguage: (language: Language) => void;
+  initial: string;
+  connected: (w: Workspace) => void;
+  cancel: () => void;
+}) {
+  const address = signal(p.initial);
+  const user = signal("");
+  const password = signal("");
+  const busy = signal(false);
+  const error = signal<Notice | null>(null);
+  let username!: InputRef;
+  let secret!: InputRef;
+  let cancelled = false;
+  cleanup(() => {
+    cancelled = true;
+  });
+  const disabled = () => busy() || !address().trim() || !user().trim() || !password();
+
+  async function login() {
+    if (disabled()) return;
+    busy.set(true);
+    error.set(null);
+    try {
+      const workspace = await Workspace.open(address(), user(), password());
+      if (cancelled) {
+        workspace.close();
+        await workspace.client?.logout();
+      } else p.connected(workspace);
+    } catch (e) {
+      if (!cancelled) error.set(reason(e));
+    } finally {
+      batch(() => {
+        busy.set(false);
+        password.set("");
+      });
+    }
+  }
+
+  const field = () => ({
+    height: 40,
+    fontSize: 14,
+    borderWidth: 1,
+    borderColor: c().line,
+    color: c().ink,
+    placeholderColor: c().muted,
+    borderRadius: 7,
+    backgroundColor: c().paper,
+    paddingHorizontal: 12,
+  });
+  return (
+    <View style={{ flex: 1, backgroundColor: c().panel }}>
+      <View
+        style={{
+          height: 46,
+          paddingHorizontal: 14,
+          flexDirection: "row",
+          alignItems: "center",
+          backgroundColor: c().bar,
+          justifyContent: "space-between",
+        }}
+      >
+        <Tool
+          label={t("login.back")}
+          rail
+          icon="left"
+          action={() => {
+            cancelled = true;
+            p.cancel();
+          }}
+        />
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <LanguageSwitch select={p.selectLanguage} rail />
+          <ThemeSwitch theme={p.theme} rail />
+        </View>
+      </View>
+      <Scroll
+        style={{ flex: 1 }}
+        contentStyle={{ alignItems: "center", paddingVertical: windowSize().height > 650 ? 64 : 14 }}
+      >
+        <View
+          style={{
+            width: 410,
+            padding: 24,
+            backgroundColor: c().paper,
+            borderWidth: 1,
+            borderColor: c().border,
+            borderRadius: 14,
+            gap: 11,
+          }}
+        >
+          <Icon name="chat" size={32} color={c().accent} />
+          <Text style={{ fontWeight: 700, fontSize: 22, color: c().ink }}>{t("login.connect")}</Text>
+          <Text style={{ fontSize: 13, color: c().muted }}>{t("login.description")}</Text>
+          <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("login.address")}</Text>
+          <Input
+            value={address()}
+            onChange={(e) => address.set(e.value)}
+            testID="server"
+            accessibilityLabel={t("login.address")}
+            placeholder="https://chat.example.com"
+            autoFocus
+            readonly={busy()}
+            autoCapitalize="none"
+            autoCorrect={false}
+            onSubmit={() => username.focus()}
+            style={field()}
+            focusStyle={{ borderColor: c().accent }}
+          />
+          <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("login.user")}</Text>
+          <Input
+            ref={(node) => {
+              username = node;
+            }}
+            value={user()}
+            onChange={(e) => user.set(e.value)}
+            testID="username"
+            accessibilityLabel={t("login.user")}
+            autoCapitalize="none"
+            autoCorrect={false}
+            readonly={busy()}
+            onSubmit={() => secret.focus()}
+            style={field()}
+            focusStyle={{ borderColor: c().accent }}
+          />
+          <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("login.password")}</Text>
+          <Input
+            ref={(node) => {
+              secret = node;
+            }}
+            masked
+            value={password()}
+            onChange={(e) => password.set(e.value)}
+            testID="password"
+            accessibilityLabel={t("login.password")}
+            autoComplete="off"
+            readonly={busy()}
+            onSubmit={login}
+            style={field()}
+            focusStyle={{ borderColor: c().accent }}
+          />
+          <If when={error()}>
+            <Text accessibilityLiveRegion="polite" style={{ color: c().accent, fontSize: 13 }}>
+              {noticeText(error())}
+            </Text>
+          </If>
+          <Action
+            id="connect"
+            primary
+            label={busy() ? t("login.signingIn") : t("login.signIn")}
+            disabled={disabled()}
+            action={login}
+          />
+        </View>
+      </Scroll>
+    </View>
+  );
+}

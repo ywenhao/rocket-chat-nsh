@@ -1,0 +1,166 @@
+import { cleanup, computed, effect, keymap, OffscreenCanvas, signal, Storage, type Accessor } from "nsh";
+import { Application, currentWindow, Tray, type TrayOptions } from "nsh/desktop";
+import { t } from "nsh/i18n";
+import icon from "../assets/icon.png";
+import { combineBadges, presences, type Badge, type Presence } from "./protocol";
+import type { Workspace } from "./workspace";
+
+export const trayModes = ["dot", "number", "blink", "off"] as const;
+type TrayMode = (typeof trayModes)[number];
+
+type TrayFrame = Badge | "plain" | "transparent";
+
+// Linux dbusmenu exposes labels and check marks but omits MenuItem.icon.
+const statusMarks = { online: "🟢", away: "🟡", busy: "⛔", offline: "⚪" };
+function statusLabel(status: Presence) {
+  return statusMarks[status] + "  " + t(`presence.${status}`);
+}
+
+export function trayFrame(mode: TrayMode, unread: Badge, blinkOn = true): TrayFrame {
+  if (!unread || mode === "off") return "plain";
+  if (mode === "blink") return blinkOn ? "plain" : "transparent";
+  if (mode === "number" && unread !== "dot") return Math.min(unread, 99);
+  return "dot";
+}
+
+export function unreadLabel(value: Badge) {
+  return value === "dot" ? t("tray.alert") : value ? t("tray.unread", { count: value }) : t("tray.clear");
+}
+
+// Native PNG preserves the badge color even on platforms that tint SVG tray icons.
+async function drawTrayIcon(badge: Badge | "transparent") {
+  const canvas = new OffscreenCanvas(64, 64);
+  const ctx = canvas.getContext("2d");
+  // A transparent frame keeps the tray item's hit target and menu alive.
+  if (badge !== "transparent") {
+    ctx.drawImage(icon, 0, 10, 54, 54);
+    const dot = badge === "dot";
+    const left = dot ? 40 : badge > 9 ? 16 : 27;
+    const bottom = dot ? 24 : 36;
+    const r = (bottom - 2) / 2;
+    ctx.beginPath();
+    ctx.arc(62 - r, r + 2, r, -Math.PI / 2, Math.PI / 2);
+    ctx.arc(left + r, r + 2, r, Math.PI / 2, 1.5 * Math.PI);
+    ctx.closePath();
+    ctx.fillStyle = "#e0002b";
+    ctx.fill();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    if (!dot) {
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = "bold 28px sans-serif";
+      ctx.fillText(String(badge), (left + 62) / 2, 19, 39);
+    }
+  }
+  const png = await canvas.convertToBlob({ type: "image/png", scale: 1 });
+  return "data:image/png;base64," + Buffer.from(await png.arrayBuffer()).toString("base64");
+}
+
+export function setupTray(
+  spaces: Accessor<Workspace[]>,
+  active: Accessor<Workspace>,
+  dismiss: () => boolean,
+) {
+  const win = currentWindow();
+  // A native hide can precede the platform's visibility/focus report.
+  // Gate read receipts synchronously, even for the implicit main window.
+  const hidden = signal(false);
+  const show = () => {
+    win.focus();
+    hidden.set(false);
+  };
+  const hide = () => {
+    hidden.set(true);
+    win.hide();
+  };
+  cleanup(win.on("closePress", hide));
+  // GTK can miss key-up after hide. Accept the next press even if it
+  // looks like a held key. Hiding a hidden window is idempotent.
+  function escape() {
+    if (!dismiss()) hide();
+  }
+  cleanup(keymap.bind("escape", escape, { when: "always", repeat: true }));
+  cleanup(Application.on("reopen", show));
+
+  // Keep the icon plain until we know whether the user opted out of badges.
+  const mode = signal<TrayMode | null>(null);
+  void Storage.getItem("trayMode")
+    .catch(() => null)
+    .then((saved) => {
+      if (!mode()) mode.set(trayModes.find((choice) => choice === saved) ?? "dot");
+    });
+
+  const unread = computed(() => combineBadges(spaces().map((w) => w.unread())));
+  const blinking = computed(() => mode() === "blink" && !!unread());
+  const blinkOn = signal(true);
+  effect(() => {
+    if (!blinking()) return;
+    const timer = setInterval(() => blinkOn.update((v) => !v), 700);
+    return () => {
+      clearInterval(timer);
+      blinkOn.set(true);
+    };
+  });
+
+  // Reuse the two fixed PNGs. Numeric badges are generated on demand.
+  const frames: Partial<Record<"transparent" | "dot", Promise<string>>> = {};
+  effect(() => {
+    const display = mode() ?? "off";
+    const total = display === "off" ? 0 : unread();
+    const frame = trayFrame(display, total, blinkOn());
+    const workspace = active();
+    const options: TrayOptions = {
+      onClick: show,
+      tooltip: display === "off" ? "Rocket Chat NSH" : "Rocket Chat NSH · " + unreadLabel(total),
+      menu: [
+        {
+          label: statusLabel(workspace.presence()),
+          submenu: presences.map((status) => ({
+            label: statusLabel(status),
+            checked: workspace.presence() === status,
+            disabled: !workspace.canSetStatus(status),
+            onSelect: () => {
+              if (active() === workspace && workspace.presence() !== status)
+                void workspace.changeStatus({ status });
+            },
+          })),
+        },
+        { type: "separator" },
+        { label: t("tray.show"), onSelect: show },
+        { type: "separator" },
+        { label: t("tray.quit"), role: "quit" },
+      ],
+    };
+    if (frame === "plain") {
+      Tray.set({ ...options, icon });
+      return;
+    }
+    // A late rasterization must never overwrite a newer unread count.
+    let current = true;
+    const image = typeof frame === "number" ? drawTrayIcon(frame) : (frames[frame] ??= drawTrayIcon(frame));
+    void image
+      .catch(() => icon)
+      .then((result) => {
+        if (current) Tray.set({ ...options, icon: result });
+      });
+    return () => {
+      current = false;
+    };
+  });
+  cleanup(() => Tray.set(null));
+  return {
+    escape,
+    mode: () => mode() ?? "dot",
+    select(choice: TrayMode) {
+      mode.set(choice);
+      void Storage.setItem("trayMode", choice).catch(() => {});
+    },
+    inForeground() {
+      const state = win.state();
+      return !hidden() && state?.visible && state.focused;
+    },
+  };
+}

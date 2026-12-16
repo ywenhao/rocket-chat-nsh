@@ -1,0 +1,1281 @@
+import { expect, open, test, type App, type OpenOptions } from "nsh/test";
+import en from "./locales/en.json";
+import zh from "./locales/zh-CN.json";
+import { displayMessage, messageDocument, messageSource, webLink } from "./src/richText";
+import { initialLanguage } from "./src/language";
+import { trayFrame, trayModes } from "./src/tray";
+import {
+  combineBadges,
+  decodeMessage,
+  decodePresence,
+  mergeMessages,
+  roomIndex,
+  workspaceURL,
+} from "./src/protocol";
+
+const desktop = (options: OpenOptions = {}) =>
+  open("./App.tsx", {
+    platform: "linux",
+    locale: "zh-CN",
+    width: 1170,
+    height: 780,
+    ...options,
+  });
+
+async function preferences(app: App) {
+  await app.press("id:account");
+  await app.press("id:preferences");
+}
+
+test("follows OS appearance, permits overrides and restores the saved preference", async () => {
+  const app = await desktop();
+  const background = () => app.viewStyle("id:root")!.backgroundColor;
+  const light = background();
+  await app.setColorScheme("dark");
+  const dark = background();
+  expect(light).not.toBe(dark);
+  await preferences(app);
+  await app.press("id:settings-theme-light");
+  expect(background()).toBe(light);
+  await app.press("id:settings-theme-dark");
+  await app.setColorScheme("light");
+  expect(background()).toBe(dark);
+  expect(app.storage().appearance).toBe("dark");
+  await app.press("id:settings-theme-system");
+  expect(background()).toBe(light);
+  expect(app.storage().appearance).toBe("system");
+  const restarted = await desktop({ storage: { appearance: "dark" } });
+  expect(restarted.viewStyle("id:root")!.backgroundColor).toBe(dark);
+});
+
+test("preferences share the sign-in theme without changing tray preferences or drafts", async () => {
+  const app = await desktop({ storage: { trayMode: "number" } });
+  const background = () => app.viewStyle("id:root")!.backgroundColor;
+  const checkChatToolbar = () => {
+    expect(app.shows("id:account")).toBe(true);
+    for (const mode of ["system", "light", "dark"]) {
+      expect(app.shows("id:theme-" + mode)).toBe(false);
+    }
+  };
+  const light = background();
+  checkChatToolbar();
+  await app.type("id:composer", "draft");
+  await preferences(app);
+  expect(app.texts()).toContain("主题色");
+  await app.press("id:settings-theme-dark");
+  const dark = background();
+  expect(dark).not.toBe(light);
+  expect(app.storage()).toMatchObject({ appearance: "dark", trayMode: "number" });
+  await app.press("id:settings-theme-light");
+  expect(background()).toBe(light);
+  expect(app.viewStyle("id:settings-theme-light")!.backgroundColor).not.toBe(
+    app.viewStyle("id:settings-theme-dark")!.backgroundColor,
+  );
+  await app.press("id:language-en");
+  await app.setViewport(620, 475);
+  expect(app.texts()).toContain("Theme");
+  for (const id of [
+    "tray-off",
+    "settings-theme-system",
+    "settings-theme-light",
+    "settings-theme-dark",
+    "composer",
+  ]) {
+    expect(app.layout("id:" + id)!.clipped).toBe(false);
+  }
+  await app.setColorScheme("dark");
+  expect(background()).toBe(light);
+  await app.press("id:settings-theme-system");
+  expect(background()).toBe(dark);
+  await app.setColorScheme("light");
+  expect(background()).toBe(light);
+  await app.press("id:settings-theme-dark");
+  expect(app.value("id:composer")).toBe("draft");
+  await app.press("id:settings-close");
+  checkChatToolbar();
+  await app.press("id:add");
+  expect(background()).toBe(dark);
+  await app.press("id:theme-system");
+  await app.press("id:add");
+  await preferences(app);
+  await app.press("id:settings-theme-light");
+  expect(app.storage()).toMatchObject({ appearance: "light", trayMode: "number", language: "en" });
+  const restarted = await desktop({ storage: app.storage() });
+  await restarted.setColorScheme("dark");
+  expect(restarted.viewStyle("id:root")!.backgroundColor).toBe(light);
+});
+
+test("keeps the conversation accessible after shrinking and expanding the window", async () => {
+  const app = await desktop();
+  expect(app.shows("id:sidebar")).toBe(true);
+  await app.setViewport(695, 535);
+  expect(app.shows("id:sidebar")).toBe(false);
+  await app.press("id:toggle");
+  await app.press("id:room-general");
+  expect(app.shows("id:sidebar")).toBe(false);
+  await app.setViewport(1170, 780);
+  expect(app.layout("id:root")!.width).toBe(1170);
+  expect(app.shows("id:sidebar")).toBe(true);
+  expect(app.layout("id:composer")!.clipped).toBe(false);
+});
+
+test("keeps local drafts separate and searches rooms and loaded messages without networking", async () => {
+  const app = await desktop();
+  await app.type("id:composer", "第一条草稿");
+  await app.type("id:search", "前端");
+  expect(app.shows("id:room-general")).toBe(false);
+  await app.submit("id:search");
+  expect(app.value("id:composer")).toBe("");
+  await app.type("id:composer", "新消息");
+  await app.submit("id:composer");
+  expect(app.texts()).toContain("新消息");
+  await app.press("id:find");
+  await app.type("id:find-input", "新消息");
+  expect(app.texts()).toContain("1 条");
+  await app.press("id:room-studio");
+  expect(app.value("id:composer")).toBe("第一条草稿");
+  await app.press("id:send");
+  expect(app.value("id:composer")).toBe("");
+  expect(app.texts()).toContain("第一条草稿");
+  expect(app.requests()).toHaveLength(0);
+});
+
+test("formats, edits and deletes a local message only after confirmation", async () => {
+  const app = await desktop();
+  await app.press("id:room-general");
+  await app.type("id:composer", "*hello*");
+  await app.press("id:send");
+  expect(app.texts().join(" ")).toContain("hello");
+  await app.hover("text:hello");
+  await app.press("id:edit");
+  await app.clear("id:composer");
+  await app.type("id:composer", "edited");
+  await app.press("id:send");
+  expect(app.texts()).toContain("edited");
+  await app.hover("text:edited");
+  await app.press("id:delete");
+  expect(app.texts()).toContain("edited");
+  await app.press("id:confirm-delete");
+  expect(app.texts()).not.toContain("edited");
+});
+
+test("normalizes subpaths and only accepts plaintext on loopback", () => {
+  expect(workspaceURL(" chat.example.org/tenant/ ")).toBe("https://chat.example.org/tenant");
+  expect(workspaceURL("http://127.0.0.1:8123/")).toBe("http://127.0.0.1:8123");
+  for (const value of ["http://example.org", "file:///tmp", "https://user:pass@host", "https://host/?x=s"]) {
+    expect(() => workspaceURL(value)).toThrow();
+  }
+});
+
+test("maps direct messages, private teams and favorites without showing unjoined rooms", () => {
+  const rooms = roomIndex(
+    [
+      { _id: "d", t: "d" },
+      { _id: "t", name: "Team", teamMain: true, t: "p" },
+      { _id: "x", t: "c" },
+    ],
+    [{ rid: "d", fname: "Alice", unread: 8 }, { rid: "t", f: true }, { rid: "unrelated" }],
+  );
+  expect(rooms).toHaveLength(2);
+  expect(rooms[0]).toMatchObject({ name: "Alice", unread: 8, section: "direct" });
+  expect(rooms[1]).toMatchObject({ private: true, section: "teams", favorite: true });
+});
+
+test("keeps the newest version of a message and ignores cross-room events", () => {
+  const echo = decodeMessage({
+    _id: "1",
+    rid: "A",
+    msg: "after",
+    ts: { $date: 500 },
+    _updatedAt: { $date: 800 },
+  });
+  const ack = decodeMessage({ _id: "1", rid: "A", msg: "before", ts: "1970-01-01T00:00:00.500Z" });
+  expect(mergeMessages([echo], [echo, ack, { ...ack, rid: "B", id: "2" }], "A")).toEqual([echo]);
+});
+
+const base = "https://chat.example.org/tenant/api/";
+const v1 = base + "v1/";
+const user = { _id: "me", username: "sample" };
+const routes = {
+  [base + "info"]: { body: { version: "9.1" } },
+  ["POST " + v1 + "login"]: { body: { data: { userId: user._id, authToken: "fixture-only" } } },
+  [v1 + "me"]: { body: user },
+  [v1 + "settings.public?*"]: { body: { settings: [] } },
+  [v1 + "rooms.get"]: {
+    body: {
+      update: [
+        { _id: "one", t: "c", name: "Lobby" },
+        { _id: "two", t: "p", name: "Secret", encrypted: true },
+      ],
+    },
+  },
+  [v1 + "subscriptions.get"]: { body: { update: [{ rid: "one" }, { rid: "two" }] } },
+  [v1 + "rooms.history?*"]: {
+    body: { messages: [{ _id: "a", rid: "one", msg: "Welcome", ts: 100, u: user }] },
+  },
+  ["POST " + v1 + "logout"]: { status: 200, body: "" },
+} satisfies OpenOptions["network"];
+
+async function login(app: App) {
+  await app.press("id:add");
+  await app.type("id:server", "https://chat.example.org/tenant/");
+  await app.type("id:username", "sample");
+  await app.type("id:password", "test-only");
+  await app.press("id:connect");
+}
+
+test("signs in, sends directly, blocks plaintext in encrypted rooms and clears the account", async () => {
+  const app = await desktop({
+    network: {
+      ...routes,
+      ["POST " + v1 + "chat.sendMessage"]: (req) => {
+        const { message } = JSON.parse(req.body!);
+        return { body: { message: { ...message, ts: 500, u: user } } };
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  await app.type("id:composer", "Working");
+  await app.press("id:send");
+  await app.waitFor("text:Working");
+  expect(app.value("id:composer")).toBe("");
+  await app.press("id:room-two");
+  expect(app.texts()).toContain("端到端加密会话");
+  expect(app.enabled("id:send")).toBe(false);
+  await app.press("id:account");
+  await app.press("id:logout");
+  expect(app.shows("id:sign-in")).toBe(true);
+  expect(JSON.stringify(app.storage())).not.toContain("fixture-only");
+  expect(JSON.stringify(app.storage())).not.toContain("test-only");
+  expect(app.requests().every((req) => req.url.startsWith(base))).toBe(true);
+});
+
+test("keeps the draft if a server refuses a write and never automatically retries it", async () => {
+  const app = await desktop({
+    network: {
+      ...routes,
+      ["POST " + v1 + "chat.sendMessage"]: { status: 400, body: { errorType: "restricted-workspace" } },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  await app.type("id:composer", "keep this");
+  await app.press("id:send");
+  await app.waitUntil(() => app.texts().some((s) => s.includes("限制发送")));
+  await preferences(app);
+  await app.press("id:language-en");
+  await app.press("id:settings-close");
+  expect(app.texts()).toContain("Lobby · This workspace currently restricts sending messages.");
+  expect(app.texts()).toContain("Welcome");
+  expect(app.value("id:composer")).toBe("keep this");
+  expect(app.requests().filter((req) => req.url.endsWith("chat.sendMessage"))).toHaveLength(1);
+});
+
+test("stages an attachment only after Send and confirms it in the same room", async () => {
+  const app = await desktop({
+    network: {
+      ...routes,
+      ["POST " + v1 + "rooms.media/one"]: { body: { file: { _id: "file-id" } } },
+      ["POST " + v1 + "rooms.mediaConfirm/one/file-id"]: {
+        body: {
+          message: { _id: "uploaded", rid: "one", ts: 800, file: { name: "note.txt" }, u: user },
+        },
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  app.onPick(() => [{ name: "note.txt", type: "text/plain", data: new Uint8Array([65, 66]) }]);
+  await app.press("id:attach");
+  await app.waitFor("id:clear-attachment");
+  expect(app.requests().filter((r) => r.url.includes("rooms.media"))).toHaveLength(0);
+  await app.press("id:send");
+  await app.waitFor("id:message-uploaded");
+  expect(app.shows("id:clear-attachment")).toBe(false);
+  expect(
+    app
+      .requests()
+      .filter((r) => r.url.includes("rooms.media"))
+      .map((r) => r.url),
+  ).toEqual([v1 + "rooms.media/one", v1 + "rooms.mediaConfirm/one/file-id"]);
+});
+
+test("refresh applies deletions even when the history page still includes the message", async () => {
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "chat.syncMessages?*"]: { body: { result: { updated: [], deleted: [{ _id: "a" }] } } },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  await app.press("id:refresh");
+  await app.waitFor("text:暂无消息");
+  expect(app.texts()).not.toContain("Welcome");
+});
+
+test("verifies an ambiguous send by its original ID without posting twice", async () => {
+  let id = "";
+  const app = await desktop({
+    network: {
+      ...routes,
+      ["POST " + v1 + "chat.sendMessage"]: (req) => {
+        id = JSON.parse(req.body!).message._id;
+        return { error: "offline" };
+      },
+      [v1 + "chat.getMessage?*"]: (req) => {
+        const received = new URL(req.url).searchParams.get("msgId");
+        return { body: { message: { _id: received, rid: "one", u: user, ts: 210, msg: "ack test" } } };
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  await app.type("id:composer", "ack test");
+  await app.press("id:send");
+  await app.waitUntil(() => app.value("id:composer") === "");
+  expect(app.shows("id:message-" + id)).toBe(true);
+  expect(app.requests().filter((req) => req.url.endsWith("chat.sendMessage"))).toHaveLength(1);
+});
+
+test("isolates two accounts with identical room IDs on the same server", async () => {
+  let account = 0;
+  const app = await desktop({
+    network: {
+      ...routes,
+      ["POST " + v1 + "login"]: () => {
+        account++;
+        return { body: { data: { userId: "u" + account, authToken: "token" + account } } };
+      },
+      [v1 + "me"]: () => ({ body: { _id: "u" + account, username: "user" + account } }),
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  await app.type("id:composer", "first draft");
+  await login(app);
+  await app.waitFor("id:tab-user2");
+  expect(app.value("id:composer")).toBe("");
+  await app.type("id:composer", "second draft");
+  const first = app.layout("id:tab-user1")!;
+  const second = app.layout("id:tab-user2")!;
+  expect(second.x).toBeGreaterThan(first.x);
+  expect(second.y).toBe(first.y);
+  await app.press("id:tab-user1");
+  expect(app.value("id:composer")).toBe("first draft");
+  await app.press("id:tab-user2");
+  expect(app.value("id:composer")).toBe("second draft");
+});
+
+test("Escape and the close button hide the same window without discarding drafts", async () => {
+  const app = await desktop();
+  const main = app.window("main");
+  await app.type("id:composer", "unsent draft");
+  await app.keyboard.press("Escape");
+  expect(main.state()?.visible).toBe(false);
+  expect(app.quit()).toBe(false);
+  await app.reopen();
+  expect(main.state()).toMatchObject({ visible: true, focused: true });
+  expect(app.value("id:composer")).toBe("unsent draft");
+  await main.pressClose();
+  expect(main.state()?.visible).toBe(false);
+  expect(app.quit()).toBe(false);
+  await app.reopen();
+  expect(app.windowIds()).toEqual(["main"]);
+  expect(main.state()?.visible).toBe(true);
+  expect(app.value("id:composer")).toBe("unsent draft");
+});
+
+test("tray badges prefer counts over alerts and cap only the displayed number", () => {
+  expect(combineBadges([])).toBe(0);
+  expect(combineBadges([0, "dot", "dot"])).toBe("dot");
+  expect(combineBadges([0, "dot", 1])).toBe(1);
+  expect(combineBadges([3, "dot", 5])).toBe(8);
+  expect(trayFrame("number", 0)).toBe("plain");
+  expect(trayFrame("number", "dot")).toBe("dot");
+  expect(trayFrame("number", 99)).toBe(99);
+  expect(trayFrame("number", 100)).toBe(99);
+  const rooms = roomIndex([{ _id: "r", name: "Lobby", t: "c" }], [{ rid: "r", alert: true }]);
+  expect(rooms[0]).toMatchObject({ unread: 0, alert: true });
+  const muted = roomIndex([{ _id: "r", t: "c" }], [{ rid: "r", alert: true, unreadAlert: "nothing" }]);
+  expect(muted[0]).toMatchObject({ unread: 0, alert: false });
+});
+
+test("blink alternates the whole unbadged icon with transparency only while unread", () => {
+  for (const mode of trayModes) {
+    expect(trayFrame(mode, 0, true)).toBe("plain");
+    expect(trayFrame(mode, 0, false)).toBe("plain");
+  }
+  for (const unread of ["dot", 1, 150] as const) {
+    expect(trayFrame("dot", unread)).toBe("dot");
+    expect(trayFrame("blink", unread, true)).toBe("plain");
+    expect(trayFrame("blink", unread, false)).toBe("transparent");
+    expect(trayFrame("off", unread)).toBe("plain");
+  }
+  expect(trayFrame("number", 6)).toBe(6);
+});
+
+test("tray settings default to a dot, save immediately and keep in-app counts and drafts intact", async () => {
+  const app = await desktop({ width: 620, height: 475, clock: {} });
+  await app.type("id:composer", "unsent");
+  await preferences(app);
+  expect(app.texts()).toContain("托盘未读提醒");
+  const selected = app.viewStyle("id:tray-dot")!.backgroundColor;
+  expect(selected).toBe(app.viewStyle("id:root")!.backgroundColor);
+  expect(app.viewStyle("id:tray-number")!.backgroundColor).not.toBe(selected);
+  for (const choice of ["number", "blink", "off", "dot", "blink", "off"]) {
+    await app.press("id:tray-" + choice);
+    expect(app.storage().trayMode).toBe(choice);
+    expect(app.viewStyle("id:tray-" + choice)!.backgroundColor).toBe(selected);
+    await app.clock!.runFor(1500);
+    expect(app.shows("label:6 条未读")).toBe(true);
+  }
+  await app.press("id:language-en");
+  expect(app.texts()).toContain("Tray unread indicator");
+  expect(app.layout("id:tray-off")!.clipped).toBe(false);
+  expect(app.shows("label:6 unread")).toBe(true);
+  await app.keyboard.press("Escape");
+  expect(app.shows("id:settings-close")).toBe(false);
+  expect(app.window("main").state()?.visible).toBe(true);
+  await app.keyboard.press("Escape");
+  expect(app.window("main").state()?.visible).toBe(false);
+  await app.reopen();
+  expect(app.value("id:composer")).toBe("unsent");
+  expect(app.storage()).toMatchObject({ trayMode: "off", language: "en" });
+  const restarted = await desktop({ storage: app.storage() });
+  await preferences(restarted);
+  expect(restarted.viewStyle("id:tray-off")!.backgroundColor).toBe(selected);
+  expect(restarted.viewStyle("id:tray-dot")!.backgroundColor).not.toBe(selected);
+  expect(restarted.shows("label:6 unread")).toBe(true);
+  const invalid = await desktop({ storage: { trayMode: "unknown" } });
+  await preferences(invalid);
+  expect(invalid.viewStyle("id:tray-dot")!.backgroundColor).toBe(selected);
+});
+
+test("hidden workspaces do not mark pending messages read until the window is restored", async () => {
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "subscriptions.get"]: { body: { update: [{ rid: "one", unread: 7 }] } },
+      [v1 + "rooms.history?*"]: {
+        delay: 350,
+        body: { messages: [{ _id: "new", rid: "one", msg: "While away", ts: 123, u: user }] },
+      },
+      ["POST " + v1 + "subscriptions.read"]: { body: { success: true } },
+    },
+  });
+  const receipts = () => app.requests().filter((req) => req.url === v1 + "subscriptions.read");
+  await login(app);
+  await app.waitFor("id:room-one");
+  await app.window("main").pressClose();
+  await app.wait(440);
+  expect(receipts()).toHaveLength(0);
+  expect(app.quit()).toBe(false);
+  await app.reopen();
+  await app.waitFor("text:While away");
+  await app.waitUntil(() => receipts().length === 1);
+  expect(JSON.parse(receipts()[0].body!)).toEqual({ rid: "one" });
+});
+
+test("uses Simplified Chinese for Chinese locales and English for every other primary locale", async () => {
+  for (const tag of ["zh", "zh-CN", "zh-Hant-TW", "zh_HK", "ZH-Hans-SG"]) {
+    expect(initialLanguage(tag)).toBe("zh-CN");
+  }
+  for (const tag of ["en", "fr-FR", "ja-JP", "de", "zhx", ""]) {
+    expect(initialLanguage(tag)).toBe("en");
+  }
+  const chinese = await desktop({ locale: "zh-Hant-TW" });
+  expect(chinese.texts()).toContain("频道");
+  expect(chinese.texts()).toContain("星河设计组");
+  expect(chinese.storage().language).toBe(undefined);
+  const regional = await desktop({ locale: "en-US", localeSettings: { languages: ["zh-HK", "en-US"] } });
+  expect(regional.texts()).toContain("频道");
+  const english = await desktop({ locale: "fr-FR", localeSettings: { languages: ["fr-FR", "zh-CN"] } });
+  expect(english.texts()).toContain("Channels");
+  expect(english.texts()).toContain("Orbit Design");
+  expect(english.shows("label:6 unread")).toBe(true);
+  expect(english.storage().language).toBe(undefined);
+  const invalid = await desktop({ locale: "ja-JP", storage: { language: "de" } });
+  expect(invalid.texts()).toContain("Local demo");
+});
+
+test("switches language from the account menu and keeps local drafts, messages and appearance", async () => {
+  const app = await desktop({ locale: "en-US", storage: { appearance: "dark" } });
+  const background = app.viewStyle("id:root")!.backgroundColor;
+  await app.press("id:room-planning");
+  await app.press("id:favorite");
+  await app.type("id:composer", "Original 消息");
+  await app.press("id:send");
+  await app.type("id:composer", "keep this draft");
+  await app.press("id:account");
+  expect(app.texts()).toContain("Add workspace");
+  await app.press("id:preferences");
+  await app.press("id:language-zh-CN");
+  await app.press("id:settings-close");
+  await app.press("id:account");
+  expect(app.texts()).toContain("添加工作区");
+  expect(app.texts()).toContain("产品规划");
+  expect(app.texts()).toContain("这周的规划会改到周四了。");
+  expect(app.shows("label:取消收藏")).toBe(true);
+  expect(app.shows("label:4 条未读")).toBe(true);
+  expect(app.texts()).toContain("Original 消息");
+  expect(app.value("id:composer")).toBe("keep this draft");
+  expect(app.viewStyle("id:root")!.backgroundColor).toBe(background);
+  expect(app.storage()).toMatchObject({ language: "zh-CN", appearance: "dark" });
+  const restarted = await desktop({ locale: "en-US", storage: app.storage() });
+  expect(restarted.texts()).toContain("频道");
+  expect(restarted.texts()).toContain("星河设计组");
+  expect(restarted.shows("label:发送")).toBe(true);
+});
+
+test("switches language at sign-in without losing form values or a visible error", async () => {
+  const app = await desktop({ locale: "zh-HK", width: 620, height: 630 });
+  await app.press("id:add");
+  await app.type("id:server", "http://chat.example.org");
+  await app.type("id:username", "sample");
+  await app.type("id:password", "test-only");
+  await app.press("id:language-en");
+  expect(app.texts()).toContain("Sign in");
+  expect(app.value("id:server")).toBe("http://chat.example.org");
+  expect(app.value("id:username")).toBe("sample");
+  expect(app.enabled("id:connect")).toBe(true);
+  expect(app.layout("id:language-en")!.clipped).toBe(false);
+  await app.press("id:connect");
+  expect(app.texts()).toContain("Use HTTPS. HTTP is allowed only on the local machine.");
+  await app.press("id:language-zh-CN");
+  expect(app.texts()).toContain("请使用 HTTPS 地址，仅本机测试支持 HTTP");
+  await app.press("id:language-en");
+  expect(app.storage().language).toBe("en");
+  const restarted = await desktop({ locale: "zh-CN", storage: app.storage() });
+  expect(restarted.texts()).toContain("Channels");
+  expect(restarted.texts()).toContain("Orbit Design");
+  expect(app.requests()).toHaveLength(0);
+});
+
+test("localizes server placeholders while keeping workspace data and the active account intact", async () => {
+  const app = await desktop({
+    width: 620,
+    height: 625,
+    network: {
+      ...routes,
+      [v1 + "rooms.get"]: {
+        body: { update: [{ _id: "one", t: "c", name: "设计", topic: "讨论", announcement: "欢迎" }] },
+      },
+      [v1 + "rooms.history?*"]: {
+        body: {
+          messages: [
+            { _id: "a", rid: "one", msg: "原文", u: { _id: "other", name: "林" }, ts: 1 },
+            { _id: "b", rid: "one", t: "e2e", msg: "ciphertext", ts: 2 },
+            { _id: "c", rid: "one", file: { name: "清单.txt" }, ts: 3 },
+          ],
+        },
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:原文");
+  const requests = app.requests().length;
+  await preferences(app);
+  await app.press("id:language-en");
+  await app.press("id:settings-close");
+  await app.press("id:account");
+  expect(app.layout("id:logout")!.clipped).toBe(false);
+  for (const text of [
+    "设计",
+    "讨论",
+    "欢迎",
+    "原文",
+    "林",
+    "清单.txt",
+    "System",
+    "[Encrypted message]",
+    "Sign out",
+  ]) {
+    expect(app.texts()).toContain(text);
+  }
+  expect(app.texts()).not.toContain("ciphertext");
+  expect(app.requests()).toHaveLength(requests);
+});
+
+test("translation catalogs have identical keys and placeholders", () => {
+  function entries(catalog: Record<string, Record<string, string>>) {
+    return Object.entries(catalog)
+      .flatMap(([group, items]) =>
+        Object.entries(items).map(([key, text]) => {
+          expect(text.trim()).not.toBe("");
+          return [group + "." + key, ...(text.match(/%\{\w+\}/g) ?? []).sort()].join(" ");
+        }),
+      )
+      .sort();
+  }
+  expect(entries(en)).toEqual(entries(zh));
+});
+
+async function richChat() {
+  const sent: string[] = [];
+  const updates: string[] = [];
+  const messages = [{ _id: "a", rid: "one", msg: "Welcome", ts: 100, u: user }];
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: () => ({ body: { messages } }),
+      ["POST " + v1 + "chat.sendMessage"]: (req) => {
+        const { message } = JSON.parse(req.body!);
+        sent.push(message.msg);
+        const saved = { ...message, ts: 1000 + sent.length, u: user };
+        messages.push(saved);
+        return { body: { message: saved } };
+      },
+      ["POST " + v1 + "chat.update"]: (req) => {
+        const { roomId, msgId, text } = JSON.parse(req.body!);
+        updates.push(text);
+        return {
+          body: {
+            message: {
+              _id: msgId,
+              rid: roomId,
+              msg: text,
+              ts: 1001,
+              editedAt: 2000,
+              _updatedAt: 2000,
+              u: user,
+            },
+          },
+        };
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  return { app, sent, updates };
+}
+
+test("Enter trims only the edges, Shift+Enter inserts a line and IME composition never sends", async () => {
+  const { app, sent } = await richChat();
+  await app.type("id:composer", "  第一行  ");
+  await app.compose("id:composer", "zhong");
+  await app.keyboard.press("Enter");
+  expect(sent).toHaveLength(0);
+  await app.compose("id:composer", "");
+  await app.keyboard.press("Shift+Enter");
+  await app.type("id:composer", " 第二行　");
+  expect(app.value("id:composer")).toBe("  第一行  \n 第二行　");
+  expect(sent).toHaveLength(0);
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => app.value("id:composer") === "");
+  expect(sent).toEqual(["第一行  \n 第二行"]);
+  await app.keyboard.press("x");
+  expect(app.value("id:composer")).toBe("x");
+  await app.clear("id:composer");
+  await app.type("id:composer", "  padded   text   ");
+  await app.press("id:send");
+  await app.waitUntil(() => sent.length === 2);
+  expect(sent[1]).toBe("padded   text");
+});
+
+test("empty text, whitespace and empty formatting never submit or change the composer on Enter", async () => {
+  const { app, sent } = await richChat();
+  await app.type("id:composer", "x");
+  await app.clear("id:composer");
+  for (const format of ["", "bold", "quote", "codeBlock", "list"]) {
+    await app.clear("id:composer");
+    if (format) await app.press("id:format-" + format);
+    expect(app.enabled("id:send")).toBe(false);
+    await app.keyboard.press("Enter");
+    await app.type("id:composer", "  　 ");
+    await app.keyboard.press("Shift+Enter");
+    const before = app.value("id:composer");
+    expect(app.enabled("id:send")).toBe(false);
+    await app.keyboard.press("Enter");
+    expect(app.value("id:composer")).toBe(before);
+    expect(sent).toHaveLength(0);
+  }
+});
+
+test("rich toolbar sends Rocket.Chat marks and blocks from visible text", async () => {
+  const { app, sent } = await richChat();
+  const cases = [
+    ["bold", "*Hello*"],
+    ["italic", "_Hello_"],
+    ["strike", "~Hello~"],
+    ["code", "`Hello`"],
+    ["quote", "> Hello\n> Next"],
+    ["list", "- Hello\n- Next"],
+    ["ordered", "1. Hello\n2. Next"],
+    ["codeBlock", "```\nHello\nNext\n```"],
+  ];
+  for (const [format, wire] of cases) {
+    await app.press("id:format-" + format);
+    await app.type("id:composer", "Hello");
+    expect(app.value("id:composer")).toBe("Hello");
+    if (wire.includes("Next")) {
+      await app.keyboard.press("shift+enter");
+      await app.type("id:composer", "Next");
+    }
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.value("id:composer") === "");
+    expect(sent.at(-1)).toBe(wire);
+  }
+  expect(sent).toHaveLength(cases.length);
+});
+
+test("keeps formatted drafts when changing rooms and restores them after editing a message", async () => {
+  const { app, sent, updates } = await richChat();
+  await app.type("id:composer", "Title");
+  await app.keyboard.press("mod+a");
+  await app.press("id:format-bold");
+  await app.press("id:send");
+  await app.waitFor("text:Title");
+  expect(sent).toEqual(["*Title*"]);
+  await app.press("id:format-italic");
+  await app.type("id:composer", "draft");
+  await app.press("id:room-two");
+  await app.press("id:room-one");
+  expect(app.value("id:composer")).toBe("draft");
+  await app.waitFor("text:Title");
+  await app.hover("text:Title");
+  await app.press("id:edit");
+  expect(app.value("id:composer")).toBe("Title");
+  await app.keyboard.press("mod+a");
+  await app.press("id:format-strike");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => updates.length === 1);
+  expect(updates[0]).toContain("*");
+  expect(updates[0]).toContain("~");
+  await app.waitUntil(() => app.value("id:composer") === "draft");
+  await app.press("id:send");
+  await app.waitUntil(() => sent.length === 2);
+  expect(sent[1]).toBe("_draft_");
+});
+
+test("links use selected text, reject unsafe URLs and open only on activation", async () => {
+  const { app, sent } = await richChat();
+  await app.type("id:composer", "Guide");
+  await app.keyboard.press("mod+a");
+  await app.press("id:format-link");
+  await app.type("id:link-url", "javascript:bad");
+  expect(app.enabled("id:apply-link")).toBe(false);
+  await app.clear("id:link-url");
+  await app.type("id:link-url", "https://example.org/guide");
+  await app.press("id:apply-link");
+  expect(app.value("id:composer")).toBe("Guide");
+  await app.press("id:send");
+  await app.waitFor("text:Guide");
+  expect(sent).toEqual(["[Guide](https://example.org/guide)"]);
+  expect(app.openedUrls()).toHaveLength(0);
+  await app.press("text:Guide");
+  await app.waitUntil(() => app.openedUrls().length === 1);
+  expect(app.openedUrls()).toEqual(["https://example.org/guide"]);
+});
+
+test("room history renders native blocks and preserves literal content without fetching images", () => {
+  const source = "*Bold* _Italic_ ~Gone~ `inline`\n> Quote\n- Item\n```ts\nlet value = 1;\n```";
+  expect(messageSource(messageDocument(source))).toBe(source);
+  expect(displayMessage(source).blocks.map((b) => b.type)).toEqual([
+    "paragraph",
+    "blockquote",
+    "list",
+    "codeBlock",
+  ]);
+  const image = "![photo](https://example.org/pixel)";
+  expect(messageSource(messageDocument(image))).toBe(image);
+  expect(webLink("javascript:alert(1)")).toBe(undefined);
+  expect(webLink("https://name:pass@example.org")).toBe(undefined);
+});
+
+test("typed formatting keeps identifiers, URL paths and arithmetic literal", async () => {
+  const { app, sent } = await richChat();
+  const literal = "one_two_three https://example.org/a_b_c 2 * 3 * 4";
+  await app.type("id:composer", literal);
+  expect(app.value("id:composer")).toBe(literal);
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => sent.length === 1);
+  expect(sent[0]).toBe(literal);
+  await app.type("id:composer", "*Bold* _italic_ ~old~");
+  expect(app.value("id:composer")).toBe("Bold italic old");
+  await app.press("id:send");
+  await app.waitUntil(() => sent.length === 2);
+  expect(sent[1]).toBe("*Bold* _italic_ ~old~");
+});
+
+test("the link tool can insert and update a URL at the cursor", async () => {
+  const { app, sent } = await richChat();
+  const url = "https://example.org";
+  await app.press("id:format-link");
+  await app.type("id:link-url", url);
+  await app.submit("id:link-url");
+  expect(app.value("id:composer")).toBe(url);
+  await app.press("id:format-link");
+  expect(app.value("id:link-url")).toBe(url);
+  expect(app.shows("id:unlink")).toBe(true);
+  await app.clear("id:link-url");
+  await app.type("id:link-url", url + "/more");
+  await app.press("id:apply-link");
+  await app.press("id:send");
+  await app.waitUntil(() => sent.length === 1);
+  expect(sent[0]).toBe("[" + url + "](" + url + "/more)");
+});
+
+test("formatting survives a failed send and cannot be sent twice while pending", async () => {
+  let attempts = 0;
+  const app = await desktop({
+    network: {
+      ...routes,
+      ["POST " + v1 + "chat.sendMessage"]: (request) => {
+        const { message } = JSON.parse(request.body!);
+        attempts++;
+        expect(message.msg).toBe("*Try again*");
+        if (attempts === 1) return { status: 403, body: { success: false } };
+        return { delay: 230, body: { message: { ...message, ts: 900, u: user } } };
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  await app.type("id:composer", "  Try again   ");
+  await app.keyboard.press("mod+a");
+  await app.keyboard.press("mod+b");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => app.texts().some((s) => s.includes("无权")));
+  expect(app.value("id:composer")).toBe("  Try again   ");
+  await app.keyboard.press("enter");
+  expect(app.enabled("id:send")).toBe(false);
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => app.value("id:composer") === "");
+  expect(attempts).toBe(2);
+});
+
+test("the avatar opens a compact menu and modal without moving the conversation", async () => {
+  const app = await desktop({ width: 620, height: 475 });
+  const before = app.layout("id:composer")!;
+  await app.press("id:account");
+  for (const text of ["状态", "自定义状态", "在线", "离开", "忙碌", "离线", "账户", "资料", "偏好设置"])
+    expect(app.texts()).toContain(text);
+  expect(app.texts()).not.toContain("键盘快捷键");
+  expect(app.texts()).not.toContain("无障碍与外观");
+  expect(app.shows("id:settings")).toBe(false);
+  expect(app.layout("id:connect-account")!.clipped).toBe(false);
+  expect(app.layout("id:composer")).toEqual(before);
+  await app.keyboard.press("Escape");
+  expect(app.window("main").state()?.visible).toBe(true);
+  expect(app.shows("id:profile")).toBe(false);
+  await app.press("id:account");
+  await app.press("id:profile");
+  expect(app.enabled("id:save-profile")).toBe(false);
+  expect(app.enabled("id:avatar-pick")).toBe(false);
+  await app.press("id:settings-security");
+  expect(app.enabled("id:save-password")).toBe(false);
+  await app.press("id:settings-preferences");
+  expect(app.shows("id:tray-number")).toBe(true);
+  await app.press("id:settings-close");
+  expect(app.layout("id:composer")).toEqual(before);
+  expect(app.requests()).toHaveLength(0);
+});
+
+test("presence changes use the active user, retain the selected status on a custom message and handle rejection", async () => {
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "me"]: { body: { ...user, status: "away", statusText: "Review" } },
+      ["POST " + v1 + "users.setStatus"]: (req) =>
+        JSON.parse(req.body!).status === "offline"
+          ? { status: 403, body: { errorType: "error-status-not-allowed" } }
+          : { body: { success: true } },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  await app.press("id:account");
+  expect(app.accessibility("id:status-away")?.checked).toBe("true");
+  expect(app.texts()).toContain("Review");
+  await app.press("id:status-busy");
+  await app.press("id:account");
+  expect(app.accessibility("id:status-busy")?.checked).toBe("true");
+  await app.press("id:custom-status");
+  expect(app.value("id:status-text")).toBe("Review");
+  await app.clear("id:status-text");
+  await app.type("id:status-text", "  Meeting  ");
+  await app.press("id:save-status");
+  await app.waitUntil(() => !app.shows("id:status-text"));
+  await app.press("id:account");
+  expect(app.texts()).toContain("Meeting");
+  expect(app.accessibility("id:status-busy")?.checked).toBe("true");
+  await app.press("id:custom-status");
+  await app.press("id:clear-status");
+  await app.press("id:save-status");
+  await app.waitUntil(() => !app.shows("id:status-text"));
+  await app.press("id:account");
+  expect(app.texts()).not.toContain("Meeting");
+  await app.press("id:status-offline");
+  await app.waitFor("text:" + zh.error.forbidden);
+  await app.press("id:account");
+  expect(app.accessibility("id:status-busy")?.checked).toBe("true");
+  const requests = app.requests().filter((r) => r.url.endsWith("users.setStatus"));
+  expect(requests.map((r) => JSON.parse(r.body!))).toEqual([
+    { status: "busy" },
+    { message: "Meeting" },
+    { message: "" },
+    { status: "offline" },
+  ]);
+  expect(requests.every((r) => Object.values(r.headers).includes("fixture-only"))).toBe(true);
+});
+
+test("the server can restrict presence and account controls independently", async () => {
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "settings.public?*"]: {
+        body: {
+          settings: [
+            "AllowInvisibleStatusOption",
+            "AllowUserStatusMessageChange",
+            "AllowUserAvatarChange",
+            "AllowEmailChange",
+            "AllowPasswordChange",
+          ].map((key) => ({ _id: "Accounts_" + key, value: false })),
+        },
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  await app.press("id:account");
+  expect(app.enabled("id:status-offline")).toBe(false);
+  expect(app.enabled("id:status-away")).toBe(true);
+  expect(app.enabled("id:custom-status")).toBe(false);
+  await app.press("id:profile");
+  expect(app.enabled("id:avatar-pick")).toBe(false);
+  expect(app.enabled("id:profile-email")).toBe(false);
+  expect(app.enabled("id:profile-name")).toBe(true);
+  await app.press("id:settings-security");
+  expect(app.enabled("id:new-password")).toBe(false);
+});
+
+test("the profile edits only changed fields and reloads the display name without losing drafts", async () => {
+  const me = {
+    ...user,
+    name: "Casey",
+    nickname: "tester",
+    emails: [{ address: "casey@example.org" }],
+    bio: "Notes",
+  };
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "me"]: () => ({ body: me }),
+      ["POST " + v1 + "users.updateOwnBasicInfo"]: (req) => {
+        Object.assign(me, JSON.parse(req.body!).data);
+        return { body: { success: true, user: me } };
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  await app.type("id:composer", "Unsent");
+  await app.press("id:account");
+  await app.press("id:profile");
+  expect(app.value("id:profile-email")).toBe("casey@example.org");
+  expect(app.value("id:profile-username")).toBe("sample");
+  expect(app.enabled("id:save-profile")).toBe(false);
+  await app.clear("id:profile-name");
+  await app.type("id:profile-name", "  Sky  ");
+  await app.clear("id:profile-nickname");
+  await app.type("id:profile-bio", " updated");
+  await app.press("id:save-profile");
+  await app.waitFor("text:" + zh.account.saved);
+  expect(app.enabled("id:save-profile")).toBe(false);
+  expect(app.value("id:profile-name")).toBe("Sky");
+  const requests = app.requests().filter((r) => r.url.endsWith("updateOwnBasicInfo"));
+  expect(requests.map((r) => JSON.parse(r.body!))).toEqual([
+    { data: { name: "Sky", nickname: "", bio: "Notes updated" } },
+  ]);
+  await app.press("id:settings-close");
+  expect(app.shows("id:tab-Sky")).toBe(true);
+  expect(app.texts()).toContain("Sky");
+  expect(app.value("id:composer")).toBe("Unsent");
+  expect(app.requests().filter((r) => r.url.endsWith("/me"))).toHaveLength(2);
+});
+
+test("a password challenge uses only a SHA-256 digest for the current password and clears sensitive fields", async () => {
+  let attempts = 0;
+  const app = await desktop({
+    network: {
+      ...routes,
+      ["POST " + v1 + "users.updateOwnBasicInfo"]: () =>
+        ++attempts === 1
+          ? { status: 400, body: { errorType: "totp-required", details: { method: "password" } } }
+          : { body: { success: true, user } },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  await app.press("id:account");
+  await app.press("id:profile");
+  await app.press("id:settings-security");
+  const secret = " new fixture ";
+  await app.type("id:new-password", secret);
+  await app.type("id:confirm-password", "different");
+  expect(app.enabled("id:save-password")).toBe(false);
+  expect(app.texts()).toContain(zh.error.passwordMismatch);
+  await app.clear("id:confirm-password");
+  await app.type("id:confirm-password", secret);
+  await app.press("id:save-password");
+  await app.waitFor("id:verification");
+  expect(app.texts()).toContain(zh.account.password);
+  expect(app.enabled("id:save-password")).toBe(false);
+  await app.type("id:verification", "  fixture pass  ");
+  await app.press("id:save-password");
+  await app.waitFor("text:" + zh.account.passwordSaved);
+  expect(app.value("id:new-password")).toBe("");
+  expect(app.value("id:confirm-password")).toBe("");
+  const requests = app.requests().filter((r) => r.url.endsWith("updateOwnBasicInfo"));
+  expect(requests.map((r) => JSON.parse(r.body!))).toEqual([
+    { data: { newPassword: secret } },
+    {
+      data: {
+        newPassword: secret,
+        currentPassword: "8d494f4b025c0728a2bf517108947a69bbc574e6ce63cdc78ea3dcd97a697663",
+      },
+    },
+  ]);
+  expect(JSON.stringify(app.storage())).not.toContain("fixture");
+});
+
+test("the self presence stream decodes numeric states and partial text changes", () => {
+  for (const [code, status] of ["offline", "online", "away", "busy"].entries()) {
+    expect(decodePresence(["sample", code, "Notes"])).toEqual({ status, text: "Notes" });
+  }
+  expect(decodePresence(["sample", null, ""])).toMatchObject({ text: "" });
+  expect(decodePresence(["sample", 8])).toBe(undefined);
+  expect(decodePresence("busy")).toBe(undefined);
+});
+
+test("the email and TOTP challenges send scoped verification headers and allow an explicit retry", async () => {
+  for (const method of ["email", "totp"]) {
+    let count = 0;
+    const app = await desktop({
+      network: {
+        ...routes,
+        ["POST " + v1 + "users.updateOwnBasicInfo"]: () => {
+          count++;
+          if (count === 3) return { body: { success: true, user } };
+          return {
+            status: 400,
+            body: { errorType: count === 1 ? "totp-required" : "totp-invalid", details: { method } },
+          };
+        },
+      },
+    });
+    await login(app);
+    await app.waitFor("text:Welcome");
+    await app.press("id:account");
+    await app.press("id:profile");
+    await app.type("id:profile-email", "viewer@example.org");
+    await app.press("id:save-profile");
+    await app.waitFor("id:verification");
+    expect(app.texts()).toContain(method === "email" ? zh.account.emailCode : zh.account.totp);
+    await app.type("id:verification", "123456");
+    await app.press("id:save-profile");
+    await app.waitFor("text:" + zh.error.verification);
+    expect(app.value("id:verification")).toBe("");
+    expect(app.enabled("id:save-profile")).toBe(false);
+    await app.type("id:verification", "654321");
+    await app.press("id:save-profile");
+    await app.waitFor("text:" + zh.account.saved);
+    const writes = app.requests().filter((r) => r.url.endsWith("updateOwnBasicInfo"));
+    expect(writes).toHaveLength(3);
+    const headers = Object.fromEntries(
+      Object.entries(writes[2].headers).map(([k, v]) => [k.toLowerCase(), v]),
+    );
+    expect(headers).toMatchObject({ "x-2fa-code": "654321", "x-2fa-method": method });
+    expect(JSON.parse(writes[2].body!)).toEqual({ data: { email: "viewer@example.org" } });
+    expect(JSON.stringify(app.requests().filter((r) => r.method === "GET"))).not.toContain("654321");
+    expect(JSON.stringify(app.storage())).not.toContain("654321");
+  }
+});
+
+test("avatar preview waits for confirmation, validates links and reloads images only from the workspace", async () => {
+  const me = { ...user, avatarETag: "old", avatarUrl: "https://invalid.example/leak" };
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "me"]: { body: me },
+      ["POST " + v1 + "users.setAvatar"]: { body: { success: true } },
+      ["POST " + v1 + "users.resetAvatar"]: { body: { success: true } },
+      "https://chat.example.org/tenant/avatar/sample?*": { status: 404, body: "" },
+    },
+  });
+  const avatarWrites = () => app.requests().filter((r) => r.url.endsWith("Avatar") && r.method === "POST");
+  await login(app);
+  await app.waitFor("text:Welcome");
+  await app.press("id:account");
+  await app.press("id:profile");
+  app.onPick(() => [{ name: "invalid.txt", type: "text/plain", data: new Uint8Array([1, 2]) }]);
+  await app.press("id:avatar-pick");
+  await app.waitFor("text:" + zh.error.avatarFile);
+  app.onPick(() => [
+    {
+      name: "avatar.png",
+      type: "image/png",
+      data: new Uint8Array(
+        Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+          "base64",
+        ),
+      ),
+    },
+  ]);
+  await app.press("id:avatar-pick");
+  await app.waitFor("id:avatar-apply");
+  expect(avatarWrites()).toHaveLength(0);
+  await app.press("id:avatar-apply");
+  await app.waitFor("text:" + zh.account.avatarSaved);
+  expect(avatarWrites()[0].url).toBe(v1 + "users.setAvatar");
+  expect(Object.values(avatarWrites()[0].headers).some((v) => v.includes("multipart/form-data"))).toBe(true);
+  await app.press("id:avatar-url");
+  await app.type("id:avatar-address", "http://example.org/avatar");
+  await app.press("id:avatar-apply");
+  await app.waitFor("text:" + zh.error.avatarUrl);
+  expect(avatarWrites()).toHaveLength(1);
+  await app.clear("id:avatar-address");
+  await app.type("id:avatar-address", "https://example.org/avatar");
+  await app.press("id:avatar-apply");
+  await app.waitFor("text:" + zh.account.avatarSaved);
+  expect(JSON.parse(avatarWrites()[1].body!)).toEqual({
+    userId: "me",
+    avatarUrl: "https://example.org/avatar",
+  });
+  await app.press("id:avatar-reset");
+  expect(avatarWrites()).toHaveLength(2);
+  await app.press("id:avatar-apply");
+  await app.waitFor("text:" + zh.account.avatarSaved);
+  expect(JSON.parse(avatarWrites()[2].body!)).toEqual({ userId: "me" });
+  expect(avatarWrites()[2].url).toBe(v1 + "users.resetAvatar");
+  expect(app.requests().every((r) => r.url.startsWith("https://chat.example.org/tenant/"))).toBe(true);
+  const gets = app.requests().filter((r) => r.url.includes("/avatar/sample?"));
+  expect(gets.length).toBeGreaterThan(1);
+  expect(
+    gets.every((r) => !r.url.includes("fixture-only") && Object.values(r.headers).includes("fixture-only")),
+  ).toBe(true);
+});
+
+test("an open settings dialog pauses automatic read receipts until dismissal", async () => {
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "subscriptions.get"]: { body: { update: [{ rid: "one", unread: 7 }] } },
+      [v1 + "rooms.history?*"]: {
+        delay: 420,
+        body: { messages: [{ _id: "new", rid: "one", msg: "Later", ts: 123, u: user }] },
+      },
+      ["POST " + v1 + "subscriptions.read"]: { body: { success: true } },
+    },
+  });
+  await login(app);
+  await app.waitFor("id:room-one");
+  await preferences(app);
+  await app.wait(450);
+  const read = () => app.requests().filter((r) => r.url.endsWith("subscriptions.read"));
+  expect(read()).toHaveLength(0);
+  await app.press("id:settings-close");
+  await app.waitUntil(() => read().length === 1);
+});
+
+test("a delayed response cannot move another account's presence or keep its password form open", async () => {
+  let logins = 0;
+  const app = await desktop({
+    network: {
+      ...routes,
+      ["POST " + v1 + "login"]: () => {
+        logins++;
+        return { body: { data: { userId: "u" + logins, authToken: "fixture" + logins } } };
+      },
+      [v1 + "me"]: () => ({ body: { _id: "u" + logins, username: "user" + logins, status: "online" } }),
+      ["POST " + v1 + "users.setStatus"]: { delay: 220, body: { success: true } },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  await login(app);
+  await app.waitFor("id:tab-user2");
+  await app.press("id:account");
+  await app.press("id:profile");
+  await app.press("id:settings-security");
+  await app.type("id:new-password", "local-only");
+  await app.press("id:settings-close");
+  await app.press("id:account");
+  await app.press("id:status-away");
+  await app.press("id:tab-user1");
+  await app.wait(240);
+  await app.press("id:account");
+  expect(app.accessibility("id:status-online")?.checked).toBe("true");
+  await app.press("id:profile");
+  await app.press("id:settings-security");
+  expect(app.value("id:new-password")).toBe("");
+  await app.press("id:settings-close");
+  await app.press("id:tab-user2");
+  await app.press("id:account");
+  expect(app.accessibility("id:status-away")?.checked).toBe("true");
+  const change = app.requests().find((r) => r.url.endsWith("users.setStatus"))!;
+  expect(Object.values(change.headers)).toContain("fixture2");
+});
+
+test("refreshing an avatar retains edits without overwriting remotely updated profile fields", async () => {
+  let name = "Casey";
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "me"]: () => ({ body: { ...user, name } }),
+      ["POST " + v1 + "users.resetAvatar"]: () => {
+        name = "Sky";
+        return { body: { success: true } };
+      },
+      ["POST " + v1 + "users.updateOwnBasicInfo"]: { body: { success: true } },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  await app.press("id:account");
+  await app.press("id:profile");
+  await app.type("id:profile-bio", "In progress");
+  await app.press("id:avatar-reset");
+  await app.press("id:avatar-apply");
+  await app.waitFor("text:" + zh.account.avatarSaved);
+  expect(app.value("id:profile-name")).toBe("Sky");
+  expect(app.value("id:profile-bio")).toBe("In progress");
+  await app.press("id:save-profile");
+  await app.waitFor("text:" + zh.account.saved);
+  const request = app.requests().find((r) => r.url.endsWith("updateOwnBasicInfo"))!;
+  expect(JSON.parse(request.body!)).toEqual({ data: { bio: "In progress" } });
+});
+
+test("password policy errors keep the form available but secrets are discarded on dismissal", async () => {
+  const app = await desktop({
+    network: {
+      ...routes,
+      ["POST " + v1 + "users.updateOwnBasicInfo"]: {
+        status: 400,
+        body: { errorType: "error-password-in-history" },
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  await app.press("id:account");
+  await app.press("id:profile");
+  await app.press("id:settings-security");
+  await app.type("id:new-password", "reused fixture");
+  await app.type("id:confirm-password", "reused fixture");
+  await app.press("id:save-password");
+  await app.waitFor("text:" + zh.error.passwordPolicy);
+  expect(app.enabled("id:new-password")).toBe(true);
+  await app.keyboard.press("Escape");
+  expect(app.window("main").state()?.visible).toBe(true);
+  await preferences(app);
+  await app.press("id:settings-security");
+  expect(app.value("id:new-password")).toBe("");
+  expect(app.value("id:confirm-password")).toBe("");
+  expect(app.requests().filter((r) => r.url.endsWith("updateOwnBasicInfo"))).toHaveLength(1);
+  expect(JSON.stringify(app.storage())).not.toContain("fixture");
+});
