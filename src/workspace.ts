@@ -1,5 +1,6 @@
 import { batch, computed, signal } from "nsh";
 import type { RichNodeJSON } from "nsh/base";
+import { RoomActivity } from "./activity";
 import { messageDocument, messageSource } from "./richText";
 import { t } from "nsh/i18n";
 import type { Notice } from "./language";
@@ -42,6 +43,9 @@ export class Workspace {
   readonly editing = signal<Message | null>(null);
   readonly sending = signal(false);
   readonly file = signal<File | null>(null);
+  readonly activity = new RoomActivity((rid, actions) => {
+    this.connection?.publishActivity(rid, this.activityName(), actions);
+  });
 
   private drafts = new Map<string, RichNodeJSON>();
   private local = new Map<string, Message[]>();
@@ -67,6 +71,17 @@ export class Workspace {
 
   get me() {
     return this.identity();
+  }
+
+  private activityName() {
+    return this.policy().useRealName ? this.me.profile.name : this.me.profile.username;
+  }
+
+  typing() {
+    const room = this.room();
+    if (this.disposed || !this.client || !room || room.readonly || room.encrypted || this.sending()) return;
+    if (this.outgoing()) this.activity.typing(room.id);
+    else this.activity.stopTyping();
   }
 
   private async loadAvatar(me: Identity, request: number) {
@@ -142,20 +157,22 @@ export class Workspace {
     const client = new Client(base);
     try {
       const me = await client.login(user.trim(), password);
-      const rooms = await client.rooms();
+      // Activity echoes use the server's name policy, and the first history
+      // page must respect the workspace's media preferences from the start.
+      const [rooms, policy] = await Promise.all([
+        client.rooms(),
+        client.policy().catch(() => ({})), // Older servers may omit public settings.
+      ]);
       const workspace = new Workspace(new URL(base).host, me, client);
-      void client
-        .policy()
-        .then((policy) => {
-          if (!workspace.disposed) workspace.policy.set(policy);
-        })
-        .catch(() => {
-          // Older servers may omit public settings. Server-side checks still apply.
-        });
+      workspace.policy.set(policy);
       if (me.avatarETag) void workspace.loadAvatar(me, workspace.profileRequest);
       workspace.rooms.set(rooms);
       workspace.connection = client.subscribe({
-        status: (status) => workspace.status.set(status),
+        status: (status) => {
+          if (status === "reconnecting" || status === "expired") workspace.activity.leave();
+          workspace.status.set(status);
+        },
+        activity: (args) => workspace.activity.receive(args, workspace.activityName()),
         authenticated: () => {
           // REST login can precede the socket becoming online. Resync after reconnects too.
           void workspace.refreshProfile().catch(() => {});
@@ -260,6 +277,7 @@ export class Workspace {
     if (this.disposed || (id && !this.rooms().some((r) => r.id === id))) return;
     const old = this.selected();
     if (old === id) return;
+    this.activity.leave();
     this.cancelEdit();
     const draft = this.draft();
     if (draft) this.drafts.set(old, draft);
@@ -415,14 +433,17 @@ export class Workspace {
     const rid = room.id;
     const editing = this.editing();
     const id = editing?.id || crypto.randomUUID().replace(/-/g, "").slice(0, 17);
+    this.activity.stopTyping();
     this.pending.add(rid);
     this.sending.set(true);
     this.error.set(null);
     try {
       let message: Message;
       if (this.client) {
-        if (file) message = await this.client.upload(rid, file, text);
-        else if (editing) message = await this.client.edit(rid, id, text);
+        if (file) {
+          this.activity.startUpload(rid);
+          message = await this.client.upload(rid, file, text);
+        } else if (editing) message = await this.client.edit(rid, id, text);
         else message = await this.client.send(rid, id, text);
       } else {
         const now = Date.now();
@@ -455,6 +476,7 @@ export class Workspace {
         this.error.set(reason(e, room.name));
       }
     } finally {
+      if (file) this.activity.finishUpload(rid);
       this.pending.delete(rid);
       if (this.selected() === rid) this.sending.set(false);
     }
@@ -464,6 +486,7 @@ export class Workspace {
     this.disposed = true;
     ++this.generation;
     clearTimeout(this.refreshTimer);
+    this.activity.close();
     this.connection?.stop();
   }
 }

@@ -36,6 +36,14 @@ In the [native editor](docs/rich-text.png), select text and choose a format, or 
 
 The client sends Rocket.Chat markup and reads messages with the [official message parser](https://www.npmjs.com/package/@rocket.chat/message-parser). Unsupported markup appears as source text. Web links open in the system browser when clicked.
 
+## Typing, uploads and image previews
+
+In direct messages, groups and channels, the line below the composer shows who is typing or uploading. It groups names by activity and gives uploads priority over typing. Other members can see when you enter nonblank text or start an upload. Activity updates contain the room, display name and activity type. Drafts and filenames stay out of these updates.
+
+Preview a selected image in the composer before sending. In the timeline, the client reserves space using the image dimensions and shows a [blurred preview while loading](docs/image-loading-en.png) when available. The [loaded image](docs/image-loaded-en.png) replaces it in place. Click the filename to collapse or expand the image, or click a failed preview to retry. The client honors account and workspace preferences for automatic loading and collapsed media.
+
+Previews support PNG, JPEG, GIF and WebP served directly by the workspace, up to 16 MiB per preview. The client prefers server-generated thumbnails and skips external images, redirects and encrypted messages.
+
 ## Presence and account
 
 Click your avatar to open the [account menu](docs/account.png). Choose **Online**, **Away**, **Busy** or **Offline**, or use **Custom status** to set or clear a message. The tray submenu and the avatar menu share the current workspace’s presence. Choosing Offline keeps the chat connection active.

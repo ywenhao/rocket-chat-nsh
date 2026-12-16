@@ -74,6 +74,27 @@
     "unlink": "移除链接",
     "invalid": "请输入 HTTP 或 HTTPS 链接。"
   },
+  "activity": {
+    "typing": "%{names} 正在输入",
+    "typingMany": "%{names} 正在输入",
+    "uploading": "%{names} 正在上传",
+    "uploadingMany": "%{names} 正在上传",
+    "recording": "%{names} 正在录制",
+    "recordingMany": "%{names} 正在录制",
+    "playing": "%{names} 正在播放",
+    "playingMany": "%{names} 正在播放",
+    "separator": "、",
+    "groupSeparator": "，",
+    "list": "%{names}和%{last}",
+    "others": "另外 %{count} 人"
+  },
+  "image": {
+    "loading": "图片加载中…",
+    "load": "点击加载图片",
+    "retry": "加载失败，点击重试",
+    "expand": "展开图片",
+    "collapse": "收起图片"
+  },
   "composer": {
     "editing": "正在编辑消息",
     "cancel": "取消编辑",
@@ -86,6 +107,7 @@
     "emoji": "表情",
     "attach": "选择附件",
     "sending": "发送中…",
+    "uploading": "正在上传…",
     "newline": "Shift + Enter 换行",
     "send": "发送"
   },

@@ -31,6 +31,9 @@
 - [x] NSH 原生富文本编辑器与消息展示，支持加粗、斜体、删除线、行内代码、代码块、两种列表、引用与网页链接
 - [x] Enter 发送、Shift+Enter 换行、去除首尾空白、空消息禁发、输入法组合输入保护、格式草稿恢复
 - [x] 原生文件选择与两步上传，单个附件上限 16 MiB
+- [x] 私聊、群组、频道实时收发输入和上传状态，输入框下方按活动合并人名，支持显示其他客户端的录制和播放状态
+- [x] 图片发送前本地预览、消息缩略图、[加载占位](docs/image-loading.png)、[原位显示](docs/image-loaded.png)、收起展开、按需加载和失败重试
+- [x] 按工作区与用户偏好决定图片自动加载和默认折叠，仅请求当前站点直接提供的 PNG、JPEG、GIF 和 WebP，单张预览上限 16 MiB
 - [x] DDP 鉴权、当前房间订阅、重连、回声去重和丢失回执查询
 - [x] 刷新时合并消息更新与删除，丢弃切换房间前的迟到结果
 - [x] 加密房间阻止明文发送
@@ -49,7 +52,7 @@
 - [ ] 系统凭据库、登录恢复、离线消息库和持久发送队列
 - [ ] 单点登录、登录时的二次验证及端到端加密互操作
 - [ ] 新建或加入会话、线程、回复、表情回应、表格、任务列表等扩展格式与服务器全文检索
-- [ ] 文件下载与预览、图片缩略图、上传进度和取消
+- [ ] 原图查看、文件下载、外部对象存储跳转、其他文件类型预览、上传百分比和取消
 - [ ] 系统通知、深链接、通话与屏幕共享
 - [ ] 多工作区长期运行的内存、断网恢复与退出清理测试
 
@@ -58,7 +61,9 @@
 | 条件                      | 结果                                                                                               | 边界                                                                                          |
 | ------------------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | 开发工具                  | `pnpm run check` 通过                                                                              | 类型、Oxlint、Oxfmt 和生成图标一致性                                                          |
-| NSH 0.9.0                 | `nsh check`、`nsh test --release`、`nsh build --release` 通过                                      | [自动化测试](App.test.tsx)共 47 项，使用内置合成响应，不依赖真实账号                          |
+| NSH 0.9.0                 | `nsh check`、`nsh test --release`、`nsh build --release` 通过                                      | [应用测试](App.test.tsx)和[活动测试](Activity.test.ts)共 57 项，使用合成响应，不依赖真实账号  |
+| 输入和上传状态            | 验证私聊、群组、频道、排除本人和线程、切房、断线重订阅、慢上传续报、失败清理和 15 秒超时           | 本地 REST 与 DDP 模拟服务。Linux 发行包另测工作区姓名设置延迟响应                             |
+| 图片预览                  | GTK4 窗口验证带鉴权的图片请求、模糊预览、清晰图原位替换、拒绝访问及损坏图片后的手动重试            | 使用模拟工作区和合成图片。自动化测试覆盖窄窗口、默认折叠、按需加载和拦截外站请求              |
 | 自绘标题栏                | Linux 发行包验证窗口拖动、双击、最小化、最大化／还原、退出全屏、八个方向缩放、关闭隐藏与托盘恢复   | 隔离的 X11 和 Openbox 会话。三平台模拟布局检查覆盖窄窗和中英文，Windows 和 macOS 尚未实机验证 |
 | Fedora 45，GTK4 原生窗口  | 检查亮暗主题、窗口伸缩、登录、选房和键盘输入                                                       | [亮色截图](docs/light.png)与[暗色截图](docs/dark.png)来自本地体验                             |
 | 富文本                    | 编辑、引用、链接、列表、代码块、切换房间和失败重试等测试通过，Linux 压缩包实测键盘输入和发送       | [本地体验截图](docs/rich-text.png)，使用模拟服务检查发送内容，输入法组合输入通过无界面模拟    |
@@ -79,4 +84,6 @@
 - [颜色与外观偏好](src/theme.ts) · [原生控件和图标](src/ui.tsx) · [合成示例](src/sample.ts)
 - [语言偏好](src/language.ts) · [中文资源](locales/zh-CN.json) · [英文资源](locales/en.json) · [窗口与托盘](src/tray.ts)
 - [REST 与 DDP](src/protocol.ts) · [工作区会话与消息合并](src/workspace.ts)
+- [房间活动](src/activity.ts) · [图片解析与读取](src/images.ts) · [原生预览](src/ImageAttachment.tsx)
+- 官方 Rocket.Chat 9.1 源码参考包括[活动上报](https://github.com/RocketChat/Rocket.Chat/blob/e206626ed35f1f72b23fc00418ae5054187b3340/apps/meteor/client/lib/UserAction.ts)、[输入框提示](https://github.com/RocketChat/Rocket.Chat/blob/e206626ed35f1f72b23fc00418ae5054187b3340/apps/meteor/client/views/room/composer/ComposerUserActionIndicator/ComposerUserActionIndicator.tsx)、[图片加载](https://github.com/RocketChat/Rocket.Chat/blob/e206626ed35f1f72b23fc00418ae5054187b3340/apps/meteor/client/components/message/content/attachments/structure/AttachmentImage.tsx)和[图片附件生成](https://github.com/RocketChat/Rocket.Chat/blob/e206626ed35f1f72b23fc00418ae5054187b3340/apps/meteor/server/meteor-methods/messages/sendFileMessage.ts)
 - [图标源文件](assets/icon.svg) · [图标生成和校验](scripts/icons.ts) · [开发命令](package.json)

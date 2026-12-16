@@ -126,6 +126,7 @@ function App() {
   const tray = setupTray(spaces, current, dismiss);
   effect(() => {
     if (tray.inForeground() && !adding() && !page()) void current().markRead();
+    else current().activity.stopTyping();
   });
   cleanup(
     keymap.bind("mod+k", () => {

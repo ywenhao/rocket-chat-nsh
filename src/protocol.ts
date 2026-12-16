@@ -1,4 +1,12 @@
 import type { ErrorKey, Notice } from "./language";
+import {
+  imageURL,
+  messageImages,
+  readImage,
+  type AttachmentImage,
+  type WireAttachment,
+  type WireFile,
+} from "./images";
 
 export type Section = "teams" | "channels" | "direct";
 export interface Room {
@@ -25,6 +33,7 @@ export interface Message {
   updated: number;
   edited?: boolean;
   attachment?: string;
+  images?: AttachmentImage[];
 }
 export const presences = ["online", "away", "busy", "offline"] as const;
 export type Presence = (typeof presences)[number];
@@ -53,6 +62,7 @@ export interface Identity {
   statusText: string;
   avatarETag?: string;
   hasPassword?: boolean;
+  preferences?: { autoImageLoad?: boolean; collapseMediaByDefault?: boolean };
 }
 const accountSettings = [
   "AllowUserAvatarChange",
@@ -66,7 +76,14 @@ const accountSettings = [
   "AllowUserStatusMessageChange",
   "AllowInvisibleStatusOption",
 ] as const;
-export type AccountPolicy = Partial<Record<(typeof accountSettings)[number], boolean>>;
+const displaySettings = {
+  useRealName: "UI_Use_Real_Name",
+  autoImageLoad: "Accounts_Default_User_Preferences_autoImageLoad",
+  collapseMediaByDefault: "Accounts_Default_User_Preferences_collapseMediaByDefault",
+} as const;
+export type AccountPolicy = Partial<
+  Record<(typeof accountSettings)[number] | keyof typeof displaySettings, boolean>
+>;
 export type VerificationMethod = "password" | "totp" | "email";
 export interface Verification {
   method: VerificationMethod;
@@ -153,19 +170,23 @@ export interface WireMessage {
   _updatedAt?: Stamp;
   editedAt?: Stamp;
   u?: { _id: string; name?: string; username?: string };
-  file?: { name?: string };
+  file?: WireFile;
+  attachments?: WireAttachment[];
   tmid?: string;
   tshow?: boolean;
 }
 export function decodeMessage(m: WireMessage): Message {
+  const images = m.t === "e2e" ? undefined : messageImages(m.file, m.attachments);
   return {
     id: m._id,
     rid: m.rid,
     author: m.u?.name || m.u?.username || "",
     uid: m.u?._id || "",
     text: m.t === "e2e" ? "" : m.msg || "",
-    placeholder: m.t === "e2e" ? "message.encrypted" : !m.msg && !m.file ? "message.system" : undefined,
-    attachment: m.t !== "e2e" && m.file ? m.file.name || "" : undefined,
+    placeholder:
+      m.t === "e2e" ? "message.encrypted" : !m.msg && !m.file && !images ? "message.system" : undefined,
+    attachment: m.t !== "e2e" && (m.file || images) ? m.file?.name || images?.[0].title || "" : undefined,
+    images,
     time: timestamp(m.ts),
     updated: timestamp(m._updatedAt ?? m.ts),
     edited: !!m.editedAt,
@@ -327,6 +348,7 @@ export class Client {
         statusText?: string;
         statusDefault?: string;
         services?: { password?: { exists?: boolean } };
+        settings?: { preferences?: Identity["preferences"] };
       }
     >("v1/me");
     if (me._id !== this.uid) throw new RequestError(0, "error.account");
@@ -345,17 +367,23 @@ export class Client {
       presence: presences.find((p) => p === status) ?? "online",
       statusText: me.statusText ?? "",
       hasPassword: me.services?.password?.exists,
+      preferences: me.settings?.preferences,
     };
   }
 
   async policy(): Promise<AccountPolicy> {
     const ids = accountSettings.map((key) => "Accounts_" + key);
+    ids.push(...Object.values(displaySettings));
     const { settings } = await this.request<{ settings: { _id: string; value: unknown }[] }>(
       "v1/settings.public?_id=" + ids.join(",") + "&count=" + ids.length,
     );
     const result: AccountPolicy = {};
     for (const key of accountSettings) {
       const value = settings.find((setting) => setting._id === "Accounts_" + key)?.value;
+      if (typeof value === "boolean") result[key] = value;
+    }
+    for (const key of Object.keys(displaySettings) as (keyof typeof displaySettings)[]) {
+      const value = settings.find((setting) => setting._id === displaySettings[key])?.value;
       if (typeof value === "boolean") result[key] = value;
     }
     return result;
@@ -410,6 +438,17 @@ export class Client {
     });
     if (!response.ok || Number(response.headers.get("content-length")) > maxAvatarSize) return "";
     return avatarData(await response.blob());
+  }
+
+  async image(source: string, signal: AbortSignal) {
+    const url = imageURL(this.base, source);
+    if (!url || !this.token) throw new Error("Invalid image URL");
+    const response = await fetch(url, {
+      headers: this.authHeaders(),
+      redirect: "error",
+      signal: AbortSignal.any([this.abort.signal, signal, AbortSignal.timeout(30000)]),
+    });
+    return readImage(response);
   }
 
   async rooms() {
@@ -509,6 +548,7 @@ export class Client {
 export type Status = "connecting" | "connected" | "reconnecting" | "limited" | "expired" | "demo";
 interface ChatEvents {
   status: (status: Status) => void;
+  activity: (args: unknown) => void;
   presence: (status?: Presence, text?: string) => void;
   authenticated: () => void;
   message: (message: Message) => void;
@@ -537,6 +577,7 @@ export class LiveConnection {
   private heartbeat?: number;
   private stopped = false;
   private roomSub = "";
+  private activitySub = "";
 
   constructor(
     private base: string,
@@ -553,11 +594,30 @@ export class LiveConnection {
 
   select(rid: string) {
     if (this.roomSub) this.write({ msg: "unsub", id: this.roomSub });
+    if (this.activitySub) this.write({ msg: "unsub", id: this.activitySub });
     this.rid = rid;
     this.roomSub = "";
+    this.activitySub = "";
     if (!rid || !this.authenticated) return;
     this.roomSub = "room-" + ++this.sequence;
     this.write({ msg: "sub", name: "stream-room-messages", id: this.roomSub, params: [rid, false] });
+    this.activitySub = "activity-" + ++this.sequence;
+    this.write({
+      msg: "sub",
+      name: "stream-notify-room",
+      id: this.activitySub,
+      params: [rid + "/user-activity", { useCollection: false, args: [] }],
+    });
+  }
+
+  publishActivity(rid: string, name: string, actions: string[]) {
+    if (!this.authenticated || !rid || !name) return;
+    this.write({
+      msg: "method",
+      method: "stream-notify-room",
+      id: "action-" + ++this.sequence,
+      params: [rid + "/user-activity", name, actions, {}],
+    });
   }
 
   private connect() {
@@ -640,6 +700,13 @@ export class LiveConnection {
     if (f.msg === "nosub" && f.id === this.roomSub && f.error) this.events.status("limited");
     if (f.msg !== "changed") return;
     const fields = f.fields;
+    if (
+      this.activitySub &&
+      f.collection === "stream-notify-room" &&
+      fields?.eventName === this.rid + "/user-activity"
+    ) {
+      this.events.activity(fields.args);
+    }
     if (f.collection === "stream-user-presence" && fields?.eventName === this.uid) {
       const change = decodePresence(fields.args?.[0]);
       if (change) this.events.presence(change.status, change.text);
@@ -662,6 +729,7 @@ export class LiveConnection {
     this.socket = undefined;
     this.authenticated = false;
     this.roomSub = "";
+    this.activitySub = "";
     socket?.close();
   }
 

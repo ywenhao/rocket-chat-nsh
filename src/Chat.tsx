@@ -39,6 +39,9 @@ import {
   chain,
 } from "nsh/base";
 import { displayMessage, webLink } from "./richText";
+import { activityText } from "./activity";
+import { FileIcon, ImageAttachment } from "./ImageAttachment";
+import { imageURL, maxAttachmentBytes } from "./images";
 import { t } from "nsh/i18n";
 import { roomIcon } from "./Navigation";
 import { palette as c } from "./theme";
@@ -120,12 +123,14 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
   editor.on("revision", ({ revision: next }) => revision.set(next));
   cleanup(() => {
     alive = false;
+    w.activity.stopTyping();
     editor.dispose();
     submit.dispose();
   });
-  function sync() {
+  function sync(changed = false) {
     if (alive && w.selected() === rid && w.composerVersion() === version && !w.sending()) {
       w.draft.set(editor.isEmpty ? null : editor.doc);
+      if (changed) w.typing();
     }
   }
   function send() {
@@ -174,7 +179,7 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
   }
   async function pick() {
     try {
-      const [picked] = await Picker.pickFiles({ maxSize: 16 * 1024 * 1024 });
+      const [picked] = await Picker.pickFiles({ maxSize: maxAttachmentBytes });
       if (!alive || !picked || w.selected() !== rid || w.sending() || w.editing()) return;
       if (picked.file) w.file.set(picked.file);
       else w.error.set({ key: "error.tooLarge" });
@@ -187,7 +192,6 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
     <View
       style={{
         marginHorizontal: 20,
-        marginBottom: 18,
         marginTop: 8,
         borderRadius: 8,
         borderWidth: 1,
@@ -221,7 +225,7 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
               backgroundColor: c().panel,
             }}
           >
-            <Icon name="clip" />
+            <FileIcon file={file()} />
             <Text style={{ flex: 1, color: c().text, fontSize: 13, numberOfLines: 1 }}>{file().name}</Text>
             <Tool
               id="clear-attachment"
@@ -240,8 +244,9 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
         showOnlyWhenEditable={false}
         editable={!locked()}
         autoFocus={version > 0}
-        onChange={sync}
-        pasteMaxSize={16 * 1024 * 1024}
+        onChange={() => sync(true)}
+        onBlur={() => w.activity.stopTyping()}
+        pasteMaxSize={maxAttachmentBytes}
         placeholder={
           p.room.encrypted
             ? t("composer.encrypted")
@@ -395,9 +400,11 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
           />
         </If>
         <View style={{ flex: 1 }} />
-        <If when={windowSize().width > 940}>
+        <If when={windowSize().width > 940 || (p.w.sending() && p.w.file())}>
           <Text style={{ fontSize: 11, color: c().muted, marginRight: 9 }}>
-            {p.w.sending() ? t("composer.sending") : t("composer.newline")}
+            {p.w.sending()
+              ? t(p.w.file() ? "composer.uploading" : "composer.sending")
+              : t("composer.newline")}
           </Text>
         </If>
         <Tool
@@ -453,6 +460,10 @@ function messageText(message: Message) {
 
 function Row(p: { message: Message; w: Workspace; remove: () => void }) {
   const author = () => authorLabel(p.message, p.w);
+  const images = computed(() => {
+    const base = p.w.client?.base;
+    return base && p.message.images ? p.message.images.filter((image) => imageURL(base, image.url)) : [];
+  });
   const text = () => messageText(p.message);
   const hover = signal(false);
   const copied = signal(false);
@@ -495,7 +506,10 @@ function Row(p: { message: Message; w: Workspace; remove: () => void }) {
         <If when={text()}>
           <Body text={text()} w={p.w} />
         </If>
-        <If when={p.message.attachment !== undefined}>
+        <Each of={images()} key={(image) => image.url}>
+          {(image) => <ImageAttachment w={p.w} image={image()} />}
+        </Each>
+        <If when={p.message.attachment !== undefined && !images().length}>
           <View style={{ flexDirection: "row", gap: 5, alignItems: "center" }}>
             <Icon name="clip" size={15} color={c().muted} />
             <Text style={{ color: c().muted, fontSize: 13, numberOfLines: 1 }}>
@@ -719,6 +733,15 @@ export function Chat(p: {
       <Each of={[p.w.composerVersion()]} key={(version) => version}>
         {() => <Composer w={p.w} room={p.room} hide={p.hide} />}
       </Each>
+      <View style={{ height: 20, marginHorizontal: 20, justifyContent: "center" }}>
+        <Text
+          testID="room-activity"
+          accessibilityLiveRegion="polite"
+          style={{ color: c().muted, fontSize: 12, numberOfLines: 1 }}
+        >
+          {activityText(p.w.activity.participants())}
+        </Text>
+      </View>
     </View>
   );
 }

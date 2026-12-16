@@ -74,6 +74,27 @@
     "unlink": "Remove link",
     "invalid": "Enter an HTTP or HTTPS URL."
   },
+  "activity": {
+    "typing": "%{names} is typing",
+    "typingMany": "%{names} are typing",
+    "uploading": "%{names} is uploading",
+    "uploadingMany": "%{names} are uploading",
+    "recording": "%{names} is recording",
+    "recordingMany": "%{names} are recording",
+    "playing": "%{names} is playing",
+    "playingMany": "%{names} are playing",
+    "separator": ", ",
+    "groupSeparator": ", ",
+    "list": "%{names} and %{last}",
+    "others": "%{count} others"
+  },
+  "image": {
+    "loading": "Loading image…",
+    "load": "Click to load image",
+    "retry": "Load failed. Click to retry",
+    "expand": "Expand image",
+    "collapse": "Collapse image"
+  },
   "composer": {
     "editing": "Editing message",
     "cancel": "Cancel editing",
@@ -86,6 +107,7 @@
     "emoji": "Emoji",
     "attach": "Attach a file",
     "sending": "Sending…",
+    "uploading": "Uploading…",
     "newline": "Shift + Enter for a new line",
     "send": "Send"
   },

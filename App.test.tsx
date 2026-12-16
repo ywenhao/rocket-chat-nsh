@@ -4,6 +4,7 @@ import zh from "./locales/zh-CN.json";
 import config from "./nsh.json";
 import { displayMessage, messageDocument, messageSource, webLink } from "./src/richText";
 import { initialLanguage } from "./src/language";
+import { imageURL, maxAttachmentBytes, readImage } from "./src/images";
 import { trayFrame, trayModes } from "./src/tray";
 import {
   combineBadges,
@@ -197,6 +198,26 @@ test("keeps the newest version of a message and ignores cross-room events", () =
 const base = "https://chat.example.org/tenant/api/";
 const v1 = base + "v1/";
 const user = { _id: "me", username: "sample" };
+const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const imagePath = "/file-upload/thumb-id/hello%20world.png";
+const imageAddress = "https://chat.example.org/tenant" + imagePath;
+const photo = {
+  _id: "photo",
+  rid: "one",
+  ts: 400,
+  u: user,
+  file: { _id: "original-id", name: "hello world.png", type: "image/png" },
+  attachments: [
+    {
+      type: "file",
+      title: "hello world.png",
+      image_url: imagePath,
+      image_preview: png,
+      image_type: "image/png",
+      image_dimensions: { width: 960, height: 480 },
+    },
+  ],
+};
 const routes = {
   [base + "info"]: { body: { version: "9.1" } },
   ["POST " + v1 + "login"]: { body: { data: { userId: user._id, authToken: "fixture-only" } } },
@@ -300,6 +321,181 @@ test("stages an attachment only after Send and confirms it in the same room", as
       .filter((r) => r.url.includes("rooms.media"))
       .map((r) => r.url),
   ).toEqual([v1 + "rooms.media/one", v1 + "rooms.mediaConfirm/one/file-id"]);
+});
+
+test("image attachments prefer the server thumbnail and keep encrypted files private", async () => {
+  const image = decodeMessage(photo).images![0];
+  expect([image.url, image.width, image.height, image.preview]).toEqual([
+    imagePath,
+    360,
+    180,
+    "data:image/png;base64," + png,
+  ]);
+  expect(decodeMessage({ ...photo, t: "e2e" }).images).toBe(undefined);
+  expect(decodeMessage({ ...photo, attachments: [] }).images![0].url).toBe(
+    "/file-upload/original-id/hello%20world.png",
+  );
+  const small = decodeMessage({
+    ...photo,
+    attachments: [
+      { ...photo.attachments[0], image_dimensions: { width: 48, height: 24 }, image_preview: "not an image" },
+    ],
+  }).images![0];
+  expect([small.width, small.height, small.preview]).toEqual([48, 24, undefined]);
+  const response = new Response(new Uint8Array(Buffer.from(png, "base64")), {
+    headers: { "content-type": "image/png" },
+  });
+  expect(await readImage(response)).toBe(image.preview);
+});
+
+test("image URLs stay within the authenticated workspace file route", () => {
+  const host = "https://chat.example.org/tenant";
+  for (const path of [imagePath, "/tenant" + imagePath, imageAddress])
+    expect(imageURL(host, path)).toBe(imageAddress);
+  expect(imageURL("https://chat.example.org", imagePath)).toBe("https://chat.example.org" + imagePath);
+  for (const path of [
+    "//other.example.org" + imagePath,
+    "https://other.example.org/tenant" + imagePath,
+    "https://user@chat.example.org/tenant" + imagePath,
+    "/another" + imagePath,
+    imagePath + "?token=ignore",
+    "/file-upload/../secrets",
+    "/file-upload/id/%2e%2e",
+    "/file-upload/id/a%2fb",
+    "file:///tenant" + imagePath,
+    "data:image/png;base64," + png,
+  ])
+    expect(imageURL(host, path)).toBe(undefined);
+});
+
+test("image loading reserves space, sends private headers and allows a manual retry", async () => {
+  let attempts = 0;
+  const app = await desktop({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: { body: { messages: [photo] } },
+      [imageAddress]: () =>
+        ++attempts === 1
+          ? { status: 404, delay: 1000 }
+          : {
+              headers: { "content-type": "image/png", "content-length": String(maxAttachmentBytes + 1) },
+              body: "reject",
+              delay: 1000,
+            },
+    },
+  });
+  await login(app);
+  await app.waitFor("id:image-loading");
+  expect(app.shows("id:image-preview")).toBe(true);
+  const frame = app.layout("id:image-frame")!;
+  expect([frame.width, frame.height]).toEqual([360, 180]);
+  const request = app.requests().find((r) => r.url === imageAddress)!;
+  expect(Object.values(request.headers)).toContain("fixture-only");
+  expect(Object.values(request.headers)).toContain("me");
+  await app.waitFor("id:image-retry");
+  expect(app.layout("id:image-frame")).toEqual(frame);
+  expect(attempts).toBe(1);
+  await app.press("id:image-retry");
+  await app.waitFor("id:image-loading");
+  await app.waitFor("id:image-retry");
+  expect(attempts).toBe(2);
+  expect(app.texts()).toContain(zh.image.retry);
+  expect(
+    app
+      .requests()
+      .filter((r) => !r.url.startsWith(base))
+      .map((r) => r.url),
+  ).toEqual([imageAddress, imageAddress]);
+});
+
+test("collapsed or manual images wait for consent and stop loading on room changes", async () => {
+  const app = await desktop({
+    locale: "en",
+    network: {
+      ...routes,
+      [v1 + "me"]: { body: { ...user, settings: { preferences: { autoImageLoad: false } } } },
+      [v1 + "settings.public?*"]: {
+        delay: 250,
+        body: {
+          settings: [{ _id: "Accounts_Default_User_Preferences_collapseMediaByDefault", value: true }],
+        },
+      },
+      [v1 + "rooms.history?*"]: {
+        body: { messages: [{ ...photo, attachments: [{ ...photo.attachments[0], collapsed: false }] }] },
+      },
+      [imageAddress]: { headers: { "content-type": "image/png" }, open: true },
+    },
+  });
+  await login(app);
+  await app.waitFor("id:image-toggle");
+  expect(app.shows("id:image-frame")).toBe(false);
+  await app.press("id:image-toggle");
+  await app.waitFor("id:image-load");
+  expect(app.texts()).toContain(en.image.load);
+  expect(app.requests().every((r) => r.url.startsWith(base))).toBe(true);
+  await app.setViewport(620, 540);
+  await app.press("id:toggle");
+  const frame = app.layout("id:image-frame")!;
+  expect(frame.width < 360 && frame.width > 150).toBe(true);
+  expect(Math.abs(frame.width - 2 * frame.height) <= 1).toBe(true);
+  await app.press("id:image-load");
+  await app.waitFor("id:image-loading");
+  await app.press("id:room-two");
+  expect(app.shows("id:image-frame")).toBe(false);
+  expect(app.requests().filter((r) => r.url === imageAddress)).toHaveLength(1);
+});
+
+test("external and unsupported images retain the filename without any file request", async () => {
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: {
+        body: {
+          messages: [
+            { ...photo, attachments: [{ image_url: "https://other.example.org" + imagePath }] },
+            {
+              ...photo,
+              _id: "svg",
+              file: { name: "test.svg" },
+              attachments: [{ image_url: imagePath, image_type: "image/svg+xml" }],
+            },
+          ],
+        },
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:hello world.png");
+  expect(app.texts()).toContain("test.svg");
+  expect(app.shows("id:image-frame")).toBe(false);
+  expect(app.requests().every((r) => r.url.startsWith(base))).toBe(true);
+});
+
+test("a picked image previews locally before upload and stays available after failure", async () => {
+  const app = await desktop({
+    clock: {},
+    network: {
+      ...routes,
+      ["POST " + v1 + "rooms.media/one"]: { status: 403, body: { success: false }, delay: 1200 },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  app.onPick(() => [
+    { name: "photo.png", type: "image/png", data: new Uint8Array(Buffer.from(png, "base64")) },
+  ]);
+  await app.press("id:attach");
+  await app.waitFor("id:file-preview");
+  await app.setViewport(620, 475);
+  expect(app.requests().some((r) => r.url.includes("rooms.media"))).toBe(false);
+  await app.press("id:send");
+  expect(app.texts()).toContain(zh.composer.uploading);
+  await app.waitUntil(() => app.enabled("id:send"));
+  expect(app.shows("id:file-preview")).toBe(true);
+  await app.press("id:clear-attachment");
+  expect(app.shows("id:file-preview")).toBe(false);
+  expect(app.enabled("id:send")).toBe(false);
 });
 
 test("refresh applies deletions even when the history page still includes the message", async () => {
@@ -1196,12 +1392,7 @@ test("avatar preview waits for confirmation, validates links and reloads images 
     {
       name: "avatar.png",
       type: "image/png",
-      data: new Uint8Array(
-        Buffer.from(
-          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-          "base64",
-        ),
-      ),
+      data: new Uint8Array(Buffer.from(png, "base64")),
     },
   ]);
   await app.press("id:avatar-pick");
