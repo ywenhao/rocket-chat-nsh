@@ -21,7 +21,7 @@ pnpm install --frozen-lockfile
 nsh run
 ```
 
-The **Local demo** tab opens with sample conversations. You can search rooms, compose, edit or delete messages and change themes without a network connection. Sample messages never leave the app.
+The **Local demo** tab opens with sample conversations. You can search rooms, compose, edit, delete or download messages and change themes without a network connection. The demo sends nothing to a server.
 
 1. Click **+** or **Connect to a workspace**. Enter a trusted Rocket.Chat base URL, including any deployment subpath, and sign in with your username or email and password. The client requires HTTPS except on loopback.
 2. Switch workspaces in the tab bar. Select a team, channel or direct message in the sidebar. Use the star to pin a conversation to Favorites.
@@ -43,6 +43,20 @@ In direct messages, groups and channels, the line below the composer shows who i
 Preview a selected image in the composer before sending. In the timeline, the client reserves space using the image dimensions and shows a [blurred preview while loading](docs/image-loading-en.png) when available. The [loaded image](docs/image-loaded-en.png) replaces it in place. Click the filename to collapse or expand the image, or click a failed preview to retry. The client honors account and workspace preferences for automatic loading and collapsed media.
 
 Previews support PNG, JPEG, GIF and WebP served directly by the workspace, up to 16 MiB per preview. The client prefers server-generated thumbnails and skips external images, redirects and encrypted messages.
+
+## Export messages
+
+Open **… → Export messages** at the top right of a conversation. The [export panel](docs/export-en.png) opens beside the messages. The workspace must grant `mail-messages` for this room. Direct messages, groups, channels and teams use the same controls.
+
+| Method              | What gets exported                                                                                                                                                                                      |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Send email          | Select messages, choose workspace users or enter comma-separated email addresses, and review the subject. The server sends the selected messages as HTML.                                               |
+| Send file via email | Choose HTML or JSON and optional dates. The server prepares a ZIP of the room history and attachments in that range and emails a download link to your account. Both dates blank means the entire room. |
+| Download file       | Select messages and save JSON or, with `export-messages-as-pdf`, an A4 PDF. JSON includes loaded replies to selected messages. PDF includes available image previews.                                   |
+
+**Select all loaded** covers the messages already in the timeline. During a search it selects the matching messages. Switching methods clears the selection. Close the panel to return to your draft. A successful email request confirms submission. Delivery depends on the workspace mail service.
+
+Downloads are saved unencrypted in `~/Downloads/Rocket Chat NSH` or `~/下载/Rocket Chat NSH` on Chinese Linux desktops. Copy the path from the confirmation. NSH 0.9 limits each write to 8 MiB. Select fewer messages if a file exceeds the limit. The demo supports local downloads only. Encrypted rooms are excluded until this client supports decryption.
 
 ## Presence and account
 
@@ -79,7 +93,7 @@ Hover over the icon in the first three modes for the full unread total. The sett
 
 ## Data and compatibility
 
-This is an early implementation targeting the Rocket.Chat 9.1 API. Passwords, session tokens, message history and per-room drafts stay in memory. Sign in again after restarting. Use **Sign out** to request server-side logout before quitting the app. Encrypted rooms block plaintext sending. SSO, two-factor login, offline storage and calls are still pending. See [progress and test boundaries](PROGRESS.md).
+This is an early implementation targeting the Rocket.Chat 9.1 API. Passwords, session tokens and per-room drafts stay in memory. Message history stays in memory unless you explicitly export it. Sign in again after restarting. Use **Sign out** to request server-side logout before quitting the app. Encrypted rooms block plaintext sending. SSO, two-factor login, offline storage and calls are still pending. See [progress and test boundaries](PROGRESS.md).
 
 On Linux, the stock NSH development host loads GTK 4 and WebKitGTK 6 libraries even for a native-only interface. Fedora provides them as `gtk4`, `webkitgtk6.0` and `javascriptcoregtk6.0`. A trimmed Linux runner built by NSH with GTK development packages can omit the web engine. App code lives in TS and TSX files.
 

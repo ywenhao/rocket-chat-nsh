@@ -44,10 +44,12 @@ function App() {
   const current = signal(sample);
   const adding = signal(false);
   const account = signal(false);
+  const roomTool = signal<"more" | "export" | null>(null);
   const page = signal<AccountPage | null>(null);
   function dismiss() {
     if (page()) page.set(null);
     else if (account()) account.set(false);
+    else if (roomTool()) roomTool.set(null);
     else return false;
     return true;
   }
@@ -70,7 +72,12 @@ function App() {
     if (compact !== narrow()) showSidebar.set(null);
     compact = narrow();
   });
-  const visible = () => showSidebar() ?? !narrow();
+  const compactExport = () => roomTool() === "export" && windowSize().width < 925;
+  const visible = () => !compactExport() && (showSidebar() ?? !narrow());
+  function revealSidebar() {
+    if (compactExport()) roomTool.set(null);
+    showSidebar.set(true);
+  }
   let search: InputRef | undefined;
   const rooms = computed(() => {
     const q = query().trim().toLowerCase().replace(/^[@#]/, "");
@@ -81,6 +88,7 @@ function App() {
 
   function activate(workspace: Workspace) {
     batch(() => {
+      roomTool.set(null);
       current.set(workspace);
       adding.set(false);
       account.set(false);
@@ -109,6 +117,7 @@ function App() {
   }
   function choose(id?: string) {
     if (!id) return;
+    roomTool.set(null);
     current().select(id);
     query.set("");
     if (narrow()) showSidebar.set(false);
@@ -119,6 +128,7 @@ function App() {
     choose(list[(index + by + list.length) % list.length]?.id);
   }
   function openLogin() {
+    roomTool.set(null);
     account.set(false);
     page.set(null);
     adding.set(true);
@@ -131,7 +141,7 @@ function App() {
   cleanup(
     keymap.bind("mod+k", () => {
       if (adding() || page()) return;
-      showSidebar.set(true);
+      revealSidebar();
       search?.focus();
     }),
   );
@@ -162,11 +172,11 @@ function App() {
       </If>
       <If when={!adding()}>
         <Toolbar
-          toggle={() => showSidebar.set(!visible())}
+          toggle={() => (visible() ? showSidebar.set(false) : revealSidebar())}
           query={query()}
           change={(value) => {
             query.set(value);
-            if (value) showSidebar.set(true);
+            if (value) revealSidebar();
           }}
           open={() => choose(rooms()[0]?.id)}
           onRef={(ref) => {
@@ -237,7 +247,14 @@ function App() {
             </If>
             <Each of={current().room() ? [current().room()!] : []} key={(r) => current().key + "/" + r.id}>
               {(room) => (
-                <Chat w={current()} room={room()} connect={openLogin} hide={tray.escape} blocked={!!page()} />
+                <Chat
+                  w={current()}
+                  room={room()}
+                  tool={roomTool}
+                  connect={openLogin}
+                  hide={tray.escape}
+                  blocked={!!page()}
+                />
               )}
             </Each>
           </View>

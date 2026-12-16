@@ -2,6 +2,8 @@ import {
   Clipboard,
   openUrl,
   computed,
+  effect,
+  type Signal,
   keymap,
   cleanup,
   List,
@@ -40,6 +42,8 @@ import {
 } from "nsh/base";
 import { displayMessage, webLink } from "./richText";
 import { activityText } from "./activity";
+import { ExportMenu, ExportPanel, panelWidth, useExportSelection } from "./ExportPanel";
+import { selectable } from "./export";
 import { FileIcon, ImageAttachment } from "./ImageAttachment";
 import { imageURL, maxAttachmentBytes } from "./images";
 import { t } from "nsh/i18n";
@@ -458,7 +462,14 @@ function messageText(message: Message) {
   return message.placeholder ? t(message.placeholder) : message.text;
 }
 
-function Row(p: { message: Message; w: Workspace; remove: () => void }) {
+function Row(p: {
+  message: Message;
+  w: Workspace;
+  remove: () => void;
+  selecting: boolean;
+  selected: boolean;
+  toggle: () => void;
+}) {
   const author = () => authorLabel(p.message, p.w);
   const images = computed(() => {
     const base = p.w.client?.base;
@@ -483,8 +494,33 @@ function Row(p: { message: Message; w: Workspace; remove: () => void }) {
       onMouseLeave={() => hover.set(false)}
       onContextMenu={() => hover.set(true)}
       hoverStyle={{ backgroundColor: c().panel }}
-      style={{ flexDirection: "row", paddingHorizontal: 20, gap: 12, paddingVertical: 7 }}
+      style={{
+        flexDirection: "row",
+        paddingHorizontal: p.selecting ? 12 : 20,
+        gap: 12,
+        paddingVertical: 7,
+        backgroundColor: p.selected ? c().tint : "transparent",
+      }}
     >
+      <If when={p.selecting}>
+        <View
+          style={{
+            width: 18,
+            height: 18,
+            borderRadius: 5,
+            marginTop: 2,
+            alignItems: "center",
+            justifyContent: "center",
+            borderWidth: 1,
+            borderColor: p.selected ? c().solid : c().line,
+            backgroundColor: p.selected ? c().solid : c().paper,
+          }}
+        >
+          <If when={p.selected}>
+            <Icon name="check" color="#ffffff" size={15} />
+          </If>
+        </View>
+      </If>
       <Avatar name={author()} size={37} square src={p.message.uid === p.w.me.id ? p.w.avatar() : undefined} />
       <View style={{ flex: 1, gap: 3, minWidth: 0 }} selectable>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 9 }}>
@@ -518,7 +554,17 @@ function Row(p: { message: Message; w: Workspace; remove: () => void }) {
           </View>
         </If>
       </View>
-      <If when={hover()}>
+      <If when={p.selecting}>
+        <View
+          testID={"select-" + p.message.id}
+          role="checkbox"
+          accessibilityState={{ checked: p.selected }}
+          accessibilityLabel={t("export.select", { author: author() })}
+          onPress={p.toggle}
+          style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, cursor: "pointer" }}
+        />
+      </If>
+      <If when={!p.selecting && hover()}>
         <View
           style={{
             position: "absolute",
@@ -553,6 +599,7 @@ function Row(p: { message: Message; w: Workspace; remove: () => void }) {
 export function Chat(p: {
   w: Workspace;
   room: Room;
+  tool: Signal<"more" | "export" | null>;
   connect: () => void;
   hide: () => void;
   blocked: boolean;
@@ -561,6 +608,17 @@ export function Chat(p: {
   const search = signal(false);
   const query = signal("");
   const deletion = signal<Message | null>(null);
+  const selection = useExportSelection(p.w);
+  const exporting = () => p.tool() === "export" && p.w.exportAccess().allowed;
+  const selecting = () => exporting() && selection.method() !== "file";
+  const closeExport = () => {
+    p.tool.set(null);
+    selection.reset();
+  };
+  effect(() => {
+    if (p.tool() && !p.w.exportAccess().allowed) closeExport();
+  });
+  cleanup(() => p.tool.set(null));
   const filtered = computed(() => {
     const q = query().trim().toLowerCase();
     return q
@@ -578,7 +636,14 @@ export function Chat(p: {
   }
   cleanup(keymap.bind("mod+f", toggleSearch));
   return (
-    <View style={{ flex: 1, minWidth: 0, backgroundColor: c().paper }}>
+    <View
+      style={{
+        flex: 1,
+        minWidth: 0,
+        backgroundColor: c().paper,
+        paddingRight: exporting() ? panelWidth() : 0,
+      }}
+    >
       <View
         style={{
           height: 47,
@@ -599,7 +664,16 @@ export function Chat(p: {
           action={() => void p.w.favorite()}
         />
         <Icon name={roomIcon(p.room)} color={c().ink} />
-        <Text style={{ fontSize: 16, fontWeight: 700, color: c().ink, numberOfLines: 1, maxWidth: "47%" }}>
+        <Text
+          style={{
+            fontSize: 16,
+            fontWeight: 700,
+            color: c().ink,
+            numberOfLines: 1,
+            flexShrink: 1,
+            maxWidth: "47%",
+          }}
+        >
           {p.room.name}
         </Text>
         <Text style={{ fontSize: 13, color: c().muted, flex: 1, marginLeft: 7, numberOfLines: 1 }}>
@@ -607,6 +681,18 @@ export function Chat(p: {
         </Text>
         <Tool label={t("room.info")} id="info" icon="info" active={info()} action={() => info.set(!info())} />
         <Tool label={t("room.find")} id="find" icon="search" active={search()} action={toggleSearch} />
+        <If when={p.w.exportAccess().allowed}>
+          <ExportMenu
+            tool={p.tool}
+            open={() => {
+              deletion.set(null);
+              info.set(false);
+              p.w.activity.stopTyping();
+              selection.reset();
+              p.tool.set("export");
+            }}
+          />
+        </If>
       </View>
       <If when={!p.w.client || p.room.announcement}>
         <View
@@ -708,7 +794,16 @@ export function Chat(p: {
           contentStyle={{ paddingVertical: 8 }}
           maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 96, animated: false }}
         >
-          {(item) => <Row message={item()} w={p.w} remove={() => deletion.set(item())} />}
+          {(item) => (
+            <Row
+              message={item()}
+              w={p.w}
+              remove={() => deletion.set(item())}
+              selecting={selecting() && selectable(item(), p.room.id)}
+              selected={selecting() && selection.ids().has(item().id)}
+              toggle={() => selection.toggle(item().id)}
+            />
+          )}
         </List>
       </If>
       <If when={deletion()}>
@@ -730,18 +825,29 @@ export function Chat(p: {
           </View>
         )}
       </If>
-      <Each of={[p.w.composerVersion()]} key={(version) => version}>
-        {() => <Composer w={p.w} room={p.room} hide={p.hide} />}
-      </Each>
-      <View style={{ height: 20, marginHorizontal: 20, justifyContent: "center" }}>
-        <Text
-          testID="room-activity"
-          accessibilityLiveRegion="polite"
-          style={{ color: c().muted, fontSize: 12, numberOfLines: 1 }}
-        >
-          {activityText(p.w.activity.participants())}
-        </Text>
+      <View style={{ display: selecting() ? "none" : "flex", flexDirection: "column", flexShrink: 0 }}>
+        <Each of={[p.w.composerVersion()]} key={(version) => version}>
+          {() => <Composer w={p.w} room={p.room} hide={p.hide} />}
+        </Each>
+        <View style={{ height: 20, marginHorizontal: 20, justifyContent: "center" }}>
+          <Text
+            testID="room-activity"
+            accessibilityLiveRegion="polite"
+            style={{ color: c().muted, fontSize: 12, numberOfLines: 1 }}
+          >
+            {activityText(p.w.activity.participants())}
+          </Text>
+        </View>
       </View>
+      <If when={exporting()}>
+        <ExportPanel
+          w={p.w}
+          selection={selection}
+          close={closeExport}
+          visible={filtered()}
+          searching={!!query().trim()}
+        />
+      </If>
     </View>
   );
 }

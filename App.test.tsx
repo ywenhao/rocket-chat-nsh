@@ -4,6 +4,7 @@ import zh from "./locales/zh-CN.json";
 import config from "./nsh.json";
 import { displayMessage, messageDocument, messageSource, webLink } from "./src/richText";
 import { initialLanguage } from "./src/language";
+import { emailAddresses, exportAccess, exportJSON, validDates } from "./src/export";
 import { imageURL, maxAttachmentBytes, readImage } from "./src/images";
 import { trayFrame, trayModes } from "./src/tray";
 import {
@@ -13,6 +14,7 @@ import {
   mergeMessages,
   roomIndex,
   workspaceURL,
+  type Identity,
 } from "./src/protocol";
 
 const desktop = (options: OpenOptions = {}) =>
@@ -223,6 +225,7 @@ const routes = {
   ["POST " + v1 + "login"]: { body: { data: { userId: user._id, authToken: "fixture-only" } } },
   [v1 + "me"]: { body: user },
   [v1 + "settings.public?*"]: { body: { settings: [] } },
+  [v1 + "permissions.listAll"]: { body: { update: [], remove: [], success: true } },
   [v1 + "rooms.get"]: {
     body: {
       update: [
@@ -1547,4 +1550,280 @@ test("password policy errors keep the form available but secrets are discarded o
   expect(app.value("id:confirm-password")).toBe("");
   expect(app.requests().filter((r) => r.url.endsWith("updateOwnBasicInfo"))).toHaveLength(1);
   expect(JSON.stringify(app.storage())).not.toContain("fixture");
+});
+
+const grants = [
+  { _id: "mail-messages", roles: ["owner"] },
+  { _id: "export-messages-as-pdf", roles: ["user"] },
+];
+const exportRoutes = {
+  ...routes,
+  [v1 + "me"]: { body: { ...user, name: "Sample", roles: ["user"] } },
+  [v1 + "permissions.listAll"]: { body: { update: grants, remove: [], success: true } },
+  [v1 + "subscriptions.get"]: {
+    body: {
+      update: [
+        { rid: "one", roles: ["owner"] },
+        { rid: "two", roles: ["owner"] },
+      ],
+    },
+  },
+  [v1 + "rooms.history?*"]: {
+    body: {
+      messages: [
+        { _id: "a", rid: "one", msg: "Welcome", ts: 100, u: user },
+        { _id: "b", rid: "one", msg: "Second line", ts: 200, u: { _id: "b", username: "bob" } },
+        { _id: "secret", rid: "one", t: "e2e", msg: "SECRET", ts: 300, u: user },
+      ],
+    },
+  },
+  [v1 + "users.autocomplete?*"]: { body: { items: [{ username: "bob", name: "Bob" }] } },
+  ["POST " + v1 + "rooms.export"]: { body: { success: true }, delay: 450 },
+} satisfies OpenOptions["network"];
+const exportsSent = (app: App) => app.requests().filter((r) => r.url === v1 + "rooms.export");
+async function openExport(app: App) {
+  await app.press("id:room-more");
+  await app.press("id:export-messages");
+  await app.waitFor("id:export-panel");
+}
+
+test("export visibility respects the room role and the separate PDF permission", async () => {
+  const app = await desktop({
+    network: { ...exportRoutes, [v1 + "permissions.listAll"]: { body: { update: grants.slice(0, 1) } } },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  await app.type("id:composer", "Keep this draft");
+  await openExport(app);
+  expect(app.shows("id:select-secret")).toBe(false);
+  await app.press("id:select-a");
+  expect(app.texts()).toContain("已选 1 条消息");
+  await app.press("id:export-method");
+  await app.press("text:下载文件");
+  expect(app.texts()).toContain("已选 0 条消息");
+  expect(app.texts()).toContain("JSON");
+  expect(app.texts()).not.toContain("PDF");
+  await app.keyboard.press("Escape");
+  expect(app.shows("id:export-panel")).toBe(false);
+  expect(app.value("id:composer")).toBe("Keep this draft");
+  await openExport(app);
+  await app.press("id:room-two");
+  expect(app.shows("id:export-panel")).toBe(false);
+  expect(app.shows("id:room-more")).toBe(false);
+  expect(exportsSent(app)).toHaveLength(0);
+});
+
+test("export sends selected message IDs and validated users and emails exactly once", async () => {
+  const app = await desktop({ clock: {}, network: exportRoutes });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  await openExport(app);
+  await app.press("id:export-submit");
+  expect(app.texts()).toContain(zh.error.exportSelection);
+  await app.press("id:export-all");
+  expect(app.texts()).toContain("已选 2 条消息");
+  await app.press("id:select-a");
+  await app.press("id:export-submit");
+  expect(app.texts()).toContain(zh.error.exportRecipient);
+  await app.type("id:export-user", "bo");
+  await app.waitFor("id:recipient-bob");
+  await app.press("id:recipient-bob");
+  await app.type("id:export-emails", "outside");
+  await app.press("id:export-submit");
+  expect(app.texts()).toContain(zh.error.exportEmail);
+  await app.type("id:export-emails", "@example.org, test@example.org");
+  await app.press("id:export-submit");
+  expect(app.enabled("id:export-submit")).toBe(false);
+  await app.waitFor("id:export-queued");
+  const sent = exportsSent(app);
+  expect(sent).toHaveLength(1);
+  expect(sent[0].method).toBe("POST");
+  expect(Object.values(sent[0].headers)).toContain("fixture-only");
+  expect(JSON.parse(sent[0].body!)).toEqual({
+    type: "email",
+    rid: "one",
+    subject: "来自「Lobby」的消息",
+    toUsers: ["bob"],
+    toEmails: ["outside@example.org", "test@example.org"],
+    messages: ["b"],
+  });
+  expect(app.enabled("id:export-submit")).toBe(false);
+  await app.press("id:export-reset");
+  expect(app.value("id:export-emails")).toBe("");
+});
+
+test("export validates date ranges and sends a server file request without message IDs or recipients", async () => {
+  const app = await desktop({ locale: "en", clock: {}, network: exportRoutes });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  await openExport(app);
+  await app.press("id:export-method");
+  await app.press("text:Send file via email");
+  expect(app.shows("id:select-a")).toBe(false);
+  await app.press("id:export-format");
+  await app.press("text:JSON");
+  await app.type("id:export-from", "2026-12-01");
+  await app.type("id:export-to", "2026-11-30");
+  await app.press("id:export-submit");
+  expect(app.texts()).toContain(en.error.exportDates);
+  await app.press("id:export-to-clear");
+  await app.type("id:export-to", "2026-12-16");
+  await app.press("id:export-submit");
+  await app.waitFor("id:export-queued");
+  const writes = exportsSent(app);
+  expect(writes).toHaveLength(1);
+  expect(JSON.parse(writes[0].body!)).toEqual({
+    rid: "one",
+    type: "file",
+    format: "json",
+    dateFrom: "2026-12-01",
+    dateTo: "2026-12-16",
+  });
+});
+
+test("export stays unavailable when membership or permission is missing", async () => {
+  const app = await desktop({ network: routes });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  expect(app.shows("id:room-more")).toBe(false);
+  expect(exportsSent(app)).toHaveLength(0);
+});
+
+test("export scopes permissions to room roles and prevents chat data from leaking into JSON", () => {
+  const room = roomIndex([{ _id: "one", t: "d" }], [{ rid: "one", fname: "Alex", roles: ["owner"] }])[0];
+  const me: Identity = {
+    id: "me",
+    name: "Sample",
+    roles: ["user"],
+    presence: "online",
+    statusText: "private status",
+    profile: {
+      username: "sample",
+      name: "Sample",
+      bio: "private bio",
+      nickname: "",
+      email: "private@example.org",
+    },
+  };
+  expect(exportAccess(me, room, { mail: ["owner"], pdf: ["owner"] })).toEqual({ allowed: true, pdf: false });
+  expect(exportAccess(me, room, { mail: ["owner"], pdf: ["user"] })).toEqual({ allowed: true, pdf: true });
+  expect(exportAccess(me, { ...room, encrypted: true }, { mail: ["owner"], pdf: ["user"] }).allowed).toBe(
+    false,
+  );
+  expect(exportAccess(me, { ...room, roles: [] }, { mail: ["owner"], pdf: ["user"] }).allowed).toBe(false);
+  const selected = decodeMessage({
+    ...photo,
+    attachments: [{ ...photo.attachments[0], title_link: "/file-upload/secret/private?authToken=private" }],
+  });
+  const thread = decodeMessage({ _id: "reply", rid: "one", msg: "Reply", ts: 500, tmid: "photo", u: user });
+  const other = decodeMessage({
+    _id: "elsewhere",
+    rid: "two",
+    msg: "private",
+    ts: 600,
+    tmid: "photo",
+    u: user,
+  });
+  const encrypted = decodeMessage({ _id: "locked", rid: "one", msg: "private", ts: 700, t: "e2e", u: user });
+  const unselected = decodeMessage({ _id: "plain", rid: "one", msg: "private", ts: 800, u: user });
+  const data = exportJSON(
+    room,
+    me,
+    "https://chat.example.org/tenant",
+    [selected, thread, other, encrypted, unselected],
+    new Set(["photo", "locked"]),
+  );
+  expect(data).not.toContain("private");
+  const result = JSON.parse(data);
+  expect(result.userExport).toEqual({ id: "me", username: "sample", name: "Sample", roles: ["user"] });
+  expect(result.messages).toHaveLength(2);
+  expect(result.messages[0]).toMatchObject({ _id: "photo", ts: new Date(400).toISOString() });
+  expect(result.messages[0].attachments[0].image_url).toBe(imagePath);
+  expect(result.messages[1].tmid).toBe("photo");
+});
+
+test("export supports an open date range and rejects invalid dates and address lists", () => {
+  expect(validDates("", "")).toBe(true);
+  expect(validDates("", "2024-02-29")).toBe(true);
+  expect(validDates("2026-01-20", "2026-01-20")).toBe(true);
+  expect(validDates("2025-02-29", "")).toBe(false);
+  expect(validDates("2026-03-01", "2026-02-28")).toBe(false);
+  expect(emailAddresses(" a@example.org，b@example.org,a@example.org ")).toEqual([
+    "a@example.org",
+    "b@example.org",
+  ]);
+  expect(emailAddresses("a@example.org, ")).toBe(null);
+  expect(emailAddresses("a@example.org\nBcc: b@example.org")).toBe(null);
+});
+
+test("export rechecks the current room membership before writing a local file", async () => {
+  let membership = 0;
+  const app = await desktop({
+    clock: {},
+    network: {
+      ...exportRoutes,
+      [v1 + "subscriptions.get"]: () =>
+        ++membership === 1 ? exportRoutes[v1 + "subscriptions.get"] : { body: { update: [] } },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  await openExport(app);
+  await app.press("id:export-method");
+  await app.press("text:下载文件");
+  await app.press("id:export-all");
+  await app.press("id:export-submit");
+  await app.waitFor("id:export-error");
+  expect(app.texts()).toContain(zh.error.forbidden);
+  expect(app.shows("id:export-path")).toBe(false);
+  expect(exportsSent(app)).toHaveLength(0);
+});
+
+test("export preserves selection after a refusal and distinguishes missing recipients from confirmed delivery", async () => {
+  let attempts = 0;
+  const app = await desktop({
+    clock: {},
+    network: {
+      ...exportRoutes,
+      ["POST " + v1 + "rooms.export"]: () =>
+        ++attempts === 1
+          ? { status: 400, body: { success: false, errorType: "error-action-not-allowed" } }
+          : { body: { success: true, missing: ["bob"] } },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+  await openExport(app);
+  await app.press("id:select-b");
+  await app.type("id:export-user", "bo");
+  await app.waitFor("id:recipient-bob");
+  await app.press("id:recipient-bob");
+  await app.press("id:export-submit");
+  await app.waitFor("id:export-error");
+  expect(app.texts()).toContain(zh.error.forbidden);
+  expect(app.texts()).toContain("已选 1 条消息");
+  expect(attempts).toBe(1);
+  await app.press("id:export-submit");
+  await app.waitFor("id:export-queued");
+  expect(app.texts().some((s) => s.includes("没有可用邮箱") && s.includes("bob"))).toBe(true);
+  expect(attempts).toBe(2);
+});
+
+test("export selection works in the offline demo, follows search results and keeps the narrow timeline usable", async () => {
+  const app = await desktop({ width: 620, height: 475, locale: "en" });
+  await app.type("id:composer", "Unsent draft");
+  await openExport(app);
+  expect(app.texts()).toContain("Download file");
+  expect(app.shows("id:export-emails")).toBe(false);
+  expect(app.layout("id:export-submit")!.clipped).toBe(false);
+  expect(app.layout("id:timeline")!.width > 300).toBe(true);
+  await app.press("id:find");
+  await app.type("id:find-input", "Morning");
+  await app.press("id:export-all");
+  expect(app.texts()).toContain("Selected messages · 1");
+  await app.press("id:export-clear");
+  expect(app.texts()).toContain("Selected messages · 0");
+  await app.press("id:export-close");
+  expect(app.value("id:composer")).toBe("Unsent draft");
+  expect(app.requests()).toHaveLength(0);
 });

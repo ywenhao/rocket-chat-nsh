@@ -1,4 +1,5 @@
 import type { ErrorKey, Notice } from "./language";
+import type { ExportPermissions, RoomExport } from "./export";
 import {
   imageURL,
   messageImages,
@@ -21,6 +22,8 @@ export interface Room {
   favorite: boolean;
   unread: number;
   alert?: boolean;
+  roles?: string[];
+  exportable?: boolean;
 }
 export interface Message {
   id: string;
@@ -34,6 +37,12 @@ export interface Message {
   edited?: boolean;
   attachment?: string;
   images?: AttachmentImage[];
+  username?: string;
+  tmid?: string;
+  tlm?: number;
+  replies?: string[];
+  tcount?: number;
+  attachments?: WireAttachment[];
 }
 export const presences = ["online", "away", "busy", "offline"] as const;
 export type Presence = (typeof presences)[number];
@@ -62,6 +71,7 @@ export interface Identity {
   statusText: string;
   avatarETag?: string;
   hasPassword?: boolean;
+  roles?: string[];
   preferences?: { autoImageLoad?: boolean; collapseMediaByDefault?: boolean };
 }
 const accountSettings = [
@@ -112,6 +122,7 @@ interface ServerRoom {
 }
 interface Subscription extends Partial<ServerRoom> {
   rid: string;
+  roles?: string[];
   open?: boolean;
   f?: boolean;
   unread?: number;
@@ -143,6 +154,8 @@ export function roomIndex(rooms: ServerRoom[], subs: Subscription[]): Room[] {
       name: (dm ? sub.fname || sub.name : room.fname || room.name) || sub.name || sub.rid,
       section: dm ? "direct" : room.teamMain || sub.teamMain ? "teams" : "channels",
       private: room.t === "p",
+      roles: Array.isArray(sub.roles) ? sub.roles : [],
+      exportable: ["c", "p", "d"].includes(room.t),
       encrypted: !!(room.encrypted || sub.encrypted),
       readonly: !!room.ro,
       topic: room.topic || "",
@@ -174,6 +187,9 @@ export interface WireMessage {
   attachments?: WireAttachment[];
   tmid?: string;
   tshow?: boolean;
+  tlm?: Stamp;
+  replies?: string[];
+  tcount?: number;
 }
 export function decodeMessage(m: WireMessage): Message {
   const images = m.t === "e2e" ? undefined : messageImages(m.file, m.attachments);
@@ -182,6 +198,12 @@ export function decodeMessage(m: WireMessage): Message {
     rid: m.rid,
     author: m.u?.name || m.u?.username || "",
     uid: m.u?._id || "",
+    username: m.u?.username,
+    tmid: m.tmid,
+    tlm: m.tlm ? timestamp(m.tlm) : undefined,
+    replies: m.replies,
+    tcount: m.tcount,
+    attachments: m.t !== "e2e" && Array.isArray(m.attachments) ? m.attachments : undefined,
     text: m.t === "e2e" ? "" : m.msg || "",
     placeholder:
       m.t === "e2e" ? "message.encrypted" : !m.msg && !m.file && !images ? "message.system" : undefined,
@@ -240,6 +262,9 @@ export function reason(error: unknown, room?: string): Notice {
 }
 
 function errorKey(status: number, code?: string): ErrorKey {
+  if (code === "error-action-not-allowed") return "error.forbidden";
+  if (code === "error-invalid-dates") return "error.exportDates";
+  if (code === "error-invalid-recipient") return "error.exportRecipient";
   if (code === "restricted-workspace") return "error.restricted";
   if (code === "totp-required") return "error.twoFactor";
   if (code === "totp-invalid" || code === "error-invalid-password") return "error.verification";
@@ -342,6 +367,7 @@ export class Client {
     const me = await this.request<
       Partial<Profile> & {
         _id: string;
+        roles?: string[];
         emails?: { address: string }[];
         avatarETag?: string;
         status?: string;
@@ -355,6 +381,7 @@ export class Client {
     const status = me.status ?? me.statusDefault;
     return {
       id: this.uid,
+      roles: Array.isArray(me.roles) ? me.roles : [],
       name: me.name || me.username || this.uid,
       profile: {
         name: me.name ?? "",
@@ -387,6 +414,31 @@ export class Client {
       if (typeof value === "boolean") result[key] = value;
     }
     return result;
+  }
+
+  async exportPermissions(): Promise<ExportPermissions> {
+    const { update } = await this.request<{ update: { _id: string; roles: string[] }[] }>(
+      "v1/permissions.listAll",
+    );
+    const roles = (id: string) => {
+      const roles = update.find((item) => item._id === id)?.roles;
+      return Array.isArray(roles) ? roles : [];
+    };
+    return { mail: roles("mail-messages"), pdf: roles("export-messages-as-pdf") };
+  }
+
+  async exportRecipients(term: string) {
+    const selector = encodeURIComponent(JSON.stringify({ term }));
+    const { items } = await this.request<{ items: { username: string; name?: string }[] }>(
+      "v1/users.autocomplete?selector=" + selector,
+    );
+    return items.filter((u) => typeof u.username === "string" && u.username).slice(0, 6);
+  }
+
+  async exportRoom(data: RoomExport) {
+    const result = await this.request<{ success: boolean; missing?: string[] }>("v1/rooms.export", data);
+    if (result.success !== true) throw new RequestError(0, "error.invalidResponse");
+    return Array.isArray(result.missing) ? result.missing : [];
   }
 
   setStatus(change: { status: Presence } | { message: string }) {

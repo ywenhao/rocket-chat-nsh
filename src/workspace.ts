@@ -1,6 +1,7 @@
 import { batch, computed, signal } from "nsh";
 import type { RichNodeJSON } from "nsh/base";
 import { RoomActivity } from "./activity";
+import { exportAccess, type ExportPermissions } from "./export";
 import { messageDocument, messageSource } from "./richText";
 import { t } from "nsh/i18n";
 import type { Notice } from "./language";
@@ -10,6 +11,7 @@ import {
   decodeMessage,
   mergeMessages,
   reason,
+  RequestError,
   workspaceURL,
   type AccountPolicy,
   type Identity,
@@ -43,6 +45,8 @@ export class Workspace {
   readonly editing = signal<Message | null>(null);
   readonly sending = signal(false);
   readonly file = signal<File | null>(null);
+  private readonly permissions = signal<ExportPermissions>();
+  private permissionRequest = 0;
   readonly activity = new RoomActivity((rid, actions) => {
     this.connection?.publishActivity(rid, this.activityName(), actions);
   });
@@ -75,6 +79,36 @@ export class Workspace {
 
   private activityName() {
     return this.policy().useRealName ? this.me.profile.name : this.me.profile.username;
+  }
+
+  exportAccess() {
+    const room = this.room();
+    if (!room || this.disposed || this.status() === "expired") return { allowed: false, pdf: false };
+    if (!this.client) return { allowed: true, pdf: true };
+    return exportAccess(this.me, room, this.permissions());
+  }
+
+  private async refreshPermissions() {
+    if (!this.client) return;
+    const request = ++this.permissionRequest;
+    const next = await this.client.exportPermissions().catch(() => undefined);
+    if (!this.disposed && request === this.permissionRequest) this.permissions.set(next);
+  }
+
+  // Local downloads never call rooms.export, so recheck membership and
+  // permissions before creating a file from the loaded messages.
+  async authorizeDownload(rid: string, pdf: boolean) {
+    if (!this.client) return;
+    const [me, rooms, permissions] = await Promise.all([
+      this.client.me(),
+      this.client.rooms(),
+      this.client.exportPermissions(),
+    ]);
+    const room = rooms.find((item) => item.id === rid);
+    const access = room && exportAccess(me, room, permissions);
+    if (this.disposed || this.selected() !== rid || !access?.allowed || (pdf && !access.pdf)) {
+      throw new RequestError(403, "error.forbidden");
+    }
   }
 
   typing() {
@@ -165,8 +199,10 @@ export class Workspace {
       ]);
       const workspace = new Workspace(new URL(base).host, me, client);
       workspace.policy.set(policy);
+      void workspace.refreshPermissions();
       if (me.avatarETag) void workspace.loadAvatar(me, workspace.profileRequest);
       workspace.rooms.set(rooms);
+      let connectedBefore = false;
       workspace.connection = client.subscribe({
         status: (status) => {
           if (status === "reconnecting" || status === "expired") workspace.activity.leave();
@@ -176,6 +212,8 @@ export class Workspace {
         authenticated: () => {
           // REST login can precede the socket becoming online. Resync after reconnects too.
           void workspace.refreshProfile().catch(() => {});
+          if (connectedBefore) void workspace.refreshPermissions();
+          connectedBefore = true;
         },
         presence: (status, text) => {
           if (workspace.disposed) return;
@@ -357,6 +395,7 @@ export class Workspace {
 
   async refresh() {
     this.error.set(null);
+    void this.refreshPermissions();
     void this.refreshProfile().catch((e: unknown) => {
       if (!this.disposed) this.error.set(reason(e));
     });

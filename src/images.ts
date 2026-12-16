@@ -8,8 +8,12 @@ export interface WireFile {
 
 export interface WireAttachment {
   type?: string;
+  ts?: string | number | { $date: number };
   title?: string;
+  title_link?: string;
+  title_link_download?: boolean;
   image_url?: string;
+  image_size?: number;
   image_type?: string;
   image_preview?: string;
   image_dimensions?: { width?: number; height?: number };
