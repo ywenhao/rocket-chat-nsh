@@ -16,7 +16,7 @@
 
 ## 已知问题
 
-- [ ] 复现并修复 [macOS 无界面测试的 6 项失败](https://github.com/ywenhao/rocket-chat-nsh/actions/runs/49803079732/job/153440279917)。先核对清空输入框和选区操作，再复测编辑删除、回车与输入法、空白禁发、格式草稿、链接及发送失败重试。
+- [x] 复现并修复 [macOS 无界面测试的 6 项失败](https://github.com/ywenhao/rocket-chat-nsh/actions/runs/49803079732/job/153440279917)。根因为 NSH 0.9.0 在 JS 线程构建内置编辑器快捷键时读取宿主 OS，导致 macOS 上 `Ctrl-a`/`Ctrl-e` 覆盖非 Apple 表中的 `Mod-a`/`Mod-e`。已在 [f1874fd](https://github.com/ywenhao/rocket-chat-nsh/commit/f1874fd6339a250953bdecc087a981b00fbe8661) 优先绑定 `Mod-a`/`Mod-e` 并补三平台快捷键测试，[49809994994](https://github.com/ywenhao/rocket-chat-nsh/actions/runs/49809994994) 全量 67 项通过。
 - [ ] 在 macOS 实机用相同输入复测，区分测试驱动与实际编辑器行为。记录系统版本、输入法和复现步骤。
 
 ## 登录与恢复
@@ -586,7 +586,7 @@
 - [x] Linux 本地运行 [应用测试](App.test.tsx)与[活动测试](Activity.test.ts)，验证模拟收发、图片、导出、房间活动和异常处理。
 - [x] Linux 原生窗口验证自绘标题栏、Esc 隐藏、托盘恢复和退出。KDE 验证图标透明时保留占位且仍可点击。
 - [x] [bffddb5 的 CI](https://github.com/ywenhao/rocket-chat-nsh/actions/runs/49803079732) 的质量检查、Linux 和 Windows 作业通过。
-- [ ] 修复已知失败后，同一提交的三个桌面作业全部通过，逐一核对归档与图标。
+- [x] 修复已知失败后，同一提交的三个桌面作业全部通过，逐一核对归档与图标（[f1874fd 的 CI](https://github.com/ywenhao/rocket-chat-nsh/actions/runs/49809994994)，Linux / macOS / Windows 均完成 67 项测试、图标校验与产物归档）。
 - [ ] `QUALITY-01` 在 Linux、Windows、macOS 实测中文输入法、选区、组合输入、焦点顺序、弹窗回焦、文字缩放、读屏标签和中英文切换。
 - [ ] 在 Windows、macOS 实机验证安装包、系统外观切换、窗口控制、四种托盘提醒、状态菜单、单击恢复和退出。
 - [ ] `QUALITY-02` 在配备 Touch Bar 的 Mac 上验证工作区切换和输入焦点，仅在编辑器聚焦时触发格式操作。
