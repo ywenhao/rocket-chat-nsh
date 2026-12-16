@@ -1,7 +1,7 @@
-import { mkdir, writeFile } from "fs/promises";
+import { exists, mkdir, writeFile } from "fs/promises";
 import { homedir, platform } from "os";
 import { localeSettings } from "nsh";
-import { imageURL, type WireAttachment } from "./images";
+import { imageURL, safeFileName, type WireAttachment } from "./images";
 import { RequestError, type Identity, type Message, type Room } from "./protocol";
 
 export type ExportMethod = "email" | "file" | "download";
@@ -140,4 +140,26 @@ export async function saveDownload(format: "json" | "pdf", data: string | Uint8A
   signal.throwIfAborted();
   await writeFile(path, data);
   return path;
+}
+
+export async function saveAttachment(name: string, data: Uint8Array, signal: AbortSignal) {
+  if (data.byteLength > maxDownloadBytes) {
+    throw new RequestError(0, "error.downloadSize");
+  }
+  const clean = safeFileName(name);
+  const dot = clean.lastIndexOf(".");
+  const stem = dot > 0 ? clean.slice(0, dot) : clean;
+  const ext = dot > 0 ? clean.slice(dot) : "";
+  const dir = await downloadDirectory();
+  for (let attempt = 0; attempt < 20; attempt++) {
+    signal.throwIfAborted();
+    const candidate =
+      attempt === 0 ? clean : `${stem}-${attempt < 10 ? attempt : crypto.randomUUID().slice(0, 6)}${ext}`;
+    const path = dir + "/" + candidate;
+    if (await exists(path).catch(() => false)) continue;
+    signal.throwIfAborted();
+    await writeFile(path, data);
+    return path;
+  }
+  throw new RequestError(0, "error.exportSave");
 }

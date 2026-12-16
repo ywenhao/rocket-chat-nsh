@@ -18,11 +18,15 @@ import { Settings } from "./src/Settings";
 import { noticeText, useLanguage, type Notice } from "./src/language";
 import { Chat } from "./src/Chat";
 import { Sidebar, SignIn, TabStrip, Toolbar } from "./src/Navigation";
+import { setupNotifications } from "./src/notifications";
+import { RequestError } from "./src/protocol";
+import { RoomDialog } from "./src/Rooms";
 import { sampleWorkspace } from "./src/sample";
+import { loadSessions, persistSessions, type SavedSession } from "./src/sessions";
 import { palette as c, useAppearance } from "./src/theme";
 import { setupTray } from "./src/tray";
 import { Action, Tool } from "./src/ui";
-import type { Workspace } from "./src/workspace";
+import { Workspace, type WorkspaceHooks } from "./src/workspace";
 
 // A frameless window delegates edge and corner drags to the window manager.
 const resizeHandles = [
@@ -44,10 +48,12 @@ function App() {
   const current = signal(sample);
   const adding = signal(false);
   const account = signal(false);
-  const roomTool = signal<"more" | "export" | null>(null);
+  const creatingRoom = signal(false);
+  const roomTool = signal<"more" | "export" | "threads" | null>(null);
   const page = signal<AccountPage | null>(null);
   function dismiss() {
     if (page()) page.set(null);
+    else if (creatingRoom()) creatingRoom.set(false);
     else if (account()) account.set(false);
     else if (roomTool()) roomTool.set(null);
     else return false;
@@ -72,7 +78,8 @@ function App() {
     if (compact !== narrow()) showSidebar.set(null);
     compact = narrow();
   });
-  const compactExport = () => roomTool() === "export" && windowSize().width < 925;
+  const compactExport = () =>
+    (roomTool() === "export" || roomTool() === "threads") && windowSize().width < 925;
   const visible = () => !compactExport() && (showSidebar() ?? !narrow());
   function revealSidebar() {
     if (compactExport()) roomTool.set(null);
@@ -86,9 +93,33 @@ function App() {
       .filter((r) => r.name.toLowerCase().includes(q));
   });
 
-  function activate(workspace: Workspace) {
+  let retained: SavedSession[] = [];
+  let mounted = true;
+  function saveState() {
+    const active: SavedSession[] = [];
+    const seen = new Set<string>();
+    for (const w of spaces()) {
+      const record = w.sessionRecord();
+      if (!record) continue;
+      const key = record.base + "|" + record.uid;
+      seen.add(key);
+      active.push(record);
+    }
+    for (const item of retained) {
+      const key = item.base + "|" + item.uid;
+      if (!seen.has(key)) active.push(item);
+    }
+    void persistSessions(active, current().client ? current().key : undefined);
+  }
+  const hooks: WorkspaceHooks = {
+    onNotification: (workspace, item) => void notifications.notify(workspace, item),
+    onSessionChange: () => saveState(),
+  };
+
+  function activate(workspace: Workspace, persist = true) {
     batch(() => {
       roomTool.set(null);
+      creatingRoom.set(false);
       current.set(workspace);
       adding.set(false);
       account.set(false);
@@ -96,8 +127,11 @@ function App() {
       query.set("");
       showSidebar.set(null);
     });
+    if (persist && workspace.client) saveState();
   }
   function add(workspace: Workspace) {
+    workspace.attachHooks(hooks);
+    retained = retained.filter((item) => item.base + "|" + item.uid !== workspace.key);
     const old = spaces().find((w) => w.key === workspace.key);
     if (old) {
       old.close();
@@ -105,20 +139,25 @@ function App() {
     }
     spaces.update((list) => [...list.filter((w) => w.client && w !== old), workspace]);
     activate(workspace);
+    void notifications.ensurePermission();
   }
   function logout() {
     const w = current();
     w.close();
+    notifications.clearWorkspace(w.key);
+    retained = retained.filter((item) => item.base + "|" + item.uid !== w.key);
     const remaining = spaces().filter((other) => other !== w);
     if (!remaining.length) remaining.push(sample);
     spaces.set(remaining);
-    activate(remaining[0]);
+    activate(remaining[0], false);
+    saveState();
     void w.client?.logout().catch(() => warning.set({ key: "error.logout" }));
   }
   function choose(id?: string) {
     if (!id) return;
     roomTool.set(null);
     current().select(id);
+    notifications.clearRoom(current().key, id);
     query.set("");
     if (narrow()) showSidebar.set(false);
   }
@@ -129,14 +168,80 @@ function App() {
   }
   function openLogin() {
     roomTool.set(null);
+    creatingRoom.set(false);
     account.set(false);
     page.set(null);
     adding.set(true);
   }
   const tray = setupTray(spaces, current, dismiss);
+  const notifications = setupNotifications({
+    spaces,
+    active: current,
+    adding,
+    settingsOpen: () => !!page(),
+    inForeground: () => !!tray.inForeground(),
+    openTarget: (target) => {
+      const workspace = spaces().find((w) => w.key === target.workspaceKey);
+      if (!workspace) return;
+      tray.show();
+      activate(workspace);
+      if (target.rid) choose(target.rid);
+      if (target.tmid) {
+        const root = workspace.items().find((m) => m.id === target.tmid);
+        if (root) {
+          roomTool.set("threads");
+          void workspace.openThread(root);
+        }
+      }
+    },
+  });
+  void loadSessions().then(async (store) => {
+    if (!mounted || !store.sessions.length) return;
+    const restored: Workspace[] = [];
+    const keep: SavedSession[] = [];
+    let expired = false;
+    const results = await Promise.allSettled(store.sessions.map((item) => Workspace.resume(item, hooks)));
+    if (!mounted) {
+      for (const res of results) if (res.status === "fulfilled") res.value.close();
+      return;
+    }
+    results.forEach((res, index) => {
+      const saved = store.sessions[index];
+      if (res.status === "fulfilled") restored.push(res.value);
+      else if (res.reason instanceof RequestError && res.reason.status === 401) expired = true;
+      else keep.push(saved);
+    });
+    retained = keep;
+    if (restored.length) {
+      const existing = new Set(
+        spaces()
+          .filter((w) => w.client)
+          .map((w) => w.key),
+      );
+      const added: Workspace[] = [];
+      for (const w of restored) {
+        if (existing.has(w.key)) w.close();
+        else added.push(w);
+      }
+      if (added.length) {
+        const wasDemo = !current().client && !adding();
+        spaces.update((list) => [...added, ...list.filter((w) => w.client)]);
+        if (wasDemo) {
+          const target = added.find((w) => w.key === store.active) ?? added[0];
+          activate(target, false);
+        }
+      }
+    }
+    if (expired) {
+      warning.set({ key: "error.sessionExpired" });
+      saveState();
+    }
+  });
   effect(() => {
-    if (tray.inForeground() && !adding() && !page()) void current().markRead();
-    else current().activity.stopTyping();
+    if (tray.inForeground() && !adding() && !page()) {
+      notifications.clearRoom(current().key, current().selected());
+      void current().markRead();
+    } else current().activity.stopTyping();
   });
   cleanup(
     keymap.bind("mod+k", () => {
@@ -146,6 +251,7 @@ function App() {
     }),
   );
   cleanup(() => {
+    mounted = false;
     for (const w of spaces()) w.close();
   });
 
@@ -184,6 +290,7 @@ function App() {
           }}
           go={go}
           refresh={() => void current().refresh()}
+          createRoom={current().client ? () => creatingRoom.set(true) : undefined}
         >
           <AccountMenu
             w={current()}
@@ -194,6 +301,9 @@ function App() {
             connect={openLogin}
           />
         </Toolbar>
+        <If when={creatingRoom() && current().client}>
+          <RoomDialog w={current()} close={() => creatingRoom.set(false)} openRoom={choose} />
+        </If>
         <If when={page()}>
           <Settings
             w={current()}
@@ -203,6 +313,7 @@ function App() {
             theme={theme}
             selectLanguage={selectLanguage}
             tray={tray}
+            notifications={notifications}
           />
         </If>
         <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>

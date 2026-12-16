@@ -52,7 +52,7 @@ const popup = () =>
     boxShadow: "0 4px 18px #11182720",
   }) as const;
 
-export function ExportMenu(p: { tool: Signal<"more" | "export" | null>; open: () => void }) {
+export function ExportMenu(p: { tool: Signal<"more" | "export" | "threads" | null>; open: () => void }) {
   return (
     <Popover
       open={p.tool() === "more"}

@@ -1355,7 +1355,8 @@ test("a password challenge uses only a SHA-256 digest for the current password a
       },
     },
   ]);
-  expect(JSON.stringify(app.storage())).not.toContain("fixture");
+  expect(JSON.stringify(app.storage())).not.toContain("new fixture");
+  expect(JSON.stringify(app.storage())).not.toContain("fixture pass");
 });
 
 test("the self presence stream decodes numeric states and partial text changes", () => {
@@ -1588,7 +1589,7 @@ test("password policy errors keep the form available but secrets are discarded o
   expect(app.value("id:new-password")).toBe("");
   expect(app.value("id:confirm-password")).toBe("");
   expect(app.requests().filter((r) => r.url.endsWith("updateOwnBasicInfo"))).toHaveLength(1);
-  expect(JSON.stringify(app.storage())).not.toContain("fixture");
+  expect(JSON.stringify(app.storage())).not.toContain("reused fixture");
 });
 
 const grants = [
@@ -1865,4 +1866,550 @@ test("export selection works in the offline demo, follows search results and kee
   await app.press("id:export-close");
   expect(app.value("id:composer")).toBe("Unsent draft");
   expect(app.requests()).toHaveLength(0);
+});
+
+test("restores saved workspace sessions across restarts, preserves offline sessions and drops expired tokens", async () => {
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "rooms.get"]: {
+        body: {
+          update: [
+            { _id: "one", t: "c", name: "Lobby" },
+            { _id: "three", t: "c", name: "Design" },
+          ],
+        },
+      },
+      [v1 + "subscriptions.get"]: { body: { update: [{ rid: "one" }, { rid: "three" }] } },
+      [v1 + "rooms.history?*"]: (req) => ({
+        body: {
+          messages: [
+            {
+              _id: req.url.includes("three") ? "m3" : "m1",
+              rid: req.url.includes("three") ? "three" : "one",
+              msg: req.url.includes("three") ? "Design notes" : "Lobby welcome",
+              ts: 100,
+              u: user,
+            },
+          ],
+        },
+      }),
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Lobby welcome");
+  await app.press("id:room-three");
+  await app.waitFor("text:Design notes");
+  const saved = app.storage();
+  expect(saved.sessions).toContain("fixture-only");
+  expect(saved.sessions).toContain("three");
+  expect(JSON.stringify(saved)).not.toContain("test-only");
+
+  // Restart restores workspace and last selected room without calling login.
+  const restored = await desktop({
+    storage: saved,
+    network: {
+      ...routes,
+      [v1 + "rooms.get"]: {
+        body: {
+          update: [
+            { _id: "one", t: "c", name: "Lobby" },
+            { _id: "three", t: "c", name: "Design" },
+          ],
+        },
+      },
+      [v1 + "subscriptions.get"]: { body: { update: [{ rid: "one" }, { rid: "three" }] } },
+      [v1 + "rooms.history?*"]: (req) => ({
+        body: {
+          messages: [
+            {
+              _id: req.url.includes("three") ? "m3" : "m1",
+              rid: req.url.includes("three") ? "three" : "one",
+              msg: req.url.includes("three") ? "Design notes" : "Lobby welcome",
+              ts: 100,
+              u: user,
+            },
+          ],
+        },
+      }),
+    },
+  });
+  await restored.waitFor("text:Design notes");
+  expect(restored.requests().some((r) => r.url.endsWith("v1/login"))).toBe(false);
+
+  // Transient server error preserves saved session so offline restarts do not log users out.
+  const offline = await desktop({
+    storage: saved,
+    network: {
+      ...routes,
+      [v1 + "me"]: { status: 503, body: { error: "unavailable" } },
+    },
+  });
+  await offline.waitUntil(() => offline.requests().some((r) => r.url === v1 + "me"));
+  expect(offline.storage().sessions).toContain("fixture-only");
+  expect(offline.texts()).not.toContain(zh.error.sessionExpired);
+
+  // 401 drops expired credentials and informs the user.
+  const expired = await desktop({
+    storage: saved,
+    network: {
+      ...routes,
+      [v1 + "me"]: { status: 401, body: { error: "unauthorized" } },
+    },
+  });
+  await expired.waitFor("text:" + zh.error.sessionExpired);
+  expect(JSON.stringify(expired.storage())).not.toContain("fixture-only");
+
+  // Explicit logout clears persisted credentials.
+  await restored.press("id:account");
+  await restored.press("id:logout");
+  expect(JSON.stringify(restored.storage())).not.toContain("fixture-only");
+});
+
+test("persists desktop notification and preview toggles in preferences", async () => {
+  const app = await desktop();
+  await preferences(app);
+  expect(app.shows("id:notifications-toggle")).toBe(true);
+  expect(app.shows("id:notifications-preview")).toBe(true);
+  await app.press("id:notifications-preview");
+  expect(app.storage().notificationsPreview).toBe("off");
+  await app.press("id:notifications-toggle");
+  expect(app.storage().notifications).toBe("off");
+  expect(app.shows("id:notifications-preview")).toBe(false);
+  const restarted = await desktop({ storage: app.storage() });
+  await preferences(restarted);
+  expect(restarted.texts()).toContain(zh.notifications.disabled);
+  expect(restarted.shows("id:notifications-preview")).toBe(false);
+  await restarted.press("id:notifications-toggle");
+  expect(restarted.texts()).toContain(zh.notifications.previewOff);
+  await restarted.setViewport(620, 475);
+  expect(restarted.layout("id:notifications-toggle")!.clipped).toBe(false);
+  expect(restarted.layout("id:notifications-preview")!.clipped).toBe(false);
+});
+
+test("fetches authenticated same-origin avatars for other users and direct messages", async () => {
+  const pngBytes = Buffer.from(png, "base64");
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "rooms.get"]: {
+        body: {
+          update: [
+            { _id: "one", t: "c", name: "Lobby" },
+            { _id: "dm-alice", t: "d" },
+          ],
+        },
+      },
+      [v1 + "subscriptions.get"]: {
+        body: {
+          update: [{ rid: "one" }, { rid: "dm-alice", name: "alice", fname: "Alice" }],
+        },
+      },
+      [v1 + "rooms.history?*"]: {
+        body: {
+          messages: [
+            {
+              _id: "a",
+              rid: "one",
+              msg: "Hi from Bob",
+              ts: 100,
+              u: { _id: "u-bob", username: "bob", name: "Bob" },
+            },
+            {
+              _id: "b",
+              rid: "one",
+              msg: "Second from Bob",
+              ts: 200,
+              u: { _id: "u-bob", username: "bob", name: "Bob" },
+            },
+          ],
+        },
+      },
+      "https://chat.example.org/tenant/avatar/alice?*": {
+        headers: { "content-type": "image/png" },
+        body: pngBytes,
+      },
+      "https://chat.example.org/tenant/avatar/bob?*": {
+        headers: { "content-type": "image/png" },
+        body: pngBytes,
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Hi from Bob");
+  await app.waitUntil(
+    () =>
+      app.requests().some((r) => r.url.includes("/avatar/alice?")) &&
+      app.requests().some((r) => r.url.includes("/avatar/bob?")),
+  );
+  const avatarReqs = app.requests().filter((r) => r.url.includes("/avatar/"));
+  expect(avatarReqs.filter((r) => r.url.includes("/avatar/alice?"))).toHaveLength(1);
+  expect(avatarReqs.filter((r) => r.url.includes("/avatar/bob?"))).toHaveLength(1);
+  expect(
+    avatarReqs.every(
+      (r) =>
+        r.url.startsWith("https://chat.example.org/tenant/avatar/") &&
+        Object.values(r.headers).includes("fixture-only") &&
+        Object.values(r.headers).includes("me"),
+    ),
+  ).toBe(true);
+});
+
+test("creates direct messages and channels, joins directory channels with code retry and leaves rooms", async () => {
+  const roomList = [{ _id: "one", t: "c", name: "Lobby" }];
+  const subList: { rid: string; name?: string; fname?: string }[] = [{ rid: "one" }];
+  let joinAttempts = 0;
+  let leaveAttempts = 0;
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "rooms.get"]: () => ({ body: { update: [...roomList] } }),
+      [v1 + "subscriptions.get"]: () => ({ body: { update: [...subList] } }),
+      [v1 + "users.autocomplete?*"]: (req) => ({
+        body: {
+          items: req.url.includes("al")
+            ? [{ username: "alice", name: "Alice" }]
+            : [{ username: "bob", name: "Bob" }],
+        },
+      }),
+      ["POST " + v1 + "im.create"]: (req) => {
+        const body = JSON.parse(req.body!);
+        expect(body).toEqual({ usernames: "bob,alice" });
+        roomList.push({ _id: "dm-group", t: "d", name: "bob,alice" });
+        subList.push({ rid: "dm-group", name: "bob,alice", fname: "Bob, Alice" });
+        return { body: { room: { _id: "dm-group" } } };
+      },
+      ["POST " + v1 + "groups.create"]: (req) => {
+        const body = JSON.parse(req.body!);
+        expect(body).toEqual({ name: "design-ops", readOnly: true });
+        roomList.push({ _id: "priv-1", t: "p", name: "design-ops" });
+        subList.push({ rid: "priv-1", name: "design-ops" });
+        return { body: { group: { _id: "priv-1" } } };
+      },
+      [v1 + "directory?*"]: {
+        body: {
+          result: [{ _id: "pub-2", name: "release-notes", topic: "Releases", t: "c" }],
+        },
+      },
+      ["POST " + v1 + "channels.join"]: (req) => {
+        const body = JSON.parse(req.body!);
+        if (++joinAttempts === 1) {
+          expect(body).toEqual({ roomId: "pub-2" });
+          return { status: 400, body: { errorType: "error-code-invalid" } };
+        }
+        expect(body).toEqual({ roomId: "pub-2", joinCode: "secret123" });
+        roomList.push({ _id: "pub-2", t: "c", name: "release-notes" });
+        subList.push({ rid: "pub-2", name: "release-notes" });
+        return { body: { channel: { _id: "pub-2" } } };
+      },
+      ["POST " + v1 + "channels.leave"]: (req) => {
+        expect(JSON.parse(req.body!)).toEqual({ roomId: "pub-2" });
+        if (++leaveAttempts === 1) {
+          return { status: 400, body: { errorType: "error-you-are-last-owner" } };
+        }
+        const i = roomList.findIndex((r) => r._id === "pub-2");
+        if (i >= 0) roomList.splice(i, 1);
+        const s = subList.findIndex((r) => r.rid === "pub-2");
+        if (s >= 0) subList.splice(s, 1);
+        return { body: { success: true } };
+      },
+      [v1 + "rooms.history?*"]: { body: { messages: [] } },
+    },
+  });
+  await login(app);
+  await app.waitFor("id:new-room");
+
+  // Create multi-user DM
+  await app.press("id:new-room");
+  await app.waitFor("id:room-dialog");
+  await app.type("id:dm-search", "bo");
+  await app.waitFor("id:pick-user-bob");
+  await app.press("id:pick-user-bob");
+  await app.type("id:dm-search", "al");
+  await app.waitFor("id:pick-user-alice");
+  await app.press("id:pick-user-alice");
+  await app.press("id:create-dm");
+  await app.waitUntil(() => !app.shows("id:room-dialog"));
+  await app.waitFor("id:room-dm-group");
+
+  // Create private read-only channel
+  await app.press("id:new-room");
+  await app.waitFor("id:room-dialog");
+  await app.press("id:room-tab-create");
+  await app.type("id:channel-name", "design-ops");
+  await app.press("id:channel-private");
+  await app.press("id:channel-readonly");
+  await app.press("id:create-channel");
+  await app.waitUntil(() => !app.shows("id:room-dialog"));
+  await app.waitFor("id:room-priv-1");
+
+  // Browse directory & join with join code retry
+  await app.press("id:new-room");
+  await app.waitFor("id:room-dialog");
+  await app.press("id:room-tab-browse");
+  await app.waitFor("id:join-pub-2");
+  await app.press("id:join-pub-2");
+  await app.waitFor("id:join-code");
+  expect(app.texts()).toContain(zh.error.joinCode);
+  await app.type("id:join-code", "secret123");
+  await app.press("id:submit-join-code");
+  await app.waitUntil(() => !app.shows("id:room-dialog"));
+  await app.waitFor("id:room-pub-2");
+
+  // Leave channel: last-owner error, then confirmed leave
+  await app.press("id:info");
+  await app.press("id:room-leave");
+  await app.press("id:confirm-leave");
+  await app.waitUntil(() => app.texts().some((s) => s.includes(zh.error.lastOwner)));
+  await app.press("id:room-leave");
+  await app.press("id:confirm-leave");
+  await app.waitUntil(() => !app.shows("id:room-pub-2"));
+});
+
+test("renders file attachments with authenticated download, oversize protection and image lightbox", async () => {
+  const filePath = "/file-upload/f1/spec.pdf";
+  const fileAddress = "https://chat.example.org/tenant" + filePath;
+  let fileAttempts = 0;
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: {
+        body: {
+          messages: [
+            {
+              _id: "doc1",
+              rid: "one",
+              ts: 100,
+              u: user,
+              file: { _id: "f1", name: "spec.pdf", type: "application/pdf", size: 2048 },
+              attachments: [{ type: "file", title: "spec.pdf", title_link: filePath }],
+            },
+            {
+              _id: "ext",
+              rid: "one",
+              ts: 200,
+              u: user,
+              attachments: [{ type: "file", title: "evil.pdf", title_link: "https://evil.example/evil.pdf" }],
+            },
+            photo,
+          ],
+        },
+      },
+      [fileAddress]: () =>
+        ++fileAttempts === 1
+          ? { status: 500, body: "boom" }
+          : {
+              headers: { "content-type": "application/pdf", "content-length": String(9 * 1024 * 1024) },
+              body: "too-big",
+            },
+      [imageAddress]: {
+        headers: { "content-type": "image/png" },
+        body: Buffer.from(png, "base64"),
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("id:file-card");
+  expect(app.texts()).toContain("spec.pdf");
+  expect(app.requests().some((r) => r.url.includes("evil.example"))).toBe(false);
+
+  // Download failure -> retry -> 8 MiB oversize guard
+  await app.press("id:file-download");
+  await app.waitFor("id:file-retry");
+  const downloadReq = app.requests().find((r) => r.url === fileAddress)!;
+  expect(Object.values(downloadReq.headers)).toContain("fixture-only");
+  expect(Object.values(downloadReq.headers)).toContain("me");
+  await app.press("id:file-retry");
+  await app.waitFor("text:" + zh.error.downloadSize);
+  expect(fileAttempts).toBe(2);
+
+  // Loaded image opens lightbox with zoom controls and closes cleanly
+  await app.waitFor("id:image-open");
+  await app.press("id:image-open");
+  await app.waitFor("id:image-lightbox");
+  expect(app.texts()).toContain("100%");
+  await app.press("id:image-zoom-in");
+  expect(app.texts()).toContain("125%");
+  await app.press("id:image-zoom-out");
+  expect(app.texts()).toContain("100%");
+  await app.press("id:image-lightbox-close");
+  expect(app.shows("id:image-lightbox")).toBe(false);
+});
+
+test("supports quote replies with jump highlighting and full thread conversations", async () => {
+  const sentPayloads: Record<string, unknown>[] = [];
+  const follows: string[] = [];
+  const unfollows: string[] = [];
+  const bob = { _id: "u-bob", username: "bob", name: "Bob" };
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: {
+        body: {
+          messages: [
+            { _id: "m1", rid: "one", msg: "Root message", ts: 100, u: bob, tcount: 1, tlm: 150, replies: [] },
+            {
+              _id: "m2",
+              rid: "one",
+              msg: "[ ](https://chat.example.org/tenant/channel/Lobby?msg=m1) Quoted reply",
+              ts: 200,
+              u: user,
+              attachments: [
+                {
+                  author_name: "Bob",
+                  message_link: "https://chat.example.org/tenant/channel/Lobby?msg=m1",
+                  text: "Root message",
+                },
+              ],
+            },
+            {
+              _id: "m3",
+              rid: "one",
+              msg: "[ ](https://chat.example.org/tenant/channel/Lobby?msg=gone) Orphan quote",
+              ts: 300,
+              u: user,
+              attachments: [
+                {
+                  author_name: "Bob",
+                  message_link: "https://chat.example.org/tenant/channel/Lobby?msg=gone",
+                  text: "Deleted message",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      ["POST " + v1 + "chat.sendMessage"]: (req) => {
+        const { message } = JSON.parse(req.body!);
+        sentPayloads.push(message);
+        return { body: { message: { ...message, ts: 500, u: user } } };
+      },
+      [v1 + "chat.getThreadMessages?*"]: {
+        body: {
+          messages: [{ _id: "tr1", rid: "one", tmid: "m1", msg: "First reply", ts: 150, u: bob }],
+        },
+      },
+      [v1 + "chat.getThreadsList?*"]: {
+        body: {
+          threads: [{ _id: "m1", rid: "one", msg: "Root message", ts: 100, u: bob, tcount: 2, tlm: 500 }],
+        },
+      },
+      ["POST " + v1 + "chat.followMessage"]: (req) => {
+        follows.push(JSON.parse(req.body!).mid);
+        return { body: { success: true } };
+      },
+      ["POST " + v1 + "chat.unfollowMessage"]: (req) => {
+        unfollows.push(JSON.parse(req.body!).mid);
+        return { body: { success: true } };
+      },
+      "https://chat.example.org/tenant/avatar/bob?*": { status: 404, body: "" },
+    },
+  });
+  await login(app);
+  await app.waitFor("id:quoted-m1");
+  expect(app.texts()).toContain("Quoted reply");
+  expect(app.texts().some((s) => s.includes("?msg=m1"))).toBe(false);
+
+  // Clicking loaded quote highlights it; clicking missing quote shows notice
+  await app.press("id:quoted-m1");
+  expect(app.shows("id:quote-missing")).toBe(false);
+  await app.press("id:quoted-gone");
+  await app.waitFor("id:quote-missing");
+
+  // Hover message -> quote -> send verifies official Rocket.Chat quote link format
+  await app.hover("id:message-m1");
+  await app.press("id:quote");
+  await app.waitFor("id:quote-banner");
+  await app.type("id:composer", "Agreed!");
+  await app.press("id:send");
+  await app.waitUntil(() => sentPayloads.length === 1);
+  expect(sentPayloads[0].msg).toBe("[ ](https://chat.example.org/tenant/channel/Lobby?msg=m1) Agreed!");
+  expect(app.shows("id:quote-banner")).toBe(false);
+
+  // Open thread from summary pill, send reply with tshow (auto-follows), then unfollow and re-follow
+  await app.press("id:thread-summary-m1");
+  await app.waitFor("id:thread-panel");
+  await app.waitFor("id:thread-reply-tr1");
+  await app.type("id:thread-composer", "Thread broadcast");
+  await app.press("id:thread-also-send");
+  await app.press("id:thread-send");
+  await app.waitUntil(() => sentPayloads.length === 2);
+  expect(sentPayloads[1]).toMatchObject({ tmid: "m1", tshow: true, msg: "Thread broadcast" });
+  expect(app.texts()).toContain("Thread broadcast");
+  expect(app.texts()).toContain(zh.thread.following);
+
+  await app.press("id:thread-follow");
+  await app.waitUntil(() => unfollows.length === 1);
+  expect(unfollows).toEqual(["m1"]);
+  expect(app.texts()).toContain(zh.thread.follow);
+  await app.press("id:thread-follow");
+  await app.waitUntil(() => follows.length === 1);
+  expect(follows).toEqual(["m1"]);
+  expect(app.texts()).toContain(zh.thread.following);
+
+  await app.press("id:thread-back");
+  await app.waitFor("id:threads-panel");
+  await app.waitFor("id:thread-item-m1");
+  await app.keyboard.press("Escape");
+  expect(app.shows("id:threads-panel")).toBe(false);
+  expect(app.window("main").state()?.visible).toBe(true);
+});
+
+test("autocompletes @mentions and #channels with keyboard navigation and Escape dismissal", async () => {
+  const sent: string[] = [];
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "users.autocomplete?*"]: {
+        body: {
+          items: [
+            { username: "alice", name: "Alice Chen" },
+            { username: "bob", name: "Bob Li" },
+          ],
+        },
+      },
+      [v1 + "rooms.autocomplete.channelAndPrivate?*"]: {
+        body: {
+          items: [{ _id: "r3", name: "engineering", fname: "Engineering", t: "c" }],
+        },
+      },
+      ["POST " + v1 + "chat.sendMessage"]: (req) => {
+        const { message } = JSON.parse(req.body!);
+        sent.push(message.msg);
+        return { body: { message: { ...message, ts: 500, u: user } } };
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+
+  // Type @ -> suggestions popup -> ArrowDown + Enter selects second user without sending
+  await app.type("id:composer", "Hi @");
+  await app.waitFor("id:suggestion-alice");
+  await app.waitFor("id:suggestion-bob");
+  await app.waitFor("id:suggestion-all");
+  await app.keyboard.press("ArrowDown");
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => !app.shows("id:composer-suggestions"));
+  expect(app.value("id:composer")).toBe("Hi @bob ");
+  expect(sent).toHaveLength(0);
+
+  // Escape dismisses active suggestion popup without hiding window
+  await app.type("id:composer", "@al");
+  await app.waitFor("id:suggestion-alice");
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("id:composer-suggestions"));
+  expect(app.window("main").state()?.visible).toBe(true);
+  await app.clear("id:composer");
+
+  // #channel autocomplete selects room via Tab without sending, then Enter sends final text
+  await app.type("id:composer", "See #eng");
+  await app.waitFor("id:suggestion-engineering");
+  await app.keyboard.press("Tab");
+  await app.waitUntil(() => !app.shows("id:composer-suggestions"));
+  expect(app.value("id:composer")).toBe("See #engineering ");
+  expect(sent).toHaveLength(0);
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => sent.length === 1);
+  expect(sent).toEqual(["See #engineering"]);
 });

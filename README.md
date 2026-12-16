@@ -24,9 +24,9 @@ nsh run
 The **Local demo** tab opens with sample conversations. You can search rooms, compose, edit, delete or download messages and change themes without a network connection. The demo sends nothing to a server.
 
 1. Click **+** or **Connect to a workspace**. Enter a trusted Rocket.Chat base URL, including any deployment subpath, and sign in with your username or email and password. The client requires HTTPS except on loopback.
-2. Switch workspaces in the tab bar. Select a team, channel or direct message in the sidebar. Use the star to pin a conversation to Favorites.
-3. Press Enter to send and Shift+Enter to add a line. Use the paperclip in a connected room to select a file up to 16 MiB. Sending uploads the file and confirms it with the workspace. The server can impose a lower limit.
-4. Use Ctrl+K to find a room and Ctrl+F to filter loaded messages. On macOS use Command. Hover over a message for actions. Click the account avatar to sign out.
+2. Switch workspaces in the tab bar. Click **+** in the toolbar to start a 1:1 or group DM, create a public/private/read-only channel, or browse and join directory channels. Select a team, channel or direct message in the sidebar, star a room to pin it to Favorites, or leave/close a room from Room Info.
+3. Press Enter to send and Shift+Enter to add a line. Type `@` or `#` for member, `@all`/`@here` and channel autocomplete. Use the paperclip in a connected room to select a file up to 16 MiB. Sending uploads the file and confirms it with the workspace. The server can impose a lower limit.
+4. Use Ctrl+K to find a room and Ctrl+F to filter loaded messages. On macOS use Command. Hover over a message to quote, reply in a thread, copy, edit or delete; use the header Threads button to browse room threads. Click the account avatar to sign out.
 
 ## Rich text
 
@@ -42,7 +42,7 @@ In direct messages, groups and channels, the line below the composer shows who i
 
 Preview a selected image in the composer before sending. In the timeline, the client reserves space using the image dimensions and shows a [blurred preview while loading](docs/image-loading-en.png) when available. The [loaded image](docs/image-loaded-en.png) replaces it in place. Click the filename to collapse or expand the image, or click a failed preview to retry. The client honors account and workspace preferences for automatic loading and collapsed media.
 
-Previews support PNG, JPEG, GIF and WebP served directly by the workspace, up to 16 MiB per preview. The client prefers server-generated thumbnails and skips external images, redirects and encrypted messages.
+Previews support PNG, JPEG, GIF and WebP served directly by the workspace, up to 16 MiB per preview. The client prefers server-generated thumbnails and skips external images, redirects and encrypted messages. Open a loaded image in the native lightbox to zoom or save it; non-image attachments show a file card with authenticated same-origin download to your Downloads folder (up to 8 MiB per write, with safe filename sanitization and collision handling).
 
 ## Export messages
 
@@ -66,7 +66,7 @@ Click your avatar to open the [account menu](docs/account.png). Choose **Online*
 
 - **Profile** lets you edit your name, username, nickname, email and bio. Preview a local image, enter an HTTPS image URL or reset the avatar. Choose **Save avatar** to apply the change. Local PNG, JPEG, GIF and WebP images can be up to 8 MiB, subject to workspace limits.
 - **Security** lets you enter and confirm a new password. When prompted, verify the change with your current password, authenticator code or email code. The client respects published account restrictions. The workspace validates each change.
-- **Preferences** controls language, appearance and tray indicators on this device. **Sign out** in the avatar menu ends the current account session.
+- **Preferences** controls language, appearance, tray indicators and desktop notifications (enable/disable and message preview privacy) on this device. **Sign out** in the avatar menu ends the current account session.
 
 In the local demo you can try presence and preferences. Sign in to change your profile or password.
 
@@ -93,7 +93,7 @@ Hover over the icon in the first three modes for the full unread total. The sett
 
 ## Data and compatibility
 
-This is an early implementation targeting the Rocket.Chat 9.1 API. Passwords, session tokens and per-room drafts stay in memory. Message history stays in memory unless you explicitly export it. Sign in again after restarting. Use **Sign out** to request server-side logout before quitting the app. Encrypted rooms block plaintext sending. SSO, two-factor login, offline storage and calls are still pending. See [progress and test boundaries](PROGRESS.md).
+This is an early implementation targeting the Rocket.Chat 9.1 API. Workspace session tokens and the last selected room are persisted in app-private storage to restore accounts across restarts (passwords are never stored; transient offline errors retain sessions, expired 401 tokens are dropped with a notice, and **Sign out** clears local tokens immediately and requests server logout). Message history and drafts stay in memory unless explicitly exported or downloaded. Encrypted rooms block plaintext sending and desktop notifications never leak ciphertext. SSO, two-factor login, offline storage and calls are still pending. See [progress and test boundaries](PROGRESS.md).
 
 On Linux, the stock NSH development host loads GTK 4 and WebKitGTK 6 libraries even for a native-only interface. Fedora provides them as `gtk4`, `webkitgtk6.0` and `javascriptcoregtk6.0`. A trimmed Linux runner built by NSH with GTK development packages can omit the web engine. App code lives in TS and TSX files.
 

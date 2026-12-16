@@ -52,7 +52,7 @@
   "login": {
     "back": "返回",
     "connect": "连接工作区",
-    "description": "使用 Rocket.Chat 账号登录。凭据只在本次运行中保留。",
+    "description": "使用 Rocket.Chat 账号登录。登录令牌保存在本机并在退出时清除。",
     "address": "服务器地址",
     "user": "用户名或邮箱",
     "password": "密码",
@@ -95,6 +95,13 @@
     "expand": "展开图片",
     "collapse": "收起图片"
   },
+  "file": {
+    "download": "下载文件",
+    "save": "另存为",
+    "downloading": "正在下载…",
+    "retry": "重试下载",
+    "saved": "已保存到 %{path}"
+  },
   "composer": {
     "editing": "正在编辑消息",
     "cancel": "取消编辑",
@@ -123,6 +130,27 @@
     "delete": "删除",
     "confirm": "确定删除这条消息？",
     "cancel": "取消"
+  },
+  "quote": {
+    "action": "引用回复",
+    "replyingTo": "引用 %{author}",
+    "cancel": "取消引用",
+    "missing": "原消息未加载或已被删除。"
+  },
+  "thread": {
+    "title": "线程",
+    "list": "线程列表",
+    "reply": "在线程中回复",
+    "empty": "暂无线程",
+    "noReplies": "暂无回复，发送第一条线程消息吧。",
+    "replyPlaceholder": "在线程中回复…",
+    "alsoSend": "同时发送到当前会话",
+    "follow": "关注",
+    "following": "已关注"
+  },
+  "mention": {
+    "all": "通知所有人",
+    "here": "通知在线成员"
   },
   "export": {
     "weekdays": "日,一,二,三,四,五,六",
@@ -187,6 +215,30 @@
     "noMatches": "没有匹配的消息",
     "noMessages": "暂无消息"
   },
+  "rooms": {
+    "title": "新建私聊或频道",
+    "tabDm": "新建私聊",
+    "tabCreate": "创建频道",
+    "tabBrowse": "浏览频道",
+    "dmHint": "选择一名成员发起私聊，或选择多名成员建立多人私聊。",
+    "startDm": "开始私聊",
+    "name": "频道名称",
+    "nameHint": "例如 project-updates",
+    "public": "公开频道",
+    "private": "私有频道",
+    "readonly": "只读频道",
+    "members": "邀请成员（可选）",
+    "create": "创建频道",
+    "browseHint": "搜索可加入的公开频道",
+    "joinCode": "输入加入口令",
+    "join": "加入",
+    "open": "打开",
+    "noChannels": "未找到公开频道",
+    "leave": "退出频道",
+    "closeDm": "关闭私聊",
+    "confirmLeave": "确定退出「%{name}」？",
+    "confirmCloseDm": "确定关闭与「%{name}」的私聊？"
+  },
   "tray": {
     "show": "显示",
     "quit": "退出",
@@ -199,8 +251,17 @@
     "blink": "闪烁",
     "off": "不显示"
   },
+  "notifications": {
+    "title": "系统消息通知",
+    "enabled": "已开启通知",
+    "disabled": "已关闭通知",
+    "previewOn": "显示正文预览",
+    "previewOff": "隐藏正文预览",
+    "hiddenBody": "你收到了一条新消息"
+  },
   "error": {
     "exportSize": "文件超过 8 MiB，请分批下载。",
+    "downloadSize": "文件超过 8 MiB，当前版本暂不支持单次下载大于 8 MiB 的文件。",
     "exportRecipient": "请选择工作区成员或填写收件邮箱。",
     "exportEmail": "请检查邮箱格式，多个邮箱之间使用逗号。",
     "exportDates": "请检查日期，开始日期不能晚于结束日期。",
@@ -218,6 +279,7 @@
     "restricted": "此工作区当前限制发送消息",
     "twoFactor": "此工作区要求二次验证，当前版本仅支持密码登录",
     "unauthorized": "账号或密码有误，或登录已过期",
+    "sessionExpired": "已保存的工作区登录已失效，请重新登录",
     "forbidden": "当前账号无权执行此操作",
     "rateLimit": "请求太频繁，请稍后重试",
     "http": "工作区请求失败 (HTTP %{status})",
@@ -242,7 +304,12 @@
     "passwordPolicy": "请使用符合工作区规则且未用过的新密码。",
     "verification": "身份验证失败，请检查当前密码或验证码。",
     "profileRefresh": "已提交更改，暂时无法获取最新资料。请稍后刷新。",
-    "exportChooseUser": "请点选匹配的工作区成员，或清空搜索框。"
+    "exportChooseUser": "请点选匹配的工作区成员，或清空搜索框。",
+    "dmRecipient": "请至少选择一名私聊成员。",
+    "channelName": "频道名称无效。",
+    "channelDuplicate": "已存在同名频道，请换一个名称。",
+    "lastOwner": "你是该频道最后一名所有者，无法直接退出。",
+    "joinCode": "加入该频道需要正确的口令。"
   },
   "sample": {
     "me": "我",

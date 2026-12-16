@@ -4,6 +4,7 @@ export interface WireFile {
   _id?: string;
   name?: string;
   type?: string;
+  size?: number;
 }
 
 export interface WireAttachment {
@@ -20,6 +21,11 @@ export interface WireAttachment {
   image_alt?: string;
   description?: string;
   collapsed?: boolean;
+  author_name?: string;
+  author_link?: string;
+  author_icon?: string;
+  message_link?: string;
+  text?: string;
 }
 
 export interface AttachmentImage {
@@ -31,6 +37,14 @@ export interface AttachmentImage {
   alt?: string;
   description?: string;
   collapsed?: boolean;
+}
+
+export interface AttachmentFile {
+  title: string;
+  url: string;
+  size?: number;
+  type?: string;
+  description?: string;
 }
 
 export function imageType(value?: string | null) {
@@ -87,6 +101,60 @@ export function messageImages(file?: WireFile, attachments?: WireAttachment[]) {
   return images.length ? images : undefined;
 }
 
+export function messageFiles(file?: WireFile, attachments?: WireAttachment[]) {
+  const files: AttachmentFile[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(attachments)) {
+    for (const item of attachments) {
+      if (item?.image_url && (!item.image_type || imageType(item.image_type))) continue;
+      const link = typeof item?.title_link === "string" ? item.title_link : "";
+      if (!link.includes("/file-upload/")) continue;
+      if (seen.has(link)) continue;
+      seen.add(link);
+      files.push({
+        title: item.title || file?.name || "",
+        url: link,
+        size: file?.size,
+        type: file?.type,
+        description: item.description,
+      });
+    }
+  }
+  if (!files.length && !imageType(file?.type) && file?._id && file.name) {
+    const hasImageAttachment = Array.isArray(attachments) && attachments.some((item) => !!item?.image_url);
+    if (!hasImageAttachment) {
+      files.push({
+        title: file.name,
+        url: "/file-upload/" + encodeURIComponent(file._id) + "/" + encodeURIComponent(file.name),
+        size: file.size,
+        type: file.type,
+      });
+    }
+  }
+  return files.length ? files : undefined;
+}
+
+export function safeFileName(raw: string) {
+  const leaf =
+    raw
+      .split(/[\\/]+/)
+      .filter(Boolean)
+      .pop() ?? "";
+  let out = "";
+  for (const ch of leaf) {
+    out += ch.charCodeAt(0) < 32 || '<>:"/\\|?*'.includes(ch) ? "_" : ch;
+  }
+  const cleaned = out.replace(/_+/g, "_").replace(/^\.+/, "").trim().slice(0, 120);
+  return cleaned || "attachment";
+}
+
+export function formatBytes(bytes?: number) {
+  if (!bytes || !Number.isFinite(bytes) || bytes < 0) return "";
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+  return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+}
+
 // Rebuild only the workspace's file route. Never forward credentials to a URL
 // chosen by message text, another tenant, or an attachment's download link.
 export function imageURL(base: string, source: string) {
@@ -139,4 +207,29 @@ export async function readImage(response: Response) {
   }
   if (!size) throw new Error("Empty image");
   return "data:" + type + ";base64," + Buffer.concat(chunks, size).toString("base64");
+}
+
+export async function readBinary(response: Response, maxBytes: number) {
+  if (!response.ok || !response.body) {
+    await response.body?.cancel();
+    throw new Error("Download failed");
+  }
+  if (Number(response.headers.get("content-length")) > maxBytes) {
+    await response.body.cancel();
+    throw new Error("TOO_LARGE");
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel();
+      throw new Error("TOO_LARGE");
+    }
+    chunks.push(value);
+  }
+  return new Uint8Array(Buffer.concat(chunks, size));
 }

@@ -174,6 +174,7 @@ export function Toolbar(p: {
   open: () => void;
   go: (by: number) => void;
   refresh: () => void;
+  createRoom?: () => void;
 }) {
   return (
     <View
@@ -187,10 +188,19 @@ export function Toolbar(p: {
       }}
     >
       <View
-        style={{ flexDirection: "row", width: windowSize().width > 900 ? 260 : 75, alignItems: "center" }}
+        style={{
+          flexDirection: "row",
+          width: windowSize().width > 900 ? 260 : p.createRoom ? 104 : 75,
+          alignItems: "center",
+        }}
       >
         <Tool id="toggle" rail label={t("nav.toggle")} icon="menu" action={p.toggle} />
         <Tool id="refresh" rail label={t("nav.refreshAll")} icon="refresh" action={p.refresh} />
+        <If when={p.createRoom}>
+          {(openCreate) => (
+            <Tool id="new-room" rail label={t("rooms.title")} icon="plus" action={openCreate()} />
+          )}
+        </If>
       </View>
       <View
         style={{
@@ -309,7 +319,14 @@ export function Sidebar(p: {
                           }}
                           hoverStyle={{ backgroundColor: active() ? c().railActive : c().railHover }}
                         >
-                          <Avatar name={room().name} size={27} square />
+                          <Avatar
+                            name={room().name}
+                            src={
+                              room().section === "direct" ? p.workspace.avatarOf(room().username) : undefined
+                            }
+                            size={27}
+                            square
+                          />
                           <Icon name={roomIcon(room())} color={c().railMuted} size={15} />
                           <Text
                             style={{

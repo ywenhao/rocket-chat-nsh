@@ -52,7 +52,7 @@
   "login": {
     "back": "Back",
     "connect": "Connect to a workspace",
-    "description": "Sign in with your Rocket.Chat account. Credentials stay in memory until you quit.",
+    "description": "Sign in with your Rocket.Chat account. Your session token is saved locally and cleared on sign-out.",
     "address": "Server URL",
     "user": "Username or email",
     "password": "Password",
@@ -95,6 +95,13 @@
     "expand": "Expand image",
     "collapse": "Collapse image"
   },
+  "file": {
+    "download": "Download file",
+    "save": "Save",
+    "downloading": "Downloading…",
+    "retry": "Retry download",
+    "saved": "Saved to %{path}"
+  },
   "composer": {
     "editing": "Editing message",
     "cancel": "Cancel editing",
@@ -123,6 +130,27 @@
     "delete": "Delete",
     "confirm": "Delete this message?",
     "cancel": "Cancel"
+  },
+  "quote": {
+    "action": "Quote",
+    "replyingTo": "Replying to %{author}",
+    "cancel": "Cancel quote",
+    "missing": "Original message is not loaded or was deleted."
+  },
+  "thread": {
+    "title": "Thread",
+    "list": "Threads",
+    "reply": "Reply in thread",
+    "empty": "No threads yet",
+    "noReplies": "No replies yet. Start the thread below.",
+    "replyPlaceholder": "Reply in thread…",
+    "alsoSend": "Also send to channel",
+    "follow": "Follow",
+    "following": "Following"
+  },
+  "mention": {
+    "all": "Notify everyone in this room",
+    "here": "Notify online members"
   },
   "export": {
     "weekdays": "Su,Mo,Tu,We,Th,Fr,Sa",
@@ -187,6 +215,30 @@
     "noMatches": "No matching messages",
     "noMessages": "No messages yet"
   },
+  "rooms": {
+    "title": "New chat or channel",
+    "tabDm": "Direct message",
+    "tabCreate": "Create channel",
+    "tabBrowse": "Browse channels",
+    "dmHint": "Choose one member for a direct message, or several for a group direct message.",
+    "startDm": "Start chat",
+    "name": "Channel name",
+    "nameHint": "e.g. project-updates",
+    "public": "Public",
+    "private": "Private",
+    "readonly": "Read-only",
+    "members": "Invite members (optional)",
+    "create": "Create channel",
+    "browseHint": "Search public channels to join",
+    "joinCode": "Enter join code",
+    "join": "Join",
+    "open": "Open",
+    "noChannels": "No public channels found",
+    "leave": "Leave channel",
+    "closeDm": "Hide direct message",
+    "confirmLeave": "Leave %{name}?",
+    "confirmCloseDm": "Hide direct message with %{name}?"
+  },
   "tray": {
     "show": "Show",
     "quit": "Quit",
@@ -199,8 +251,17 @@
     "blink": "Blink",
     "off": "Off"
   },
+  "notifications": {
+    "title": "Desktop notifications",
+    "enabled": "Notifications on",
+    "disabled": "Notifications off",
+    "previewOn": "Show message preview",
+    "previewOff": "Hide message preview",
+    "hiddenBody": "You have a new message"
+  },
   "error": {
     "exportSize": "File exceeds 8 MiB. Download fewer messages at a time.",
+    "downloadSize": "File exceeds 8 MiB. Files over 8 MiB cannot be saved in this version.",
     "exportRecipient": "Select a workspace member or enter a recipient email.",
     "exportEmail": "Check the email addresses and separate them with commas.",
     "exportDates": "Check the dates. The start date cannot be after the end date.",
@@ -218,6 +279,7 @@
     "restricted": "This workspace currently restricts sending messages.",
     "twoFactor": "This workspace requires two-factor authentication. This version supports password sign-in only.",
     "unauthorized": "Invalid credentials or expired session.",
+    "sessionExpired": "A saved workspace session expired. Please sign in again.",
     "forbidden": "Your account does not have permission to do this.",
     "rateLimit": "Too many requests. Try again later.",
     "http": "Workspace request failed (HTTP %{status}).",
@@ -242,7 +304,12 @@
     "passwordPolicy": "Choose a new, unused password that meets your workspace policy.",
     "verification": "Verification failed. Check your password or verification code.",
     "profileRefresh": "Changes submitted. Refresh later to see the updated profile.",
-    "exportChooseUser": "Select a matching user or clear the search."
+    "exportChooseUser": "Select a matching user or clear the search.",
+    "dmRecipient": "Select at least one member.",
+    "channelName": "Enter a valid channel name.",
+    "channelDuplicate": "A channel with that name already exists.",
+    "lastOwner": "You are the last owner of this room and cannot leave.",
+    "joinCode": "Enter a valid join code to join this channel."
   },
   "sample": {
     "me": "Me",

@@ -9,6 +9,13 @@
 ## 已实现
 
 - [x] 工作区标签栏、切换与添加账号、窄窗收起侧栏
+- [x] 多工作区登录会话持久化与重启恢复（恢复当前工作区及上次打开的房间；离线/临时故障保留会话，401 失效提示并清理，退出登录立即清除令牌，不保存密码）
+- [x] 原生桌面系统通知（`stream-notify-user` 实时通知流、去重、忙碌勿扰与前台当前房间静默、加密消息隐私保护、偏好开关与预览开关、点击聚焦对应工作区/房间/线程、`Notifications.setBadge` 角标同步）
+- [x] 其他成员真实头像（消息列表与单人私聊同源鉴权加载、200 条有界缓存与 `updateAvatar` 实时刷新）
+- [x] 新建单人/多人私聊、创建公开/私有/只读频道、浏览并加入公开频道（含加入口令重试）及在会话信息内确认后退出频道或关闭私聊
+- [x] 非图片文件附件卡片同源鉴权下载（保存至下载目录、文件名净化、冲突重命名、8 MiB 限制、取消/重试/复制路径）与已加载图片原生大图弹窗（缩放与另存）
+- [x] 引用回复（悬停引用、引用横幅、官方链接格式、引用块展示与点击回跳高亮/缺失提示）与线程侧栏（线程列表、线程详情回复、`tshow` 同时发到频道、关注/取消关注、独立草稿与实时线程消息分流）
+- [x] `@` 成员（含 `@all`/`@here`）与 `#` 频道原生自动补全浮层（支持键盘上下选择、Enter/Tab 填入继续输入与 Esc 仅收起浮层）
 - [x] 自绘标题栏与窗口按钮，支持拖动、双击、四边和四角缩放、最小化、最大化／还原及退出全屏
 - [x] 聊天室搜索、分组折叠、收藏、未读计数、已读请求
 - [x] [头像菜单](docs/account.png)与[独立设置弹窗](docs/preferences.png)，分为资料、账号安全和偏好设置，打开时暂停自动已读
@@ -52,25 +59,26 @@
 
 ## 已执行的验证
 
-| 条件                      | 结果                                                                                                                   | 边界                                                                                                 |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| 开发工具                  | `pnpm run check` 和本地 `actionlint` 校验通过                                                                          | 类型、Oxlint、Oxfmt 和生成图标一致性                                                                 |
-| Linux · NSH 0.9.0         | `nsh check`、`nsh test --release`、`nsh build --release` 通过                                                          | [应用测试](App.test.tsx)和[活动测试](Activity.test.ts)共 67 项，使用合成响应，不依赖真实账号         |
-| 导出消息                  | 本地模拟服务核对两种邮件请求、拒绝和部分收件人缺失处理。GTK4 实测 JSON 文件、PDF 图片及中英文文字提取、日历和窄窗      | 无真实邮件发送。NSH 0.9 单次写入上限 8 MiB，PDF 使用原生画布排版并附可提取文字，图片不可用时保留说明 |
-| 输入和上传状态            | 验证私聊、群组、频道、排除本人和线程、切房、断线重订阅、慢上传续报、失败清理和 15 秒超时                               | 本地 REST 与 DDP 模拟服务。Linux 发行包另测工作区姓名设置延迟响应                                    |
-| 图片预览                  | GTK4 窗口验证带鉴权的图片请求、模糊预览、清晰图原位替换、拒绝访问及损坏图片后的手动重试                                | 使用模拟工作区和合成图片。自动化测试覆盖窄窗口、默认折叠、按需加载和拦截外站请求                     |
-| 自绘标题栏                | Linux 发行包验证窗口拖动、双击、最小化、最大化／还原、退出全屏、八个方向缩放、关闭隐藏与托盘恢复                       | 隔离的 X11 和 Openbox 会话。三平台模拟布局检查覆盖窄窗和中英文，Windows 和 macOS 尚未实机验证        |
-| Fedora 45，GTK4 原生窗口  | 检查亮暗主题、窗口伸缩、登录、选房和键盘输入                                                                           | [亮色截图](docs/light.png)与[暗色截图](docs/dark.png)来自本地体验                                    |
-| Linux 富文本              | 编辑、引用、链接、列表、代码块、切换房间和失败重试等测试通过，Linux 压缩包实测键盘输入和发送                           | [本地体验截图](docs/rich-text.png)，使用模拟服务检查发送内容，输入法组合输入通过无界面模拟           |
-| 中英文切换                | 检查首选语言、非中文回退、手动切换、重启恢复、草稿与登录表单保留、已显示的错误文案和托盘更新                           | [英文亮色](docs/light-en.png)与[英文暗色](docs/dark-en.png)来自本地体验，另测 620 × 475 窄窗         |
-| 账号与偏好设置            | 模拟请求覆盖资料差异提交、头像预览和重置、三种身份验证、密码策略、工作区权限限制和账号隔离                             | 未修改真实用户资料或密码                                                                             |
-| Linux 发行包              | 解压后在隔离的 X11 和 D-Bus 会话验证四种状态及勾选、显示、单击恢复、退出，620 × 475 下检查设置页面                     | 回环 REST 和 WebSocket 服务验证托盘和头像菜单双向同步、本人状态推送、资料保存与当前密码摘要          |
-| Linux 托盘                | 验证 Esc 隐藏、单击和菜单恢复、退出、四种托盘模式、隐藏时闪烁、未读清零、数字上限和重启恢复                            | GTK4 精简包，隔离的 X11 和 D-Bus 会话，模拟服务提供未读变化，未覆盖所有桌面面板                      |
-| KDE Plasma 托盘           | 闪烁时原图与全透明 PNG 交替，逐像素对比只有 22 × 22 图标区域变化。单击透明位置可恢复主窗口                             | 隔离的 KDE 系统托盘组件，未在 Windows 和 macOS 实测                                                  |
-| 回环 REST 和 DDP 模拟服务 | 两个账号之间收发、草稿隔离、重复推送去重、退出通过                                                                     | 使用规格库的模拟服务，未操作外部工作区                                                               |
-| 临时故障测试              | 丢弃发送响应后通过原消息号找回记录，断开 WebSocket 后恢复订阅并取回期间新增的消息                                      | 单房间小样本，未验证多页缺口                                                                         |
-| Linux x86_64 精简包       | 解压打包产物并独立启动，动态依赖中没有 WebKitGTK 和 JavaScriptCore                                                     | 预编译开发宿主与精简发行运行器的依赖不同                                                             |
-| GitHub Actions            | [f1874fd](https://github.com/ywenhao/rocket-chat-nsh/actions/runs/49809994994) 质量检查与 Linux、macOS、Windows 全通过 | 三平台无界面测试各 67 项全通过，均完成发行包构建、图标校验并归档，仍待 Windows 与 macOS 实机验收     |
+| 条件                      | 结果                                                                                                                                                                     | 边界                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| 开发工具                  | `pnpm run check` 和本地 `actionlint` 校验通过                                                                                                                            | 类型、Oxlint、Oxfmt 和生成图标一致性                                                                 |
+| Linux · NSH 0.9.0         | `nsh check`、`nsh test --release`、`nsh build --release` 通过                                                                                                            | [应用测试](App.test.tsx)和[活动测试](Activity.test.ts)共 77 项，使用合成响应，不依赖真实账号         |
+| P0 核心聊天与桌面能力     | 覆盖登录会话恢复/401清理/离线保留、通知开关与过滤/隐私、他人同源头像缓存、新建私聊与频道增删/口令加入、附件下载限额与大图弹窗、引用回跳与线程侧栏、以及 `@`/`#` 键盘补全 | 自动化测试通过（77/77），尚未在真实 Rocket.Chat 工作区与 Windows/macOS 实机验收                      |
+| 导出消息                  | 本地模拟服务核对两种邮件请求、拒绝和部分收件人缺失处理。GTK4 实测 JSON 文件、PDF 图片及中英文文字提取、日历和窄窗                                                        | 无真实邮件发送。NSH 0.9 单次写入上限 8 MiB，PDF 使用原生画布排版并附可提取文字，图片不可用时保留说明 |
+| 输入和上传状态            | 验证私聊、群组、频道、排除本人和线程、切房、断线重订阅、慢上传续报、失败清理和 15 秒超时                                                                                 | 本地 REST 与 DDP 模拟服务。Linux 发行包另测工作区姓名设置延迟响应                                    |
+| 图片预览                  | GTK4 窗口验证带鉴权的图片请求、模糊预览、清晰图原位替换、拒绝访问及损坏图片后的手动重试                                                                                  | 使用模拟工作区和合成图片。自动化测试覆盖窄窗口、默认折叠、按需加载和拦截外站请求                     |
+| 自绘标题栏                | Linux 发行包验证窗口拖动、双击、最小化、最大化／还原、退出全屏、八个方向缩放、关闭隐藏与托盘恢复                                                                         | 隔离的 X11 和 Openbox 会话。三平台模拟布局检查覆盖窄窗和中英文，Windows 和 macOS 尚未实机验证        |
+| Fedora 45，GTK4 原生窗口  | 检查亮暗主题、窗口伸缩、登录、选房和键盘输入                                                                                                                             | [亮色截图](docs/light.png)与[暗色截图](docs/dark.png)来自本地体验                                    |
+| Linux 富文本              | 编辑、引用、链接、列表、代码块、切换房间和失败重试等测试通过，Linux 压缩包实测键盘输入和发送                                                                             | [本地体验截图](docs/rich-text.png)，使用模拟服务检查发送内容，输入法组合输入通过无界面模拟           |
+| 中英文切换                | 检查首选语言、非中文回退、手动切换、重启恢复、草稿与登录表单保留、已显示的错误文案和托盘更新                                                                             | [英文亮色](docs/light-en.png)与[英文暗色](docs/dark-en.png)来自本地体验，另测 620 × 475 窄窗         |
+| 账号与偏好设置            | 模拟请求覆盖资料差异提交、头像预览和重置、三种身份验证、密码策略、工作区权限限制和账号隔离                                                                               | 未修改真实用户资料或密码                                                                             |
+| Linux 发行包              | 解压后在隔离的 X11 和 D-Bus 会话验证四种状态及勾选、显示、单击恢复、退出，620 × 475 下检查设置页面                                                                       | 回环 REST 和 WebSocket 服务验证托盘和头像菜单双向同步、本人状态推送、资料保存与当前密码摘要          |
+| Linux 托盘                | 验证 Esc 隐藏、单击和菜单恢复、退出、四种托盘模式、隐藏时闪烁、未读清零、数字上限和重启恢复                                                                              | GTK4 精简包，隔离的 X11 和 D-Bus 会话，模拟服务提供未读变化，未覆盖所有桌面面板                      |
+| KDE Plasma 托盘           | 闪烁时原图与全透明 PNG 交替，逐像素对比只有 22 × 22 图标区域变化。单击透明位置可恢复主窗口                                                                               | 隔离的 KDE 系统托盘组件，未在 Windows 和 macOS 实测                                                  |
+| 回环 REST 和 DDP 模拟服务 | 两个账号之间收发、草稿隔离、重复推送去重、退出通过                                                                                                                       | 使用规格库的模拟服务，未操作外部工作区                                                               |
+| 临时故障测试              | 丢弃发送响应后通过原消息号找回记录，断开 WebSocket 后恢复订阅并取回期间新增的消息                                                                                        | 单房间小样本，未验证多页缺口                                                                         |
+| Linux x86_64 精简包       | 解压打包产物并独立启动，动态依赖中没有 WebKitGTK 和 JavaScriptCore                                                                                                       | 预编译开发宿主与精简发行运行器的依赖不同                                                             |
+| GitHub Actions            | [f1874fd](https://github.com/ywenhao/rocket-chat-nsh/actions/runs/49809994994) 质量检查与 Linux、macOS、Windows 全通过                                                   | 三平台无界面测试各 67 项全通过，均完成发行包构建、图标校验并归档，仍待 Windows 与 macOS 实机验收     |
 
 ## 实现入口
 
@@ -78,8 +86,8 @@
 - [头像菜单](src/AccountMenu.tsx) · [设置弹窗与偏好](src/Settings.tsx) · [资料、头像和账号安全](src/Profile.tsx)
 - [颜色与外观偏好](src/theme.ts) · [原生控件和图标](src/ui.tsx) · [合成示例](src/sample.ts)
 - [语言偏好](src/language.ts) · [中文资源](locales/zh-CN.json) · [英文资源](locales/en.json) · [窗口与托盘](src/tray.ts)
-- [REST 与 DDP](src/protocol.ts) · [工作区会话与消息合并](src/workspace.ts)
-- [房间活动](src/activity.ts) · [图片解析与读取](src/images.ts) · [原生预览](src/ImageAttachment.tsx)
+- [REST 与 DDP](src/protocol.ts) · [工作区会话与消息合并](src/workspace.ts) · [登录会话持久化](src/sessions.ts) · [系统通知](src/notifications.ts)
+- [私聊与频道创建加入](src/Rooms.tsx) · [线程侧栏](src/ThreadPanel.tsx) · [房间活动](src/activity.ts) · [图片与文件解析](src/images.ts) · [图片大图与文件下载](src/ImageAttachment.tsx)
 - [导出面板](src/ExportPanel.tsx) · [权限、JSON 和本地保存](src/export.ts) · [PDF 生成](src/exportPdf.ts) · [官方导出面板](https://github.com/RocketChat/Rocket.Chat/blob/e206626ed35f1f72b23fc00418ae5054187b3340/apps/meteor/client/views/room/contextualBar/ExportMessages/ExportMessages.tsx) · [服务端导出接口](https://github.com/RocketChat/Rocket.Chat/blob/e206626ed35f1f72b23fc00418ae5054187b3340/apps/meteor/server/api/v1/rooms.ts#L1015)
 - 官方 Rocket.Chat 9.1 源码参考包括[活动上报](https://github.com/RocketChat/Rocket.Chat/blob/e206626ed35f1f72b23fc00418ae5054187b3340/apps/meteor/client/lib/UserAction.ts)、[输入框提示](https://github.com/RocketChat/Rocket.Chat/blob/e206626ed35f1f72b23fc00418ae5054187b3340/apps/meteor/client/views/room/composer/ComposerUserActionIndicator/ComposerUserActionIndicator.tsx)、[图片加载](https://github.com/RocketChat/Rocket.Chat/blob/e206626ed35f1f72b23fc00418ae5054187b3340/apps/meteor/client/components/message/content/attachments/structure/AttachmentImage.tsx)和[图片附件生成](https://github.com/RocketChat/Rocket.Chat/blob/e206626ed35f1f72b23fc00418ae5054187b3340/apps/meteor/server/meteor-methods/messages/sendFileMessage.ts)
 - [图标源文件](assets/icon.svg) · [图标生成和校验](scripts/icons.ts) · [开发命令](package.json)

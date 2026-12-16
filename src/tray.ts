@@ -152,6 +152,7 @@ export function setupTray(
   });
   cleanup(() => Tray.set(null));
   return {
+    show,
     escape,
     mode: () => mode() ?? "dot",
     select(choice: TrayMode) {

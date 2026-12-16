@@ -6,6 +6,7 @@ import { noticeText, type Language } from "./language";
 import { AccountForm } from "./Profile";
 import { palette as c, type Theme } from "./theme";
 import { trayModes, type setupTray } from "./tray";
+import type { setupNotifications } from "./notifications";
 import { Action, Avatar, Icon, LanguageSwitch, ThemeSwitch, Tool } from "./ui";
 import type { Workspace } from "./workspace";
 
@@ -13,6 +14,7 @@ interface PreferencesProps {
   theme: Theme;
   selectLanguage: (language: Language) => void;
   tray: ReturnType<typeof setupTray>;
+  notifications: ReturnType<typeof setupNotifications>;
 }
 
 const row = { flexDirection: "row", alignItems: "center", gap: 10 } as const;
@@ -73,6 +75,25 @@ function Preferences(p: PreferencesProps) {
             )}
           </Each>
         </RadioGroup>
+      </View>
+      <View style={{ alignItems: "flex-start", gap: 10 }}>
+        <Text style={label()}>{t("notifications.title")}</Text>
+        <View style={{ ...row, flexWrap: "wrap", gap: 8 }}>
+          <Action
+            id="notifications-toggle"
+            primary={p.notifications.enabled()}
+            label={t(p.notifications.enabled() ? "notifications.enabled" : "notifications.disabled")}
+            action={() => p.notifications.setEnabled(!p.notifications.enabled())}
+          />
+          <If when={p.notifications.enabled()}>
+            <Action
+              id="notifications-preview"
+              primary={p.notifications.preview()}
+              label={t(p.notifications.preview() ? "notifications.previewOn" : "notifications.previewOff")}
+              action={() => p.notifications.setPreview(!p.notifications.preview())}
+            />
+          </If>
+        </View>
       </View>
     </Scroll>
   );
@@ -244,7 +265,12 @@ export function Settings(
           <CustomStatus w={p.w} close={p.close} />
         </If>
         <If when={p.page === "preferences"}>
-          <Preferences theme={p.theme} tray={p.tray} selectLanguage={p.selectLanguage} />
+          <Preferences
+            theme={p.theme}
+            tray={p.tray}
+            notifications={p.notifications}
+            selectLanguage={p.selectLanguage}
+          />
         </If>
         <If when={p.page === "profile"}>
           <AccountForm w={p.w} security={false} />

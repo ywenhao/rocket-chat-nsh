@@ -3,6 +3,7 @@ import {
   openUrl,
   computed,
   effect,
+  type ListRef,
   type Signal,
   keymap,
   cleanup,
@@ -40,18 +41,23 @@ import {
   unsetLink,
   extendMarkRange,
   chain,
+  suggestion,
+  replaceSuggestion,
+  setSuggestionOpen,
+  exitSuggestion,
 } from "nsh/base";
 import { displayMessage, webLink } from "./richText";
 import { activityText } from "./activity";
 import { ExportMenu, ExportPanel, panelWidth, useExportSelection } from "./ExportPanel";
 import { selectable } from "./export";
-import { FileIcon, ImageAttachment } from "./ImageAttachment";
+import { FileAttachment, FileIcon, ImageAttachment } from "./ImageAttachment";
 import { imageURL, maxAttachmentBytes } from "./images";
 import { t } from "nsh/i18n";
 import { roomIcon } from "./Navigation";
+import { ThreadPanel } from "./ThreadPanel";
 import { palette as c } from "./theme";
 import { Action, Avatar, Icon, Tool } from "./ui";
-import type { Message, Room } from "./protocol";
+import { messageQuotes, stripLeadingQuote, type Message, type Room } from "./protocol";
 import type { Workspace } from "./workspace";
 
 function timeLabel(ts: number) {
@@ -78,6 +84,13 @@ const formats = [
 ] as const;
 const faces = ["😀", "🥳", "😄", "😊", "🤔", "😅", "👍", "👏", "✨", "🚀", "❤️", "🎉"];
 
+type SuggestionItem = {
+  kind: "mention" | "channel";
+  value: string;
+  label: string;
+  detail?: string;
+};
+
 function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
   const w = p.w;
   const rid = p.room.id;
@@ -85,23 +98,54 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
   const picker = signal(false);
   const linking = signal(false);
   const address = signal("");
+  const remoteSuggestions = signal<SuggestionItem[]>([]);
+  const suggestionIndex = signal(0);
   const locked = () => p.room.readonly || p.room.encrypted || w.sending() || w.status() === "expired";
   const disabled = () => locked() || linking() || (!w.outgoing() && !w.file());
   const revision = signal(0);
   const contentHeight = signal(0);
+  let lookupTimer: number | undefined;
+  let lookupVersion = 0;
+  let lastLookupKey = "";
+  let lastOpenKey = "";
+  const openState = { mention: false, channel: false };
+  const seenKeys = { mention: 0, channel: 0 };
   const active = (type: string) => {
     revision();
     return editor.isActive(type);
   };
   const submit = new RichEditorPlugin("chat-submit").captureKeys(["Enter", "Escape"], (key) => {
     if (!alive || editor.composing) return;
-    if (key === "Escape") p.hide();
-    else send();
+    const currentSuggestion = activeSuggestion();
+    if (key === "Escape") {
+      if (currentSuggestion) {
+        editor.run(exitSuggestion(currentSuggestion.kind));
+        return;
+      }
+      if (linking()) {
+        closeLink();
+        return;
+      }
+      if (picker()) {
+        picker.set(false);
+        return;
+      }
+      p.hide();
+      return;
+    }
+    if (currentSuggestion && currentSuggestion.state.open && suggestions().length > 0) {
+      const list = suggestions();
+      applySuggestion(list[Math.min(suggestionIndex(), list.length - 1)]);
+      return;
+    }
+    send();
   });
   submit.capturing = true;
   const editor = createRichEditor({
     doc: w.draft(),
     plugins: [
+      suggestion({ key: "mention", char: "@", captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"] }),
+      suggestion({ key: "channel", char: "#", captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"] }),
       submit,
       history(),
       // Bind Mod-a and Mod-e ahead of starterKeymap/baseKeymap: in NSH 0.9.0,
@@ -133,9 +177,177 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
   });
   if (w.draft()) editor.run(focus("end"));
   let alive = true;
-  editor.on("revision", ({ revision: next }) => revision.set(next));
+  const activeSuggestion = computed(() => {
+    revision();
+    if (locked()) return null;
+    const mention = editor.suggestion("mention");
+    if (mention?.active) return { kind: "mention" as const, state: mention };
+    const channel = editor.suggestion("channel");
+    if (channel?.active) return { kind: "channel" as const, state: channel };
+    return null;
+  });
+  const suggestions = computed<SuggestionItem[]>(() => {
+    const current = activeSuggestion();
+    if (!current) return [];
+    const q = (current.state.query ?? "").trim().toLowerCase();
+    const seen = new Set<string>();
+    const list: SuggestionItem[] = [];
+    const push = (item: SuggestionItem) => {
+      const key = item.value.toLowerCase();
+      if (!key || seen.has(key)) return;
+      if (q && !key.includes(q) && !(item.detail ?? "").toLowerCase().includes(q)) return;
+      seen.add(key);
+      list.push(item);
+    };
+    if (current.kind === "mention") {
+      for (const item of remoteSuggestions()) if (item.kind === "mention") push(item);
+      for (const m of w.items()) {
+        if (m.username) {
+          push({
+            kind: "mention",
+            value: m.username,
+            label: "@" + m.username,
+            detail: m.author && m.author !== m.username ? m.author : undefined,
+          });
+        }
+      }
+      for (const r of w.rooms()) {
+        if (r.section === "direct" && r.username) {
+          push({
+            kind: "mention",
+            value: r.username,
+            label: "@" + r.username,
+            detail: r.name && r.name !== r.username ? r.name : undefined,
+          });
+        }
+      }
+      push({ kind: "mention", value: "all", label: "@all", detail: t("mention.all") });
+      push({ kind: "mention", value: "here", label: "@here", detail: t("mention.here") });
+    } else {
+      for (const r of w.rooms()) {
+        if (r.section === "direct") continue;
+        const slug = r.slug || r.name;
+        push({
+          kind: "channel",
+          value: slug,
+          label: "#" + slug,
+          detail: r.name !== slug ? r.name : r.topic || undefined,
+        });
+      }
+      for (const item of remoteSuggestions()) if (item.kind === "channel") push(item);
+    }
+    return list.slice(0, 8);
+  });
+  function applySuggestion(item: SuggestionItem) {
+    if (!alive || locked()) return;
+    const prefix = item.kind === "mention" ? "@" : "#";
+    editor.run(replaceSuggestion(prefix + item.value + " ", item.kind));
+    remoteSuggestions.set([]);
+    suggestionIndex.set(0);
+    sync(true);
+    editor.focus();
+  }
+  effect(() => {
+    const current = activeSuggestion();
+    if (!current) {
+      clearTimeout(lookupTimer);
+      lastLookupKey = "";
+      remoteSuggestions.set([]);
+      suggestionIndex.set(0);
+      return;
+    }
+    const q = (current.state.query ?? "").trim();
+    const key = current.kind + ":" + q;
+    if (key === lastLookupKey) return;
+    lastLookupKey = key;
+    suggestionIndex.set(0);
+    clearTimeout(lookupTimer);
+    if (!w.client) {
+      remoteSuggestions.set([]);
+      return;
+    }
+    const req = ++lookupVersion;
+    const kind = current.kind;
+    lookupTimer = setTimeout(() => {
+      if (!alive || !w.client) return;
+      if (kind === "mention") {
+        void w.client
+          .exportRecipients(q)
+          .then((users) => {
+            if (!alive || req !== lookupVersion) return;
+            remoteSuggestions.set(
+              users.map((u) => ({
+                kind: "mention" as const,
+                value: u.username,
+                label: "@" + u.username,
+                detail: u.name && u.name !== u.username ? u.name : undefined,
+              })),
+            );
+          })
+          .catch(() => {});
+      } else {
+        void w.client
+          .autocompleteRooms(q)
+          .then((rooms) => {
+            if (!alive || req !== lookupVersion) return;
+            remoteSuggestions.set(
+              rooms.map((r) => ({
+                kind: "channel" as const,
+                value: r.name,
+                label: "#" + r.name,
+                detail: r.label !== r.name ? r.label : undefined,
+              })),
+            );
+          })
+          .catch(() => {});
+      }
+    }, 80);
+  });
+  effect(() => {
+    const current = activeSuggestion();
+    const list = suggestions();
+    if (!current) {
+      lastOpenKey = "";
+      openState.mention = false;
+      openState.channel = false;
+      return;
+    }
+    const openKey = current.kind + ":" + (current.state.query ?? "");
+    if (openKey !== lastOpenKey) {
+      lastOpenKey = openKey;
+      openState[current.kind] = current.state.open;
+    }
+    const shouldOpen = list.length > 0;
+    if (openState[current.kind] !== shouldOpen) {
+      openState[current.kind] = shouldOpen;
+      editor.run(setSuggestionOpen(shouldOpen, current.kind));
+    }
+  });
+  editor.on("revision", ({ revision: next }) => {
+    revision.set(next);
+    if (!alive || locked()) return;
+    const mention = editor.suggestion("mention");
+    const channel = editor.suggestion("channel");
+    const current = mention?.active
+      ? { kind: "mention" as const, state: mention }
+      : channel?.active
+        ? { kind: "channel" as const, state: channel }
+        : null;
+    if (!current || current.state.keyCount <= seenKeys[current.kind]) return;
+    seenKeys[current.kind] = current.state.keyCount;
+    const list = suggestions();
+    if (!list.length) return;
+    if (current.state.lastKey === "ArrowDown") {
+      suggestionIndex.set((suggestionIndex() + 1) % list.length);
+    } else if (current.state.lastKey === "ArrowUp") {
+      suggestionIndex.set((suggestionIndex() - 1 + list.length) % list.length);
+    } else if (current.state.lastKey === "Enter" || current.state.lastKey === "Tab") {
+      applySuggestion(list[Math.min(suggestionIndex(), list.length - 1)]);
+    }
+  });
   cleanup(() => {
     alive = false;
+    clearTimeout(lookupTimer);
     w.activity.stopTyping();
     editor.dispose();
     submit.dispose();
@@ -202,232 +414,325 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
   }
 
   return (
-    <View
-      style={{
-        marginHorizontal: 20,
-        marginTop: 8,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: c().line,
-        overflow: "hidden",
-        backgroundColor: c().paper,
-      }}
-      focusWithinStyle={{ borderColor: c().accent }}
-    >
-      <If when={p.w.editing()}>
+    <View>
+      <If when={activeSuggestion() && suggestions().length > 0}>
         <View
+          testID="composer-suggestions"
           style={{
-            flexDirection: "row",
-            paddingHorizontal: 10,
-            backgroundColor: c().tint,
-            alignItems: "center",
+            marginHorizontal: 20,
+            marginTop: 6,
+            borderRadius: 8,
+            borderWidth: 1,
+            borderColor: c().border,
+            backgroundColor: c().paper,
+            overflow: "hidden",
           }}
         >
-          <Text style={{ flex: 1, fontSize: 13, color: c().accent }}>{t("composer.editing")}</Text>
-          <Tool id="cancel-edit" label={t("composer.cancel")} icon="close" action={() => p.w.cancelEdit()} />
-        </View>
-      </If>
-      <If when={p.w.file()}>
-        {(file) => (
-          <View
-            style={{
-              flexDirection: "row",
-              paddingHorizontal: 12,
-              gap: 8,
-              alignItems: "center",
-              backgroundColor: c().panel,
+          <Each of={suggestions()} key={(item) => item.kind + ":" + item.value}>
+            {(item, index) => {
+              const chosen = () => index() === Math.min(suggestionIndex(), suggestions().length - 1);
+              return (
+                <View
+                  role="button"
+                  testID={"suggestion-" + item().value}
+                  onPress={() => applySuggestion(item())}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 8,
+                    paddingHorizontal: 10,
+                    paddingVertical: 7,
+                    cursor: "pointer",
+                    backgroundColor: chosen() ? c().tint : "transparent",
+                  }}
+                  hoverStyle={{ backgroundColor: c().hover }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 600,
+                      color: chosen() ? c().accent : c().ink,
+                    }}
+                  >
+                    {item().label}
+                  </Text>
+                  <If when={item().detail}>
+                    <Text style={{ flex: 1, fontSize: 12, color: c().muted, numberOfLines: 1 }}>
+                      {item().detail}
+                    </Text>
+                  </If>
+                </View>
+              );
             }}
-          >
-            <FileIcon file={file()} />
-            <Text style={{ flex: 1, color: c().text, fontSize: 13, numberOfLines: 1 }}>{file().name}</Text>
-            <Tool
-              id="clear-attachment"
-              label={t("composer.remove")}
-              icon="close"
-              disabled={locked()}
-              action={() => p.w.file.set(null)}
-            />
-          </View>
-        )}
-      </If>
-      <RichEditor
-        editor={editor}
-        testID="composer"
-        accessibilityLabel={t("composer.message")}
-        showOnlyWhenEditable={false}
-        editable={!locked()}
-        autoFocus={version > 0}
-        onChange={() => sync(true)}
-        onBlur={() => w.activity.stopTyping()}
-        pasteMaxSize={maxAttachmentBytes}
-        placeholder={
-          p.room.encrypted
-            ? t("composer.encrypted")
-            : p.room.readonly
-              ? t("composer.readonly")
-              : t(p.room.section === "direct" ? "composer.direct" : "composer.room", { name: p.room.name })
-        }
-        onContentSizeChange={({ contentSize }) => contentHeight.set(Math.ceil(contentSize.height))}
-        style={{ height: Math.min(windowSize().height < 620 ? 98 : 176, Math.max(62, contentHeight() + 16)) }}
-        styles={{
-          root: { color: c().ink, fontSize: 15, paddingHorizontal: 12, paddingVertical: 8 },
-          placeholder: { color: c().muted },
-          caret: { backgroundColor: c().accent },
-          marks: {
-            bold: { fontWeight: 700 },
-            italic: { fontStyle: "italic" },
-            strike: { textDecorationLine: "line-through" },
-            code: { color: c().codeText, backgroundColor: c().code, fontFamily: "monospace" },
-            link: { color: c().infoText, textDecorationLine: "underline" },
-          },
-          nodes: {
-            codeBlock: { color: c().codeText, backgroundColor: c().code, fontFamily: "monospace" },
-            blockquote: { borderLeftWidth: 3, borderLeftColor: c().line, paddingLeft: 10 },
-          },
-        }}
-      />
-      <If when={linking()}>
-        <View style={{ gap: 5, padding: 8, backgroundColor: c().panel }}>
-          <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
-            <Input
-              testID="link-url"
-              autoFocus
-              value={address()}
-              placeholder="https://example.com"
-              accessibilityLabel={t("format.url")}
-              autoCorrect={false}
-              autoCapitalize="none"
-              onChange={(e) => address.set(e.value)}
-              onSubmit={applyLink}
-              style={{
-                flex: 1,
-                minWidth: 0,
-                color: c().ink,
-                placeholderColor: c().muted,
-                backgroundColor: c().paper,
-                fontSize: 14,
-                height: 35,
-                paddingHorizontal: 8,
-                borderRadius: 6,
-              }}
-            />
-            <If when={active("link")}>
-              <Action
-                id="unlink"
-                label={t("format.unlink")}
-                action={() => {
-                  editor.run(unsetLink());
-                  closeLink();
-                }}
-              />
-            </If>
-            <Action
-              id="apply-link"
-              label={t("format.apply")}
-              primary
-              disabled={!webLink(address().trim()) || locked()}
-              action={applyLink}
-            />
-            <Tool icon="close" label={t("message.cancel")} action={closeLink} />
-          </View>
-          <If when={address().trim() && !webLink(address().trim())}>
-            <Text style={{ color: c().accent, fontSize: 13 }}>{t("format.invalid")}</Text>
-          </If>
-        </View>
-      </If>
-      <If when={picker()}>
-        <View style={{ padding: 6, flexDirection: "row", flexWrap: "wrap" }}>
-          <Each of={faces}>
-            {(face) => (
-              <View
-                role="button"
-                onPress={() => {
-                  editor.insertContent(face(), "text");
-                  picker.set(false);
-                  editor.focus();
-                }}
-                style={{ cursor: "pointer", padding: 5, borderRadius: 5 }}
-                hoverStyle={{ backgroundColor: c().hover }}
-              >
-                <Text style={{ fontSize: 20 }}>{face()}</Text>
-              </View>
-            )}
           </Each>
         </View>
       </If>
       <View
         style={{
-          height: 39,
-          paddingHorizontal: 5,
-          flexDirection: "row",
-          alignItems: "center",
-          backgroundColor: c().composer,
+          marginHorizontal: 20,
+          marginTop: 8,
+          borderRadius: 8,
+          borderWidth: 1,
+          borderColor: c().line,
+          overflow: "hidden",
+          backgroundColor: c().paper,
         }}
+        focusWithinStyle={{ borderColor: c().accent }}
       >
-        <Tool
-          icon="smile"
-          id="emoji"
-          label={t("composer.emoji")}
-          active={picker()}
-          disabled={locked() || linking()}
-          action={() => picker.set(!picker())}
-        />
-        <View style={{ backgroundColor: c().line, marginHorizontal: 6, width: 1, height: 18 }} />
-        <Scroll
-          horizontal
-          scrollbar={false}
-          style={{ flexShrink: 1, minWidth: 0 }}
-          contentStyle={{ flexDirection: "row", alignItems: "center" }}
-        >
-          <Each of={formats}>
-            {(f) => (
+        <If when={p.w.editing()}>
+          <View
+            style={{
+              flexDirection: "row",
+              paddingHorizontal: 10,
+              backgroundColor: c().tint,
+              alignItems: "center",
+            }}
+          >
+            <Text style={{ flex: 1, fontSize: 13, color: c().accent }}>{t("composer.editing")}</Text>
+            <Tool
+              id="cancel-edit"
+              label={t("composer.cancel")}
+              icon="close"
+              action={() => p.w.cancelEdit()}
+            />
+          </View>
+        </If>
+        <If when={p.w.quoting()}>
+          {(quoted) => (
+            <View
+              testID="quote-banner"
+              style={{
+                flexDirection: "row",
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                gap: 8,
+                backgroundColor: c().panel,
+                borderLeftWidth: 3,
+                borderLeftColor: c().accent,
+                alignItems: "center",
+              }}
+            >
+              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <Text style={{ fontSize: 12, fontWeight: 600, color: c().accent }}>
+                  {t("quote.replyingTo", { author: authorLabel(quoted(), p.w) })}
+                </Text>
+                <Text style={{ fontSize: 12, color: c().muted, numberOfLines: 1 }}>
+                  {messageText(quoted()) || quoted().attachment || ""}
+                </Text>
+              </View>
               <Tool
-                id={"format-" + f().icon}
-                icon={f().icon}
-                label={t(`format.${f().icon}`)}
-                active={active(f().type)}
-                disabled={locked() || linking() || (f().type !== "codeBlock" && active("codeBlock"))}
-                action={() => {
-                  editor.run(f().command);
-                  editor.focus();
+                id="cancel-quote"
+                label={t("quote.cancel")}
+                icon="close"
+                action={() => p.w.cancelQuote()}
+              />
+            </View>
+          )}
+        </If>
+        <If when={p.w.file()}>
+          {(file) => (
+            <View
+              style={{
+                flexDirection: "row",
+                paddingHorizontal: 12,
+                gap: 8,
+                alignItems: "center",
+                backgroundColor: c().panel,
+              }}
+            >
+              <FileIcon file={file()} />
+              <Text style={{ flex: 1, color: c().text, fontSize: 13, numberOfLines: 1 }}>{file().name}</Text>
+              <Tool
+                id="clear-attachment"
+                label={t("composer.remove")}
+                icon="close"
+                disabled={locked()}
+                action={() => p.w.file.set(null)}
+              />
+            </View>
+          )}
+        </If>
+        <RichEditor
+          editor={editor}
+          testID="composer"
+          accessibilityLabel={t("composer.message")}
+          showOnlyWhenEditable={false}
+          editable={!locked()}
+          autoFocus={version > 0}
+          onChange={() => sync(true)}
+          onBlur={() => w.activity.stopTyping()}
+          pasteMaxSize={maxAttachmentBytes}
+          placeholder={
+            p.room.encrypted
+              ? t("composer.encrypted")
+              : p.room.readonly
+                ? t("composer.readonly")
+                : t(p.room.section === "direct" ? "composer.direct" : "composer.room", { name: p.room.name })
+          }
+          onContentSizeChange={({ contentSize }) => contentHeight.set(Math.ceil(contentSize.height))}
+          style={{
+            height: Math.min(windowSize().height < 620 ? 98 : 176, Math.max(62, contentHeight() + 16)),
+          }}
+          styles={{
+            root: { color: c().ink, fontSize: 15, paddingHorizontal: 12, paddingVertical: 8 },
+            placeholder: { color: c().muted },
+            caret: { backgroundColor: c().accent },
+            marks: {
+              bold: { fontWeight: 700 },
+              italic: { fontStyle: "italic" },
+              strike: { textDecorationLine: "line-through" },
+              code: { color: c().codeText, backgroundColor: c().code, fontFamily: "monospace" },
+              link: { color: c().infoText, textDecorationLine: "underline" },
+            },
+            nodes: {
+              codeBlock: { color: c().codeText, backgroundColor: c().code, fontFamily: "monospace" },
+              blockquote: { borderLeftWidth: 3, borderLeftColor: c().line, paddingLeft: 10 },
+            },
+          }}
+        />
+        <If when={linking()}>
+          <View style={{ gap: 5, padding: 8, backgroundColor: c().panel }}>
+            <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
+              <Input
+                testID="link-url"
+                autoFocus
+                value={address()}
+                placeholder="https://example.com"
+                accessibilityLabel={t("format.url")}
+                autoCorrect={false}
+                autoCapitalize="none"
+                onChange={(e) => address.set(e.value)}
+                onSubmit={applyLink}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  color: c().ink,
+                  placeholderColor: c().muted,
+                  backgroundColor: c().paper,
+                  fontSize: 14,
+                  height: 35,
+                  paddingHorizontal: 8,
+                  borderRadius: 6,
                 }}
               />
-            )}
-          </Each>
-          <Tool
-            id="format-link"
-            icon="link"
-            label={t("format.link")}
-            active={linking() || active("link")}
-            disabled={locked() || active("codeBlock")}
-            action={openLink}
-          />
-        </Scroll>
-        <If when={p.w.client}>
-          <Tool
-            id="attach"
-            label={t("composer.attach")}
-            icon="clip"
-            disabled={locked() || !!p.w.editing()}
-            action={pick}
-          />
+              <If when={active("link")}>
+                <Action
+                  id="unlink"
+                  label={t("format.unlink")}
+                  action={() => {
+                    editor.run(unsetLink());
+                    closeLink();
+                  }}
+                />
+              </If>
+              <Action
+                id="apply-link"
+                label={t("format.apply")}
+                primary
+                disabled={!webLink(address().trim()) || locked()}
+                action={applyLink}
+              />
+              <Tool icon="close" label={t("message.cancel")} action={closeLink} />
+            </View>
+            <If when={address().trim() && !webLink(address().trim())}>
+              <Text style={{ color: c().accent, fontSize: 13 }}>{t("format.invalid")}</Text>
+            </If>
+          </View>
         </If>
-        <View style={{ flex: 1 }} />
-        <If when={windowSize().width > 940 || (p.w.sending() && p.w.file())}>
-          <Text style={{ fontSize: 11, color: c().muted, marginRight: 9 }}>
-            {p.w.sending()
-              ? t(p.w.file() ? "composer.uploading" : "composer.sending")
-              : t("composer.newline")}
-          </Text>
+        <If when={picker()}>
+          <View style={{ padding: 6, flexDirection: "row", flexWrap: "wrap" }}>
+            <Each of={faces}>
+              {(face) => (
+                <View
+                  role="button"
+                  onPress={() => {
+                    editor.insertContent(face(), "text");
+                    picker.set(false);
+                    editor.focus();
+                  }}
+                  style={{ cursor: "pointer", padding: 5, borderRadius: 5 }}
+                  hoverStyle={{ backgroundColor: c().hover }}
+                >
+                  <Text style={{ fontSize: 20 }}>{face()}</Text>
+                </View>
+              )}
+            </Each>
+          </View>
         </If>
-        <Tool
-          id="send"
-          label={t("composer.send")}
-          icon="send"
-          color={disabled() ? c().muted : c().accent}
-          disabled={disabled()}
-          action={send}
-        />
+        <View
+          style={{
+            height: 39,
+            paddingHorizontal: 5,
+            flexDirection: "row",
+            alignItems: "center",
+            backgroundColor: c().composer,
+          }}
+        >
+          <Tool
+            icon="smile"
+            id="emoji"
+            label={t("composer.emoji")}
+            active={picker()}
+            disabled={locked() || linking()}
+            action={() => picker.set(!picker())}
+          />
+          <View style={{ backgroundColor: c().line, marginHorizontal: 6, width: 1, height: 18 }} />
+          <Scroll
+            horizontal
+            scrollbar={false}
+            style={{ flexShrink: 1, minWidth: 0 }}
+            contentStyle={{ flexDirection: "row", alignItems: "center" }}
+          >
+            <Each of={formats}>
+              {(f) => (
+                <Tool
+                  id={"format-" + f().icon}
+                  icon={f().icon}
+                  label={t(`format.${f().icon}`)}
+                  active={active(f().type)}
+                  disabled={locked() || linking() || (f().type !== "codeBlock" && active("codeBlock"))}
+                  action={() => {
+                    editor.run(f().command);
+                    editor.focus();
+                  }}
+                />
+              )}
+            </Each>
+            <Tool
+              id="format-link"
+              icon="link"
+              label={t("format.link")}
+              active={linking() || active("link")}
+              disabled={locked() || active("codeBlock")}
+              action={openLink}
+            />
+          </Scroll>
+          <If when={p.w.client}>
+            <Tool
+              id="attach"
+              label={t("composer.attach")}
+              icon="clip"
+              disabled={locked() || !!p.w.editing()}
+              action={pick}
+            />
+          </If>
+          <View style={{ flex: 1 }} />
+          <If when={windowSize().width > 940 || (p.w.sending() && p.w.file())}>
+            <Text style={{ fontSize: 11, color: c().muted, marginRight: 9 }}>
+              {p.w.sending()
+                ? t(p.w.file() ? "composer.uploading" : "composer.sending")
+                : t("composer.newline")}
+            </Text>
+          </If>
+          <Tool
+            id="send"
+            label={t("composer.send")}
+            icon="send"
+            color={disabled() ? c().muted : c().accent}
+            disabled={disabled()}
+            action={send}
+          />
+        </View>
       </View>
     </View>
   );
@@ -477,21 +782,30 @@ function Row(p: {
   remove: () => void;
   selecting: boolean;
   selected: boolean;
+  highlighted: boolean;
   toggle: () => void;
+  jump: (id: string) => void;
+  openThread: (message: Message) => void;
 }) {
   const author = () => authorLabel(p.message, p.w);
   const images = computed(() => {
     const base = p.w.client?.base;
     return base && p.message.images ? p.message.images.filter((image) => imageURL(base, image.url)) : [];
   });
+  const files = computed(() => {
+    const base = p.w.client?.base;
+    return base && p.message.files ? p.message.files.filter((file) => imageURL(base, file.url)) : [];
+  });
+  const quotes = computed(() => messageQuotes(p.message));
   const text = () => messageText(p.message);
+  const displayText = () => (quotes().length ? stripLeadingQuote(text()) : text());
   const hover = signal(false);
   const copied = signal(false);
   const mine = () => p.message.uid === p.w.me.id;
   let timeout: number | undefined;
   cleanup(() => clearTimeout(timeout));
   async function copy() {
-    if ((await Clipboard.writeText(text())) === "failed") return;
+    if ((await Clipboard.writeText(displayText() || text())) === "failed") return;
     copied.set(true);
     clearTimeout(timeout);
     timeout = setTimeout(() => copied.set(false), 1000);
@@ -508,7 +822,7 @@ function Row(p: {
         paddingHorizontal: p.selecting ? 12 : 20,
         gap: 12,
         paddingVertical: 7,
-        backgroundColor: p.selected ? c().tint : "transparent",
+        backgroundColor: p.selected || p.highlighted ? c().tint : "transparent",
       }}
     >
       <If when={p.selecting}>
@@ -530,7 +844,12 @@ function Row(p: {
           </If>
         </View>
       </If>
-      <Avatar name={author()} size={37} square src={p.message.uid === p.w.me.id ? p.w.avatar() : undefined} />
+      <Avatar
+        name={author()}
+        size={37}
+        square
+        src={p.message.uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(p.message.username)}
+      />
       <View style={{ flex: 1, gap: 3, minWidth: 0 }} selectable>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 9 }}>
           <Text
@@ -548,18 +867,71 @@ function Row(p: {
             {timeLabel(p.message.time) + (p.message.edited ? " · " + t("message.edited") : "")}
           </Text>
         </View>
-        <If when={text()}>
-          <Body text={text()} w={p.w} />
+        <Each of={quotes()} key={(q, i) => (q.id || "quote") + "-" + i}>
+          {(q) => (
+            <View
+              testID={"quoted-" + (q().id || "quote")}
+              role="button"
+              onPress={() => q().id && p.jump(q().id)}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                gap: 2,
+                borderRadius: 6,
+                borderLeftWidth: 3,
+                borderLeftColor: c().accent,
+                backgroundColor: c().panel,
+                cursor: q().id ? "pointer" : "default",
+              }}
+              hoverStyle={{ backgroundColor: c().hover }}
+            >
+              <If when={q().author}>
+                <Text style={{ fontSize: 12, fontWeight: 600, color: c().ink }}>{q().author}</Text>
+              </If>
+              <Text style={{ fontSize: 13, color: c().muted, numberOfLines: 2 }}>{q().text}</Text>
+            </View>
+          )}
+        </Each>
+        <If when={displayText()}>
+          <Body text={displayText()} w={p.w} />
         </If>
         <Each of={images()} key={(image) => image.url}>
           {(image) => <ImageAttachment w={p.w} image={image()} />}
         </Each>
-        <If when={p.message.attachment !== undefined && !images().length}>
+        <Each of={files()} key={(file) => file.url}>
+          {(file) => <FileAttachment w={p.w} file={file()} />}
+        </Each>
+        <If when={p.message.attachment !== undefined && !images().length && !files().length}>
           <View style={{ flexDirection: "row", gap: 5, alignItems: "center" }}>
             <Icon name="clip" size={15} color={c().muted} />
             <Text style={{ color: c().muted, fontSize: 13, numberOfLines: 1 }}>
               {p.message.attachment || t("message.attachment")}
             </Text>
+          </View>
+        </If>
+        <If when={(p.message.tcount ?? 0) > 0 && !p.message.tmid}>
+          <View style={{ flexDirection: "row", paddingTop: 2 }}>
+            <View
+              role="button"
+              testID={"thread-summary-" + p.message.id}
+              onPress={() => p.openThread(p.message)}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 5,
+                paddingHorizontal: 8,
+                paddingVertical: 3,
+                borderRadius: 6,
+                backgroundColor: c().tint,
+                cursor: "pointer",
+              }}
+              hoverStyle={{ backgroundColor: c().hover }}
+            >
+              <Icon name="thread" size={14} color={c().accent} />
+              <Text style={{ fontSize: 12, fontWeight: 600, color: c().accent }}>
+                {t("export.replies", { count: p.message.tcount ?? 0 })}
+              </Text>
+            </View>
           </View>
         </If>
       </View>
@@ -590,6 +962,17 @@ function Row(p: {
           <If when={copied()}>
             <Text style={{ fontSize: 12, color: c().muted, marginLeft: 7 }}>{t("message.copied")}</Text>
           </If>
+          <If when={!p.w.room()?.readonly && !p.w.room()?.encrypted && !p.message.placeholder}>
+            <Tool id="quote" label={t("quote.action")} icon="quote" action={() => p.w.quote(p.message)} />
+          </If>
+          <If when={!p.w.room()?.encrypted && !p.message.placeholder && !p.message.tmid}>
+            <Tool
+              id="reply-thread"
+              label={t("thread.reply")}
+              icon="thread"
+              action={() => p.openThread(p.message)}
+            />
+          </If>
           <If when={text()}>
             <Tool label={t("message.copy")} icon="copy" action={copy} />
           </If>
@@ -608,26 +991,58 @@ function Row(p: {
 export function Chat(p: {
   w: Workspace;
   room: Room;
-  tool: Signal<"more" | "export" | null>;
+  tool: Signal<"more" | "export" | "threads" | null>;
   connect: () => void;
   hide: () => void;
   blocked: boolean;
 }) {
   const info = signal(false);
+  const leaving = signal(false);
   const search = signal(false);
   const query = signal("");
   const deletion = signal<Message | null>(null);
+  const highlighted = signal<string | null>(null);
+  const quoteMissing = signal(false);
+  let timeline: ListRef | undefined;
+  let highlightTimer: number | undefined;
+  let quoteTimer: number | undefined;
   const selection = useExportSelection(p.w);
   const exporting = () => p.tool() === "export" && p.w.exportAccess().allowed;
+  const threading = () => p.tool() === "threads";
   const selecting = () => exporting() && selection.method() !== "file";
   const closeExport = () => {
     p.tool.set(null);
     selection.reset();
   };
+  const closeThreads = () => {
+    p.w.closeThread();
+    if (p.tool() === "threads") p.tool.set(null);
+  };
+  const openThreadsList = () => {
+    deletion.set(null);
+    info.set(false);
+    p.w.closeThread();
+    p.tool.set("threads");
+    void p.w.loadThreadsList();
+  };
+  const openMessageThread = (message: Message) => {
+    deletion.set(null);
+    info.set(false);
+    p.tool.set("threads");
+    void p.w.openThread(message);
+  };
   effect(() => {
-    if (p.tool() && !p.w.exportAccess().allowed) closeExport();
+    if ((p.tool() === "more" || p.tool() === "export") && !p.w.exportAccess().allowed) closeExport();
   });
-  cleanup(() => p.tool.set(null));
+  effect(() => {
+    if (p.tool() !== "threads" && p.w.activeThread()) p.w.closeThread();
+  });
+  cleanup(() => {
+    clearTimeout(highlightTimer);
+    clearTimeout(quoteTimer);
+    p.w.closeThread();
+    p.tool.set(null);
+  });
   const filtered = computed(() => {
     const q = query().trim().toLowerCase();
     return q
@@ -638,6 +1053,21 @@ export function Chat(p: {
           )
       : p.w.items();
   });
+  function jumpTo(id: string) {
+    if (!p.w.items().some((m) => m.id === id)) {
+      quoteMissing.set(true);
+      clearTimeout(quoteTimer);
+      quoteTimer = setTimeout(() => quoteMissing.set(false), 3000);
+      return;
+    }
+    if (query().trim() && !filtered().some((m) => m.id === id)) query.set("");
+    const index = filtered().findIndex((m) => m.id === id);
+    if (index >= 0) timeline?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+    quoteMissing.set(false);
+    highlighted.set(id);
+    clearTimeout(highlightTimer);
+    highlightTimer = setTimeout(() => highlighted.set(null), 2500);
+  }
   function toggleSearch() {
     if (p.blocked) return;
     query.set("");
@@ -650,7 +1080,7 @@ export function Chat(p: {
         flex: 1,
         minWidth: 0,
         backgroundColor: c().paper,
-        paddingRight: exporting() ? panelWidth() : 0,
+        paddingRight: exporting() || threading() ? panelWidth() : 0,
       }}
     >
       <View
@@ -688,6 +1118,15 @@ export function Chat(p: {
         <Text style={{ fontSize: 13, color: c().muted, flex: 1, marginLeft: 7, numberOfLines: 1 }}>
           {p.room.topic}
         </Text>
+        <If when={!p.room.encrypted}>
+          <Tool
+            label={t("thread.list")}
+            id="room-threads"
+            icon="thread"
+            active={threading()}
+            action={() => (threading() ? closeThreads() : openThreadsList())}
+          />
+        </If>
         <Tool label={t("room.info")} id="info" icon="info" active={info()} action={() => info.set(!info())} />
         <Tool label={t("room.find")} id="find" icon="search" active={search()} action={toggleSearch} />
         <If when={p.w.exportAccess().allowed}>
@@ -736,13 +1175,41 @@ export function Chat(p: {
       </If>
       <If when={info()}>
         <View style={{ padding: 12, gap: 6, backgroundColor: c().panel }}>
-          <Text style={{ fontWeight: 600, color: c().ink }}>
-            {p.room.name + "  ·  " + t(`section.${p.room.section}`)}
-          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Text style={{ fontWeight: 600, color: c().ink, flex: 1 }}>
+              {p.room.name + "  ·  " + t(`section.${p.room.section}`)}
+            </Text>
+            <If when={p.w.client && !leaving()}>
+              <Action
+                id="room-leave"
+                label={t(p.room.section === "direct" ? "rooms.closeDm" : "rooms.leave")}
+                action={() => leaving.set(true)}
+              />
+            </If>
+          </View>
           <Text style={{ fontSize: 13, color: c().muted }}>{p.room.topic || t("room.noTopic")}</Text>
           <Text style={{ fontSize: 13, color: c().muted }}>
             {p.w.client?.base || t("room.local")} · {t(`status.${p.w.status()}`)}
           </Text>
+          <If when={leaving()}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 4 }}>
+              <Text style={{ flex: 1, fontSize: 13, color: c().text }}>
+                {t(p.room.section === "direct" ? "rooms.confirmCloseDm" : "rooms.confirmLeave", {
+                  name: p.room.name,
+                })}
+              </Text>
+              <Action label={t("message.cancel")} action={() => leaving.set(false)} />
+              <Action
+                id="confirm-leave"
+                primary
+                label={t(p.room.section === "direct" ? "rooms.closeDm" : "rooms.leave")}
+                action={() => {
+                  leaving.set(false);
+                  void p.w.leaveRoom(p.room);
+                }}
+              />
+            </View>
+          </If>
         </View>
       </If>
       <If when={search()}>
@@ -771,6 +1238,21 @@ export function Chat(p: {
           <Tool label={t("room.closeSearch")} icon="close" action={toggleSearch} />
         </View>
       </If>
+      <If when={quoteMissing()}>
+        <View
+          testID="quote-missing"
+          style={{
+            paddingHorizontal: 14,
+            paddingVertical: 6,
+            backgroundColor: c().tint,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Text style={{ fontSize: 12, color: c().accent }}>{t("quote.missing")}</Text>
+        </View>
+      </If>
       <If when={p.w.previous() && !p.w.loading()}>
         <View style={{ alignItems: "center", paddingTop: 5 }}>
           <Action id="older" label={t("room.loadEarlier")} action={() => void p.w.load(true)} />
@@ -794,6 +1276,9 @@ export function Chat(p: {
         }
       >
         <List
+          ref={(ref) => {
+            timeline = ref;
+          }}
           each={filtered()}
           testID="timeline"
           keyExtractor={(m) => m.id}
@@ -810,7 +1295,10 @@ export function Chat(p: {
               remove={() => deletion.set(item())}
               selecting={selecting() && selectable(item(), p.room.id)}
               selected={selecting() && selection.ids().has(item().id)}
+              highlighted={highlighted() === item().id}
               toggle={() => selection.toggle(item().id)}
+              jump={jumpTo}
+              openThread={openMessageThread}
             />
           )}
         </List>
@@ -856,6 +1344,9 @@ export function Chat(p: {
           visible={filtered()}
           searching={!!query().trim()}
         />
+      </If>
+      <If when={threading()}>
+        <ThreadPanel w={p.w} room={p.room} close={closeThreads} />
       </If>
     </View>
   );

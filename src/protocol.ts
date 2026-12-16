@@ -1,9 +1,12 @@
 import type { ErrorKey, Notice } from "./language";
-import type { ExportPermissions, RoomExport } from "./export";
+import { maxDownloadBytes, type ExportPermissions, type RoomExport } from "./export";
 import {
   imageURL,
+  messageFiles,
   messageImages,
+  readBinary,
   readImage,
+  type AttachmentFile,
   type AttachmentImage,
   type WireAttachment,
   type WireFile,
@@ -13,6 +16,8 @@ export type Section = "teams" | "channels" | "direct";
 export interface Room {
   id: string;
   name: string;
+  slug?: string;
+  username?: string;
   section: Section;
   topic: string;
   announcement: string;
@@ -24,6 +29,23 @@ export interface Room {
   alert?: boolean;
   roles?: string[];
   exportable?: boolean;
+}
+export interface DirectoryRoom {
+  id: string;
+  name: string;
+  topic: string;
+  usersCount: number;
+  private: boolean;
+}
+export interface IncomingNotification {
+  id: string;
+  rid: string;
+  tmid?: string;
+  title: string;
+  body: string;
+  senderId?: string;
+  senderName?: string;
+  encrypted?: boolean;
 }
 export interface Message {
   id: string;
@@ -37,12 +59,53 @@ export interface Message {
   edited?: boolean;
   attachment?: string;
   images?: AttachmentImage[];
+  files?: AttachmentFile[];
   username?: string;
   tmid?: string;
   tlm?: number;
   replies?: string[];
   tcount?: number;
   attachments?: WireAttachment[];
+}
+export interface MessageQuote {
+  id: string;
+  author: string;
+  text: string;
+}
+
+export function quoteLink(
+  base: string,
+  room: Pick<Room, "id" | "name" | "slug" | "section" | "private">,
+  msgId: string,
+) {
+  const kind = room.section === "direct" ? "direct" : room.private ? "group" : "channel";
+  const target = room.section === "direct" ? room.id : room.slug || room.name;
+  return `${base}/${kind}/${encodeURIComponent(target)}?msg=${encodeURIComponent(msgId)}`;
+}
+
+export function messageQuotes(message: Pick<Message, "attachments">): MessageQuote[] {
+  if (!Array.isArray(message.attachments)) return [];
+  const quotes: MessageQuote[] = [];
+  for (const item of message.attachments) {
+    if (typeof item?.message_link !== "string" || !item.message_link) continue;
+    let id = "";
+    try {
+      const parsed = new URL(item.message_link, "https://local.invalid");
+      id = parsed.searchParams.get("msg") || "";
+    } catch {
+      id = "";
+    }
+    quotes.push({
+      id,
+      author: typeof item.author_name === "string" ? item.author_name : "",
+      text: typeof item.text === "string" ? item.text : "",
+    });
+  }
+  return quotes;
+}
+
+export function stripLeadingQuote(text: string) {
+  return text.replace(/^\[\s*\]\([^)]+\?msg=[^)]+\)\s*/u, "");
 }
 export const presences = ["online", "away", "busy", "offline"] as const;
 export type Presence = (typeof presences)[number];
@@ -55,6 +118,48 @@ export function decodePresence(value: unknown) {
   const status = Number.isInteger(code) ? presenceCodes[code] : undefined;
   const text = typeof message === "string" ? message : message === null ? "" : undefined;
   return status || text !== undefined ? { status, text } : undefined;
+}
+
+export function decodeNotification(value: unknown): IncomingNotification | undefined {
+  if (!value || typeof value !== "object") return;
+  const item = value as {
+    title?: unknown;
+    text?: unknown;
+    payload?: {
+      _id?: unknown;
+      rid?: unknown;
+      tmid?: unknown;
+      sender?: { _id?: unknown; name?: unknown; username?: unknown };
+      message?: { msg?: unknown; t?: unknown };
+    };
+  };
+  const payload = item.payload;
+  const rid = typeof payload?.rid === "string" ? payload.rid : "";
+  if (!rid) return;
+  const encrypted = payload?.message?.t === "e2e";
+  const sender = payload?.sender;
+  const senderId = typeof sender?._id === "string" ? sender._id : undefined;
+  const senderName =
+    (typeof sender?.name === "string" && sender.name) ||
+    (typeof sender?.username === "string" && sender.username) ||
+    undefined;
+  const title = typeof item.title === "string" ? item.title.trim() : "";
+  const rawBody =
+    typeof item.text === "string"
+      ? item.text
+      : typeof payload?.message?.msg === "string"
+        ? payload.message.msg
+        : "";
+  return {
+    id: typeof payload?._id === "string" && payload._id ? payload._id : "",
+    rid,
+    tmid: typeof payload?.tmid === "string" && payload.tmid ? payload.tmid : undefined,
+    title,
+    body: encrypted ? "" : rawBody.trim(),
+    senderId,
+    senderName,
+    encrypted,
+  };
 }
 export interface Profile {
   name: string;
@@ -149,9 +254,12 @@ export function roomIndex(rooms: ServerRoom[], subs: Subscription[]): Room[] {
     const room = index.get(sub.rid);
     if (!room || sub.open === false || room.archived) continue;
     const dm = room.t === "d";
+    const peer = dm && sub.name && !sub.name.includes(",") ? sub.name : undefined;
     visible.push({
       id: sub.rid,
       name: (dm ? sub.fname || sub.name : room.fname || room.name) || sub.name || sub.rid,
+      slug: room.name || sub.name,
+      username: peer,
       section: dm ? "direct" : room.teamMain || sub.teamMain ? "teams" : "channels",
       private: room.t === "p",
       roles: Array.isArray(sub.roles) ? sub.roles : [],
@@ -193,6 +301,7 @@ export interface WireMessage {
 }
 export function decodeMessage(m: WireMessage): Message {
   const images = m.t === "e2e" ? undefined : messageImages(m.file, m.attachments);
+  const files = m.t === "e2e" ? undefined : messageFiles(m.file, m.attachments);
   return {
     id: m._id,
     rid: m.rid,
@@ -206,9 +315,17 @@ export function decodeMessage(m: WireMessage): Message {
     attachments: m.t !== "e2e" && Array.isArray(m.attachments) ? m.attachments : undefined,
     text: m.t === "e2e" ? "" : m.msg || "",
     placeholder:
-      m.t === "e2e" ? "message.encrypted" : !m.msg && !m.file && !images ? "message.system" : undefined,
-    attachment: m.t !== "e2e" && (m.file || images) ? m.file?.name || images?.[0].title || "" : undefined,
+      m.t === "e2e"
+        ? "message.encrypted"
+        : !m.msg && !m.file && !images && !files
+          ? "message.system"
+          : undefined,
+    attachment:
+      m.t !== "e2e" && (m.file || images || files)
+        ? m.file?.name || images?.[0].title || files?.[0].title || ""
+        : undefined,
     images,
+    files,
     time: timestamp(m.ts),
     updated: timestamp(m._updatedAt ?? m.ts),
     edited: !!m.editedAt,
@@ -280,6 +397,10 @@ function errorKey(status: number, code?: string): ErrorKey {
   if (code === "error-invalid-username" || code === "error-field-unavailable-username")
     return "error.username";
   if (code === "error-invalid-email" || code === "error-email-already-in-use") return "error.email";
+  if (code === "error-duplicate-channel-name") return "error.channelDuplicate";
+  if (code === "error-invalid-room-name") return "error.channelName";
+  if (code === "error-you-are-last-owner") return "error.lastOwner";
+  if (code === "error-code-invalid") return "error.joinCode";
   if (status === 401) return "error.unauthorized";
   if (status === 403) return "error.forbidden";
   if (status === 429) return "error.rateLimit";
@@ -298,6 +419,17 @@ export class Client {
   private uid = "";
   private abort = new AbortController();
   constructor(readonly base: string) {}
+
+  static fromSession(base: string, uid: string, token: string) {
+    const client = new Client(base);
+    client.uid = uid;
+    client.token = token;
+    return client;
+  }
+
+  credentials() {
+    return this.token && this.uid ? { base: this.base, uid: this.uid, token: this.token } : null;
+  }
 
   private authHeaders(): Record<string, string> {
     return this.token ? { "X-Auth-Token": this.token, "X-User-Id": this.uid } : {};
@@ -435,6 +567,111 @@ export class Client {
     return items.filter((u) => typeof u.username === "string" && u.username).slice(0, 6);
   }
 
+  async directoryChannels(text: string): Promise<DirectoryRoom[]> {
+    const params = new URLSearchParams({ type: "channels", count: "20" });
+    if (text.trim()) params.set("text", text.trim());
+    const { result } = await this.request<{
+      result: {
+        _id: string;
+        name?: string;
+        fname?: string;
+        topic?: string;
+        usersCount?: number;
+        t?: string;
+      }[];
+    }>("v1/directory?" + params.toString());
+    if (!Array.isArray(result)) return [];
+    return result
+      .filter((item) => typeof item?._id === "string" && item._id)
+      .map((item) => ({
+        id: item._id,
+        name: item.fname || item.name || item._id,
+        topic: item.topic || "",
+        usersCount: typeof item.usersCount === "number" ? item.usersCount : 0,
+        private: item.t === "p",
+      }));
+  }
+
+  async createDirect(usernames: string[]): Promise<string> {
+    const clean = [...new Set(usernames.map((u) => u.trim()).filter(Boolean))];
+    if (!clean.length) throw new RequestError(0, "error.dmRecipient");
+    const body = clean.length === 1 ? { username: clean[0] } : { usernames: clean.join(",") };
+    const { room } = await this.request<{ room: { _id?: string; rid?: string } }>("v1/im.create", body);
+    const id = room?.rid || room?._id || "";
+    if (!id) throw new RequestError(0, "error.invalidResponse");
+    return id;
+  }
+
+  async createChannel(
+    name: string,
+    options: { private: boolean; readOnly?: boolean; members?: string[] },
+  ): Promise<string> {
+    const clean = name.trim();
+    if (!clean) throw new RequestError(0, "error.channelName");
+    const members = [...new Set((options.members ?? []).map((u) => u.trim()).filter(Boolean))];
+    const payload = {
+      name: clean,
+      readOnly: !!options.readOnly,
+      ...(members.length ? { members } : {}),
+    };
+    if (options.private) {
+      const { group } = await this.request<{ group: { _id: string } }>("v1/groups.create", payload);
+      if (!group?._id) throw new RequestError(0, "error.invalidResponse");
+      return group._id;
+    }
+    const { channel } = await this.request<{ channel: { _id: string } }>("v1/channels.create", payload);
+    if (!channel?._id) throw new RequestError(0, "error.invalidResponse");
+    return channel._id;
+  }
+
+  async joinChannel(roomId: string, joinCode?: string): Promise<string> {
+    const body = joinCode?.trim() ? { roomId, joinCode: joinCode.trim() } : { roomId };
+    const { channel } = await this.request<{ channel?: { _id?: string } }>("v1/channels.join", body);
+    return channel?._id || roomId;
+  }
+
+  async leaveRoom(room: Pick<Room, "id" | "section" | "private">) {
+    const endpoint =
+      room.section === "direct" ? "v1/im.close" : room.private ? "v1/groups.leave" : "v1/channels.leave";
+    await this.request(endpoint, { roomId: room.id });
+  }
+
+  async autocompleteRooms(name: string) {
+    const selector = encodeURIComponent(JSON.stringify({ name }));
+    const { items } = await this.request<{
+      items: { _id: string; name?: string; fname?: string; t?: string }[];
+    }>("v1/rooms.autocomplete.channelAndPrivate?selector=" + selector);
+    if (!Array.isArray(items)) return [];
+    return items
+      .filter((r) => typeof r?.name === "string" && r.name)
+      .slice(0, 6)
+      .map((r) => ({ id: r._id, name: r.name!, label: r.fname || r.name!, private: r.t === "p" }));
+  }
+
+  async threadsList(rid: string) {
+    const params = new URLSearchParams({ rid, count: "50" });
+    const { threads } = await this.request<{ threads: WireMessage[] }>(
+      "v1/chat.getThreadsList?" + params.toString(),
+    );
+    return Array.isArray(threads) ? threads.map(decodeMessage) : [];
+  }
+
+  async threadMessages(tmid: string) {
+    const params = new URLSearchParams({ tmid, count: "50" });
+    const { messages } = await this.request<{ messages: WireMessage[] }>(
+      "v1/chat.getThreadMessages?" + params.toString(),
+    );
+    return Array.isArray(messages) ? messages.map(decodeMessage) : [];
+  }
+
+  followMessage(mid: string) {
+    return this.request("v1/chat.followMessage", { mid });
+  }
+
+  unfollowMessage(mid: string) {
+    return this.request("v1/chat.unfollowMessage", { mid });
+  }
+
   async exportRoom(data: RoomExport) {
     const result = await this.request<{ success: boolean; missing?: string[] }>("v1/rooms.export", data);
     if (result.success !== true) throw new RequestError(0, "error.invalidResponse");
@@ -477,12 +714,13 @@ export class Client {
     }
   }
 
-  async avatar(me: Identity) {
+  async avatarFor(rawUsername: string, etag?: string) {
     // Build the URL on the authenticated origin. A server-provided avatarUrl
     // or a redirect must never receive the workspace token.
-    const username = encodeURIComponent(me.profile.username);
-    if (!username || username === "." || username === "..") return "";
-    const params = new URLSearchParams({ size: "160", etag: me.avatarETag ?? "" });
+    const trimmed = rawUsername.trim();
+    if (!trimmed || trimmed === "." || trimmed === ".." || /[\\/?#\r\n\t]/.test(trimmed)) return "";
+    const username = encodeURIComponent(trimmed);
+    const params = new URLSearchParams({ size: "160", etag: etag ?? "" });
     const response = await fetch(this.base + "/avatar/" + username + "?" + params.toString(), {
       headers: this.authHeaders(),
       redirect: "error",
@@ -490,6 +728,10 @@ export class Client {
     });
     if (!response.ok || Number(response.headers.get("content-length")) > maxAvatarSize) return "";
     return avatarData(await response.blob());
+  }
+
+  avatar(me: Identity) {
+    return this.avatarFor(me.profile.username, me.avatarETag);
   }
 
   async image(source: string, signal: AbortSignal) {
@@ -501,6 +743,29 @@ export class Client {
       signal: AbortSignal.any([this.abort.signal, signal, AbortSignal.timeout(30000)]),
     });
     return readImage(response);
+  }
+
+  async downloadFile(source: string, signal: AbortSignal) {
+    const url = imageURL(this.base, source);
+    if (!url || !this.token) throw new RequestError(0, "error.forbidden");
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        headers: this.authHeaders(),
+        redirect: "error",
+        signal: AbortSignal.any([this.abort.signal, signal, AbortSignal.timeout(60000)]),
+      });
+    } catch {
+      throw new RequestError(0, "error.network");
+    }
+    try {
+      return await readBinary(response, maxDownloadBytes);
+    } catch (error) {
+      if (error instanceof Error && error.message === "TOO_LARGE") {
+        throw new RequestError(0, "error.downloadSize");
+      }
+      throw new RequestError(response.status, response.status === 403 ? "error.forbidden" : "error.http");
+    }
   }
 
   async rooms() {
@@ -517,7 +782,10 @@ export class Client {
     const result = await this.request<{ messages: WireMessage[]; cursor?: { previous?: string } }>(
       "v1/rooms.history?" + params.toString(),
     );
-    return { messages: result.messages.map(decodeMessage), previous: result.cursor?.previous || "" };
+    return {
+      messages: result.messages.filter((m) => !m.tmid || m.tshow).map(decodeMessage),
+      previous: result.cursor?.previous || "",
+    };
   }
 
   async changes(roomId: string, since: number) {
@@ -546,10 +814,13 @@ export class Client {
     return decodeMessage(result.message);
   }
 
-  async send(rid: string, id: string, text: string) {
+  async send(rid: string, id: string, text: string, thread?: { tmid: string; tshow?: boolean }) {
     let result: { message: WireMessage };
     try {
-      result = await this.request("v1/chat.sendMessage", { message: { _id: id, rid, msg: text } });
+      const payload = thread
+        ? { _id: id, rid, msg: text, tmid: thread.tmid, ...(thread.tshow ? { tshow: true } : {}) }
+        : { _id: id, rid, msg: text };
+      result = await this.request("v1/chat.sendMessage", { message: payload });
     } catch (e) {
       // A lost response is ambiguous. Verify the original ID without sending twice.
       if (!(e instanceof RequestError) || (e.status >= 400 && e.status < 500 && e.status !== 409)) throw e;
@@ -604,6 +875,9 @@ interface ChatEvents {
   presence: (status?: Presence, text?: string) => void;
   authenticated: () => void;
   message: (message: Message) => void;
+  threadMessage?: (message: Message) => void;
+  notification?: (notification: IncomingNotification) => void;
+  avatarUpdated?: (username: string) => void;
   ready: () => void;
   refreshRooms: () => void;
 }
@@ -742,6 +1016,18 @@ export class LiveConnection {
         id: "subs",
         params: [this.uid + "/subscriptions-changed", false],
       });
+      this.write({
+        msg: "sub",
+        name: "stream-notify-user",
+        id: "notify",
+        params: [this.uid + "/notification", false],
+      });
+      this.write({
+        msg: "sub",
+        name: "stream-notify-logged",
+        id: "avatars",
+        params: ["updateAvatar", false],
+      });
       this.select(this.rid);
     }
     if (!this.authenticated) return;
@@ -766,10 +1052,22 @@ export class LiveConnection {
     if (f.collection === "stream-notify-user" && fields?.eventName === this.uid + "/subscriptions-changed") {
       this.events.refreshRooms();
     }
+    if (f.collection === "stream-notify-user" && fields?.eventName === this.uid + "/notification") {
+      const incoming = decodeNotification(fields.args?.[0]);
+      if (incoming) this.events.notification?.(incoming);
+    }
+    if (f.collection === "stream-notify-logged" && fields?.eventName === "updateAvatar") {
+      const payload = fields.args?.[0] as { username?: unknown } | undefined;
+      if (typeof payload?.username === "string" && payload.username) {
+        this.events.avatarUpdated?.(payload.username);
+      }
+    }
     if (f.collection === "stream-room-messages" && fields?.eventName === this.rid) {
       const message = fields.args?.[0] as WireMessage | undefined;
-      if (message?._id && message.rid === this.rid && (!message.tmid || message.tshow)) {
-        this.events.message(decodeMessage(message));
+      if (message?._id && message.rid === this.rid) {
+        const decoded = decodeMessage(message);
+        if (decoded.tmid) this.events.threadMessage?.(decoded);
+        if (!decoded.tmid || message.tshow) this.events.message(decoded);
       }
     }
   }
