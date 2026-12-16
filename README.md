@@ -1,6 +1,6 @@
 # Rocket Chat NSH
 
-[简体中文](README.zh-CN.md) · [Implementation progress](PROGRESS.md) · [Desktop CI](.github/workflows/ci.yml)
+[简体中文](README.zh-CN.md) · [Implementation progress](PROGRESS.md) · [Feature checklist (中文)](TODO.md) · [Desktop CI](.github/workflows/ci.yml)
 
 An unofficial desktop client for [Rocket.Chat](https://www.rocket.chat/). It draws the workspace tabs, room list, timeline and composer with [Native Shell](https://github.com/longbridge/nsh) controls. The TypeScript client talks directly to the server over REST and WebSocket (DDP). The app contains no WebView, Electron shell or custom Rust code.
 

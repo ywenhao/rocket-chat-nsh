@@ -1,6 +1,6 @@
 # Rocket Chat NSH
 
-[English](README.md) · [开发进度](PROGRESS.md) · [桌面端 CI](.github/workflows/ci.yml)
+[English](README.md) · [开发进度](PROGRESS.md) · [功能清单](TODO.md) · [桌面端 CI](.github/workflows/ci.yml)
 
 这是一个非官方 [Rocket.Chat](https://www.rocket.chat/) 桌面客户端。工作区标签、会话列表、聊天记录和输入框都使用 [Native Shell](https://github.com/longbridge/nsh) 原生控件。客户端用 TypeScript 通过 REST 和 WebSocket（DDP）直连服务器，无需嵌入网页。应用代码只用 TS 和 TSX，没有自编写的 Rust 模块。
 
