@@ -116,11 +116,17 @@ export class Workspace {
   readonly threadSending = signal(false);
   readonly threadList = signal<Message[]>([]);
   readonly threadListLoading = signal(false);
-  readonly unreadMark = signal<{ count: number; since: number } | null>(null);
+  readonly unreadMark = computed(() => {
+    const room = this.room();
+    return room && !room.encrypted && room.unread > 0
+      ? { count: room.unread, since: room.lastSeen ?? 0 }
+      : null;
+  });
   readonly cachedOffline = signal(false);
   readonly permissions = signal<WorkspacePermissions>();
   readonly peerPresence = signal<Record<string, { status: Presence; statusText?: string }>>({});
   private readonly peerPresenceFetched = new Set<string>();
+  private readonly peerIdToUsername = new Map<string, string>();
   readonly draftRoomIds = signal<Set<string>>(new Set());
   readonly roomRoles = signal<Record<string, string[]>>({});
   private readonly roomRolesCache = new Map<string, Record<string, string[]>>();
@@ -147,7 +153,9 @@ export class Workspace {
   private generation = 0;
   private roomRequest = 0;
   private refreshTimer?: number;
-  private reading = new Set<string>();
+  private reading = new Map<string, Promise<void>>();
+  // Keep an explicit unread flag while the user stays in that room.
+  private manuallyUnreadRoomId = "";
   private disposed = false;
   private pending = new Set<string>();
   private lastHistory = 0;
@@ -488,10 +496,6 @@ export class Workspace {
     if (next.Site_Name) this.siteName.set(next.Site_Name);
   }
 
-  dismissUnread() {
-    this.unreadMark.set(null);
-  }
-
   private scheduleCacheSave() {
     if (this.disposed) return;
     clearTimeout(this.cacheTimer);
@@ -794,7 +798,7 @@ export class Workspace {
               if (!workspace.disposed) workspace.applyPolicy(next);
             })
             .catch(() => {});
-          void workspace.refreshRooms().then(() => workspace.flushOutboxOnReconnect());
+          void workspace.refreshRooms(true).then(() => workspace.flushOutboxOnReconnect());
         }
         connectedBefore = true;
       },
@@ -856,6 +860,7 @@ export class Workspace {
         workspace.refreshTimer = setTimeout(() => void workspace.refreshRooms(), 500);
       },
     });
+    workspace.watchPeerPresence(rooms);
     const preferred = initialRoomId && rooms.some((r) => r.id === initialRoomId) ? initialRoomId : "";
     workspace.select(preferred || rooms[0]?.id || "", false);
     return workspace;
@@ -937,23 +942,27 @@ export class Workspace {
   recordPeerPresence(change: { id?: string; username?: string; status?: Presence; text?: string }) {
     if (this.disposed) return;
     if (!change.id && !change.username) return;
+    if (change.id && change.username) this.peerIdToUsername.set(change.id, change.username);
+    const username = change.username ?? (change.id ? this.peerIdToUsername.get(change.id) : undefined);
     this.peerPresence.update((prev) => {
       const existing =
-        (change.username ? prev[change.username] : undefined) ??
-        (change.id ? prev["id:" + change.id] : undefined);
+        (username ? prev[username] : undefined) ?? (change.id ? prev["id:" + change.id] : undefined);
       const entry = {
         status: change.status ?? existing?.status ?? "offline",
         statusText: change.text !== undefined ? change.text : existing?.statusText,
       };
       const next = { ...prev };
-      if (change.username) next[change.username] = entry;
+      if (username) next[username] = entry;
       if (change.id) next["id:" + change.id] = entry;
       return next;
     });
   }
 
   peerStatusOf(room: Pick<Room, "username" | "peerId">): { status: Presence; statusText?: string } {
-    if (room.username && room.username === this.me.profile.username) {
+    if (
+      (room.username && room.username === this.me.profile.username) ||
+      (room.peerId && room.peerId === this.me.id)
+    ) {
       return { status: this.presence(), statusText: this.statusText() };
     }
     const map = this.peerPresence();
@@ -970,30 +979,53 @@ export class Workspace {
     return this.peerPresence()[username];
   }
 
-  private async loadPeerPresence(rooms: Room[]) {
+  private watchPeerPresence(rooms: Room[]) {
+    const peerIds: string[] = [];
+    for (const r of rooms) {
+      if (r.section !== "direct" || !r.peerId || r.peerId === this.me.id) continue;
+      if (r.username) this.peerIdToUsername.set(r.peerId, r.username);
+      peerIds.push(r.peerId);
+    }
+    if (peerIds.length) this.connection?.watchPresence(peerIds);
+  }
+
+  private async loadPeerPresence(rooms: Room[], force = false) {
     if (this.disposed || this.cachedOffline()) return;
+    this.watchPeerPresence(rooms);
+    const dmRooms = rooms.filter((r) => r.section === "direct" && r.peerId && r.peerId !== this.me.id);
     const missing = [
-      ...new Set(
-        rooms
-          .filter((r) => r.section === "direct" && r.peerId && r.peerId !== this.me.id)
-          .map((r) => r.peerId!)
-          .filter((id) => !this.peerPresenceFetched.has(id)),
-      ),
+      ...new Set(dmRooms.map((r) => r.peerId!).filter((id) => force || !this.peerPresenceFetched.has(id))),
     ];
     if (!missing.length) return;
     for (const id of missing) this.peerPresenceFetched.add(id);
     try {
       const users = await this.client.usersPresence(missing);
       if (this.disposed) return;
+      const seen = new Set<string>();
       for (const u of users) {
+        seen.add(u.id);
         this.recordPeerPresence({ id: u.id, username: u.username, status: u.status, text: u.statusText });
       }
+      if (force) {
+        for (const id of missing) {
+          if (!seen.has(id)) {
+            this.recordPeerPresence({
+              id,
+              username: this.peerIdToUsername.get(id),
+              status: "offline",
+              text: "",
+            });
+          }
+        }
+      }
     } catch {
-      for (const id of missing) this.peerPresenceFetched.delete(id);
+      if (!force) {
+        for (const id of missing) this.peerPresenceFetched.delete(id);
+      }
     }
   }
 
-  async markRead() {
+  markRead() {
     const room = this.room();
     if (
       !room ||
@@ -1003,18 +1035,10 @@ export class Workspace {
       this.loading() ||
       this.error() ||
       (!room.unread && !room.alert) ||
-      this.reading.has(room.id)
+      this.manuallyUnreadRoomId === room.id
     )
       return;
-    this.reading.add(room.id);
-    try {
-      await this.client.read(room.id);
-      if (!this.disposed && this.selected() === room.id) this.patchRoom(room.id, { unread: 0, alert: false });
-    } catch (e) {
-      if (!this.disposed && this.selected() === room.id) this.error.set(reason(e));
-    } finally {
-      this.reading.delete(room.id);
-    }
+    return this.markRoomRead(room);
   }
 
   private patchRoom(id: string, patch: Partial<Room>) {
@@ -1045,6 +1069,7 @@ export class Workspace {
     if (this.disposed || (id && !this.rooms().some((r) => r.id === id))) return;
     const old = this.selected();
     if (old === id) return;
+    this.manuallyUnreadRoomId = "";
     this.activity.leave();
     this.cancelEdit();
     const draft = this.draft();
@@ -1067,10 +1092,6 @@ export class Workspace {
     this.clearThreadTyping();
     const targetRoom = this.rooms().find((r) => r.id === id);
     const cachedItems = targetRoom && !targetRoom.encrypted ? (this.cache?.messages[id] ?? []) : [];
-    const unreadSnapshot =
-      targetRoom && !targetRoom.encrypted && targetRoom.unread > 0
-        ? { count: targetRoom.unread, since: targetRoom.lastSeen ?? 0 }
-        : null;
     batch(() => {
       this.error.set(null);
       this.selected.set(id);
@@ -1078,7 +1099,6 @@ export class Workspace {
       this.sending.set(this.pending.has(id));
       this.previous.set("");
       this.items.set(cachedItems);
-      this.unreadMark.set(unreadSnapshot);
       this.draft.set(this.drafts.get(id) ?? null);
       this.quoting.set(this.quotes.get(id) ?? null);
       this.activeThread.set(null);
@@ -1119,15 +1139,17 @@ export class Workspace {
     if (!this.cachedOffline()) void this.load();
   }
 
-  async refreshRooms() {
+  async refreshRooms(forcePresence = false) {
     if (this.disposed) return;
     const request = ++this.roomRequest;
     try {
       const rooms = await this.client.rooms();
       if (request !== this.roomRequest || this.disposed) return;
       const previous = this.room();
+      const manuallyUnread = rooms.find((room) => room.id === this.manuallyUnreadRoomId);
+      if (!manuallyUnread?.unread && !manuallyUnread?.alert) this.manuallyUnreadRoomId = "";
       this.rooms.set(rooms);
-      void this.loadPeerPresence(rooms);
+      void this.loadPeerPresence(rooms, forcePresence);
       const current = this.room();
       if (!current) {
         this.select(rooms[0]?.id || "");
@@ -1524,7 +1546,7 @@ export class Workspace {
     void this.refreshProfile().catch((e: unknown) => {
       if (!this.disposed) this.error.set(reason(e));
     });
-    await this.refreshRooms();
+    await this.refreshRooms(true);
     await this.load();
   }
 
@@ -1539,22 +1561,38 @@ export class Workspace {
     }
   }
 
-  async markRoomRead(room: Room) {
+  markRoomRead(room: Room) {
     if (this.disposed || this.cachedOffline()) return;
-    try {
-      await this.client.read(room.id);
-      if (!this.disposed)
+    const pending = this.reading.get(room.id);
+    if (pending) return pending;
+    const request = this.client
+      .read(room.id)
+      .then(() => {
+        if (this.disposed) return;
+        if (this.manuallyUnreadRoomId === room.id) this.manuallyUnreadRoomId = "";
         this.patchRoom(room.id, { unread: 0, alert: false, userMentions: 0, groupMentions: 0 });
-    } catch (e) {
-      if (!this.disposed) this.error.set(reason(e));
-    }
+        this.scheduleCacheSave();
+      })
+      .catch((e: unknown) => {
+        if (!this.disposed) this.error.set(reason(e, room.name));
+      })
+      .finally(() => {
+        this.reading.delete(room.id);
+      });
+    this.reading.set(room.id, request);
+    return request;
   }
 
   async markRoomUnread(room: Room) {
     if (this.disposed || this.cachedOffline()) return;
     try {
+      await this.reading.get(room.id);
+      if (this.disposed) return;
       await this.client.markRoomUnread(room.id);
-      if (!this.disposed) this.patchRoom(room.id, { alert: true });
+      if (this.disposed) return;
+      if (this.selected() === room.id) this.manuallyUnreadRoomId = room.id;
+      this.patchRoom(room.id, { alert: true });
+      this.scheduleCacheSave();
     } catch (e) {
       if (!this.disposed) this.error.set(reason(e));
     }
@@ -2142,14 +2180,17 @@ export class Workspace {
 
   async markMessageUnread(message: Message) {
     if (this.disposed || this.status() === "expired" || message.uid === this.me.id) return false;
+    const list = this.items();
+    const idx = list.findIndex((m) => m.id === message.id);
+    const count = idx >= 0 ? list.length - idx : 1;
     try {
+      await this.reading.get(message.rid);
+      if (this.disposed) return false;
       await this.client.markUnread(message.id);
       if (this.disposed) return false;
-      const list = this.items();
-      const idx = list.findIndex((m) => m.id === message.id);
-      const count = idx >= 0 ? list.length - idx : 1;
-      this.unreadMark.set({ count, since: Math.max(0, message.time - 1) });
-      this.patchRoom(message.rid, { unread: count, alert: true });
+      if (this.selected() === message.rid) this.manuallyUnreadRoomId = message.rid;
+      this.patchRoom(message.rid, { unread: count, alert: true, lastSeen: Math.max(0, message.time - 1) });
+      this.scheduleCacheSave();
       return true;
     } catch (e) {
       if (!this.disposed) this.error.set(reason(e));
@@ -2224,7 +2265,6 @@ export class Workspace {
     const wireText = quoted ? `[ ](${quoteLink(this.client.base, room, quoted.id)}) ${text}` : text;
     const id = editing?.id || crypto.randomUUID().replace(/-/g, "").slice(0, 17);
     this.activity.stopTyping();
-    this.unreadMark.set(null);
     this.pending.add(rid);
     this.sending.set(true);
     this.error.set(null);

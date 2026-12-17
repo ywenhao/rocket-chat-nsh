@@ -474,7 +474,6 @@ function App() {
     if (!active) return;
     if (tray.inForeground() && !signingIn() && !page()) {
       notifications.clearRoom(active.key, active.selected());
-      void active.markRead();
     } else active.activity.stopTyping();
   });
   cleanup(
@@ -793,6 +792,7 @@ function App() {
                       tool={roomTool}
                       hide={tray.escape}
                       blocked={modalOpen()}
+                      canAutoRead={!!tray.inForeground() && !page()}
                     />
                   )}
                 </Each>

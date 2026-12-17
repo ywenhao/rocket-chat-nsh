@@ -105,7 +105,7 @@ import {
 import { roomIcon } from "./Navigation";
 import { useDismiss } from "./overlay";
 import { ThreadPanel } from "./ThreadPanel";
-import { palette as c } from "./theme";
+import { linkStyle, palette as c } from "./theme";
 import {
   Action,
   authorName,
@@ -844,7 +844,7 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
                   <If when={item().kind === "mention" && item().value !== "all" && item().value !== "here"}>
                     <PresenceDot
                       status={w.peerPresenceByUsername(item().value)?.status ?? "offline"}
-                      size={8}
+                      size={10}
                     />
                   </If>
                   <If when={item().kind === "channel"}>
@@ -1099,7 +1099,7 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
               italic: { fontStyle: "italic" },
               strike: { textDecorationLine: "line-through" },
               code: { color: c().codeText, backgroundColor: c().code, fontFamily: "monospace" },
-              link: { color: c().infoText, textDecorationLine: "underline" },
+              link: linkStyle(),
             },
             nodes: {
               codeBlock: { color: c().codeText, backgroundColor: c().code, fontFamily: "monospace" },
@@ -1553,7 +1553,7 @@ function Body(p: { text: string; w: Workspace; openUser?: (username: string) => 
         root: { fontSize: 15, lineHeight: 23, color: c().text },
         paragraph: { marginVertical: 0, color: c().text, lineHeight: 23 },
         strong: { fontWeight: 700 },
-        link: { color: c().infoText, textDecorationLine: "underline" },
+        link: linkStyle(),
         code: { color: c().codeText, backgroundColor: c().code, fontFamily: "monospace" },
         codeBlock: { backgroundColor: c().code, borderColor: c().border, borderRadius: 6, marginVertical: 3 },
         codeBlockCode: { color: c().codeText, fontFamily: "monospace" },
@@ -1673,8 +1673,7 @@ function InlineLinkText(p: {
                 <Text
                   style={{
                     fontSize: size,
-                    color: c().infoText,
-                    textDecorationLine: "underline",
+                    ...linkStyle(),
                     numberOfLines: p.singleLine ? 1 : undefined,
                   }}
                 >
@@ -2345,8 +2344,7 @@ function Row(p: {
                           style={{
                             fontSize: 13,
                             fontWeight: 600,
-                            color: c().infoText,
-                            textDecorationLine: "underline",
+                            ...linkStyle(),
                             numberOfLines: 2,
                           }}
                         >
@@ -2395,8 +2393,7 @@ function Row(p: {
                         style={{
                           fontSize: 13,
                           fontWeight: 700,
-                          color: att().titleLink ? c().infoText : c().ink,
-                          textDecorationLine: att().titleLink ? "underline" : "none",
+                          ...(att().titleLink ? linkStyle() : { color: c().ink }),
                         }}
                       >
                         {att().title}
@@ -2978,6 +2975,7 @@ export function Chat(p: {
   tool: Signal<RoomTool>;
   hide: () => void;
   blocked: boolean;
+  canAutoRead: boolean;
 }) {
   const info = signal(false);
   const leaving = signal(false);
@@ -2988,6 +2986,8 @@ export function Chat(p: {
   let lastListCount = 0;
   const search = signal(false);
   const query = signal("");
+  const visibleMessages = signal<Set<string>>(new Set());
+  const firstUnreadId = computed(() => p.w.firstUnreadId());
   const deletion = signal<Message | null>(null);
   const forwarding = signal<Message | null>(null);
   const reporting = signal<Message | null>(null);
@@ -3092,6 +3092,11 @@ export function Chat(p: {
             (m) => messageText(m).toLowerCase().includes(q) || authorLabel(m, p.w).toLowerCase().includes(q),
           )
       : p.w.items();
+  });
+  effect(() => {
+    if (!p.canAutoRead || p.w.historicalJump() || query().trim()) return;
+    const first = firstUnreadId() ?? p.w.items().at(-1)?.id;
+    if (first && visibleMessages().has(first)) void p.w.markRead();
   });
   effect(() => {
     const count = filtered().length;
@@ -3326,7 +3331,6 @@ export function Chat(p: {
     return sections;
   });
   cleanup(keymap.bind("mod+f", toggleSearch));
-  const firstUnreadId = () => p.w.firstUnreadId();
   return (
     <View
       testID="chat-drop-zone"
@@ -3395,7 +3399,7 @@ export function Chat(p: {
                   <If when={isSingleDm} else={<Icon name={roomIcon(p.room)} color={c().ink} />}>
                     <PresenceDot
                       status={peer()?.status ?? "offline"}
-                      size={10}
+                      size={12}
                       label={
                         t(`presence.${peer()?.status ?? "offline"}`) +
                         (peer()?.statusText ? ` · ${peer()?.statusText}` : "")
@@ -3698,7 +3702,7 @@ export function Chat(p: {
                 <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                     <If when={isSingleDm}>
-                      <PresenceDot status={peer()?.status ?? "offline"} size={9} />
+                      <PresenceDot status={peer()?.status ?? "offline"} size={11} />
                     </If>
                     <Text style={{ fontWeight: 700, color: c().ink, numberOfLines: 1 }}>
                       {p.room.name + "  ·  " + t(`section.${p.room.section}`)}
@@ -3953,16 +3957,20 @@ export function Chat(p: {
             </Text>
             <If when={firstUnreadId()}>
               {(targetId) => (
-                <Action id="jump-unread" label={t("room.jumpUnread")} action={() => jumpTo(targetId())} />
+                <Action
+                  id="jump-unread"
+                  label={t("room.jumpUnread")}
+                  action={() => {
+                    jumpTo(targetId());
+                    void p.w.markRoomRead(p.room);
+                  }}
+                />
               )}
             </If>
             <Action
               id="dismiss-unread"
               label={t("room.markRead")}
-              action={() => {
-                p.w.dismissUnread();
-                void p.w.markRead();
-              }}
+              action={() => void p.w.markRoomRead(p.room)}
             />
           </View>
         )}
@@ -4052,6 +4060,9 @@ export function Chat(p: {
             initialScrollAtEnd
             contentStyle={{ paddingVertical: 8 }}
             maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 96, animated: false }}
+            onViewableItemsChange={({ viewableItems }) => {
+              visibleMessages.set(new Set(viewableItems.map(({ key }) => key)));
+            }}
             scrollEventThrottle={80}
             onScroll={(e) => {
               const dist = e.contentSize.height - (e.offset.y + e.size.height);

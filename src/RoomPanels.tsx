@@ -6,16 +6,9 @@ import { noticeText, type Notice } from "./language";
 import { dialogMotion, panelMotion } from "./motion";
 import { useMountDismiss } from "./overlay";
 import { canPostInRoom } from "./permissions";
-import {
-  reason,
-  type Message,
-  type Presence,
-  type Room,
-  type RoomMember,
-  type UserProfileInfo,
-} from "./protocol";
+import { reason, type Message, type Room, type RoomMember, type UserProfileInfo } from "./protocol";
 import { palette as c } from "./theme";
-import { Action, authorName, Avatar, Icon, RoleBadge, Tool } from "./ui";
+import { Action, authorName, Avatar, Icon, PresenceDot, RoleBadge, Tool } from "./ui";
 import type { Workspace } from "./workspace";
 
 export type RoomTool =
@@ -33,13 +26,6 @@ export type RoomTool =
   | "settings"
   | "teamChannels"
   | null;
-
-const presenceColor: Record<Presence, string> = {
-  online: "#2de0a5",
-  away: "#ffd21f",
-  busy: "#f5455c",
-  offline: "#9ea2a8",
-};
 
 function PanelShell(p: {
   testID: string;
@@ -293,22 +279,16 @@ export function MembersPanel(p: {
               hoverStyle={{ backgroundColor: c().hover }}
             >
               <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                <View>
-                  <Avatar name={member().name} src={p.w.avatarOf(member().username)} size={32} square />
-                  <View
-                    style={{
-                      position: "absolute",
-                      right: -2,
-                      bottom: -2,
-                      width: 10,
-                      height: 10,
-                      borderRadius: 5,
-                      borderWidth: 2,
-                      borderColor: c().paper,
-                      backgroundColor: presenceColor[member().status],
-                    }}
-                  />
-                </View>
+                <Avatar
+                  name={member().name}
+                  src={p.w.avatarOf(member().username)}
+                  size={32}
+                  square
+                  presence={{
+                    status: p.w.peerPresenceByUsername(member().username)?.status ?? member().status,
+                    backgroundColor: c().paper,
+                  }}
+                />
                 <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                     <Text style={{ fontSize: 14, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
@@ -741,16 +721,15 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
                     {"@" + u().username + (u().nickname ? " · " + u().nickname : "")}
                   </Text>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingTop: 2 }}>
-                    <View
-                      style={{
-                        width: 8,
-                        height: 8,
-                        borderRadius: 4,
-                        backgroundColor: presenceColor[u().status],
-                      }}
+                    <PresenceDot
+                      status={p.w.peerPresenceByUsername(u().username)?.status ?? u().status}
+                      size={11}
                     />
                     <Text style={{ fontSize: 12, color: c().text, numberOfLines: 1 }}>
-                      {t(`presence.${u().status}`) + (u().statusText ? " · " + u().statusText : "")}
+                      {t(`presence.${p.w.peerPresenceByUsername(u().username)?.status ?? u().status}`) +
+                        ((p.w.peerPresenceByUsername(u().username)?.statusText ?? u().statusText)
+                          ? " · " + (p.w.peerPresenceByUsername(u().username)?.statusText ?? u().statusText)
+                          : "")}
                     </Text>
                   </View>
                 </View>

@@ -8,6 +8,7 @@ import { displayMessage, messageDocument, messageSource, webLink } from "./src/r
 import { initialLanguage } from "./src/language";
 import { emailAddresses, exportAccess, exportJSON, validDates } from "./src/export";
 import { imageURL, maxAttachmentBytes, readImage } from "./src/images";
+import { findSidebarOffscreenUnreads } from "./src/Navigation";
 import { trayFrame, trayModes } from "./src/tray";
 import {
   encryptE2EContent,
@@ -792,6 +793,7 @@ test("hidden workspaces do not mark pending messages read until the window is re
   const receipts = () => app.requests().filter((req) => req.url === v1 + "subscriptions.read");
   await login(app);
   await app.waitFor("id:room-one");
+  await app.waitFor("id:unread-banner");
   await app.window("main").pressClose();
   await app.wait(1100);
   expect(receipts()).toHaveLength(0);
@@ -799,6 +801,7 @@ test("hidden workspaces do not mark pending messages read until the window is re
   await app.reopen();
   await app.waitFor("text:While away");
   await app.waitUntil(() => receipts().length === 1);
+  await app.waitUntil(() => !app.shows("id:unread-banner") && !app.shows("id:unread-divider"));
   expect(JSON.parse(receipts()[0].body!)).toEqual({ rid: "one" });
 });
 
@@ -1093,10 +1096,19 @@ test("links use selected text, reject unsafe URLs and open only on activation", 
   await app.press("id:send");
   await app.waitFor("text:Guide");
   expect(sent).toEqual(["[Guide](https://example.org/guide)"]);
+  expect(app.spanStyle("text:Guide")).toMatchObject({ color: "#115ad1ff", underline: true });
+  await app.setColorScheme("dark");
+  expect(app.spanStyle("text:Guide")).toMatchObject({ color: "#739edeff", underline: true });
   expect(app.openedUrls()).toHaveLength(0);
   await app.press("text:Guide");
   await app.waitUntil(() => app.openedUrls().length === 1);
   expect(app.openedUrls()).toEqual(["https://example.org/guide"]);
+  const url = "https://example.org/thread";
+  await app.type("id:composer", url);
+  await app.press("id:send");
+  await app.waitFor("text:" + url);
+  await app.setColorScheme("light");
+  expect(app.spanStyle("text:" + url)).toMatchObject({ color: "#115ad1ff", underline: true });
 });
 
 test("room history renders native blocks and preserves literal content without fetching images", () => {
@@ -1238,22 +1250,36 @@ test("the avatar opens a compact menu and modal without moving the conversation"
 });
 
 test("presence changes use the active user, retain the selected status on a custom message and handle rejection", async () => {
+  let allowOffline = false;
   const app = await desktop({
     network: {
       ...routes,
       [v1 + "me"]: { body: { ...user, status: "away", statusText: "Review" } },
       ["POST " + v1 + "users.setStatus"]: (req) =>
-        JSON.parse(req.body!).status === "offline"
+        JSON.parse(req.body!).status === "offline" && !allowOffline
           ? { status: 403, body: { errorType: "error-status-not-allowed" } }
           : { body: { success: true } },
     },
   });
   await login(app);
   await app.waitFor("text:Welcome");
+  const badge = "id:account >> id:avatar-presence";
+  const badgeFor = (status: string) => badge + " >> id:presence-dot-" + status;
+  expect(app.layout(badge)).toMatchObject({ width: 12, height: 12, clipped: false });
+  expect(app.layout(badgeFor("away"))).toMatchObject({ width: 10, height: 10 });
+  await app.hover("id:account");
+  await app.waitFor("text:" + user.username + " · " + zh.presence.away + " · Review");
   await app.press("id:account");
+  for (const status of ["online", "away", "busy", "offline"]) {
+    expect(app.layout("id:status-" + status + " >> id:presence-dot-" + status)).toMatchObject({
+      width: 12,
+      height: 12,
+    });
+  }
   expect(app.accessibility("id:status-away")?.checked).toBe("true");
   expect(app.texts()).toContain("Review");
   await app.press("id:status-busy");
+  await app.waitFor(badgeFor("busy"));
   await app.press("id:account");
   expect(app.accessibility("id:status-busy")?.checked).toBe("true");
   await app.press("id:custom-status");
@@ -1283,6 +1309,15 @@ test("presence changes use the active user, retain the selected status on a cust
     { status: "offline" },
   ]);
   expect(requests.every((r) => Object.values(r.headers).includes("fixture-only"))).toBe(true);
+  allowOffline = true;
+  await app.press("id:status-offline");
+  await app.waitFor(badgeFor("offline"));
+  await app.press("id:account");
+  expect(app.accessibility("id:status-offline")?.checked).toBe("true");
+  await app.press("id:status-online");
+  await app.waitFor(badgeFor("online"));
+  await app.setColorScheme("dark");
+  expect(app.layout(badgeFor("online"))).toMatchObject({ width: 10, height: 10, clipped: false });
 });
 
 test("the server can restrict presence and account controls independently", async () => {
@@ -2768,10 +2803,25 @@ test("runs server-side full-text search with pagination and opens member list an
   expect(createdDms).toEqual(["bob"]);
 });
 
-test("shows unread banner and divider on room entry, jumps to first unread and marks message unread", async () => {
+test("preserves unread messages outside the timeline viewport and clears the banner once read", async () => {
+  let unread = 25;
+  let lastSeen = 150;
   const unreadMarked: string[] = [];
+  const readRooms: string[] = [];
   const other = { _id: "u2", name: "Bob", username: "bob" };
+  const history = [
+    { _id: "old1", rid: "u-room", msg: "Already read", ts: 100, u: other },
+    { _id: "new1", rid: "u-room", msg: "First unread msg", ts: 200, u: other },
+    ...Array.from({ length: 24 }, (_, i) => ({
+      _id: "later-" + i,
+      rid: "u-room",
+      msg: "Later message " + i,
+      ts: 1000 + i * 1000,
+      u: i % 2 ? user : other,
+    })),
+  ];
   const app = await desktop({
+    clock: {},
     network: {
       ...routes,
       [v1 + "rooms.get"]: {
@@ -2782,32 +2832,30 @@ test("shows unread banner and divider on room entry, jumps to first unread and m
           ],
         },
       },
-      [v1 + "subscriptions.get"]: {
+      [v1 + "subscriptions.get"]: () => ({
         body: {
           update: [
             { rid: "one", unread: 0 },
-            { rid: "u-room", unread: 2, alert: true, ls: 150 },
+            { rid: "u-room", unread, alert: unread > 0, ls: lastSeen },
           ],
         },
-      },
+      }),
       [v1 + "rooms.history?*"]: (req) => {
         const rid = new URL(req.url).searchParams.get("roomId");
-        if (rid === "u-room") {
-          return {
-            body: {
-              messages: [
-                { _id: "old1", rid: "u-room", msg: "Already read", ts: 100, u: other },
-                { _id: "new1", rid: "u-room", msg: "First unread msg", ts: 200, u: other },
-                { _id: "new2", rid: "u-room", msg: "Second unread msg", ts: 300, u: other },
-              ],
-            },
-          };
-        }
+        if (rid === "u-room") return { body: { messages: history } };
         return { body: { messages: [{ _id: "a", rid: "one", msg: "Welcome", ts: 100, u: other }] } };
       },
-      ["POST " + v1 + "subscriptions.read"]: { body: { success: true } },
+      [v1 + "chat.syncMessages?*"]: { body: { result: { updated: [], deleted: [] } } },
+      ["POST " + v1 + "subscriptions.read"]: (req) => {
+        readRooms.push(JSON.parse(req.body!).rid);
+        unread = 0;
+        lastSeen = 25_000;
+        return { delay: 250, body: { success: true } };
+      },
       ["POST " + v1 + "subscriptions.unread"]: (req) => {
         unreadMarked.push(JSON.parse(req.body!).firstUnreadMessage._id);
+        unread = 25;
+        lastSeen = 199;
         return { body: { success: true } };
       },
     },
@@ -2816,18 +2864,39 @@ test("shows unread banner and divider on room entry, jumps to first unread and m
   await app.waitFor("text:Welcome");
 
   await app.press("id:room-u-room");
+  await app.waitFor("text:Later message 23");
   await app.waitFor("id:unread-banner");
-  await app.waitFor("id:unread-divider");
+  expect(readRooms).toEqual([]);
   await app.press("id:jump-unread");
-  await app.press("id:dismiss-unread");
-  await app.waitUntil(() => !app.shows("id:unread-banner"));
+  await app.waitFor("text:First unread msg");
+  await app.waitUntil(() => !app.shows("id:unread-banner") && !app.shows("id:unread-divider"));
+  expect(readRooms).toEqual(["u-room"]);
 
-  // Mark an incoming message as unread from More menu
-  await app.hover("id:message-new2");
+  // Explicitly marking the visible message unread keeps it unread.
+  await app.hover("id:message-new1");
   await app.press("id:message-more");
   await app.press("id:mark-unread");
-  await app.waitUntil(() => unreadMarked.includes("new2"));
+  await app.waitUntil(() => unreadMarked.includes("new1"));
   await app.waitFor("id:unread-banner");
+  await app.waitFor("id:unread-divider");
+  await app.wait(350);
+  expect(readRooms).toEqual(["u-room"]);
+
+  // Reading on another device clears both markers on subscription refresh.
+  unread = 0;
+  lastSeen = 25_000;
+  await app.press("id:refresh");
+  await app.waitUntil(() => !app.shows("id:unread-banner") && !app.shows("id:unread-divider"));
+  expect(readRooms).toEqual(["u-room"]);
+
+  // The explicit Mark as read button also clears the room after its receipt.
+  await app.hover("id:message-new1");
+  await app.press("id:message-more");
+  await app.press("id:mark-unread");
+  await app.waitFor("id:unread-banner");
+  await app.press("id:dismiss-unread");
+  await app.waitUntil(() => !app.shows("id:unread-banner") && !app.shows("id:unread-divider"));
+  expect(readRooms).toEqual(["u-room", "u-room"]);
 });
 
 test("attaches images via clipboard paste and files via drag-and-drop", async () => {
@@ -4319,6 +4388,8 @@ test("supports live DM presence, Spotlight search, URL/rich/discussion cards, th
               announcement: "Notice https://share.example.org",
             },
             { _id: "dm-alice", t: "d", name: "alice", uids: [user._id, "u-alice"] },
+            { _id: user._id + "u-bob", t: "d", name: "bob" },
+            { _id: "dm-carol", t: "d", name: "carol", uids: [user._id, "u-carol"] },
             { _id: "disc-1", t: "p", name: "api-talk", prid: "one" },
           ],
         },
@@ -4328,13 +4399,19 @@ test("supports live DM presence, Spotlight search, URL/rich/discussion cards, th
           update: [
             { rid: "one", name: "Lobby", unread: 0 },
             { rid: "dm-alice", t: "d", name: "alice", fname: "Alice", unread: 0 },
+            { rid: user._id + "u-bob", t: "d", name: "bob", fname: "Bob", unread: 0 },
+            { rid: "dm-carol", t: "d", name: "carol", fname: "Carol", unread: 0 },
             { rid: "disc-1", t: "p", name: "api-talk", prid: "one", unread: 0 },
           ],
         },
       },
       [v1 + "users.presence?*"]: {
         body: {
-          users: [{ _id: "u-alice", username: "alice", status: "online", statusText: "Reviewing PRs" }],
+          users: [
+            { _id: "u-alice", username: "alice", status: "online", statusText: "Reviewing PRs" },
+            { _id: "u-bob", username: "bob", status: "away", statusText: "Lunch" },
+            { _id: "u-carol", username: "carol", status: "busy", statusText: "In meeting" },
+          ],
         },
       },
       [v1 + "spotlight?*"]: {
@@ -4425,8 +4502,16 @@ test("supports live DM presence, Spotlight search, URL/rich/discussion cards, th
   expect(app.shows("id:discussion-card-m-card")).toBe(true);
   expect(app.shows("id:thread-context-m-tshow")).toBe(true);
 
-  // Live DM peer presence dot & custom status text in sidebar + DM header
-  await app.waitFor("id:presence-dot-online");
+  // Live DM peer presence dots (online, away, busy) use repeated ids= params and render reactively
+  await app.waitFor("id:room-dm-alice >> id:presence-dot-online");
+  await app.waitFor("id:room-" + user._id + "u-bob >> id:presence-dot-away");
+  await app.waitFor("id:room-dm-carol >> id:presence-dot-busy");
+  const presenceReq = app.requests().find((r) => r.url.includes("users.presence?"));
+  expect(presenceReq?.url).toContain("ids=u-alice");
+  expect(presenceReq?.url).toContain("ids=u-bob");
+  expect(presenceReq?.url).toContain("ids=u-carol");
+  expect(presenceReq?.url).not.toContain("%2C");
+  expect(presenceReq?.url).not.toContain(",");
   await app.press("id:room-dm-alice");
   await app.waitFor("text:Reviewing PRs");
   await app.press("id:info");
@@ -4450,4 +4535,76 @@ test("supports live DM presence, Spotlight search, URL/rich/discussion cards, th
   await app.press("id:threads-filter-following");
   await app.waitFor("id:thread-item-m-card");
   await app.press("id:thread-close");
+});
+
+test("sidebar shows More unreads / Unread mentions bubbles when unread rooms scroll offscreen and scrolls to them on click", async () => {
+  // Pure unit checks for offscreen detection & mention prioritization
+  const mkRoom = (id: string, extra: Partial<ReturnType<typeof roomIndex>[number]> = {}) => ({
+    id,
+    name: id,
+    section: "channels" as const,
+    topic: "",
+    announcement: "",
+    private: false,
+    encrypted: false,
+    readonly: false,
+    favorite: false,
+    unread: 0,
+    ...extra,
+  });
+  const sampleItems = [
+    { room: mkRoom("r1", { unread: 2 }), top: 40, height: 39 },
+    { room: mkRoom("r2", { unread: 1, userMentions: 1 }), top: 79, height: 39 },
+    { room: mkRoom("r3", { unread: 5, hideUnreadStatus: true }), top: 118, height: 39 },
+    { room: mkRoom("r4"), top: 200, height: 39 },
+    { room: mkRoom("r5", { unread: 3 }), top: 520, height: 39 },
+    { room: mkRoom("r6", { unread: 1, groupMentions: 1 }), top: 559, height: 39 },
+  ];
+  const offscreen = findSidebarOffscreenUnreads(sampleItems, 180, 300);
+  expect(offscreen.previous).toEqual({ roomId: "r2", top: 79, height: 39, mention: true });
+  expect(offscreen.next).toEqual({ roomId: "r6", top: 559, height: 39, mention: true });
+  const visibleAll = findSidebarOffscreenUnreads(sampleItems, 0, 700);
+  expect(visibleAll).toEqual({ previous: null, next: null });
+
+  // End-to-end sidebar scroll test: ch-02 (normal unread) near top, ch-25 (@mention unread) at bottom
+  const manyRooms = Array.from({ length: 25 }, (_, i) => {
+    const num = String(i + 1).padStart(2, "0");
+    return { _id: "ch-" + num, t: "c" as const, name: "channel-" + num };
+  });
+  const manySubs = manyRooms.map((r, i) => ({
+    rid: r._id,
+    name: r.name,
+    unread: i === 1 ? 3 : i === 24 ? 2 : 0,
+    userMentions: i === 24 ? 1 : 0,
+    alert: i === 1 || i === 24,
+  }));
+  const app = await desktop({
+    height: 460,
+    network: {
+      ...routes,
+      [v1 + "rooms.get"]: { body: { update: manyRooms } },
+      [v1 + "subscriptions.get"]: { body: { update: manySubs } },
+      [v1 + "rooms.history?*"]: { body: { messages: [] } },
+      ["POST " + v1 + "subscriptions.read"]: { body: { success: true } },
+    },
+  });
+  await login(app);
+  await app.waitFor("id:room-ch-01");
+  // Initially at top: ch-25 (mention) is offscreen below, ch-02 is visible near top
+  await app.waitFor("id:sidebar-unreads-below");
+  expect(app.texts()).toContain(zh.nav.unreadMentions);
+  expect(app.shows("id:sidebar-unreads-above")).toBe(false);
+
+  // Clicking the bottom bubble scrolls down to ch-25, hiding bottom bubble and showing top bubble for ch-02
+  await app.press("id:sidebar-unreads-below");
+  await app.waitFor("id:sidebar-unreads-above");
+  expect(app.shows("id:sidebar-unreads-below")).toBe(false);
+  expect(app.texts()).toContain(zh.nav.moreUnreads);
+  expect(app.layout("id:room-ch-25")!.clipped).toBe(false);
+
+  // Clicking the top bubble scrolls back up to ch-02, hiding top bubble and showing bottom bubble again
+  await app.press("id:sidebar-unreads-above");
+  await app.waitFor("id:sidebar-unreads-below");
+  expect(app.shows("id:sidebar-unreads-above")).toBe(false);
+  expect(app.layout("id:room-ch-02")!.clipped).toBe(false);
 });

@@ -35,6 +35,8 @@ export interface Room {
   userMentions?: number;
   groupMentions?: number;
   alert?: boolean;
+  hideUnreadStatus?: boolean;
+  hideMentionStatus?: boolean;
   muted?: boolean;
   desktopNotifications?: string;
   mobilePushNotifications?: string;
@@ -514,6 +516,8 @@ interface Subscription extends Partial<ServerRoom> {
   groupMentions?: number;
   alert?: boolean;
   unreadAlert?: string;
+  hideUnreadStatus?: boolean;
+  hideMentionStatus?: boolean;
   disableNotifications?: boolean;
   desktopNotifications?: string;
   mobilePushNotifications?: string;
@@ -550,10 +554,17 @@ export function roomIndex(rooms: ServerRoom[], subs: Subscription[], myUid?: str
     const uids = Array.isArray(room.uids)
       ? room.uids.filter((id): id is string => typeof id === "string" && !!id)
       : [];
-    const peerId =
+    let peerId =
       dm && peer && uids.length > 0 && uids.length <= 2
         ? ((myUid ? uids.find((id) => id !== myUid) : undefined) ?? uids[0])
         : undefined;
+    if (!peerId && dm && peer && myUid) {
+      if (sub.rid === myUid + myUid) peerId = myUid;
+      else if (sub.rid.startsWith(myUid) && sub.rid.length > myUid.length)
+        peerId = sub.rid.slice(myUid.length);
+      else if (sub.rid.endsWith(myUid) && sub.rid.length > myUid.length)
+        peerId = sub.rid.slice(0, -myUid.length);
+    }
     visible.push({
       id: sub.rid,
       name: (dm ? sub.fname || sub.name : room.fname || room.name) || sub.name || sub.rid,
@@ -575,6 +586,8 @@ export function roomIndex(rooms: ServerRoom[], subs: Subscription[], myUid?: str
       userMentions: typeof sub.userMentions === "number" && sub.userMentions > 0 ? sub.userMentions : 0,
       groupMentions: typeof sub.groupMentions === "number" && sub.groupMentions > 0 ? sub.groupMentions : 0,
       alert: !!sub.alert && sub.unreadAlert !== "nothing",
+      hideUnreadStatus: !!sub.hideUnreadStatus,
+      hideMentionStatus: !!sub.hideMentionStatus,
       muted: !!sub.disableNotifications,
       desktopNotifications: sub.desktopNotifications || "default",
       mobilePushNotifications: sub.mobilePushNotifications || "default",
@@ -1360,21 +1373,31 @@ export class Client {
   }
 
   async usersPresence(ids: string[]) {
-    const unique = [...new Set(ids.filter((id) => typeof id === "string" && id.trim()))].slice(0, 100);
+    const unique = [...new Set(ids.filter((id) => typeof id === "string" && id.trim()))];
     if (!unique.length) return [];
-    const params = new URLSearchParams({ ids: unique.join(",") });
-    const res = await this.request<{
-      users?: { _id?: string; username?: string; status?: string; statusText?: string }[];
-    }>("v1/users.presence?" + params.toString());
-    if (!Array.isArray(res.users)) return [];
-    return res.users
-      .filter((u) => typeof u?._id === "string" && !!u._id)
-      .map((u) => ({
-        id: u._id!,
-        username: typeof u.username === "string" ? u.username : undefined,
-        status: presences.find((p) => p === u.status) ?? "offline",
-        statusText: typeof u.statusText === "string" ? u.statusText : "",
-      }));
+    const out: { id: string; username?: string; status: Presence; statusText: string }[] = [];
+    for (let i = 0; i < unique.length; i += 50) {
+      const chunk = unique.slice(i, i + 50);
+      const params = new URLSearchParams();
+      // Use repeated `ids` parameters (?ids=a&ids=b) rather than comma-separated
+      // values: Rocket.Chat 8.0-8.4 OpenAPI coercion breaks comma-separated `ids`,
+      // while repeated `ids` works across Rocket.Chat 5.x through 8.8+.
+      for (const id of chunk) params.append("ids", id);
+      const res = await this.request<{
+        users?: { _id?: string; username?: string; status?: string; statusText?: string }[];
+      }>("v1/users.presence?" + params.toString());
+      if (!Array.isArray(res.users)) continue;
+      for (const u of res.users) {
+        if (typeof u?._id !== "string" || !u._id) continue;
+        out.push({
+          id: u._id,
+          username: typeof u.username === "string" ? u.username : undefined,
+          status: presences.find((p) => p === u.status) ?? "offline",
+          statusText: typeof u.statusText === "string" ? u.statusText : "",
+        });
+      }
+    }
+    return out;
   }
 
   async spotlight(query: string): Promise<SpotlightResult> {
@@ -2578,6 +2601,7 @@ export class LiveConnection {
   private roomSub = "";
   private activitySub = "";
   private deleteSub = "";
+  private readonly watchedPresence = new Set<string>();
 
   constructor(
     private base: string,
@@ -2617,6 +2641,24 @@ export class LiveConnection {
       id: this.deleteSub,
       params: [rid + "/deleteMessage", false],
     });
+  }
+
+  watchPresence(ids: string[]) {
+    const added: string[] = [];
+    for (const id of ids) {
+      if (typeof id !== "string" || !id || id === this.uid || this.watchedPresence.has(id)) continue;
+      this.watchedPresence.add(id);
+      added.push(id);
+    }
+    if (!added.length || !this.authenticated) return;
+    for (let i = 0; i < added.length; i += 100) {
+      this.write({
+        msg: "sub",
+        id: "presence-" + ++this.sequence,
+        name: "stream-user-presence",
+        params: ["", { added: added.slice(i, i + 100) }],
+      });
+    }
   }
 
   publishActivity(rid: string, name: string, actions: string[], tmid?: string) {
@@ -2725,12 +2767,15 @@ export class LiveConnection {
       this.heartbeat = setInterval(() => this.write({ msg: "ping", id: String(++this.sequence) }), 30000);
       this.attempt = 0;
       this.events.status("connected");
-      this.write({
-        msg: "sub",
-        id: "presence",
-        name: "stream-user-presence",
-        params: ["", { added: [this.uid] }],
-      });
+      const tracked = [this.uid, ...this.watchedPresence];
+      for (let i = 0; i < tracked.length; i += 100) {
+        this.write({
+          msg: "sub",
+          id: i === 0 ? "presence" : "presence-" + ++this.sequence,
+          name: "stream-user-presence",
+          params: ["", { added: tracked.slice(i, i + 100) }],
+        });
+      }
       this.events.authenticated();
       this.write({
         msg: "sub",
@@ -2796,9 +2841,23 @@ export class LiveConnection {
         this.events.deletedMessage?.(payload._id);
       }
     }
-    if (f.collection === "stream-user-presence" && fields?.eventName === this.uid) {
-      const change = decodePresence(fields.args?.[0]);
-      if (change) this.events.presence(change.status, change.text);
+    if (
+      f.collection === "stream-user-presence" &&
+      typeof fields?.eventName === "string" &&
+      fields.eventName
+    ) {
+      const raw = fields.args?.[0];
+      const change = decodePresence(raw);
+      if (change) {
+        if (fields.eventName === this.uid) this.events.presence(change.status, change.text);
+        const username = Array.isArray(raw) && typeof raw[0] === "string" && raw[0] ? raw[0] : undefined;
+        this.events.peerPresence?.({
+          id: fields.eventName,
+          username,
+          status: change.status,
+          text: change.text,
+        });
+      }
     }
     if (
       f.collection === "stream-notify-user" &&

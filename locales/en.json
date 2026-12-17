@@ -86,7 +86,13 @@
     "channels": "Channels",
     "teams": "Teams",
     "draft": "Draft",
-    "spotlightMatches": "More matches"
+    "spotlightMatches": "More matches",
+    "moreUnreads": "More unreads",
+    "moreUnreadsAbove": "More unreads above",
+    "moreUnreadsBelow": "More unreads below",
+    "unreadMentions": "Unread mentions",
+    "unreadMentionsAbove": "Unread mentions above",
+    "unreadMentionsBelow": "Unread mentions below"
   },
   "login": {
     "back": "Back",

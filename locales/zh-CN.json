@@ -86,7 +86,13 @@
     "channels": "频道",
     "teams": "团队",
     "draft": "草稿",
-    "spotlightMatches": "更多匹配结果"
+    "spotlightMatches": "更多匹配结果",
+    "moreUnreads": "更多未阅读",
+    "moreUnreadsAbove": "上方有更多未阅读",
+    "moreUnreadsBelow": "下方有更多未阅读",
+    "unreadMentions": "未读提及",
+    "unreadMentionsAbove": "上方有未读提及",
+    "unreadMentionsBelow": "下方有未读提及"
   },
   "login": {
     "back": "返回",

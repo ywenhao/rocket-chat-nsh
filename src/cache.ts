@@ -31,6 +31,7 @@ function sanitizeRoom(raw: unknown): Room | null {
     name: r.name,
     slug: typeof r.slug === "string" ? r.slug : undefined,
     username: typeof r.username === "string" ? r.username : undefined,
+    peerId: typeof r.peerId === "string" && r.peerId ? r.peerId : undefined,
     section,
     topic: typeof r.topic === "string" ? r.topic : "",
     announcement: typeof r.announcement === "string" ? r.announcement : "",

@@ -1,46 +1,13 @@
-import { Canvas, Scroll, Text, View, windowSize } from "nsh";
+import { Scroll, Text, View, windowSize } from "nsh";
 import { Popover, Radio, RadioGroup } from "nsh/base";
 import { t } from "nsh/i18n";
 import { colorTransition, popoverMotion } from "./motion";
-import { presences, type Presence } from "./protocol";
+import { presences } from "./protocol";
 import { palette as c } from "./theme";
-import { Avatar, Icon, Tip, type Glyph } from "./ui";
+import { Avatar, Icon, PresenceDot, Tip, type Glyph } from "./ui";
 import type { Workspace } from "./workspace";
 
 export type AccountPage = "profile" | "preferences" | "security" | "custom";
-
-function StatusMark(p: { status: Presence; size?: number }) {
-  return (
-    <Canvas
-      style={{ width: p.size ?? 14, height: p.size ?? 14 }}
-      draw={(ctx, size) => {
-        const colors = { online: "#19966e", away: "#d49a24", busy: "#e62042", offline: c().muted };
-        ctx.scale(size.width / 16, size.height / 16);
-        ctx.fillStyle = ctx.strokeStyle = colors[p.status];
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(8, 8, p.status === "offline" ? 5.6 : 6.6, 0, 2 * Math.PI);
-        if (p.status === "offline") ctx.stroke();
-        else ctx.fill();
-        if (p.status === "busy" || p.status === "away") {
-          ctx.beginPath();
-          ctx.strokeStyle = "#fff";
-          ctx.lineWidth = 1.6;
-          ctx.lineCap = "round";
-          if (p.status === "away") {
-            ctx.moveTo(8, 4);
-            ctx.lineTo(8, 8);
-            ctx.lineTo(11, 10.5);
-          } else {
-            ctx.moveTo(5, 8);
-            ctx.lineTo(11, 8);
-          }
-          ctx.stroke();
-        }
-      }}
-    />
-  );
-}
 
 const compact = () => windowSize().height < 540;
 const row = () =>
@@ -98,6 +65,7 @@ export function AccountMenu(p: {
   navigate: (page: AccountPage) => void;
   logout: () => void;
 }) {
+  const statusLabel = () => [t(`presence.${p.w.presence()}`), p.w.statusText()].filter(Boolean).join(" · ");
   return (
     <Popover
       open={p.open}
@@ -118,16 +86,18 @@ export function AccountMenu(p: {
           testID="account"
           role="button"
           accessibilityLabel={t("nav.account")}
+          accessibilityDescription={statusLabel()}
           accessibilityState={{ expanded: p.open }}
-          tooltip={<Tip text={p.w.me.name + " · " + t("nav.settings")} placement="bottom" />}
-          style={{ cursor: "pointer", padding: 2 }}
+          tooltip={<Tip text={p.w.me.name + " · " + statusLabel()} placement="bottom" />}
+          style={{ cursor: "pointer", padding: 3 }}
         >
-          <Avatar name={p.w.me.name} src={p.w.avatar()} size={30} square />
-          <View
-            style={{ position: "absolute", bottom: -1, right: -1, borderRadius: 8, backgroundColor: c().bar }}
-          >
-            <StatusMark status={p.w.presence()} size={14} />
-          </View>
+          <Avatar
+            name={p.w.me.name}
+            src={p.w.avatar()}
+            size={28}
+            cornerRadius={5}
+            presence={{ status: p.w.presence(), backgroundColor: c().bar, onDarkSurface: true }}
+          />
         </View>
       }
     >
@@ -178,7 +148,7 @@ export function AccountMenu(p: {
                     p.toggle(false);
                   }}
                 >
-                  <StatusMark status={value()} />
+                  <PresenceDot status={value()} />
                   <Text style={{ flex: 1, fontSize: 14, color: c().text }}>{t(`presence.${value()}`)}</Text>
                   <View
                     style={{

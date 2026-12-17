@@ -23,7 +23,7 @@ import { copyableMessageText } from "./permissions";
 import { customEmojiUrl, quickReactions, reactionGlyph, reactionList } from "./reactions";
 import { displayMessage, webLink } from "./richText";
 import type { Message, Room } from "./protocol";
-import { palette as c } from "./theme";
+import { linkStyle, palette as c } from "./theme";
 import { Action, authorName, Avatar, Icon, MentionBadge, Tip, Tool } from "./ui";
 import type { Workspace } from "./workspace";
 
@@ -81,7 +81,7 @@ function ThreadBody(p: { text: string; w: Workspace; openUser?: (username: strin
         root: { fontSize: 13, lineHeight: 20, color: c().text },
         paragraph: { marginVertical: 0, color: c().text, lineHeight: 20 },
         strong: { fontWeight: 700 },
-        link: { color: c().infoText, textDecorationLine: "underline" },
+        link: linkStyle(),
         code: { color: c().codeText, backgroundColor: c().code, fontFamily: "monospace" },
       }}
     />

@@ -14,6 +14,7 @@ import {
   windowSize,
   type InputRef,
   type JSX,
+  type ScrollRef,
   type ViewRef,
 } from "nsh";
 import { Dialog, Input, Popover } from "nsh/base";
@@ -695,18 +696,27 @@ function peerPresenceLabel(status: "online" | "away" | "busy" | "offline", statu
   return statusText?.trim() ? `${base} · ${statusText.trim()}` : base;
 }
 
-function RoomTypeGlyph(p: { workspace: Workspace; room: Room; size?: number; color: string }) {
-  if (p.room.section === "direct" && p.room.username) {
-    const info = () => p.workspace.peerStatusOf(p.room);
-    return (
+function RoomTypeGlyph(p: {
+  workspace: Workspace;
+  room: Room;
+  size?: number;
+  color: string;
+  onDarkSurface?: boolean;
+}) {
+  const info = () => p.workspace.peerStatusOf(p.room);
+  return (
+    <If
+      when={p.room.section === "direct" && !!p.room.username}
+      else={<Icon name={roomIcon(p.room)} color={p.color} size={p.size ?? 15} />}
+    >
       <PresenceDot
         status={info().status}
-        size={9}
+        size={12}
+        onDarkSurface={p.onDarkSurface}
         label={peerPresenceLabel(info().status, info().statusText)}
       />
-    );
-  }
-  return <Icon name={roomIcon(p.room)} color={p.color} size={p.size ?? 15} />;
+    </If>
+  );
 }
 
 export function HomeView(p: {
@@ -830,6 +840,123 @@ export function HomeView(p: {
   );
 }
 
+export interface SidebarUnreadTarget {
+  roomId: string;
+  top: number;
+  height: number;
+  mention: boolean;
+}
+
+export interface SidebarOffscreenUnreads {
+  previous: SidebarUnreadTarget | null;
+  next: SidebarUnreadTarget | null;
+}
+
+export function hasSidebarRoomMention(
+  room: Pick<Room, "userMentions" | "groupMentions" | "hideMentionStatus">,
+): boolean {
+  if (room.hideMentionStatus) return false;
+  return (room.userMentions ?? 0) > 0 || (room.groupMentions ?? 0) > 0;
+}
+
+export function isSidebarRoomUnread(
+  room: Pick<
+    Room,
+    "unread" | "alert" | "userMentions" | "groupMentions" | "hideUnreadStatus" | "hideMentionStatus"
+  >,
+): boolean {
+  if (room.hideUnreadStatus) return false;
+  return !!(room.unread > 0 || room.alert || hasSidebarRoomMention(room));
+}
+
+export function findSidebarOffscreenUnreads(
+  items: readonly { room: Room; top: number; height: number }[],
+  scrollY: number,
+  viewportHeight: number,
+): SidebarOffscreenUnreads {
+  if (viewportHeight <= 0 || !items.length) return { previous: null, next: null };
+  const viewTop = Math.max(0, scrollY);
+  const viewBottom = viewTop + viewportHeight;
+  let prevMention: SidebarUnreadTarget | null = null;
+  let prevUnread: SidebarUnreadTarget | null = null;
+  let nextMention: SidebarUnreadTarget | null = null;
+  let nextUnread: SidebarUnreadTarget | null = null;
+
+  for (const item of items) {
+    const mention = hasSidebarRoomMention(item.room);
+    const unread = isSidebarRoomUnread(item.room);
+    if (!unread && !mention) continue;
+    const bottom = item.top + item.height;
+    if (bottom <= viewTop + 2) {
+      if (mention) prevMention = { roomId: item.room.id, top: item.top, height: item.height, mention: true };
+      if (unread) prevUnread = { roomId: item.room.id, top: item.top, height: item.height, mention: false };
+    } else if (item.top >= viewBottom - 2) {
+      if (mention && !nextMention) {
+        nextMention = { roomId: item.room.id, top: item.top, height: item.height, mention: true };
+      }
+      if (unread && !nextUnread) {
+        nextUnread = { roomId: item.room.id, top: item.top, height: item.height, mention: false };
+      }
+    }
+  }
+
+  return {
+    previous: prevMention ?? prevUnread,
+    next: nextMention ?? nextUnread,
+  };
+}
+
+function MoreUnreadsBubble(p: { direction: "up" | "down"; mention: boolean; onPress: () => void }) {
+  const isUp = () => p.direction === "up";
+  const label = () => (p.mention ? t("nav.unreadMentions") : t("nav.moreUnreads"));
+  const a11y = () =>
+    p.mention
+      ? isUp()
+        ? t("nav.unreadMentionsAbove")
+        : t("nav.unreadMentionsBelow")
+      : isUp()
+        ? t("nav.moreUnreadsAbove")
+        : t("nav.moreUnreadsBelow");
+  const enter = cardEnterMotion();
+  return (
+    <View
+      style={{
+        pointerEvents: "box-none",
+        position: "absolute",
+        left: 0,
+        right: 0,
+        ...(p.direction === "up" ? { top: 8 } : { bottom: 8 }),
+        alignItems: "center",
+      }}
+    >
+      <View
+        role="button"
+        testID={p.direction === "up" ? "sidebar-unreads-above" : "sidebar-unreads-below"}
+        accessibilityLabel={a11y()}
+        onPress={p.onPress}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 5,
+          height: 28,
+          paddingHorizontal: 12,
+          borderRadius: 14,
+          backgroundColor: "#156ff5",
+          boxShadow: "0 2px 10px #0000004d",
+          cursor: "pointer",
+          ...pressTransition(),
+          ...enter.style,
+        }}
+        hoverStyle={{ backgroundColor: "#10529e" }}
+        activeStyle={{ scale: 0.96 }}
+      >
+        <Icon name={isUp() ? "arrowUp" : "arrowDown"} size={13} color="#ffffff" />
+        <Text style={{ fontSize: 12, fontWeight: 600, color: "#ffffff" }}>{label()}</Text>
+      </View>
+    </View>
+  );
+}
+
 export function Sidebar(p: {
   workspace: Workspace;
   rooms: Room[];
@@ -843,6 +970,74 @@ export function Sidebar(p: {
 }) {
   const folded = signal<string[]>([]);
   const groups = computed(() => groupSidebarRooms(p.rooms));
+  let listRef: ScrollRef | undefined;
+  const scrollY = signal(0);
+  const viewportHeight = signal(0);
+  const contentHeight = signal(0);
+  const layoutTick = signal(0);
+  const groupOffsets = new Map<string, number>();
+  const roomFrames = new Map<string, { y: number; h: number }>();
+
+  let lastLayoutKey = "";
+  let lastResetKey = "";
+  effect(() => {
+    const resetKey = `${p.workspace.key}\0${p.query}`;
+    if (resetKey !== lastResetKey) {
+      if (lastResetKey) {
+        scrollY.set(0);
+        listRef?.scrollTo({ y: 0, animated: false });
+      }
+      lastResetKey = resetKey;
+    }
+    const key = `${resetKey}\0${sidebarViewMode()}`;
+    if (key === lastLayoutKey) return;
+    lastLayoutKey = key;
+    groupOffsets.clear();
+    roomFrames.clear();
+    layoutTick.update((n) => n + 1);
+  });
+
+  const laidOutRooms = computed(() => {
+    if (layoutTick() < 0) return { items: [], totalHeight: 0 };
+    const rowHeight = sidebarViewMode() === "extended" ? 52 : sidebarViewMode() === "condensed" ? 30 : 39;
+    const headerHeight = 31;
+    let cursor = 6;
+    const items: { room: Room; top: number; height: number }[] = [];
+    for (const group of groups()) {
+      const closed = !p.query && folded().includes(group.section);
+      const groupTop = groupOffsets.get(group.section) ?? cursor;
+      let relCursor = headerHeight;
+      if (!closed) {
+        for (const room of group.rooms) {
+          const frame = roomFrames.get(room.id);
+          const top = groupTop + (frame ? frame.y : relCursor);
+          const height = frame ? frame.h : rowHeight;
+          items.push({ room, top, height });
+          relCursor = frame ? frame.y + frame.h : relCursor + height;
+        }
+      }
+      cursor = groupTop + relCursor;
+    }
+    return { items, totalHeight: cursor + 12 };
+  });
+
+  const offscreenUnreads = computed(() => {
+    const laid = laidOutRooms();
+    const vh = viewportHeight();
+    const maxScroll = Math.max(0, Math.max(contentHeight(), laid.totalHeight) - vh);
+    const effectiveY = Math.min(scrollY(), maxScroll);
+    return findSidebarOffscreenUnreads(laid.items, effectiveY, vh);
+  });
+
+  function scrollToUnread(target: SidebarUnreadTarget) {
+    const vh = viewportHeight();
+    if (!listRef || vh <= 0) return;
+    const desired = Math.max(0, Math.round(target.top - Math.max(0, (vh - target.height) / 2)));
+    const total = Math.max(contentHeight(), laidOutRooms().totalHeight);
+    const maxY = Math.max(0, Math.round(total - vh));
+    const nextY = maxY > 0 ? Math.min(desired, maxY) : desired;
+    listRef.scrollTo({ y: nextY, animated: true });
+  }
   function openRoomMenu(r: Room, position?: { x: number; y: number }) {
     const roomUrl = quoteLink(p.workspace.client.base, r, "").replace(/\?msg=$/, "");
     const hasUnread = r.unread > 0 || !!r.alert;
@@ -882,296 +1077,380 @@ export function Sidebar(p: {
       testID="sidebar"
       style={{ width: windowSize().width > 1000 ? 280 : 224, backgroundColor: c().rail }}
     >
-      <Scroll smoothWheel style={{ flex: 1 }} contentStyle={{ paddingTop: 6, paddingBottom: 12 }}>
-        <Each of={groups()} key={(g) => g.section}>
-          {(group) => {
-            const closed = () => !p.query && folded().includes(group().section);
-            let groupRef: ViewRef | undefined;
-            function toggle() {
-              const name = group().section;
-              animateLayout(groupRef);
-              folded.update((list) =>
-                list.includes(name) ? list.filter((s) => s !== name) : [...list, name],
-              );
+      <View style={{ flex: 1, position: "relative" }}>
+        <Scroll
+          ref={(node) => (listRef = node)}
+          testID="sidebar-list"
+          smoothWheel
+          style={{ flex: 1 }}
+          contentStyle={{ paddingTop: 6, paddingBottom: 12 }}
+          onLayout={(e) => {
+            if (e.bounds.size.height > 0 && Math.abs(viewportHeight() - e.bounds.size.height) > 0.5) {
+              viewportHeight.set(e.bounds.size.height);
             }
-            return (
-              <View ref={(node) => (groupRef = node)}>
+          }}
+          onScroll={(e) => {
+            scrollY.set(Math.max(0, e.offset.y));
+            if (e.size.height > 0 && Math.abs(viewportHeight() - e.size.height) > 0.5) {
+              viewportHeight.set(e.size.height);
+            }
+            if (e.contentSize.height > 0 && Math.abs(contentHeight() - e.contentSize.height) > 0.5) {
+              contentHeight.set(e.contentSize.height);
+            }
+          }}
+        >
+          <Each of={groups()} key={(g) => g.section}>
+            {(group) => {
+              const closed = () => !p.query && folded().includes(group().section);
+              const collapsedUnread = () =>
+                group().rooms.reduce(
+                  (sum, r) => sum + (r.hideUnreadStatus ? 0 : r.unread > 0 ? r.unread : r.alert ? 1 : 0),
+                  0,
+                );
+              const collapsedMention = () => group().rooms.some((r) => hasSidebarRoomMention(r));
+              let groupRef: ViewRef | undefined;
+              function toggle() {
+                const name = group().section;
+                animateLayout(groupRef);
+                folded.update((list) =>
+                  list.includes(name) ? list.filter((s) => s !== name) : [...list, name],
+                );
+              }
+              return (
                 <View
-                  role="button"
-                  accessibilityState={{ expanded: !closed() }}
-                  onPress={toggle}
-                  style={{
-                    height: 31,
-                    paddingHorizontal: 16,
-                    gap: 7,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    cursor: "pointer",
+                  ref={(node) => (groupRef = node)}
+                  onLayout={(e) => {
+                    const key = group().section;
+                    const prev = groupOffsets.get(key);
+                    if (prev === undefined || Math.abs(prev - e.bounds.origin.y) > 0.5) {
+                      groupOffsets.set(key, e.bounds.origin.y);
+                      layoutTick.update((n) => n + 1);
+                    }
                   }}
                 >
-                  <Text style={{ fontSize: 12, fontWeight: 600, color: c().railMuted }}>
-                    {t(`section.${group().section}`)}
-                  </Text>
-                  <View style={{ rotate: closed() ? "0deg" : "90deg", ...springTransform() }}>
-                    <Icon name="right" size={14} color={c().railMuted} />
+                  <View
+                    role="button"
+                    accessibilityState={{ expanded: !closed() }}
+                    onPress={toggle}
+                    style={{
+                      height: 31,
+                      paddingHorizontal: 16,
+                      gap: 7,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: 600, color: c().railMuted }}>
+                      {t(`section.${group().section}`)}
+                    </Text>
+                    <View style={{ rotate: closed() ? "0deg" : "90deg", ...springTransform() }}>
+                      <Icon name="right" size={14} color={c().railMuted} />
+                    </View>
+                    <View style={{ flex: 1 }} />
+                    <If when={closed() && collapsedUnread() > 0}>
+                      <Badge count={collapsedUnread()} tone={collapsedMention() ? "danger" : "muted"} />
+                    </If>
                   </View>
-                </View>
-                <If when={!closed()}>
-                  <Each of={group().rooms} key={(r) => r.id}>
-                    {(room) => {
-                      const active = () => p.workspace.selected() === room().id;
-                      const hovered = signal(false);
-                      const highlighted = () => !!p.query.trim() && p.highlightedKey === "room:" + room().id;
-                      const badgeTone = (): "danger" | "warning" | "muted" =>
-                        (room().userMentions ?? 0) > 0
-                          ? "danger"
-                          : (room().groupMentions ?? 0) > 0
-                            ? "warning"
-                            : room().muted
-                              ? "muted"
-                              : "danger";
-                      return (
-                        <View
-                          role="button"
-                          onPress={() => p.choose(room().id)}
-                          onMouseEnter={() => hovered.set(true)}
-                          onMouseLeave={() => hovered.set(false)}
-                          onContextMenu={(e) => openRoomMenu(room(), e.pagePosition)}
-                          testID={"room-" + room().id}
-                          accessibilityState={{ selected: active() }}
-                          style={{
-                            flexDirection: "row",
-                            minHeight:
-                              sidebarViewMode() === "extended"
-                                ? 52
-                                : sidebarViewMode() === "condensed"
-                                  ? 30
-                                  : 39,
-                            paddingVertical: sidebarViewMode() === "extended" ? 6 : 0,
-                            alignItems: "center",
-                            gap: 7,
-                            paddingHorizontal: 12,
-                            borderLeftWidth: 3,
-                            borderLeftColor: active() ? "#ff5477" : highlighted() ? "#6ea8fe" : "transparent",
-                            backgroundColor: active()
-                              ? c().railActive
-                              : highlighted()
-                                ? c().railHover
-                                : "transparent",
-                            cursor: "pointer",
-                            ...colorTransition(120),
-                          }}
-                          hoverStyle={{ backgroundColor: active() ? c().railActive : c().railHover }}
-                        >
-                          <If when={!sidebarHideAvatars()}>
-                            <Avatar
-                              name={room().name}
-                              src={p.workspace.roomAvatarOf(room())}
-                              size={
+                  <If when={!closed()}>
+                    <Each of={group().rooms} key={(r) => r.id}>
+                      {(room) => {
+                        const active = () => p.workspace.selected() === room().id;
+                        const hovered = signal(false);
+                        const highlighted = () =>
+                          !!p.query.trim() && p.highlightedKey === "room:" + room().id;
+                        const badgeTone = (): "danger" | "warning" | "muted" =>
+                          (room().userMentions ?? 0) > 0
+                            ? "danger"
+                            : (room().groupMentions ?? 0) > 0
+                              ? "warning"
+                              : room().muted
+                                ? "muted"
+                                : "danger";
+                        return (
+                          <View
+                            role="button"
+                            onLayout={(e) => {
+                              const id = room().id;
+                              const prev = roomFrames.get(id);
+                              if (
+                                !prev ||
+                                Math.abs(prev.y - e.bounds.origin.y) > 0.5 ||
+                                Math.abs(prev.h - e.bounds.size.height) > 0.5
+                              ) {
+                                roomFrames.set(id, { y: e.bounds.origin.y, h: e.bounds.size.height });
+                                layoutTick.update((n) => n + 1);
+                              }
+                            }}
+                            onPress={() => p.choose(room().id)}
+                            onMouseEnter={() => hovered.set(true)}
+                            onMouseLeave={() => hovered.set(false)}
+                            onContextMenu={(e) => openRoomMenu(room(), e.pagePosition)}
+                            testID={"room-" + room().id}
+                            accessibilityState={{ selected: active() }}
+                            style={{
+                              flexDirection: "row",
+                              minHeight:
                                 sidebarViewMode() === "extended"
-                                  ? 32
+                                  ? 52
                                   : sidebarViewMode() === "condensed"
-                                    ? 20
-                                    : 27
-                              }
-                              square
+                                    ? 30
+                                    : 39,
+                              paddingVertical: sidebarViewMode() === "extended" ? 6 : 0,
+                              alignItems: "center",
+                              gap: 7,
+                              paddingHorizontal: 12,
+                              borderLeftWidth: 3,
+                              borderLeftColor: active()
+                                ? "#ff5477"
+                                : highlighted()
+                                  ? "#6ea8fe"
+                                  : "transparent",
+                              backgroundColor: active()
+                                ? c().railActive
+                                : highlighted()
+                                  ? c().railHover
+                                  : "transparent",
+                              cursor: "pointer",
+                              ...colorTransition(120),
+                            }}
+                            hoverStyle={{ backgroundColor: active() ? c().railActive : c().railHover }}
+                          >
+                            <If when={!sidebarHideAvatars()}>
+                              <Avatar
+                                name={room().name}
+                                src={p.workspace.roomAvatarOf(room())}
+                                size={
+                                  sidebarViewMode() === "extended"
+                                    ? 32
+                                    : sidebarViewMode() === "condensed"
+                                      ? 20
+                                      : 27
+                                }
+                                square
+                              />
+                            </If>
+                            <RoomTypeGlyph
+                              workspace={p.workspace}
+                              room={room()}
+                              size={15}
+                              color={c().railMuted}
+                              onDarkSurface
                             />
-                          </If>
-                          <RoomTypeGlyph
-                            workspace={p.workspace}
-                            room={room()}
-                            size={15}
-                            color={c().railMuted}
-                          />
-                          <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                            <Text
-                              style={{
-                                fontSize: sidebarViewMode() === "condensed" ? 13 : 14,
-                                numberOfLines: 1,
-                                color:
-                                  active() || (!room().muted && (room().unread || room().alert))
-                                    ? "#fff"
-                                    : room().muted
-                                      ? c().railMuted
-                                      : c().railText,
-                                fontWeight:
-                                  active() || (!room().muted && (room().unread || room().alert)) ? 600 : 400,
-                              }}
-                            >
-                              {room().name}
-                            </Text>
-                            <If
-                              when={
-                                sidebarViewMode() === "extended" &&
-                                (room().lastMessageText || room().lastMessageTime)
-                              }
-                            >
-                              <Text style={{ fontSize: 11, color: c().railMuted, numberOfLines: 1 }}>
-                                {[
-                                  room().lastMessageText,
-                                  room().lastMessageTime
-                                    ? new Date(room().lastMessageTime!).toLocaleTimeString([], {
-                                        hour: "2-digit",
-                                        minute: "2-digit",
-                                      })
-                                    : "",
-                                ]
-                                  .filter(Boolean)
-                                  .join(" · ")}
+                            <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                              <Text
+                                style={{
+                                  fontSize: sidebarViewMode() === "condensed" ? 13 : 14,
+                                  numberOfLines: 1,
+                                  color:
+                                    active() || (!room().muted && (room().unread || room().alert))
+                                      ? "#fff"
+                                      : room().muted
+                                        ? c().railMuted
+                                        : c().railText,
+                                  fontWeight:
+                                    active() || (!room().muted && (room().unread || room().alert))
+                                      ? 600
+                                      : 400,
+                                }}
+                              >
+                                {room().name}
                               </Text>
+                              <If
+                                when={
+                                  sidebarViewMode() === "extended" &&
+                                  (room().lastMessageText || room().lastMessageTime)
+                                }
+                              >
+                                <Text style={{ fontSize: 11, color: c().railMuted, numberOfLines: 1 }}>
+                                  {[
+                                    room().lastMessageText,
+                                    room().lastMessageTime
+                                      ? new Date(room().lastMessageTime!).toLocaleTimeString([], {
+                                          hour: "2-digit",
+                                          minute: "2-digit",
+                                        })
+                                      : "",
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </Text>
+                              </If>
+                            </View>
+                            <If when={p.workspace.hasDraft(room().id)}>
+                              <View
+                                testID={"room-draft-" + room().id}
+                                tooltip={<Tip text={t("nav.draft")} placement="top" />}
+                                style={{ alignItems: "center", justifyContent: "center" }}
+                              >
+                                <Icon name="edit" size={12} color={c().railMuted} />
+                              </View>
+                            </If>
+                            <If when={!!room().muted}>
+                              <View
+                                testID={"room-muted-" + room().id}
+                                tooltip={<Tip text={t("room.muted")} placement="top" />}
+                                style={{ alignItems: "center", justifyContent: "center" }}
+                              >
+                                <Icon name="bellOff" size={13} color={c().railMuted} />
+                              </View>
+                            </If>
+                            <If when={(room().userMentions ?? 0) > 0}>
+                              <View
+                                style={{
+                                  paddingHorizontal: 5,
+                                  height: 17,
+                                  borderRadius: 8,
+                                  backgroundColor: c().accent,
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                }}
+                              >
+                                <Text style={{ fontSize: 10, fontWeight: 700, color: "#fff" }}>@</Text>
+                              </View>
+                            </If>
+                            <If when={(room().unread > 0 || room().alert) && !hovered()}>
+                              <Badge count={room().unread || "dot"} tone={badgeTone()} />
+                            </If>
+                            <If when={hovered()}>
+                              <View
+                                role="button"
+                                testID={"room-menu-" + room().id}
+                                accessibilityLabel={t("message.more")}
+                                tooltip={<Tip text={t("message.more")} placement="top" />}
+                                onPress={() => openRoomMenu(room())}
+                                style={{
+                                  width: 22,
+                                  height: 22,
+                                  borderRadius: 5,
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  cursor: "pointer",
+                                }}
+                                hoverStyle={{ backgroundColor: "rgba(255,255,255,0.12)" }}
+                              >
+                                <Icon name="moreVertical" size={14} color={c().railText} />
+                              </View>
                             </If>
                           </View>
-                          <If when={p.workspace.hasDraft(room().id)}>
-                            <View
-                              testID={"room-draft-" + room().id}
-                              tooltip={<Tip text={t("nav.draft")} placement="top" />}
-                              style={{ alignItems: "center", justifyContent: "center" }}
-                            >
-                              <Icon name="edit" size={12} color={c().railMuted} />
-                            </View>
-                          </If>
-                          <If when={!!room().muted}>
-                            <View
-                              testID={"room-muted-" + room().id}
-                              tooltip={<Tip text={t("room.muted")} placement="top" />}
-                              style={{ alignItems: "center", justifyContent: "center" }}
-                            >
-                              <Icon name="bellOff" size={13} color={c().railMuted} />
-                            </View>
-                          </If>
-                          <If when={(room().userMentions ?? 0) > 0}>
-                            <View
-                              style={{
-                                paddingHorizontal: 5,
-                                height: 17,
-                                borderRadius: 8,
-                                backgroundColor: c().accent,
-                                alignItems: "center",
-                                justifyContent: "center",
-                              }}
-                            >
-                              <Text style={{ fontSize: 10, fontWeight: 700, color: "#fff" }}>@</Text>
-                            </View>
-                          </If>
-                          <If when={(room().unread > 0 || room().alert) && !hovered()}>
-                            <Badge count={room().unread || "dot"} tone={badgeTone()} />
-                          </If>
-                          <If when={hovered()}>
-                            <View
-                              role="button"
-                              testID={"room-menu-" + room().id}
-                              accessibilityLabel={t("message.more")}
-                              tooltip={<Tip text={t("message.more")} placement="top" />}
-                              onPress={() => openRoomMenu(room())}
-                              style={{
-                                width: 22,
-                                height: 22,
-                                borderRadius: 5,
-                                alignItems: "center",
-                                justifyContent: "center",
-                                cursor: "pointer",
-                              }}
-                              hoverStyle={{ backgroundColor: "rgba(255,255,255,0.12)" }}
-                            >
-                              <Icon name="moreVertical" size={14} color={c().railText} />
-                            </View>
-                          </If>
-                        </View>
-                      );
-                    }}
-                  </Each>
-                </If>
-              </View>
-            );
-          }}
-        </Each>
-        <If when={hasSpotlight()}>
-          <View testID="spotlight-section" style={{ paddingTop: 8 }}>
-            <Text
-              style={{
-                fontSize: 11,
-                fontWeight: 700,
-                color: c().railMuted,
-                paddingHorizontal: 16,
-                paddingVertical: 6,
-              }}
-            >
-              {t("nav.spotlightMatches")}
-            </Text>
-            <Each of={spotlightUsers()} key={(u) => "su-" + u.id}>
-              {(u) => {
-                const highlighted = () => p.highlightedKey === "user:" + u().username;
-                return (
-                  <View
-                    role="button"
-                    testID={"spotlight-user-" + u().username}
-                    onPress={() => p.openSpotlightUser?.(u().username)}
-                    style={{
-                      flexDirection: "row",
-                      minHeight: 36,
-                      alignItems: "center",
-                      gap: 8,
-                      paddingHorizontal: 14,
-                      borderLeftWidth: 3,
-                      borderLeftColor: highlighted() ? "#6ea8fe" : "transparent",
-                      backgroundColor: highlighted() ? c().railHover : "transparent",
-                      cursor: "pointer",
-                    }}
-                    hoverStyle={{ backgroundColor: c().railHover }}
-                  >
-                    <PresenceDot status={u().status} size={9} />
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={{ fontSize: 13, color: c().railText, numberOfLines: 1 }}>{u().name}</Text>
-                      <Text style={{ fontSize: 11, color: c().railMuted, numberOfLines: 1 }}>
-                        {"@" + u().username}
-                      </Text>
-                    </View>
-                  </View>
-                );
-              }}
-            </Each>
-            <Each of={spotlightRooms()} key={(r) => "sr-" + r.id}>
-              {(r) => {
-                const highlighted = () => p.highlightedKey === "sroom:" + r().id;
-                return (
-                  <View
-                    role="button"
-                    testID={"spotlight-room-" + r().id}
-                    onPress={() => p.openSpotlightRoom?.(r().id)}
-                    style={{
-                      flexDirection: "row",
-                      minHeight: 36,
-                      alignItems: "center",
-                      gap: 8,
-                      paddingHorizontal: 14,
-                      borderLeftWidth: 3,
-                      borderLeftColor: highlighted() ? "#6ea8fe" : "transparent",
-                      backgroundColor: highlighted() ? c().railHover : "transparent",
-                      cursor: "pointer",
-                    }}
-                    hoverStyle={{ backgroundColor: c().railHover }}
-                  >
-                    <Icon name={r().private ? "hashLock" : "hash"} size={14} color={c().railMuted} />
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={{ fontSize: 13, color: c().railText, numberOfLines: 1 }}>{r().name}</Text>
-                      <If when={r().topic}>
-                        <Text style={{ fontSize: 11, color: c().railMuted, numberOfLines: 1 }}>
-                          {r().topic}
+                        );
+                      }}
+                    </Each>
+                  </If>
+                </View>
+              );
+            }}
+          </Each>
+          <If when={hasSpotlight()}>
+            <View testID="spotlight-section" style={{ paddingTop: 8 }}>
+              <Text
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: c().railMuted,
+                  paddingHorizontal: 16,
+                  paddingVertical: 6,
+                }}
+              >
+                {t("nav.spotlightMatches")}
+              </Text>
+              <Each of={spotlightUsers()} key={(u) => "su-" + u.id}>
+                {(u) => {
+                  const highlighted = () => p.highlightedKey === "user:" + u().username;
+                  return (
+                    <View
+                      role="button"
+                      testID={"spotlight-user-" + u().username}
+                      onPress={() => p.openSpotlightUser?.(u().username)}
+                      style={{
+                        flexDirection: "row",
+                        minHeight: 36,
+                        alignItems: "center",
+                        gap: 8,
+                        paddingHorizontal: 14,
+                        borderLeftWidth: 3,
+                        borderLeftColor: highlighted() ? "#6ea8fe" : "transparent",
+                        backgroundColor: highlighted() ? c().railHover : "transparent",
+                        cursor: "pointer",
+                      }}
+                      hoverStyle={{ backgroundColor: c().railHover }}
+                    >
+                      <PresenceDot status={u().status} size={11} onDarkSurface />
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={{ fontSize: 13, color: c().railText, numberOfLines: 1 }}>
+                          {u().name}
                         </Text>
-                      </If>
+                        <Text style={{ fontSize: 11, color: c().railMuted, numberOfLines: 1 }}>
+                          {"@" + u().username}
+                        </Text>
+                      </View>
                     </View>
-                  </View>
-                );
-              }}
-            </Each>
-          </View>
+                  );
+                }}
+              </Each>
+              <Each of={spotlightRooms()} key={(r) => "sr-" + r.id}>
+                {(r) => {
+                  const highlighted = () => p.highlightedKey === "sroom:" + r().id;
+                  return (
+                    <View
+                      role="button"
+                      testID={"spotlight-room-" + r().id}
+                      onPress={() => p.openSpotlightRoom?.(r().id)}
+                      style={{
+                        flexDirection: "row",
+                        minHeight: 36,
+                        alignItems: "center",
+                        gap: 8,
+                        paddingHorizontal: 14,
+                        borderLeftWidth: 3,
+                        borderLeftColor: highlighted() ? "#6ea8fe" : "transparent",
+                        backgroundColor: highlighted() ? c().railHover : "transparent",
+                        cursor: "pointer",
+                      }}
+                      hoverStyle={{ backgroundColor: c().railHover }}
+                    >
+                      <Icon name={r().private ? "hashLock" : "hash"} size={14} color={c().railMuted} />
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={{ fontSize: 13, color: c().railText, numberOfLines: 1 }}>
+                          {r().name}
+                        </Text>
+                        <If when={r().topic}>
+                          <Text style={{ fontSize: 11, color: c().railMuted, numberOfLines: 1 }}>
+                            {r().topic}
+                          </Text>
+                        </If>
+                      </View>
+                    </View>
+                  );
+                }}
+              </Each>
+            </View>
+          </If>
+          <If when={!groups().length && !hasSpotlight()}>
+            <Text style={{ padding: 18, color: c().railMuted, fontSize: 13 }}>
+              {p.query ? t("nav.noMatches") : t("nav.noRooms")}
+            </Text>
+          </If>
+        </Scroll>
+        <If when={offscreenUnreads().previous}>
+          {(target) => (
+            <MoreUnreadsBubble
+              direction="up"
+              mention={target().mention}
+              onPress={() => scrollToUnread(target())}
+            />
+          )}
         </If>
-        <If when={!groups().length && !hasSpotlight()}>
-          <Text style={{ padding: 18, color: c().railMuted, fontSize: 13 }}>
-            {p.query ? t("nav.noMatches") : t("nav.noRooms")}
-          </Text>
+        <If when={offscreenUnreads().next}>
+          {(target) => (
+            <MoreUnreadsBubble
+              direction="down"
+              mention={target().mention}
+              onPress={() => scrollToUnread(target())}
+            />
+          )}
         </If>
-      </Scroll>
+      </View>
       <View
         role="button"
         onPress={p.account}

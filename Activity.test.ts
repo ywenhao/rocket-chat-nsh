@@ -1336,11 +1336,74 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
     text: "",
   });
   const dmRooms = roomIndex(
-    [{ _id: "dm-1", t: "d", uids: ["me-id", "u-alice"] }],
-    [{ rid: "dm-1", t: "d", name: "alice", fname: "Alice" }],
+    [
+      { _id: "dm-1", t: "d", uids: ["me-id", "u-alice"] },
+      { _id: "me-idu-bob", t: "d" },
+    ],
+    [
+      { rid: "dm-1", t: "d", name: "alice", fname: "Alice" },
+      { rid: "me-idu-bob", t: "d", name: "bob", fname: "Bob" },
+    ],
     "me-id",
   );
   expect(dmRooms[0]?.peerId).toBe("u-alice");
+  expect(dmRooms[1]?.peerId).toBe("u-bob");
+
+  // LiveConnection subscribes watched DM peers on stream-user-presence and routes peer updates.
+  const presenceFrames: { msg: string; id?: string; name?: string; params?: unknown[] }[] = [];
+  const peerChanges: { id?: string; username?: string; status?: string; text?: string }[] = [];
+  const ownChanges: { status?: string; text?: string }[] = [];
+  const presenceSocket = {
+    readyState: 1,
+    onmessage: (_event: { data: string }) => {},
+    send: (data: string) => presenceFrames.push(JSON.parse(data)),
+    close: () => {},
+  };
+  const origWS = WebSocket;
+  let presenceLive: LiveConnection | undefined;
+  try {
+    Reflect.set(globalThis, "WebSocket", function () {
+      return presenceSocket;
+    });
+    presenceLive = new LiveConnection("https://chat.example.org", "me-id", "tok", {
+      status: () => {},
+      activity: () => {},
+      authenticated: () => {},
+      presence: (status, text) => ownChanges.push({ status, text }),
+      peerPresence: (change) => peerChanges.push(change),
+      message: () => {},
+      ready: () => {},
+      refreshRooms: () => {},
+    });
+    presenceLive.watchPresence(["u-alice"]);
+    presenceSocket.onmessage({ data: JSON.stringify({ msg: "connected" }) });
+    presenceSocket.onmessage({
+      data: JSON.stringify({ msg: "result", id: "login", result: { id: "me-id" } }),
+    });
+    presenceLive.watchPresence(["u-bob"]);
+    const presenceSubs = presenceFrames.filter((f) => f.msg === "sub" && f.name === "stream-user-presence");
+    expect(presenceSubs.some((f) => JSON.stringify(f.params).includes("u-alice"))).toBe(true);
+    expect(presenceSubs.some((f) => JSON.stringify(f.params).includes("u-bob"))).toBe(true);
+    presenceSocket.onmessage({
+      data: JSON.stringify({
+        msg: "changed",
+        collection: "stream-user-presence",
+        fields: { eventName: "u-alice", args: [["alice", 2, "Lunch"]] },
+      }),
+    });
+    presenceSocket.onmessage({
+      data: JSON.stringify({
+        msg: "changed",
+        collection: "stream-user-presence",
+        fields: { eventName: "me-id", args: [["me", 3, "Deep work"]] },
+      }),
+    });
+    expect(peerChanges).toContainEqual({ id: "u-alice", username: "alice", status: "away", text: "Lunch" });
+    expect(ownChanges).toContainEqual({ status: "busy", text: "Deep work" });
+  } finally {
+    presenceLive?.stop();
+    Reflect.set(globalThis, "WebSocket", origWS);
+  }
 
   const richMsg = decodeMessage({
     _id: "m-rich",

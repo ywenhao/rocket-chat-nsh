@@ -3,7 +3,8 @@ import { Tooltip } from "nsh/base";
 import { t } from "nsh/i18n";
 import { languages, type Language } from "./language";
 import { colorTransition, pressTransition, transformTransition } from "./motion";
-import { modes, palette as c, type Theme } from "./theme";
+import type { Presence } from "./protocol";
+import { modes, palette as c, presenceColor, type Theme } from "./theme";
 
 const paths = {
   system: "M4 4H20Q22 4 22 6V16H2V6Q2 4 4 4ZM12 16V20M8 20H16",
@@ -28,6 +29,7 @@ const paths = {
   bell: "M18 8A6 6 0 0 0 6 8C6 15 3 17 3 17H21C21 17 18 15 18 8ZM10 21A2 2 0 0 0 14 21",
   bellOff:
     "M13.7 21A2 2 0 0 1 10.3 21M18 8A6 6 0 0 0 9.3 2.7M6.3 6.3A6 6 0 0 0 6 8C6 15 3 17 3 17H17M2 2L22 22",
+  arrowUp: "M12 19V5M6 11L12 5L18 11",
   arrowDown: "M12 5V19M6 13L12 19L18 13",
   archive: "M3 4H21V8H3ZM5 8V19Q5 20 6 20H18Q19 20 19 19V8M10 12H14",
   externalLink: "M14 4H20V10M20 4L10 14M18 13V19Q18 20 17 20H5Q4 20 4 19V7Q4 6 5 6H11",
@@ -117,44 +119,32 @@ export function Icon(p: { name: Glyph; color?: string; size?: number; fill?: boo
   );
 }
 
-export function PresenceDot(p: {
-  status: "online" | "away" | "busy" | "offline";
-  size?: number;
-  label?: string;
-}) {
-  const sz = p.size ?? 9;
-  const offline = p.status === "offline";
-  const color =
-    p.status === "online"
-      ? "#2de0a5"
-      : p.status === "away"
-        ? "#ffd21f"
-        : p.status === "busy"
-          ? "#f5455c"
-          : "#9ea2a8";
-  const dot = (
+// Draw on a 12 × 12 grid. The clock, minus and hollow center are transparent.
+const presenceCircle = "M12 6A6 6 0 1 1 0 6A6 6 0 1 1 12 6Z";
+const presencePaths: Record<Presence, string> = {
+  online: presenceCircle,
+  away: presenceCircle + "M5.2 3a.8.8 0 0 1 1.6 0v2.62l2.1 1.68a.8.8 0 1 1 -1 1.25L5.2 6.38Z",
+  busy: presenceCircle + "M4 5.15h4a.85.85 0 0 1 0 1.7H4a.85.85 0 0 1 0-1.7Z",
+  offline: presenceCircle + "M10 6A4 4 0 1 1 2 6A4 4 0 1 1 10 6Z",
+};
+
+export function PresenceDot(p: { status: Presence; size?: number; label?: string; onDarkSurface?: boolean }) {
+  return (
     <View
-      testID={"presence-dot-" + p.status}
-      style={{
-        width: sz,
-        height: sz,
-        borderRadius: sz / 2,
-        flexShrink: 0,
-        backgroundColor: offline ? "transparent" : color,
-        borderWidth: offline ? 1.5 : 0,
-        borderColor: color,
-      }}
-    />
-  );
-  return p.label ? (
-    <View
-      tooltip={<Tip text={p.label} placement="top" />}
-      style={{ alignItems: "center", justifyContent: "center" }}
+      tooltip={p.label ? <Tip text={p.label} placement="top" /> : undefined}
+      style={{ alignItems: "center", justifyContent: "center", flexShrink: 0 }}
     >
-      {dot}
+      <Canvas
+        testID={"presence-dot-" + p.status}
+        style={{ width: p.size ?? 12, height: p.size ?? 12, flexShrink: 0 }}
+        draw={(ctx, size) => {
+          const status = p.status;
+          ctx.scale(size.width / 12, size.height / 12);
+          ctx.fillStyle = presenceColor(status, p.onDarkSurface);
+          ctx.fill(new Path2D(presencePaths[status]), "evenodd");
+        }}
+      />
     </View>
-  ) : (
-    dot
   );
 }
 
@@ -334,7 +324,15 @@ function swatch(s: string) {
   return swatches[hash];
 }
 
-export function Avatar(p: { name: string; src?: string; size?: number; square?: boolean }) {
+export function Avatar(p: {
+  name: string;
+  src?: string;
+  size?: number;
+  square?: boolean;
+  cornerRadius?: number;
+  presence?: { status: Presence; backgroundColor: string; onDarkSurface?: boolean };
+}) {
+  const radius = () => p.cornerRadius ?? (p.square ? 7 : 12);
   return (
     <View
       style={{
@@ -342,7 +340,7 @@ export function Avatar(p: { name: string; src?: string; size?: number; square?: 
         height: p.size ?? 34,
         flexShrink: 0,
         backgroundColor: p.src ? "transparent" : swatch(p.name),
-        borderRadius: p.square ? 7 : 12,
+        borderRadius: radius(),
         justifyContent: "center",
         alignItems: "center",
       }}
@@ -359,10 +357,28 @@ export function Avatar(p: { name: string; src?: string; size?: number; square?: 
           style={{
             width: p.size ?? 34,
             height: p.size ?? 34,
-            borderRadius: p.square ? 7 : 12,
+            borderRadius: radius(),
             objectFit: "cover",
           }}
         />
+      </If>
+      <If when={p.presence}>
+        {(presence) => (
+          <View
+            testID="avatar-presence"
+            style={{
+              position: "absolute",
+              bottom: -2,
+              right: -2,
+              padding: 1,
+              borderRadius: 6,
+              backgroundColor: presence().backgroundColor,
+              pointerEvents: "none",
+            }}
+          >
+            <PresenceDot status={presence().status} size={10} onDarkSurface={presence().onDarkSurface} />
+          </View>
+        )}
       </If>
     </View>
   );

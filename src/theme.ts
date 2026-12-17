@@ -1,4 +1,5 @@
 import { colorScheme, setColorScheme, signal, Storage } from "nsh";
+import type { Presence } from "./protocol";
 
 export const modes = ["system", "light", "dark"] as const;
 type Appearance = (typeof modes)[number];
@@ -19,6 +20,7 @@ const light = {
   hover: "#eef1f6",
   info: "#e0f1ff",
   infoText: "#1d5b87",
+  link: "#115ad1",
   code: "#f0ecff",
   codeText: "#6250a1",
   bar: "#303642",
@@ -49,6 +51,7 @@ const dark: typeof light = {
   hover: "#2b3444",
   info: "#1b374a",
   infoText: "#9bd7ff",
+  link: "#739ede",
   code: "#332c4b",
   codeText: "#d3bcff",
   bar: "#141922",
@@ -64,6 +67,19 @@ const dark: typeof light = {
   roleBg: "#2e3545",
 };
 export const palette = () => (colorScheme() === "dark" ? dark : light);
+
+// Rocket.Chat's status colors for light content and dark surfaces.
+const lightPresence = { online: "#148660", away: "#ac892f", busy: "#d40c26", offline: "#6c737a" };
+const darkPresence = { online: "#22be88", away: "#b08c30", busy: "#c75765", offline: "#8b9098" };
+
+export function presenceColor(status: Presence, onDarkSurface = false) {
+  return (onDarkSurface || colorScheme() === "dark" ? darkPresence : lightPresence)[status];
+}
+
+export function linkStyle() {
+  const color = palette().link;
+  return { color, textDecorationLine: "underline" as const, textDecorationColor: color };
+}
 
 export function useAppearance() {
   const preference = signal<Appearance>("system");
