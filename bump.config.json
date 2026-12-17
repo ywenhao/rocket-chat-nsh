@@ -5,5 +5,5 @@
   "push": true,
   "confirm": true,
   "noGitCheck": false,
-  "execute": "pnpm run check"
+  "execute": "pnpm run check && node -e \"const{readFileSync}=require('node:fs');const{execFileSync}=require('node:child_process');const p=JSON.parse(readFileSync('package.json','utf8')).version;const n=JSON.parse(readFileSync('nsh.json','utf8')).version;const d=execFileSync('git',['diff','--name-only','package.json','nsh.json'],{encoding:'utf8'});if(p!==n||!d.includes('package.json')||!d.includes('nsh.json')){console.error('Expected package.json and nsh.json to be bumped together:',{p,n,d});process.exit(1)}\""
 }
