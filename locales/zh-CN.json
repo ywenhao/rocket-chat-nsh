@@ -360,7 +360,7 @@
     "fileRead": "无法读取所选文件",
     "missingAddress": "请输入工作区地址",
     "invalidAddress": "工作区地址无效",
-    "https": "请使用 HTTPS 地址，仅本机测试支持 HTTP",
+    "https": "请使用 HTTP 或 HTTPS 工作区地址",
     "unsafeAddress": "请输入不含凭据、查询参数或锚点的工作区地址",
     "generic": "操作失败，请稍后重试",
     "restricted": "此工作区当前限制发送消息",

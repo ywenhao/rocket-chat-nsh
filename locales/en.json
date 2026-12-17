@@ -360,7 +360,7 @@
     "fileRead": "Could not read the selected file.",
     "missingAddress": "Enter a workspace URL.",
     "invalidAddress": "Invalid workspace URL.",
-    "https": "Use HTTPS. HTTP is allowed only on the local machine.",
+    "https": "Use an HTTP or HTTPS workspace address.",
     "unsafeAddress": "Remove credentials, query parameters and fragments from the workspace URL.",
     "generic": "Something went wrong. Try again later.",
     "restricted": "This workspace currently restricts sending messages.",

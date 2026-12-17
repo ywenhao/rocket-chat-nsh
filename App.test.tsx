@@ -215,10 +215,11 @@ test("formats, edits and deletes a message only after confirmation", async () =>
   await app.waitUntil(() => !app.texts().includes("edited"));
 });
 
-test("normalizes subpaths and only accepts plaintext on loopback", () => {
+test("normalizes subpaths and accepts HTTP and HTTPS workspaces while rejecting unsafe URLs", () => {
   expect(workspaceURL(" chat.example.org/tenant/ ")).toBe("https://chat.example.org/tenant");
+  expect(workspaceURL("http://chat.test.com/")).toBe("http://chat.test.com");
   expect(workspaceURL("http://127.0.0.1:8123/")).toBe("http://127.0.0.1:8123");
-  for (const value of ["http://example.org", "file:///tmp", "https://user:pass@host", "https://host/?x=s"]) {
+  for (const value of ["ftp://example.org", "file:///tmp", "https://user:pass@host", "https://host/?x=s"]) {
     expect(() => workspaceURL(value)).toThrow();
   }
 });
@@ -856,19 +857,19 @@ test("switches language from the account menu and keeps drafts, messages and app
 
 test("switches language at sign-in without losing form values or a visible error", async () => {
   const app = await desktop({ locale: "zh-HK", width: 620, height: 630 });
-  await app.type("id:server", "http://chat.example.org");
+  await app.type("id:server", "ftp://chat.example.org");
   await app.type("id:username", "sample");
   await app.type("id:password", "test-only");
   await app.press("id:language-en");
   expect(app.texts()).toContain("Sign in");
-  expect(app.value("id:server")).toBe("http://chat.example.org");
+  expect(app.value("id:server")).toBe("ftp://chat.example.org");
   expect(app.value("id:username")).toBe("sample");
   expect(app.enabled("id:connect")).toBe(true);
   expect(app.layout("id:language-en")!.clipped).toBe(false);
   await app.press("id:connect");
-  expect(app.texts()).toContain("Use HTTPS. HTTP is allowed only on the local machine.");
+  expect(app.texts()).toContain("Use an HTTP or HTTPS workspace address.");
   await app.press("id:language-zh-CN");
-  expect(app.texts()).toContain("请使用 HTTPS 地址，仅本机测试支持 HTTP");
+  expect(app.texts()).toContain("请使用 HTTP 或 HTTPS 工作区地址");
   await app.press("id:language-en");
   expect(app.storage().language).toBe("en");
   const restarted = await desktop({ locale: "zh-CN", storage: app.storage() });

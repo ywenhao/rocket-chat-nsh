@@ -661,8 +661,7 @@ export function workspaceURL(input: string) {
   } catch {
     throw new RequestError(0, "error.invalidAddress");
   }
-  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) {
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
     throw new RequestError(0, "error.https");
   }
   if (!url.hostname || url.username || url.password || url.search || url.hash) {

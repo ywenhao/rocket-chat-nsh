@@ -398,7 +398,7 @@ test("parses saved sessions, downloadable files and message quotes safely", () =
       sessions: [
         { base: "https://chat.example.org/tenant/", uid: "u1", token: "tok1", username: "a", roomId: "r1" },
         { base: "https://chat.example.org/tenant", uid: "u1", token: "dup" },
-        { base: "http://evil.example.org", uid: "u2", token: "bad" },
+        { base: "ftp://evil.example.org", uid: "u2", token: "bad" },
         { base: "https://chat.example.org", uid: "", token: "missing" },
       ],
     }),
@@ -868,7 +868,14 @@ test("parses rocketchat:// and go.rocket.chat deep links and rejects unsafe targ
     base: "https://chat.example.org",
     rawUrl: "https://go.rocket.chat/auth?host=https://chat.example.org",
   });
-  expect(parseDeepLink("rocketchat://room?host=http://insecure.example.org&rid=r1")).toBe(null);
+  expect(parseDeepLink("rocketchat://room?host=http://chat.test.com&rid=r1")).toEqual({
+    kind: "room",
+    action: "room",
+    base: "http://chat.test.com",
+    rid: "r1",
+    rawUrl: "rocketchat://room?host=http://chat.test.com&rid=r1",
+  });
+  expect(parseDeepLink("rocketchat://room?host=ftp://insecure.example.org&rid=r1")).toBe(null);
   expect(parseDeepLink("rocketchat://room?host=https://user:pass@chat.example.org&rid=r1")).toBe(null);
   expect(parseDeepLink("https://evil.example.org/room?host=chat.example.org")).toBe(null);
   expect(parseDeepLink("rocketchat://unknown?host=chat.example.org")).toBe(null);

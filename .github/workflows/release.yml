@@ -61,7 +61,7 @@ jobs:
           - os: ubuntu-latest
             target: linux
             label: linux-x64
-            icon: Rocket Chat NSH/rocketchatnsh.png
+            icon: rocket-chat-nsh/rocketchatnsh.png
             artifact: rocket-chat-nsh-linux-x64.tar.gz
           - os: macos-15
             target: macos
@@ -100,10 +100,10 @@ jobs:
         run: |
           node scripts/package-linux.ts
           for file in rocketchatnsh.desktop rocketchatnsh.png rocketchatnsh.metainfo.xml; do
-            test -s "dist/Rocket Chat NSH/$file"
-            tar -tzf "dist/Rocket Chat NSH.tar.gz" "Rocket Chat NSH/$file"
+            test -s "dist/rocket-chat-nsh/$file"
+            tar -tzf "dist/rocket-chat-nsh.tar.gz" "rocket-chat-nsh/$file"
           done
-          mv "dist/Rocket Chat NSH.tar.gz" "dist/$ARTIFACT_NAME"
+          mv "dist/rocket-chat-nsh.tar.gz" "dist/$ARTIFACT_NAME"
       - name: Package macOS app
         if: runner.os == 'macOS'
         run: nsh package --target macos --sign - --out dist
