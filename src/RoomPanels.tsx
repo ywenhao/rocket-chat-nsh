@@ -1,14 +1,27 @@
-import { cleanup, Clipboard, computed, effect, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
-import { Dialog, Input } from "nsh/base";
+import {
+  cleanup,
+  Clipboard,
+  computed,
+  effect,
+  openUrl,
+  Scroll,
+  signal,
+  Text,
+  View,
+  windowSize,
+  type JSX,
+} from "nsh";
+import { Dialog, Input, TextView } from "nsh/base";
 import { t } from "nsh/i18n";
 import { panelWidth } from "./ExportPanel";
 import { noticeText, type Notice } from "./language";
-import { dialogMotion, panelMotion } from "./motion";
-import { useMountDismiss } from "./overlay";
+import { dialogMotion, panelMotion, pressTransition } from "./motion";
+import { useDismiss, useMountDismiss } from "./overlay";
 import { canPostInRoom } from "./permissions";
 import { reason, type Message, type Room, type RoomMember, type UserProfileInfo } from "./protocol";
-import { palette as c } from "./theme";
-import { Action, authorName, Avatar, Icon, PresenceDot, RoleBadge, Tool } from "./ui";
+import { displayMessage, webLink } from "./richText";
+import { linkStyle, palette as c } from "./theme";
+import { Action, authorName, Avatar, Icon, PresenceDot, RoleBadge, Tool, type Glyph } from "./ui";
 import type { Workspace } from "./workspace";
 
 export type RoomTool =
@@ -24,12 +37,15 @@ export type RoomTool =
   | "discussions"
   | "videoconf"
   | "settings"
+  | "teamInfo"
   | "teamChannels"
   | null;
 
 function PanelShell(p: {
   testID: string;
   title: string;
+  icon?: Glyph;
+  top?: number;
   close: () => void;
   children: JSX.Element | JSX.Element[];
 }) {
@@ -39,7 +55,7 @@ function PanelShell(p: {
       testID={p.testID}
       style={{
         position: "absolute",
-        top: 0,
+        top: p.top ?? 0,
         right: 0,
         bottom: 0,
         width: panelWidth(),
@@ -61,6 +77,7 @@ function PanelShell(p: {
           borderBottomColor: c().border,
         }}
       >
+        <If when={p.icon}>{(icon) => <Icon name={icon()} size={17} color={c().ink} />}</If>
         <Text style={{ flex: 1, fontSize: 15, fontWeight: 700, color: c().ink, numberOfLines: 1 }}>
           {p.title}
         </Text>
@@ -68,6 +85,192 @@ function PanelShell(p: {
       </View>
       {p.children}
     </View>
+  );
+}
+
+export function TeamInfoPanel(p: {
+  w: Workspace;
+  room: Room;
+  top: number;
+  close: () => void;
+  edit: () => void;
+  viewChannels: () => void;
+}) {
+  const confirming = signal<"leave" | "archive" | null>(null);
+  const busy = signal(false);
+  const unavailable = () => busy() || p.w.cachedOffline() || p.w.status() === "expired";
+  const canLeave = () => !!(p.room.teamId && p.room.teamMain);
+  const avatarSize = () => Math.min(panelWidth() - 36, Math.round(windowSize().height * 0.28));
+  const details = computed(() =>
+    [
+      { key: "description", label: t("roomSettings.description"), text: p.room.description },
+      { key: "announcement", label: t("roomSettings.announcement"), text: p.room.announcement },
+      { key: "topic", label: t("roomSettings.topic"), text: p.room.topic },
+    ].filter((item) => item.text?.trim()),
+  );
+  let alive = true;
+  cleanup(() => {
+    alive = false;
+  });
+  useDismiss(
+    () => !!confirming() && !busy(),
+    () => confirming.set(null),
+    10,
+  );
+
+  async function mutate(action: "hide" | "leave" | "archive") {
+    if (unavailable() || (action === "leave" && !canLeave())) return;
+    busy.set(true);
+    try {
+      const done =
+        action === "hide"
+          ? await p.w.hideRoom(p.room)
+          : action === "leave"
+            ? await p.w.leaveRoom(p.room)
+            : await p.w.archiveRoom(p.room, true);
+      if (alive && done) p.close();
+    } finally {
+      if (alive) busy.set(false);
+    }
+  }
+
+  async function openLink(value: string) {
+    const url = webLink(value);
+    if (!url) return;
+    const result = await openUrl(url).catch(() => ({ opened: false }));
+    if (alive && !result.opened) p.w.error.set({ key: "error.openLink" });
+  }
+
+  return (
+    <PanelShell testID="team-info-panel" title={t("room.teamInfo")} icon="info" top={p.top} close={p.close}>
+      <Scroll
+        testID="team-info-scroll"
+        style={{ flex: 1, minHeight: 0 }}
+        contentStyle={{ padding: 18, gap: 18 }}
+      >
+        <View testID="team-info-avatar" style={{ alignItems: "center" }}>
+          <Avatar name={p.room.name} src={p.w.roomAvatarOf(p.room)} size={avatarSize()} square />
+        </View>
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <Each of={["hide", "leave"] as const}>
+            {(action) => {
+              const hide = () => action() === "hide";
+              const label = () => t(hide() ? "rooms.hideTeam" : "rooms.leave");
+              return (
+                <View
+                  testID={"team-info-" + action()}
+                  role="button"
+                  accessibilityLabel={label()}
+                  disabled={unavailable() || (!hide() && !canLeave())}
+                  onPress={() => {
+                    if (hide()) void mutate("hide");
+                    else confirming.set("leave");
+                  }}
+                  style={{
+                    flex: 1,
+                    height: 40,
+                    borderRadius: 5,
+                    flexDirection: "row",
+                    gap: 6,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    cursor: "pointer",
+                    backgroundColor: c().title,
+                    ...pressTransition(),
+                  }}
+                  hoverStyle={{ backgroundColor: c().hover }}
+                  disabledStyle={{ opacity: 0.48 }}
+                >
+                  <Icon name={hide() ? "eyeOff" : "logout"} size={15} />
+                  <Text style={{ fontSize: 14, color: c().ink }}>{label()}</Text>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
+        <If when={confirming()}>
+          {(action) => {
+            const archive = () => action() === "archive";
+            return (
+              <View style={{ gap: 8, padding: 10, borderRadius: 6, backgroundColor: c().panel }}>
+                <Text style={{ color: c().text, fontSize: 13 }}>
+                  {t(archive() ? "room.confirmArchive" : "rooms.confirmLeave", { name: p.room.name })}
+                </Text>
+                <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
+                  <Action
+                    id="team-info-cancel"
+                    label={t("message.cancel")}
+                    disabled={busy()}
+                    action={() => confirming.set(null)}
+                  />
+                  <Action
+                    id={archive() ? "team-info-confirm-archive" : "team-info-confirm-leave"}
+                    primary
+                    disabled={unavailable()}
+                    label={t(archive() ? "room.archive" : "rooms.leave")}
+                    action={() => void mutate(action())}
+                  />
+                </View>
+              </View>
+            );
+          }}
+        </If>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Icon name={p.room.private ? "teamLock" : "team"} size={19} color={c().ink} />
+          <Text
+            testID="team-info-name"
+            style={{ flex: 1, minWidth: 0, fontSize: 16, fontWeight: 700, color: c().ink }}
+          >
+            {p.room.name}
+          </Text>
+        </View>
+        <Each of={details()} key={(item) => item.key}>
+          {(item) => (
+            <View style={{ gap: 5 }}>
+              <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>{item().label}</Text>
+              <TextView
+                testID={"team-info-" + item().key}
+                document={displayMessage(item().text ?? "")}
+                onLinkPress={(e) => void openLink(e.url)}
+                selectable
+                styles={{
+                  root: { fontSize: 14, color: c().text },
+                  paragraph: { marginVertical: 0, lineHeight: 20, color: c().text },
+                  link: linkStyle(),
+                }}
+              />
+            </View>
+          )}
+        </Each>
+        <If when={p.room.teamId}>
+          <View style={{ alignItems: "flex-start", gap: 5 }}>
+            <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>{t("extra.teamChannels")}</Text>
+            <Action
+              id="team-info-view-channels"
+              label={t("rooms.viewChannels")}
+              disabled={unavailable()}
+              action={p.viewChannels}
+            />
+          </View>
+        </If>
+        <If when={p.w.canEditRoom(p.room)}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            <Action
+              id="team-info-edit"
+              label={t("extra.roomEditTitle")}
+              disabled={unavailable()}
+              action={p.edit}
+            />
+            <Action
+              id="team-info-archive"
+              label={t("room.archive")}
+              disabled={unavailable()}
+              action={() => confirming.set("archive")}
+            />
+          </View>
+        </If>
+      </Scroll>
+    </PanelShell>
   );
 }
 

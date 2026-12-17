@@ -2581,6 +2581,14 @@ test("supports quote replies with jump highlighting and full thread conversation
   await app.press("id:thread-back");
   await app.waitFor("id:threads-panel");
   await app.waitFor("id:thread-item-m1");
+  await app.press("id:thread-item-m1");
+  await app.waitFor("id:thread-composer");
+  await app.press("id:thread-emoji");
+  await app.waitFor("id:emoji-search");
+  await app.type("id:emoji-search", "熊猫");
+  await app.press("id:emoji-item-panda_face");
+  expect(app.value("id:thread-composer")).toBe("Unsent reply🐼");
+  await app.press("id:thread-back");
   await app.keyboard.press("Escape");
   expect(app.shows("id:threads-panel")).toBe(false);
   expect(app.window("main").state()?.visible).toBe(true);
@@ -2670,6 +2678,16 @@ test("adds and removes message reactions with live chip counts", async () => {
   await app.waitUntil(() => !app.shows("id:reaction-a-thumbsup"));
   expect(reactCalls).toHaveLength(2);
   expect(reactCalls[1]).toEqual({ messageId: "a", emoji: ":thumbsup:", shouldReact: false });
+
+  await app.hover("id:account");
+  await app.hover("id:message-a");
+  await app.waitFor("id:react-open");
+  await app.press("id:react-open");
+  await app.waitFor("id:react-emoji-search");
+  await app.press("id:emoji-tab-food");
+  await app.press("id:emoji-item-grapes");
+  await app.waitFor("id:reaction-a-grapes");
+  expect(reactCalls[2]).toEqual({ messageId: "a", emoji: ":grapes:", shouldReact: true });
 });
 
 test("pins, stars, forwards messages, copies attachment fallback and permalink", async () => {
@@ -3470,10 +3488,56 @@ test("supports directory, create team, unread filter, slash commands and custom 
   // Custom emoji picker search & insert
   await app.press("id:emoji");
   await app.waitFor("id:emoji-search");
-  await app.type("id:emoji-search", "rocket_nsh");
-  await app.waitFor("text::rocket_nsh:");
-  await app.press("text::rocket_nsh:");
+  await app.type("id:emoji-search", "rnsh");
+  await app.waitFor("id:emoji-item-rocket_nsh");
+  await app.press("id:emoji-item-rocket_nsh");
   expect(app.value("id:composer")).toContain(":rocket_nsh:");
+});
+
+test("browses the full emoji grid, searches Chinese names and remembers skin tone and recents", async () => {
+  const app = await signedIn();
+  await app.setViewport(620, 475);
+  await app.press("id:emoji");
+  await app.waitFor("id:emoji-grid");
+  expect(app.layout("id:emoji-picker")!.clipped).toBe(false);
+  for (const [category, code] of [
+    ["flags", "checkered_flag"],
+    ["food", "grapes"],
+    ["people", "melting_face"],
+  ]) {
+    await app.press("id:emoji-tab-" + category);
+    await app.waitFor("id:emoji-item-" + code);
+    expect(app.layout("id:emoji-item-" + code)!.clipped).toBe(false);
+  }
+  await app.type("id:emoji-search", "熊猫");
+  await app.waitFor("id:emoji-item-panda_face");
+  await app.hover("id:emoji-item-panda_face");
+  await app.waitFor("id:emoji-preview");
+  expect(app.texts()).toContain(":panda_face:");
+  await app.press("id:emoji-item-panda_face");
+  expect(app.value("id:composer")).toBe("🐼");
+  await app.press("id:emoji");
+  await app.waitFor("id:emoji-skin-tone");
+  await app.press("id:emoji-skin-tone");
+  await app.press("id:emoji-tone-3");
+  await app.type("id:emoji-search", "thumbsup");
+  await app.press("id:emoji-item-thumbsup");
+  expect(app.value("id:composer")).toContain("👍🏽");
+  await app.waitUntil(
+    () =>
+      app.storage()["emojiTone:v1"] === "3" &&
+      String(app.storage()["recentEmojis:v1"]).includes("thumbsup_tone3"),
+  );
+  const restored = await desktop({ network: routes, storage: app.storage(), width: 620, height: 475 });
+  await restored.waitFor("id:composer");
+  await restored.press("id:emoji");
+  await restored.waitFor("id:emoji-grid");
+  expect(restored.texts()).toContain("✋🏽");
+  await restored.press("id:emoji-tab-recent");
+  await restored.waitFor("id:emoji-item-thumbsup_tone3");
+  await restored.keyboard.press("Escape");
+  await restored.waitUntil(() => !restored.shows("id:emoji-picker"));
+  expect(restored.window("main").state()?.visible).toBe(true);
 });
 
 test("opens markdown document viewer, downloads manager, diagnostics and update checker", async () => {
@@ -3825,6 +3889,118 @@ test("dismisses stacked overlays LIFO on Escape and blocks unsafe E2EE uploads a
   await app.keyboard.press("Escape");
   await app.waitUntil(() => !app.shows("id:find-input"));
   expect(app.window("main").state()?.visible).toBe(true);
+});
+
+test("keeps long team titles and topics on one line and opens the team information drawer", async () => {
+  const name = "非常长的 Rocket.Chat 团队名称".repeat(6);
+  const wiki = "https://wiki.example.org/projects/overview";
+  const topic = "团队手册 " + wiki + " " + "这是要在团队信息中完整显示的长话题。".repeat(8);
+  const hidden: unknown[] = [];
+  const left: unknown[] = [];
+  let teamListed = true;
+  const app = await signedIn({
+    network: {
+      ...routes,
+      [v1 + "rooms.get"]: () => ({
+        body: {
+          update: [
+            ...(teamListed
+              ? [
+                  {
+                    _id: "one",
+                    name: "team-long",
+                    fname: name,
+                    t: "p",
+                    topic,
+                    announcement: "项目公告 https://wiki.example.org/releases",
+                    teamId: "team-1",
+                    teamMain: true,
+                    avatarETag: "logo",
+                  },
+                ]
+              : []),
+            { _id: "two", name: "Lobby", t: "c" },
+          ],
+        },
+      }),
+      [v1 + "subscriptions.get"]: () => ({
+        body: { update: [...(teamListed ? [{ rid: "one" }] : []), { rid: "two" }] },
+      }),
+      "https://chat.example.org/tenant/avatar/room/one?*": {
+        headers: { "content-type": "image/png" },
+        body: Buffer.from(png, "base64"),
+      },
+      [v1 + "teams.listRooms?*"]: {
+        body: { rooms: [{ _id: "planning", name: "planning", t: "c" }] },
+      },
+      ["POST " + v1 + "groups.close"]: (req) => {
+        hidden.push(JSON.parse(req.body!));
+        return { status: 403, body: { errorType: "error-not-allowed" } };
+      },
+      ["POST " + v1 + "teams.leave"]: (req) => {
+        left.push(JSON.parse(req.body!));
+        teamListed = false;
+        return { body: { success: true } };
+      },
+    },
+  });
+  const verifyHeader = () => {
+    const frame = app.layout("id:room-header")!;
+    const title = app.layout("id:room-header-name")!;
+    const summary = app.layout("id:room-header-topic")!;
+    const more = app.layout("id:room-more")!;
+    expect(frame.height).toBe(47);
+    expect(title.height).toBeLessThan(27);
+    expect(summary.height).toBeGreaterThan(0);
+    expect(summary.height).toBeLessThan(27);
+    expect(summary.width).toBeGreaterThan(25);
+    expect(more.x).toBeGreaterThan(summary.x);
+    expect(more.y + more.height).toBeLessThan(frame.y + frame.height);
+  };
+  verifyHeader();
+  await app.setViewport(620, 475);
+  verifyHeader();
+  const compactHeader = app.layout("id:room-header")!;
+  await app.press("id:room-header-identity");
+  await app.waitFor("id:team-info-panel");
+  expect(app.shows("id:room-info-panel")).toBe(false);
+  expect(app.layout("id:team-info-panel")!.y).toBe(app.layout("id:room-header")!.y + 47);
+  expect(app.layout("id:team-info-panel")!.clipped).toBe(false);
+  expect(app.layout("id:room-header")!.width).toBe(compactHeader.width);
+  await app.waitFor("id:team-info-avatar >> id:avatar-image");
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("id:team-info-panel"));
+  expect(app.window("main").state()?.visible).toBe(true);
+
+  await app.setViewport(1170, 780);
+  await app.press("id:info");
+  await app.waitFor("id:team-info-announcement");
+  const topicField = app.layout("id:team-info-topic")!;
+  expect(topicField.height).toBeGreaterThan(27);
+  await app.press("id:team-info-topic >> text:" + wiki);
+  expect(app.openedUrls()).toContain(wiki);
+  await app.scroll("id:team-info-scroll", 350);
+  await app.press("id:team-info-view-channels");
+  await app.waitFor("id:team-room-planning");
+  expect(app.shows("id:team-info-panel")).toBe(false);
+  await app.press("id:team-channels-close");
+
+  await app.press("id:info");
+  await app.waitFor("id:team-info-hide");
+  await app.press("id:team-info-hide");
+  await app.waitUntil(() => hidden.length === 1);
+  expect(hidden).toEqual([{ roomId: "one" }]);
+  expect(app.shows("id:team-info-panel")).toBe(true);
+  await app.waitUntil(() => app.enabled("id:team-info-leave"));
+  await app.press("id:team-info-leave");
+  await app.waitFor("id:team-info-confirm-leave");
+  expect(left).toHaveLength(0);
+  await app.press("id:team-info-cancel");
+  await app.press("id:team-info-leave");
+  await app.press("id:team-info-confirm-leave");
+  await app.waitUntil(() => !app.shows("id:room-one"));
+  expect(left).toEqual([{ teamId: "team-1" }]);
+  expect(app.shows("id:team-info-panel")).toBe(false);
 });
 
 test("supports room invite links, 2-step history prune, room delete, auto-translate and team channels", async () => {

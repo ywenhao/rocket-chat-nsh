@@ -185,8 +185,7 @@
     "send": "Send",
     "dropHint": "Drop file to attach",
     "fileCaption": "Caption (optional)",
-    "searchEmoji": "Search emojis…",
-    "recentEmoji": "Recent"
+    "searchEmoji": "Search emojis…"
   },
   "message": {
     "systemAuthor": "System",
@@ -400,7 +399,7 @@
     "join": "Join",
     "open": "Open",
     "noChannels": "No public channels found",
-    "leave": "Leave channel",
+    "leave": "Leave",
     "closeDm": "Hide direct message",
     "confirmLeave": "Leave %{name}?",
     "confirmCloseDm": "Hide direct message with %{name}?",
@@ -408,7 +407,9 @@
     "teamName": "Team name",
     "teamHint": "Enter team name",
     "createTeam": "Create team",
-    "hide": "Hide room"
+    "hide": "Hide room",
+    "hideTeam": "Hide",
+    "viewChannels": "View channels"
   },
   "tray": {
     "show": "Show",
@@ -799,7 +800,7 @@
     "teamChannels": "Team channels",
     "teamAddChannel": "Add existing room",
     "teamRemoveChannel": "Remove from team",
-    "teamLeave": "Leave team",
+    "teamLeave": "Leave",
     "teamEmpty": "No channels in this team yet.",
     "previewRoom": "Preview",
     "previewEmpty": "No previewable messages in this channel.",
@@ -832,11 +833,24 @@
     "yesterday": "Yesterday"
   },
   "emoji": {
-    "cat_popular": "Popular",
-    "cat_smileys": "Smileys",
-    "cat_gestures": "Gestures",
+    "cat_recent": "Recently used",
+    "cat_people": "Smileys and people",
+    "cat_nature": "Animals and nature",
+    "cat_food": "Food and drink",
+    "cat_activity": "Activities",
+    "cat_travel": "Travel and places",
+    "cat_objects": "Objects",
     "cat_symbols": "Symbols",
-    "cat_custom": "Custom"
+    "cat_flags": "Flags",
+    "cat_custom": "Workspace emojis",
+    "skinTone": "Skin tone",
+    "tone_0": "Default skin tone",
+    "tone_1": "Light skin tone",
+    "tone_2": "Medium-light skin tone",
+    "tone_3": "Medium skin tone",
+    "tone_4": "Medium-dark skin tone",
+    "tone_5": "Dark skin tone",
+    "noResults": "No emojis found"
   },
   "preview": {
     "collapse": "Collapse",

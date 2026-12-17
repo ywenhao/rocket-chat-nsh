@@ -29,6 +29,8 @@ const paths = {
   bell: "M18 8A6 6 0 0 0 6 8C6 15 3 17 3 17H21C21 17 18 15 18 8ZM10 21A2 2 0 0 0 14 21",
   bellOff:
     "M13.7 21A2 2 0 0 1 10.3 21M18 8A6 6 0 0 0 9.3 2.7M6.3 6.3A6 6 0 0 0 6 8C6 15 3 17 3 17H17M2 2L22 22",
+  eyeOff:
+    "M3 3L21 21M10.6 10.6A2 2 0 0 0 13.4 13.4M9.4 5.3Q17 3 22 12Q20.3 14.7 18.4 16.2M14.6 18.7Q7 21 2 12Q3.7 9.3 5.6 7.8",
   arrowUp: "M12 19V5M6 11L12 5L18 11",
   arrowDown: "M12 5V19M6 13L12 19L18 13",
   archive: "M3 4H21V8H3ZM5 8V19Q5 20 6 20H18Q19 20 19 19V8M10 12H14",
@@ -49,6 +51,16 @@ const paths = {
   mail: "M4 4H20Q22 4 22 6V18Q22 20 20 20H4Q2 20 2 18V6Q2 4 4 4ZM3 6L12 13L21 6",
   check: "M5 12L10 17L20 6",
   calendar: "M5 5H19Q21 5 21 7V19Q21 21 19 21H5Q3 21 3 19V7Q3 5 5 5ZM7 3V7M17 3V7M3 10H21",
+  clock: "M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12ZM12 6V12L16 15",
+  leaf: "M4 18C0 8 12 2 21 3C21 13 16 23 5 20M3 22L16 9",
+  burger: "M3 9C4 1 20 1 21 9ZM3 12H21M3 15Q5 13 7 15T11 15T15 15T19 15H21M3 18H21Q21 21 18 21H6Q3 21 3 18Z",
+  ball: "M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12ZM12 7L17 10L15 15H9L7 10ZM12 2V7M2.6 9L7 10M17 10L21.4 9M9 15L6 20M15 15L18 20",
+  airplane: "M10 10V5Q10 2 12 2Q14 2 14 5V10L21 15V17L14 15V19L17 21V22L12 21L7 22V21L10 19V15L3 17V15Z",
+  bulb: "M8 18V16C8 14 5 13 5 9A7 7 0 1 1 19 9C19 13 16 14 16 16V18ZM9 21H15M12 18V11",
+  percent:
+    "M4 20L20 4M9 6.5A2.5 2.5 0 1 1 4 6.5A2.5 2.5 0 1 1 9 6.5M20 17.5A2.5 2.5 0 1 1 15 17.5A2.5 2.5 0 1 1 20 17.5",
+  rocket:
+    "M9 15L8 11Q13 3 21 3Q21 11 13 16ZM8 11L5 11L2 15L9 15M13 16L13 19L9 22L9 15M7 18L3 22M17 8A1 1 0 1 1 15 8A1 1 0 1 1 17 8",
   download: "M12 3V15M7 10L12 15L17 10M4 15V20H20V15",
   refresh: "M21 5V11H15M20.5 10A8.5 8.5 0 1 0 20 16",
   hash: "M10 3L6 21M18 3L14 21M4 8H21M3 16H20",
@@ -128,7 +140,13 @@ const presencePaths: Record<Presence, string> = {
   offline: presenceCircle + "M10 6A4 4 0 1 1 2 6A4 4 0 1 1 10 6Z",
 };
 
-export function PresenceDot(p: { status: Presence; size?: number; label?: string; onDarkSurface?: boolean }) {
+export function PresenceDot(p: {
+  status: Presence;
+  size?: number;
+  label?: string;
+  onDarkSurface?: boolean;
+  color?: string;
+}) {
   return (
     <View
       tooltip={p.label ? <Tip text={p.label} placement="top" /> : undefined}
@@ -140,7 +158,7 @@ export function PresenceDot(p: { status: Presence; size?: number; label?: string
         draw={(ctx, size) => {
           const status = p.status;
           ctx.scale(size.width / 12, size.height / 12);
-          ctx.fillStyle = presenceColor(status, p.onDarkSurface);
+          ctx.fillStyle = p.color ?? presenceColor(status, p.onDarkSurface);
           ctx.fill(new Path2D(presencePaths[status]), "evenodd");
         }}
       />

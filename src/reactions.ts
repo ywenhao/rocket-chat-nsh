@@ -1,4 +1,4 @@
-import { allPickerEmojis, emojiShortcodeMap } from "./emojiData";
+import { allPickerEmojis, emojiShortcodeMap, type PickerEmoji } from "./emojiData";
 
 export type ReactionMap = Record<string, { usernames: string[]; names?: string[] }>;
 
@@ -39,19 +39,30 @@ export function shortnameToUnicode(text: string): string {
   return text.replace(/:([a-zA-Z0-9_+-]+):/g, (match, code: string) => map[code.toLowerCase()] ?? match);
 }
 
-export function searchPickerEmojis(query: string, limit = 64): readonly (readonly [string, string])[] {
+export function emojiQuery(query: string): string {
+  return query
+    .trim()
+    .replace(/^:|:$/g, "")
+    .toLowerCase()
+    .replace(/[_\s]+/g, " ")
+    .replace(/(\p{L})-(?=\p{L})/gu, "$1 ")
+    .trim();
+}
+
+export function searchPickerEmojis(query: string, limit?: number): readonly PickerEmoji[] {
   const all = allPickerEmojis();
-  const q = query.trim().replace(/^:|:$/g, "").toLowerCase();
-  if (!q) return all.slice(0, limit);
-  const starts: (readonly [string, string])[] = [];
-  const contains: (readonly [string, string])[] = [];
-  for (const pair of all) {
-    const code = pair[0].toLowerCase();
-    if (code.startsWith(q)) starts.push(pair);
-    else if (code.includes(q)) contains.push(pair);
-    if (starts.length >= limit) break;
+  const q = emojiQuery(query);
+  if (!q) return limit === undefined ? all : all.slice(0, limit);
+  const exact: PickerEmoji[] = [];
+  const starts: PickerEmoji[] = [];
+  const contains: PickerEmoji[] = [];
+  for (const entry of all) {
+    const code = emojiQuery(entry.code);
+    if (code === q || entry.glyph === q) exact.push(entry);
+    else if (code.startsWith(q)) starts.push(entry);
+    else if (code.includes(q) || emojiQuery(entry.keywords).includes(q)) contains.push(entry);
   }
-  return starts.length >= limit ? starts.slice(0, limit) : [...starts, ...contains].slice(0, limit);
+  return [...exact, ...starts, ...contains].slice(0, limit);
 }
 
 export function customEmojiUrl(

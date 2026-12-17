@@ -15,19 +15,18 @@ import {
 } from "nsh";
 import { Input, Popover, TextView, type TextViewCustomNode } from "nsh/base";
 import { t } from "nsh/i18n";
+import { EmojiPicker, EmojiPickerButton, emojiPopupStyle } from "./EmojiPicker";
 import { panelWidth } from "./ExportPanel";
 import { FileAttachment, ImageAttachment } from "./ImageAttachment";
 import { imageURL, maxAttachmentBytes } from "./images";
-import { colorTransition, panelMotion, pressTransition, TypingDots } from "./motion";
+import { colorTransition, panelMotion, TypingDots } from "./motion";
 import { copyableMessageText } from "./permissions";
-import { customEmojiUrl, quickReactions, reactionGlyph, reactionList } from "./reactions";
+import { customEmojiUrl, reactionList } from "./reactions";
 import { displayMessage, webLink } from "./richText";
 import type { Message, Room } from "./protocol";
 import { linkStyle, palette as c } from "./theme";
 import { Action, authorName, Avatar, Icon, MentionBadge, Tip, Tool } from "./ui";
 import type { Workspace } from "./workspace";
-
-const quickEmojis = ["😀", "😄", "😅", "👍", "👏", "🙏", "🎉", "🔥", "❤️", "✨", "🚀", "👀"];
 
 function formatShortTime(ts?: number) {
   if (!ts) return "";
@@ -276,13 +275,7 @@ function ThreadReplyRow(p: {
               placement="bottom"
               align="end"
               offset={4}
-              popupStyle={{
-                backgroundColor: c().paper,
-                borderRadius: 8,
-                borderWidth: 1,
-                borderColor: c().border,
-                padding: 4,
-              }}
+              popupStyle={emojiPopupStyle()}
               trigger={
                 <View
                   role="button"
@@ -301,23 +294,16 @@ function ThreadReplyRow(p: {
                 </View>
               }
             >
-              <View style={{ flexDirection: "row", gap: 2 }}>
-                <Each of={quickReactions}>
-                  {(emoji) => (
-                    <View
-                      role="button"
-                      onPress={() => {
-                        reacting.set(false);
-                        void p.w.react(p.reply, emoji());
-                      }}
-                      style={{ padding: 4, borderRadius: 5, cursor: "pointer" }}
-                      hoverStyle={{ backgroundColor: c().hover }}
-                    >
-                      <Text style={{ fontSize: 16 }}>{reactionGlyph(emoji())}</Text>
-                    </View>
-                  )}
-                </Each>
-              </View>
+              <EmojiPicker
+                w={p.w}
+                quick
+                searchId="thread-react-emoji-search"
+                close={() => reacting.set(false)}
+                onSelect={({ token }) => {
+                  reacting.set(false);
+                  void p.w.react(p.reply, token);
+                }}
+              />
             </Popover>
           </If>
           <View
@@ -425,6 +411,7 @@ export function ThreadPanel(p: {
     if (nextId !== currentThreadId) {
       if (currentThreadId) p.w.publishThreadTyping(currentThreadId, false);
       currentThreadId = nextId;
+      emojiOpen.set(false);
       editingReply.set(null);
       draft.set(root ? p.w.threadDraft(root.id) : "");
       alsoSend.set(false);
@@ -845,61 +832,21 @@ export function ThreadPanel(p: {
                 </View>
               </If>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                <Popover
+                <EmojiPickerButton
+                  id="thread-emoji"
+                  w={p.w}
+                  disabled={locked()}
                   open={emojiOpen()}
-                  onOpenChange={({ open }) => emojiOpen.set(open)}
-                  placement="top"
-                  align="start"
-                  offset={6}
-                  popupStyle={{
-                    backgroundColor: c().paper,
-                    borderRadius: 8,
-                    borderWidth: 1,
-                    borderColor: c().border,
-                    padding: 6,
-                    width: 240,
+                  onOpenChange={(open) => emojiOpen.set(open)}
+                  insert={(text) => {
+                    const next = draft() + text;
+                    draft.set(next);
+                    if (!editingReply()) {
+                      p.w.setThreadDraft(root().id, next);
+                      p.w.publishThreadTyping(root().id, true);
+                    }
                   }}
-                  trigger={
-                    <View
-                      role="button"
-                      testID="thread-emoji"
-                      tooltip={<Tip text={t("composer.emoji")} />}
-                      style={{
-                        width: 30,
-                        height: 30,
-                        borderRadius: 6,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        cursor: "pointer",
-                        ...pressTransition(),
-                      }}
-                      hoverStyle={{ backgroundColor: c().hover }}
-                    >
-                      <Icon name="smile" size={16} color={c().muted} />
-                    </View>
-                  }
-                >
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 2 }}>
-                    <Each of={quickEmojis}>
-                      {(emoji) => (
-                        <View
-                          role="button"
-                          onPress={() => {
-                            if (locked()) return;
-                            const next = draft() + emoji();
-                            draft.set(next);
-                            if (!editingReply()) p.w.setThreadDraft(root().id, next);
-                            emojiOpen.set(false);
-                          }}
-                          style={{ padding: 4, borderRadius: 5, cursor: "pointer" }}
-                          hoverStyle={{ backgroundColor: c().hover }}
-                        >
-                          <Text style={{ fontSize: 18 }}>{emoji()}</Text>
-                        </View>
-                      )}
-                    </Each>
-                  </View>
-                </Popover>
+                />
                 <If when={!p.room.encrypted}>
                   <Tool
                     id="thread-attach"

@@ -14,7 +14,6 @@ import {
   Picker,
   Scroll,
   signal,
-  Storage,
   Text,
   View,
   windowSize,
@@ -52,29 +51,25 @@ import {
   setSuggestionOpen,
   exitSuggestion,
   type RichEditorPastedFiles,
+  type TextViewDocument,
   type TextViewCustomNode,
 } from "nsh/base";
 import { displayMessage, messageSource, webLink } from "./richText";
 import { activityText } from "./activity";
+import { EmojiPicker, EmojiPickerButton, emojiPopupStyle, rememberEmoji } from "./EmojiPicker";
 import { ExportPanel, panelWidth, useExportSelection } from "./ExportPanel";
 import { selectable } from "./export";
 import { FileAttachment, FileIcon, ImageAttachment } from "./ImageAttachment";
 import { imageURL, maxAttachmentBytes } from "./images";
 import { copyableMessageText } from "./permissions";
-import {
-  customEmojiUrl,
-  formatReactionTooltip,
-  quickReactions,
-  reactionGlyph,
-  reactionList,
-  searchPickerEmojis,
-} from "./reactions";
+import { customEmojiUrl, formatReactionTooltip, reactionList, searchPickerEmojis } from "./reactions";
 import {
   ForwardDialog,
   MembersPanel,
   PinnedPanel,
   ServerSearchPanel,
   StarredPanel,
+  TeamInfoPanel,
   UserCardDialog,
   type RoomTool,
 } from "./RoomPanels";
@@ -179,148 +174,6 @@ const formats = [
   { icon: "ordered", type: "orderedList", command: toggleList("orderedList", "listItem") },
   { icon: "quote", type: "blockquote", command: toggleWrap("blockquote") },
 ] as const;
-const emojiCategories = {
-  popular: [
-    "😀",
-    "😄",
-    "😅",
-    "😂",
-    "😊",
-    "🥳",
-    "🤔",
-    "😍",
-    "🙏",
-    "👍",
-    "👎",
-    "👏",
-    "🔥",
-    "🎉",
-    "✨",
-    "🚀",
-    "❤️",
-    "💯",
-    "👀",
-    "🤝",
-    "💪",
-    "✅",
-    "❌",
-    "⚡",
-  ],
-  smileys: [
-    "😀",
-    "😃",
-    "😄",
-    "😁",
-    "😆",
-    "😅",
-    "😂",
-    "🤣",
-    "😊",
-    "😇",
-    "🙂",
-    "😉",
-    "😌",
-    "😍",
-    "🥰",
-    "😘",
-    "😋",
-    "😜",
-    "🤪",
-    "😎",
-    "🤓",
-    "🤔",
-    "🤨",
-    "😢",
-  ],
-  gestures: [
-    "👍",
-    "👎",
-    "👏",
-    "🙌",
-    "👐",
-    "🤲",
-    "🤝",
-    "🙏",
-    "✌️",
-    "🤞",
-    "🤟",
-    "👌",
-    "🤌",
-    "👋",
-    "🤚",
-    "🖐️",
-    "💪",
-    "🫶",
-    "👀",
-    "🫡",
-    "🫶",
-    "🎉",
-    "🎊",
-    "🏆",
-  ],
-  symbols: [
-    "❤️",
-    "🧡",
-    "💛",
-    "💚",
-    "💙",
-    "💜",
-    "💔",
-    "💯",
-    "✨",
-    "🔥",
-    "⚡",
-    "💡",
-    "🚀",
-    "🎯",
-    "📌",
-    "📎",
-    "🔔",
-    "🔒",
-    "✅",
-    "❌",
-    "⚠️",
-    "❓",
-    "💬",
-    "📝",
-  ],
-} as const;
-type EmojiCategoryTab = keyof typeof emojiCategories | "custom";
-const recentEmojiKey = "recentEmojis:v1";
-
-async function loadRecentEmojis(): Promise<string[]> {
-  try {
-    const raw = await Storage.getItem(recentEmojiKey);
-    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string").slice(0, 12) : [];
-  } catch {
-    return [];
-  }
-}
-
-function recordRecentEmoji(current: string[], emoji: string): string[] {
-  const next = [emoji, ...current.filter((e) => e !== emoji)].slice(0, 12);
-  void Storage.setItem(recentEmojiKey, JSON.stringify(next)).catch(() => {});
-  return next;
-}
-
-function EmojiTokenView(p: { token: string; w: Workspace; size?: number }) {
-  const sz = p.size ?? 18;
-  const customUrl = () =>
-    p.token.startsWith(":") && p.token.endsWith(":")
-      ? customEmojiUrl(p.w.client.base, p.token, p.w.customEmojis())
-      : undefined;
-  const glyph = () => (p.token.startsWith(":") && p.token.endsWith(":") ? reactionGlyph(p.token) : p.token);
-  return (
-    <If
-      when={customUrl()}
-      else={<Text style={{ fontSize: glyph().startsWith(":") ? 12 : sz, color: c().ink }}>{glyph()}</Text>}
-    >
-      {(src) => <Image src={src()} style={{ width: sz, height: sz }} />}
-    </If>
-  );
-}
-
 type SuggestionItem = {
   kind: "mention" | "channel" | "command" | "emoji";
   value: string;
@@ -335,12 +188,6 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
   const rid = p.room.id;
   const version = w.composerVersion();
   const picker = signal(false);
-  const emojiTab = signal<EmojiCategoryTab>("popular");
-  const emojiSearch = signal("");
-  const recentEmojis = signal<string[]>([]);
-  void loadRecentEmojis().then((list) => {
-    if (alive) recentEmojis.set(list);
-  });
   const linking = signal(false);
   const address = signal("");
   const remoteSuggestions = signal<SuggestionItem[]>([]);
@@ -396,7 +243,6 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
       }
       if (picker()) {
         picker.set(false);
-        emojiSearch.set("");
         return true;
       }
       if (tsOpen()) {
@@ -516,7 +362,7 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
         });
       }
     } else if (current.kind === "emoji") {
-      for (const [name, glyph] of searchPickerEmojis(q, 8)) {
+      for (const { code: name, glyph } of searchPickerEmojis(q, 8)) {
         push({
           kind: "emoji",
           value: name,
@@ -558,7 +404,7 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
     if (item.kind === "emoji") {
       const insert = item.insert ?? `:${item.value}: `;
       editor.run(replaceSuggestion(insert, "emoji"));
-      recentEmojis.set(recordRecentEmoji(recentEmojis(), insert.trim()));
+      rememberEmoji(`:${item.value}:`);
     } else {
       const prefix = item.kind === "mention" ? "@" : item.kind === "command" ? "/" : "#";
       editor.run(replaceSuggestion(prefix + item.value + " ", item.kind));
@@ -720,7 +566,6 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
     const current = editor.getAttributes("link") as { href?: string } | null;
     address.set(current?.href ?? "");
     picker.set(false);
-    emojiSearch.set("");
     tsOpen.set(false);
     linking.set(true);
   }
@@ -729,14 +574,6 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
     editor.focus();
   }
   useDismiss(() => linking(), closeLink, 10);
-  useDismiss(
-    () => picker(),
-    () => {
-      picker.set(false);
-      emojiSearch.set("");
-    },
-    10,
-  );
   useDismiss(
     () => tsOpen(),
     () => tsOpen.set(false),
@@ -1166,206 +1003,6 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
             </If>
           </View>
         </If>
-        <If when={picker()}>
-          {() => {
-            const m = popoverMotion();
-            return (
-              <View
-                style={{
-                  padding: 8,
-                  gap: 6,
-                  borderTopWidth: 1,
-                  borderTopColor: c().border,
-                  backgroundColor: c().panel,
-                  ...m.style,
-                }}
-              >
-                <Input
-                  testID="emoji-search"
-                  placeholder={t("composer.searchEmoji")}
-                  value={emojiSearch()}
-                  onChange={(e) => emojiSearch.set(e.value)}
-                  style={{
-                    height: 30,
-                    fontSize: 12,
-                    color: c().ink,
-                    placeholderColor: c().muted,
-                    backgroundColor: c().paper,
-                    borderWidth: 1,
-                    borderColor: c().line,
-                    borderRadius: 6,
-                    paddingHorizontal: 8,
-                  }}
-                />
-                <If when={!emojiSearch().trim() && recentEmojis().length > 0}>
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 2 }}>
-                    <Text style={{ fontSize: 11, color: c().muted, marginRight: 4 }}>
-                      {t("composer.recentEmoji")}
-                    </Text>
-                    <Each of={recentEmojis()}>
-                      {(face) => (
-                        <View
-                          role="button"
-                          onPress={() => {
-                            const insert =
-                              face().startsWith(":") && face().endsWith(":") ? face() + " " : face();
-                            editor.insertContent(insert, "text");
-                            recentEmojis.set(recordRecentEmoji(recentEmojis(), face()));
-                            picker.set(false);
-                            emojiSearch.set("");
-                            editor.focus();
-                          }}
-                          style={{ cursor: "pointer", padding: 4, borderRadius: 5 }}
-                          hoverStyle={{ backgroundColor: c().hover }}
-                        >
-                          <EmojiTokenView token={face()} w={w} size={18} />
-                        </View>
-                      )}
-                    </Each>
-                  </View>
-                </If>
-                <If when={!emojiSearch().trim()}>
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
-                    <Each
-                      of={
-                        (w.customEmojis().length
-                          ? ["popular", "smileys", "gestures", "symbols", "custom"]
-                          : ["popular", "smileys", "gestures", "symbols"]) as EmojiCategoryTab[]
-                      }
-                    >
-                      {(cat) => (
-                        <View
-                          role="button"
-                          testID={"emoji-tab-" + cat()}
-                          onPress={() => emojiTab.set(cat())}
-                          style={{
-                            paddingHorizontal: 8,
-                            paddingVertical: 3,
-                            borderRadius: 6,
-                            cursor: "pointer",
-                            backgroundColor: emojiTab() === cat() ? c().tint : "transparent",
-                          }}
-                          hoverStyle={{ backgroundColor: c().hover }}
-                        >
-                          <Text
-                            style={{
-                              fontSize: 11,
-                              fontWeight: emojiTab() === cat() ? 700 : 500,
-                              color: emojiTab() === cat() ? c().accent : c().muted,
-                            }}
-                          >
-                            {t(`emoji.cat_${cat()}`)}
-                          </Text>
-                        </View>
-                      )}
-                    </Each>
-                  </View>
-                </If>
-                <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-                  <If when={!emojiSearch().trim() && emojiTab() !== "custom"}>
-                    <Each
-                      of={
-                        (() => {
-                          const tab = emojiTab();
-                          return tab === "custom" ? emojiCategories.popular : emojiCategories[tab];
-                        })() as readonly string[]
-                      }
-                    >
-                      {(face) => (
-                        <View
-                          role="button"
-                          onPress={() => {
-                            editor.insertContent(face(), "text");
-                            recentEmojis.set(recordRecentEmoji(recentEmojis(), face()));
-                            picker.set(false);
-                            emojiSearch.set("");
-                            editor.focus();
-                          }}
-                          style={{ cursor: "pointer", padding: 5, borderRadius: 5 }}
-                          hoverStyle={{ backgroundColor: c().hover }}
-                        >
-                          <Text style={{ fontSize: 20 }}>{face()}</Text>
-                        </View>
-                      )}
-                    </Each>
-                  </If>
-                  <If when={emojiSearch().trim()}>
-                    <Each of={searchPickerEmojis(emojiSearch(), 40)} key={(pair) => pair[0]}>
-                      {(pair) => (
-                        <View
-                          role="button"
-                          tooltip={<Tip text={":" + pair()[0] + ":"} />}
-                          onPress={() => {
-                            editor.insertContent(pair()[1], "text");
-                            recentEmojis.set(recordRecentEmoji(recentEmojis(), pair()[1]));
-                            picker.set(false);
-                            emojiSearch.set("");
-                            editor.focus();
-                          }}
-                          style={{ cursor: "pointer", padding: 5, borderRadius: 5 }}
-                          hoverStyle={{ backgroundColor: c().hover }}
-                        >
-                          <Text style={{ fontSize: 20 }}>{pair()[1]}</Text>
-                        </View>
-                      )}
-                    </Each>
-                  </If>
-                  <If when={emojiSearch().trim() || emojiTab() === "custom"}>
-                    <Each
-                      of={w
-                        .customEmojis()
-                        .filter((item) => {
-                          const q = emojiSearch().trim().toLowerCase();
-                          return (
-                            !q ||
-                            item.name.toLowerCase().includes(q) ||
-                            item.aliases.some((a) => a.toLowerCase().includes(q))
-                          );
-                        })
-                        .slice(0, 24)}
-                      key={(e) => e.name}
-                    >
-                      {(custom) => {
-                        const img = () => customEmojiUrl(w.client.base, custom().name, [custom()]);
-                        return (
-                          <View
-                            role="button"
-                            tooltip={<Tip text={":" + custom().name + ":"} />}
-                            onPress={() => {
-                              const token = `:${custom().name}: `;
-                              editor.insertContent(token, "text");
-                              recentEmojis.set(recordRecentEmoji(recentEmojis(), token.trim()));
-                              picker.set(false);
-                              emojiSearch.set("");
-                              editor.focus();
-                            }}
-                            style={{
-                              flexDirection: "row",
-                              alignItems: "center",
-                              gap: 4,
-                              cursor: "pointer",
-                              paddingHorizontal: 6,
-                              paddingVertical: 4,
-                              borderRadius: 5,
-                              backgroundColor: c().paper,
-                              margin: 2,
-                            }}
-                            hoverStyle={{ backgroundColor: c().hover }}
-                          >
-                            <If when={img()}>
-                              {(src) => <Image src={src()} style={{ width: 16, height: 16 }} />}
-                            </If>
-                            <Text style={{ fontSize: 12, color: c().ink }}>:{custom().name}:</Text>
-                          </View>
-                        );
-                      }}
-                    </Each>
-                  </If>
-                </View>
-              </View>
-            );
-          }}
-        </If>
         <If when={tsOpen()}>
           {() => {
             const m = popoverMotion();
@@ -1421,20 +1058,19 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
             backgroundColor: c().composer,
           }}
         >
-          <Tool
-            icon="smile"
+          <EmojiPickerButton
             id="emoji"
-            label={t("composer.emoji")}
-            active={picker()}
+            w={w}
+            open={picker()}
             disabled={locked() || linking()}
-            action={() => {
-              const next = !picker();
-              picker.set(next);
-              if (!next) emojiSearch.set("");
-              if (next) {
-                tsOpen.set(false);
-                void w.loadCustomEmojis();
-              }
+            onOpenChange={(open) => {
+              picker.set(open);
+              if (open) tsOpen.set(false);
+            }}
+            insert={(text) => {
+              editor.insertContent(text, "text");
+              sync(true);
+              editor.focus();
             }}
           />
           <Tool
@@ -1446,10 +1082,7 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
             action={() => {
               const next = !tsOpen();
               tsOpen.set(next);
-              if (next) {
-                picker.set(false);
-                emojiSearch.set("");
-              }
+              if (next) picker.set(false);
             }}
           />
           <View style={{ backgroundColor: c().line, marginHorizontal: 6, width: 1, height: 18 }} />
@@ -1625,19 +1258,57 @@ function InlineLinkText(p: {
   singleLine?: boolean;
   onError?: () => void;
 }) {
-  const segments = computed(() => splitTextLinks(p.text));
   const size = p.fontSize ?? 13;
   async function open(url: string) {
     const res = await openUrl(url).catch(() => ({ opened: false }));
     if (!res.opened) p.onError?.();
   }
+  if (p.singleLine) {
+    const line = computed((): TextViewDocument => {
+      const text = p.text.replace(/\s+/g, " ").trim();
+      const parsed = displayMessage(text);
+      if (parsed.blocks.length === 1 && parsed.blocks[0].type === "paragraph") return parsed;
+      return {
+        blocks: [
+          {
+            type: "paragraph",
+            content: splitTextLinks(text).map(({ text, url }) => {
+              const span = { type: "text" as const, text };
+              return url ? { type: "link", url, content: [span] } : span;
+            }),
+          },
+        ],
+      };
+    });
+    return (
+      <TextView
+        document={line()}
+        onLinkPress={(e) => {
+          const url = webLink(e.url);
+          if (url) void open(url);
+        }}
+        styles={{
+          root: { fontSize: size, color: p.color },
+          paragraph: {
+            marginVertical: 0,
+            fontSize: size,
+            color: p.color,
+            numberOfLines: 1,
+            textOverflow: "ellipsis",
+          },
+          link: linkStyle(),
+        }}
+      />
+    );
+  }
+  const segments = computed(() => splitTextLinks(p.text));
   if (segments().every((s) => !s.url)) {
     return (
       <Text
         style={{
           fontSize: size,
           color: p.color,
-          numberOfLines: p.singleLine ? 1 : 2,
+          numberOfLines: 2,
           flexShrink: 1,
         }}
       >
@@ -1649,11 +1320,10 @@ function InlineLinkText(p: {
     <View
       style={{
         flexDirection: "row",
-        flexWrap: p.singleLine ? "nowrap" : "wrap",
+        flexWrap: "wrap",
         alignItems: "center",
         flexShrink: 1,
         minWidth: 0,
-        overflow: p.singleLine ? "hidden" : "visible",
       }}
     >
       <Each of={segments()} key={(_, i) => String(i)}>
@@ -1665,8 +1335,7 @@ function InlineLinkText(p: {
                 style={{
                   fontSize: size,
                   color: p.color,
-                  numberOfLines: p.singleLine ? 1 : undefined,
-                  flexShrink: p.singleLine ? 1 : 0,
+                  flexShrink: 0,
                 }}
               >
                 {seg().text}
@@ -1678,13 +1347,12 @@ function InlineLinkText(p: {
                 role="link"
                 onPress={() => void open(url())}
                 tooltip={<Tip text={url()} placement="bottom" maxWidth={360} />}
-                style={{ cursor: "pointer", flexShrink: p.singleLine ? 1 : 0 }}
+                style={{ cursor: "pointer", flexShrink: 0 }}
               >
                 <Text
                   style={{
                     fontSize: size,
                     ...linkStyle(),
-                    numberOfLines: p.singleLine ? 1 : undefined,
                   }}
                 >
                   {seg().text}
@@ -1746,7 +1414,6 @@ function Row(p: {
   const copyText = () => copyableMessageText(p.message, displayText());
   const hover = signal(false);
   const reacting = signal(false);
-  const reactSearch = signal("");
   const moreOpen = signal(false);
   const copied = signal(false);
   const mine = () => p.message.uid === p.w.me.id;
@@ -1838,9 +1505,7 @@ function Row(p: {
         icon: "smile",
         action: () => {
           moreOpen.set(false);
-          reactSearch.set("");
           reacting.set(true);
-          void p.w.loadCustomEmojis();
         },
       });
     }
@@ -2517,9 +2182,7 @@ function Row(p: {
                     accessibilityLabel={t("message.react")}
                     tooltip={<Tip text={t("message.react")} placement="top" delay={200} />}
                     onPress={() => {
-                      reactSearch.set("");
                       reacting.update((v) => !v);
-                      void p.w.loadCustomEmojis();
                     }}
                     style={{
                       width: 26,
@@ -2687,16 +2350,12 @@ function Row(p: {
                         open={reacting()}
                         onOpenChange={({ open }) => {
                           reacting.set(open);
-                          if (open) {
-                            moreOpen.set(false);
-                            reactSearch.set("");
-                            void p.w.loadCustomEmojis();
-                          }
+                          if (open) moreOpen.set(false);
                         }}
                         placement="bottom"
                         align="end"
                         offset={4}
-                        popupStyle={popupStyle}
+                        popupStyle={emojiPopupStyle()}
                         trigger={
                           <View
                             testID="react-open"
@@ -2722,130 +2381,17 @@ function Row(p: {
                           </View>
                         }
                       >
-                        <View testID="quick-react-bar" style={{ width: 276, padding: 6, gap: 6 }}>
-                          <View
-                            style={{
-                              flexDirection: "row",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              gap: 2,
-                            }}
-                          >
-                            <Each of={quickReactions}>
-                              {(emoji) => (
-                                <View
-                                  role="button"
-                                  testID={"quick-react-" + emoji().replace(/:/g, "")}
-                                  tooltip={<Tip text={emoji()} />}
-                                  onPress={() => {
-                                    reacting.set(false);
-                                    hover.set(false);
-                                    void p.w.react(p.message, emoji());
-                                  }}
-                                  style={{
-                                    padding: 4,
-                                    borderRadius: 6,
-                                    cursor: "pointer",
-                                    ...pressTransition(),
-                                  }}
-                                  hoverStyle={{ backgroundColor: c().hover, scale: 1.15 }}
-                                  activeStyle={{ scale: 0.9 }}
-                                >
-                                  <Text style={{ fontSize: 17 }}>{reactionGlyph(emoji())}</Text>
-                                </View>
-                              )}
-                            </Each>
-                          </View>
-                          <Input
-                            testID="react-emoji-search"
-                            placeholder={t("composer.searchEmoji")}
-                            value={reactSearch()}
-                            onChange={(e) => reactSearch.set(e.value)}
-                            style={{
-                              height: 28,
-                              fontSize: 12,
-                              color: c().ink,
-                              placeholderColor: c().muted,
-                              backgroundColor: c().panel,
-                              borderWidth: 1,
-                              borderColor: c().line,
-                              borderRadius: 6,
-                              paddingHorizontal: 8,
-                            }}
-                          />
-                          <If when={reactSearch().trim()}>
-                            <Scroll style={{ maxHeight: 140 }}>
-                              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 2 }}>
-                                <Each of={searchPickerEmojis(reactSearch(), 36)} key={(pair) => pair[0]}>
-                                  {(pair) => (
-                                    <View
-                                      role="button"
-                                      testID={"react-search-" + pair()[0]}
-                                      tooltip={<Tip text={":" + pair()[0] + ":"} />}
-                                      onPress={() => {
-                                        reacting.set(false);
-                                        reactSearch.set("");
-                                        hover.set(false);
-                                        void p.w.react(p.message, ":" + pair()[0] + ":");
-                                      }}
-                                      style={{ padding: 4, borderRadius: 6, cursor: "pointer" }}
-                                      hoverStyle={{ backgroundColor: c().hover }}
-                                    >
-                                      <Text style={{ fontSize: 18 }}>{pair()[1]}</Text>
-                                    </View>
-                                  )}
-                                </Each>
-                                <Each
-                                  of={p.w
-                                    .customEmojis()
-                                    .filter((item) => {
-                                      const q = reactSearch().trim().toLowerCase();
-                                      return (
-                                        item.name.toLowerCase().includes(q) ||
-                                        item.aliases.some((a) => a.toLowerCase().includes(q))
-                                      );
-                                    })
-                                    .slice(0, 12)}
-                                  key={(item) => item.name}
-                                >
-                                  {(custom) => {
-                                    const src = () =>
-                                      customEmojiUrl(p.w.client.base, custom().name, [custom()]);
-                                    return (
-                                      <View
-                                        role="button"
-                                        tooltip={<Tip text={":" + custom().name + ":"} />}
-                                        onPress={() => {
-                                          reacting.set(false);
-                                          reactSearch.set("");
-                                          hover.set(false);
-                                          void p.w.react(p.message, ":" + custom().name + ":");
-                                        }}
-                                        style={{
-                                          flexDirection: "row",
-                                          alignItems: "center",
-                                          gap: 4,
-                                          paddingHorizontal: 6,
-                                          paddingVertical: 4,
-                                          borderRadius: 6,
-                                          cursor: "pointer",
-                                        }}
-                                        hoverStyle={{ backgroundColor: c().hover }}
-                                      >
-                                        <If when={src()}>
-                                          {(url) => <Image src={url()} style={{ width: 16, height: 16 }} />}
-                                        </If>
-                                        <Text style={{ fontSize: 12, color: c().ink }}>
-                                          :{custom().name}:
-                                        </Text>
-                                      </View>
-                                    );
-                                  }}
-                                </Each>
-                              </View>
-                            </Scroll>
-                          </If>
-                        </View>
+                        <EmojiPicker
+                          w={p.w}
+                          quick
+                          searchId="react-emoji-search"
+                          close={() => reacting.set(false)}
+                          onSelect={({ token }) => {
+                            reacting.set(false);
+                            hover.set(false);
+                            void p.w.react(p.message, token);
+                          }}
+                        />
                       </Popover>
                     </If>
                     <If when={p.w.canPost() && !p.message.placeholder && !isSystem()}>
@@ -2979,6 +2525,8 @@ function Row(p: {
   );
 }
 
+const roomHeaderHeight = 47;
+
 export function Chat(p: {
   w: Workspace;
   room: Room;
@@ -2988,6 +2536,7 @@ export function Chat(p: {
   canAutoRead: boolean;
 }) {
   const info = signal(false);
+  const headerWidth = signal(0);
   const leaving = signal(false);
   const archiving = signal(false);
   const showAnnouncement = signal(false);
@@ -3040,6 +2589,8 @@ export function Chat(p: {
   const selection = useExportSelection(p.w);
   const exporting = () => p.tool() === "export" && p.w.exportAccess().allowed;
   const threading = () => p.tool() === "threads";
+  const isTeam = () => p.room.section === "teams";
+  const teamInfoOpen = () => isTeam() && p.tool() === "teamInfo";
   const rightPanelOpen = () =>
     exporting() ||
     threading() ||
@@ -3052,6 +2603,7 @@ export function Chat(p: {
     p.tool() === "discussions" ||
     p.tool() === "videoconf" ||
     p.tool() === "settings" ||
+    teamInfoOpen() ||
     p.tool() === "teamChannels";
   const selecting = () => exporting() && selection.method() !== "file";
   const closeExport = () => {
@@ -3067,6 +2619,10 @@ export function Chat(p: {
     info.set(false);
     if (next !== "threads") p.w.closeThread();
     p.tool.set(p.tool() === next ? null : next);
+  };
+  const toggleInfo = () => {
+    if (isTeam()) openPanel("teamInfo");
+    else info.update((open) => !open);
   };
   const openThreadsList = () => {
     deletion.set(null);
@@ -3209,11 +2765,11 @@ export function Chat(p: {
     const list: HeaderToolboxItem[] = [
       {
         id: "info",
-        label: isSingleDm ? t("room.userInfo") : p.room.teamMain ? t("room.teamInfo") : t("room.info"),
+        label: isSingleDm ? t("room.userInfo") : isTeam() ? t("room.teamInfo") : t("room.info"),
         icon: isSingleDm ? "user" : "info",
         group: "info",
-        active: info(),
-        action: () => info.set(!info()),
+        active: isTeam() ? teamInfoOpen() : info(),
+        action: toggleInfo,
       },
     ];
     if (!p.room.encrypted) {
@@ -3332,10 +2888,21 @@ export function Chat(p: {
     }
     return list;
   });
-  const headerVisibleCount = () => 6;
-  const visibleHeaderActions = computed(() => headerActions().slice(0, headerVisibleCount()));
+  const headerVisibleCount = () => {
+    // Leave space for the name, video call, and More. Extra actions use the existing menu.
+    const width = headerWidth();
+    return width ? Math.max(0, Math.min(6, Math.floor((width - 245) / 34))) : 6;
+  };
+  const visibleHeaderActions = computed(() => {
+    const actions = headerActions();
+    const visible = actions.slice(0, headerVisibleCount());
+    const find = actions.find((item) => item.id === "find");
+    // Keep search reachable while a drawer takes up part of a narrow chat.
+    if (visible.length >= 2 && find && !visible.includes(find)) visible[visible.length - 1] = find;
+    return visible;
+  });
   const overflowHeaderSections = computed(() => {
-    const rest = headerActions().slice(headerVisibleCount());
+    const rest = headerActions().filter((item) => !visibleHeaderActions().includes(item));
     const sections: HeaderToolboxItem[][] = [];
     const byGroup = new Map<string, HeaderToolboxItem[]>();
     for (const item of rest) {
@@ -3366,19 +2933,31 @@ export function Chat(p: {
       }}
     >
       <View
+        testID="room-header"
+        onLayout={({ bounds }) => headerWidth.set(bounds.size.width)}
         style={{
-          minHeight: 47,
+          height: roomHeaderHeight,
+          flexShrink: 0,
           flexDirection: "row",
-          flexWrap: "wrap",
           alignItems: "center",
           gap: 5,
           paddingHorizontal: 10,
           paddingVertical: 4,
+          marginRight: teamInfoOpen() ? -panelWidth() : 0,
           borderBottomWidth: 1,
           borderBottomColor: c().border,
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexGrow: 1, minWidth: 140 }}>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 5,
+            flex: 1,
+            minWidth: 0,
+            overflow: "hidden",
+          }}
+        >
           {(() => {
             const favMotion = createMotion();
             return (
@@ -3403,15 +2982,21 @@ export function Chat(p: {
             return (
               <>
                 <View
-                  role={isSingleDm ? "button" : undefined}
-                  onPress={isSingleDm ? () => selectedUser.set(p.room.username!) : undefined}
+                  testID="room-header-identity"
+                  role={isSingleDm || isTeam() ? "button" : undefined}
+                  accessibilityLabel={p.room.name}
+                  tooltip={<Tip text={p.room.name} placement="bottom" maxWidth={420} />}
+                  onPress={
+                    isSingleDm ? () => selectedUser.set(p.room.username!) : isTeam() ? toggleInfo : undefined
+                  }
                   style={{
                     flexDirection: "row",
                     alignItems: "center",
                     gap: 6,
-                    cursor: isSingleDm ? "pointer" : "default",
+                    cursor: isSingleDm || isTeam() ? "pointer" : "default",
                     flexShrink: 1,
                     minWidth: 0,
+                    maxWidth: !isSingleDm && p.room.topic ? "58%" : "100%",
                   }}
                 >
                   <Avatar name={p.room.name} src={p.w.roomAvatarOf(p.room)} size={26} square />
@@ -3426,11 +3011,13 @@ export function Chat(p: {
                     />
                   </If>
                   <Text
+                    testID="room-header-name"
                     style={{
                       fontSize: 16,
                       fontWeight: 700,
                       color: c().ink,
                       numberOfLines: 1,
+                      textOverflow: "ellipsis",
                       flexShrink: 1,
                       minWidth: 0,
                     }}
@@ -3474,6 +3061,7 @@ export function Chat(p: {
                       minWidth: 0,
                       marginLeft: 5,
                       numberOfLines: 1,
+                      textOverflow: "ellipsis",
                     }}
                     tooltip={<Tip text={peer()?.statusText ?? ""} placement="bottom" maxWidth={360} />}
                   >
@@ -3482,8 +3070,9 @@ export function Chat(p: {
                 </If>
                 <If when={!isSingleDm && p.room.topic}>
                   <View
+                    testID="room-header-topic"
                     tooltip={<Tip text={p.room.topic} placement="bottom" maxWidth={420} />}
-                    style={{ flex: 1, minWidth: 0, marginLeft: 7 }}
+                    style={{ flex: 1, minWidth: 0, marginLeft: 7, overflow: "hidden" }}
                   >
                     <InlineLinkText
                       text={p.room.topic}
@@ -3706,7 +3295,7 @@ export function Chat(p: {
           </View>
         </Dialog>
       </If>
-      <If when={info()}>
+      <If when={info() && !isTeam()}>
         {() => {
           const m = bannerMotion();
           const isSingleDm = p.room.section === "direct" && !!p.room.username;
@@ -4322,6 +3911,16 @@ export function Chat(p: {
       </If>
       <If when={p.tool() === "settings"}>
         <RoomSettingsPanel w={p.w} room={p.room} close={() => p.tool.set(null)} />
+      </If>
+      <If when={teamInfoOpen()}>
+        <TeamInfoPanel
+          w={p.w}
+          room={p.room}
+          top={roomHeaderHeight}
+          close={() => p.tool.set(null)}
+          edit={() => openPanel("settings")}
+          viewChannels={() => openPanel("teamChannels")}
+        />
       </If>
       <If when={p.tool() === "teamChannels"}>
         <TeamChannelsPanel

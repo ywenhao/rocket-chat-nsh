@@ -1257,8 +1257,10 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
   expect(JSON.stringify(doc)).toContain('"kind":"channel"');
 
   expect(
-    searchPickerEmojis("palms_up").some(([code, glyph]) => code === "palms_up_together" && glyph === "🤲"),
+    searchPickerEmojis("palms_up").some(({ code, glyph }) => code === "palms_up_together" && glyph === "🤲"),
   ).toBe(true);
+  expect(searchPickerEmojis("flag").length).toBeGreaterThan(64);
+  expect(searchPickerEmojis("熊猫").some(({ glyph }) => glyph === "🐼")).toBe(true);
   expect(
     customEmojiUrl("https://chat.example.org", ":party_parrot:", [
       { name: "parrot", aliases: ["party_parrot"], extension: "gif" },
