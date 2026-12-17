@@ -40,8 +40,23 @@ function sanitizeRoom(raw: unknown): Room | null {
     readonly: !!r.readonly,
     favorite: !!r.favorite,
     unread: typeof r.unread === "number" && Number.isSafeInteger(r.unread) && r.unread > 0 ? r.unread : 0,
+    userMentions:
+      typeof r.userMentions === "number" && Number.isSafeInteger(r.userMentions) && r.userMentions > 0
+        ? r.userMentions
+        : 0,
+    groupMentions:
+      typeof r.groupMentions === "number" && Number.isSafeInteger(r.groupMentions) && r.groupMentions > 0
+        ? r.groupMentions
+        : 0,
+    hideUnreadStatus: !!r.hideUnreadStatus,
+    hideMentionStatus: !!r.hideMentionStatus,
+    muted: !!r.muted,
     alert: !!r.alert,
     lastSeen: typeof r.lastSeen === "number" && Number.isFinite(r.lastSeen) ? r.lastSeen : undefined,
+    lastMessageTime:
+      typeof r.lastMessageTime === "number" && Number.isFinite(r.lastMessageTime)
+        ? r.lastMessageTime
+        : undefined,
     roles: Array.isArray(r.roles) ? r.roles.filter((x): x is string => typeof x === "string") : [],
     exportable: !!r.exportable,
     avatarETag: typeof r.avatarETag === "string" && r.avatarETag ? r.avatarETag : undefined,

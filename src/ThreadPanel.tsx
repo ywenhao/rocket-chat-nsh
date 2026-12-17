@@ -395,11 +395,13 @@ export function ThreadPanel(p: {
   const listSearch = signal("");
   const emojiOpen = signal(false);
   const editingReply = signal<Message | null>(null);
+  const savingEdit = signal(false);
   let threadScroll: ScrollRef | undefined;
   let lastReplyCount = 0;
   let alive = true;
   let currentThreadId = "";
-  const locked = () => !p.w.canPost() || (p.room.encrypted && !p.w.roomKeyReady()) || p.w.threadSending();
+  const locked = () =>
+    !p.w.canPost() || (p.room.encrypted && !p.w.roomKeyReady()) || p.w.threadSending() || savingEdit();
 
   const filteredThreads = computed(() => {
     const q = listSearch().trim().toLowerCase();
@@ -450,9 +452,19 @@ export function ThreadPanel(p: {
     if (!root || locked() || !draft().trim()) return;
     const editing = editingReply();
     if (editing) {
-      if ((await p.w.editThreadMessage(editing, draft())) && alive) {
-        editingReply.set(null);
-        draft.set("");
+      savingEdit.set(true);
+      try {
+        if (
+          (await p.w.editThreadMessage(editing, draft())) &&
+          alive &&
+          p.w.activeThread()?.id === root.id &&
+          editingReply() === editing
+        ) {
+          editingReply.set(null);
+          draft.set(p.w.threadDraft(root.id));
+        }
+      } finally {
+        if (alive) savingEdit.set(false);
       }
       return;
     }
@@ -462,20 +474,25 @@ export function ThreadPanel(p: {
       alive &&
       p.w.activeThread()?.id === root.id
     ) {
-      draft.set("");
+      draft.set(p.w.threadDraft(root.id));
       alsoSend.set(false);
     }
   }
 
   async function attachFile() {
     const root = p.w.activeThread();
-    if (!root || locked() || p.room.encrypted) return;
+    if (!root || locked() || p.room.encrypted || editingReply()) return;
     const picked = await Picker.pickFiles({ multiple: false, maxSize: maxAttachmentBytes }).catch(() => []);
     const file = picked[0]?.file;
-    if (!file || !alive || p.w.activeThread()?.id !== root.id) return;
+    if (!file || !alive || p.w.activeThread()?.id !== root.id || locked() || editingReply()) return;
     const caption = draft().trim();
-    if ((await p.w.uploadThreadFile(root, file, caption)) && alive && caption) {
-      draft.set("");
+    if (
+      (await p.w.uploadThreadFile(root, file, caption)) &&
+      alive &&
+      caption &&
+      p.w.activeThread()?.id === root.id
+    ) {
+      draft.set(p.w.threadDraft(root.id));
     }
   }
 
@@ -776,6 +793,7 @@ export function ThreadPanel(p: {
                     reply={reply()}
                     openUser={p.openUser}
                     onEdit={(m) => {
+                      if (locked()) return;
                       editingReply.set(m);
                       draft.set(m.text);
                     }}
@@ -808,6 +826,7 @@ export function ThreadPanel(p: {
                   </Text>
                   <Action
                     label={t("message.cancel")}
+                    disabled={savingEdit()}
                     action={() => {
                       editingReply.set(null);
                       draft.set(p.w.threadDraft(root().id));
@@ -866,6 +885,7 @@ export function ThreadPanel(p: {
                         <View
                           role="button"
                           onPress={() => {
+                            if (locked()) return;
                             const next = draft() + emoji();
                             draft.set(next);
                             if (!editingReply()) p.w.setThreadDraft(root().id, next);
@@ -885,7 +905,7 @@ export function ThreadPanel(p: {
                     id="thread-attach"
                     label={t("composer.attach")}
                     icon="clip"
-                    disabled={locked()}
+                    disabled={locked() || !!editingReply()}
                     action={() => void attachFile()}
                   />
                 </If>

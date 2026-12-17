@@ -629,11 +629,13 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
   let alive = true;
   useMountDismiss(p.close, 20);
 
+  const presenceAtOpen = p.w.peerPresenceByUsername(p.username);
   void p.w.client
     .userInfo(p.username)
     .then((data) => {
       if (!alive) return;
       info.set(data);
+      if (p.w.peerPresenceByUsername(p.username) !== presenceAtOpen) return;
       p.w.recordPeerPresence({
         id: data.id,
         username: data.username,

@@ -40,7 +40,7 @@ import { Chat } from "./src/Chat";
 import { groupSidebarRooms, HomeView, Sidebar, SignIn, TabStrip, Toolbar } from "./src/Navigation";
 import { setupNotifications } from "./src/notifications";
 import { dismissTopOverlay, hasOpenDialog } from "./src/overlay";
-import { RequestError, type SpotlightResult } from "./src/protocol";
+import { reason, RequestError, type SpotlightResult } from "./src/protocol";
 import { clearQueuedMessages } from "./src/queue";
 import { UserCardDialog, type RoomTool } from "./src/RoomPanels";
 import { RoomDialog, type RoomDialogTab } from "./src/Rooms";
@@ -193,11 +193,9 @@ function App() {
     const active = current();
     searchIndex.set(0);
     clearTimeout(spotlightTimer);
-    if (!active || q.length < 2 || active.cachedOffline()) {
-      spotlight.set({ users: [], rooms: [] });
-      return;
-    }
     const req = ++spotlightRequest;
+    spotlight.set({ users: [], rooms: [] });
+    if (!active || q.length < 2 || active.cachedOffline()) return;
     spotlightTimer = setTimeout(() => {
       void active.client
         .spotlight(q)
@@ -230,18 +228,28 @@ function App() {
     if (!active) return;
     query.set("");
     spotlight.set({ users: [], rooms: [] });
-    void active.createDirect([username]).then((id) => {
-      if (id) choose(id);
-    });
+    void active.createDirect([username]).then(
+      (id) => {
+        if (id && mounted && current() === active) choose(id);
+      },
+      (e: unknown) => {
+        if (mounted && current() === active) active.error.set(reason(e));
+      },
+    );
   }
   function openSpotlightRoom(roomId: string) {
     const active = current();
     if (!active) return;
     query.set("");
     spotlight.set({ users: [], rooms: [] });
-    void active.joinChannel(roomId).then((id) => {
-      if (id) choose(id);
-    });
+    void active.joinChannel(roomId).then(
+      (id) => {
+        if (id && mounted && current() === active) choose(id);
+      },
+      (e: unknown) => {
+        if (mounted && current() === active) active.error.set(reason(e));
+      },
+    );
   }
   function submitSearch() {
     const list = searchTargets();

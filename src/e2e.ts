@@ -291,6 +291,7 @@ export function generateRecoveryPassphrase(): string {
 export class WorkspaceE2E {
   readonly state = signal<"locked" | "ready" | "uninitialized">("locked");
   private privateKey: E2ECryptoKey | null = null;
+  private lockVersion = 0;
   publicJwkString = "";
   private roomKeys = new Map<
     string,
@@ -314,14 +315,17 @@ export class WorkspaceE2E {
     encryptedPrivateKeyStr: string,
     passphrase: string,
   ) {
+    const version = this.lockVersion;
     const privateJwk = await decryptPrivateKeyJwk(userId, encryptedPrivateKeyStr, passphrase);
-    this.privateKey = await crypto.subtle.importKey(
+    const privateKey = await crypto.subtle.importKey(
       "jwk",
       privateJwk,
       { name: "RSA-OAEP", hash: "SHA-256" },
       true,
       ["decrypt"],
     );
+    if (this.lockVersion !== version) return;
+    this.privateKey = privateKey;
     this.publicJwkString = publicKeyStr;
     this.state.set("ready");
     logEvent("info", "e2e", "Unlocked E2EE private key", this.workspaceName);
@@ -331,6 +335,7 @@ export class WorkspaceE2E {
     userId: string,
     passphrase: string,
   ): Promise<{ publicKey: string; privateKey: string; commit: () => void }> {
+    const version = this.lockVersion;
     const pair = await generateUserKeyPair();
     const encryptedPrivate = await encryptPrivateKeyJwk(userId, pair.privateJwk, passphrase);
     const publicKey = JSON.stringify(pair.publicJwk);
@@ -339,6 +344,7 @@ export class WorkspaceE2E {
       publicKey,
       privateKey,
       commit: () => {
+        if (this.lockVersion !== version) return;
         this.privateKey = pair.privateKey;
         this.publicJwkString = publicKey;
         this.state.set("ready");
@@ -357,19 +363,21 @@ export class WorkspaceE2E {
   }
 
   async importRoomKey(rid: string, e2eKey: string, oldKeys?: { E2EKey?: string }[]): Promise<boolean> {
-    if (!this.privateKey || !e2eKey) return false;
+    const owner = this.privateKey;
+    if (!owner || !e2eKey) return false;
     try {
-      const current = await unwrapRoomKey(this.privateKey, e2eKey);
+      const current = await unwrapRoomKey(owner, e2eKey);
       const map = new Map<string, E2ECryptoKey>([[current.keyId, current.key]]);
       for (const old of oldKeys ?? []) {
         if (!old.E2EKey) continue;
         try {
-          const unwrapped = await unwrapRoomKey(this.privateKey, old.E2EKey);
+          const unwrapped = await unwrapRoomKey(owner, old.E2EKey);
           map.set(unwrapped.keyId, unwrapped.key);
         } catch {
           // ignore undecipherable historical keys
         }
       }
+      if (this.privateKey !== owner) return false;
       this.roomKeys.set(rid, {
         currentKeyId: current.keyId,
         currentKey: current.key,
@@ -391,18 +399,18 @@ export class WorkspaceE2E {
   async prepareRoomKey(
     rid: string,
   ): Promise<{ keyId: string; myWrappedKey: string; jwkString: string; commit: () => void } | null> {
-    if (!this.publicJwkString) return null;
+    const owner = this.privateKey;
+    const publicKey = this.publicJwkString;
+    if (!owner || !publicKey) return null;
     const generated = await generateRoomSessionKey();
-    const myWrappedKey = await wrapRoomKeyForPublicKey(
-      this.publicJwkString,
-      generated.keyId,
-      generated.jwkString,
-    );
+    const myWrappedKey = await wrapRoomKeyForPublicKey(publicKey, generated.keyId, generated.jwkString);
+    if (this.privateKey !== owner) return null;
     return {
       keyId: generated.keyId,
       myWrappedKey,
       jwkString: generated.jwkString,
       commit: () => {
+        if (this.privateKey !== owner) return;
         this.roomKeys.set(rid, {
           currentKeyId: generated.keyId,
           currentKey: generated.key,
@@ -457,7 +465,9 @@ export class WorkspaceE2E {
   }
 
   lock() {
+    ++this.lockVersion;
     this.privateKey = null;
+    this.publicJwkString = "";
     this.roomKeys.clear();
     if (this.state() === "ready") this.state.set("locked");
   }

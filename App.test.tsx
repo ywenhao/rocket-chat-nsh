@@ -327,9 +327,68 @@ test("signs in, sends directly, blocks plaintext in encrypted rooms and clears t
   await app.press("id:account");
   await app.press("id:logout");
   expect(app.shows("id:server")).toBe(true);
+  const logout = app.requests().filter((r) => r.url === v1 + "logout" && r.method === "POST");
+  expect(logout).toHaveLength(1);
+  expect(Object.values(logout[0].headers)).toContain("fixture-only");
+  expect(Object.values(logout[0].headers)).toContain(user._id);
   expect(JSON.stringify(app.storage())).not.toContain("fixture-only");
   expect(JSON.stringify(app.storage())).not.toContain("test-only");
   expect(app.requests().every((req) => req.url.startsWith(base))).toBe(true);
+});
+
+test("a cleared draft stays empty after restarting with a restored session", async () => {
+  const app = await signedIn({ clock: {} });
+  await app.type("id:composer", "temporary draft");
+  await app.wait(450);
+  const restored = await desktop({ storage: app.storage(), network: routes, clock: {} });
+  await restored.waitFor("id:composer");
+  expect(restored.value("id:composer")).toBe("temporary draft");
+  await restored.clear("id:composer");
+  await restored.wait(450);
+  const restarted = await desktop({ storage: restored.storage(), network: routes });
+  await restarted.waitFor("id:composer");
+  expect(restarted.value("id:composer")).toBe("");
+});
+
+test("a room encrypted between sessions cannot restore plaintext drafts or pending messages", async () => {
+  const key = encodeURIComponent("https://chat.example.org/tenant|me");
+  const app = await signedIn({
+    clock: {},
+    storage: {
+      ["drafts:v1:" + key]: JSON.stringify({
+        rooms: { one: messageDocument("still here"), two: messageDocument("stale draft") },
+        threads: { note: { rid: "two", text: "stale reply" } },
+      }),
+      ["outbox:v1:" + key]: JSON.stringify([{ id: "pending", rid: "two", text: "stale message" }]),
+    },
+  });
+  expect(app.value("id:composer")).toBe("still here");
+  await app.press("id:room-two");
+  await app.wait(450);
+  expect(app.shows("id:outbox-banner")).toBe(false);
+  expect(JSON.stringify(app.storage())).not.toContain("stale");
+  expect(JSON.stringify(app.storage())).toContain("still here");
+  expect(app.requests().some((r) => r.url.endsWith("chat.sendMessage"))).toBe(false);
+});
+
+test("a late Spotlight response cannot repopulate a shorter search", async () => {
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "spotlight?*"]: {
+        delay: 800,
+        body: { users: [{ _id: "u-zoe", username: "zoe", name: "Zoe" }], rooms: [] },
+      },
+    },
+  });
+  await app.type("id:search", "zo");
+  await app.wait(250);
+  expect(app.requests().some((r) => r.url.startsWith(v1 + "spotlight?"))).toBe(true);
+  await app.clear("id:search");
+  await app.type("id:search", "x");
+  await app.wait(900);
+  expect(app.shows("id:spotlight-user-zoe")).toBe(false);
 });
 
 test("keeps the draft if a server refuses a write and never automatically retries it", async () => {
@@ -2448,6 +2507,10 @@ test("supports quote replies with jump highlighting and full thread conversation
           messages: [{ _id: "tr1", rid: "one", tmid: "m1", msg: "First reply", ts: 150, u: bob }],
         },
       },
+      ["POST " + v1 + "chat.update"]: (req) => {
+        const { msgId, text } = JSON.parse(req.body!);
+        return { body: { message: { _id: msgId, rid: "one", tmid: "m1", msg: text, ts: 600, u: user } } };
+      },
       [v1 + "chat.getThreadsList?*"]: {
         body: {
           threads: [{ _id: "m1", rid: "one", msg: "Root message", ts: 100, u: bob, tcount: 2, tlm: 500 }],
@@ -2496,6 +2559,15 @@ test("supports quote replies with jump highlighting and full thread conversation
   expect(sentPayloads[1]).toMatchObject({ tmid: "m1", tshow: true, msg: "Thread broadcast" });
   expect(app.texts()).toContain("Thread broadcast");
   expect(app.texts()).toContain(zh.thread.following);
+
+  await app.type("id:thread-composer", "Unsent reply");
+  await app.hover("id:thread-reply-" + sentPayloads[1]._id);
+  await app.press("id:thread-edit-" + sentPayloads[1]._id);
+  await app.clear("id:thread-composer");
+  await app.type("id:thread-composer", "Edited reply");
+  await app.press("id:thread-send");
+  await app.waitFor("text:Edited reply");
+  expect(app.value("id:thread-composer")).toBe("Unsent reply");
 
   await app.press("id:thread-follow");
   await app.waitUntil(() => unfollows.length === 1);
@@ -2871,6 +2943,13 @@ test("preserves unread messages outside the timeline viewport and clears the ban
   await app.waitFor("text:First unread msg");
   await app.waitUntil(() => !app.shows("id:unread-banner") && !app.shows("id:unread-divider"));
   expect(readRooms).toEqual(["u-room"]);
+
+  // Older messages merged above the viewport do not increase the new-message count below it.
+  await app.waitFor("id:jump-bottom");
+  history.unshift({ _id: "old0", rid: "u-room", msg: "Earlier history", ts: 50, u: other });
+  await app.press("id:refresh");
+  await app.waitFor("text:Earlier history");
+  expect(app.texts()).toContain(zh.extra.jumpLatest);
 
   // Explicitly marking the visible message unread keeps it unread.
   await app.hover("id:message-new1");

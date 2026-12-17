@@ -593,7 +593,13 @@ test("builds, sanitizes and bounds offline workspace cache without storing encry
     encrypted: false,
     readonly: false,
     favorite: false,
-    unread: 0,
+    unread: 3,
+    userMentions: 2,
+    groupMentions: 1,
+    hideUnreadStatus: true,
+    hideMentionStatus: true,
+    muted: true,
+    lastMessageTime: 100,
   };
   const secretRoom: Room = { ...plainRoom, id: "r2", name: "vault", encrypted: true };
   const msgs: Message[] = [
@@ -617,6 +623,7 @@ test("builds, sanitizes and bounds offline workspace cache without storing encry
   const encoded = serializeWorkspaceCache(cache);
   const restored = parseWorkspaceCache(encoded);
   expect(restored?.rooms.map((r) => r.id)).toEqual(["r1", "r2"]);
+  expect(restored?.rooms[0]).toMatchObject(plainRoom);
   expect(restored?.messages.r1?.map((m) => m.id)).toEqual(["m1"]);
   expect(restored?.messages.r2).toBe(undefined);
   expect(parseWorkspaceCache("{broken json")).toBe(null);
@@ -1224,6 +1231,12 @@ test("hardens log redaction, filenames, semver, E2EE confidentiality, idle autom
   preparedRoom!.commit();
   expect(mgr.hasRoomKey("room-2p", preparedRoom!.keyId)).toBe(true);
   expect(mgr.hasRoomKey("room-2p", "rotated-key-id")).toBe(false);
+  const lateImport = mgr.importRoomKey("late", preparedRoom!.myWrappedKey);
+  mgr.lock();
+  preparedRoom!.commit();
+  await lateImport;
+  expect(mgr.hasRoomKey("room-2p")).toBe(false);
+  expect(mgr.hasRoomKey("late")).toBe(false);
 });
 
 test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real names and room avatar invalidation", () => {

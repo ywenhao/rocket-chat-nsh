@@ -955,12 +955,14 @@ export class Client {
     let response: Response;
     let text: string;
     try {
+      // Explicit sign-out runs after the workspace has cancelled its other requests.
+      const timeout = AbortSignal.timeout(upload ? 90000 : 15000);
       response = await fetch(this.base + "/api/" + path, {
         headers,
         redirect: "error",
         method: methodOverride ?? (data ? "POST" : "GET"),
         body: upload ? data : data ? JSON.stringify(data) : undefined,
-        signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(upload ? 90000 : 15000)]),
+        signal: path === "v1/logout" ? timeout : AbortSignal.any([this.abort.signal, timeout]),
       });
       text = await response.text();
     } catch {

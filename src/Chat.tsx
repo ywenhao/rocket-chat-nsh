@@ -961,12 +961,20 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
                       <Action
                         id={"queue-retry-" + q().id}
                         primary
-                        disabled={q().status === "sending"}
+                        disabled={q().status === "sending" || p.w.cachedOffline() || !p.w.canPost()}
                         label={t("queue.retry")}
                         action={() => void p.w.retryQueued(q())}
                       />
-                      <Action label={t("message.edit")} action={() => p.w.editQueued(q())} />
-                      <Action label={t("message.cancel")} action={() => p.w.cancelQueued(q().id)} />
+                      <Action
+                        disabled={q().status === "sending"}
+                        label={t("message.edit")}
+                        action={() => p.w.editQueued(q())}
+                      />
+                      <Action
+                        disabled={q().status === "sending"}
+                        label={t("message.cancel")}
+                        action={() => p.w.cancelQueued(q().id)}
+                      />
                     </View>
                   )}
                 </Each>
@@ -991,6 +999,7 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
               </Text>
               <Input
                 testID="attachment-caption"
+                readonly={locked()}
                 placeholder={t("composer.fileCaption")}
                 value={p.w.fileCaption()}
                 onChange={(e) => p.w.fileCaption.set(e.value)}
@@ -1043,6 +1052,7 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
               <Input
                 placeholder={t("composer.fileCaption")}
                 value={item().description}
+                readonly={locked()}
                 onChange={(e) => p.w.updateStagedDescription(item().id, e.value)}
                 style={{
                   flex: 1,
@@ -2983,11 +2993,12 @@ export function Chat(p: {
   const showAnnouncement = signal(false);
   const awayFromBottom = signal(false);
   const newBelowCount = signal(0);
-  let lastListCount = 0;
+  let lastMessageId = "";
   const search = signal(false);
   const query = signal("");
   const visibleMessages = signal<Set<string>>(new Set());
   const firstUnreadId = computed(() => p.w.firstUnreadId());
+  const autoReadPending = signal(false);
   const deletion = signal<Message | null>(null);
   const forwarding = signal<Message | null>(null);
   const reporting = signal<Message | null>(null);
@@ -3094,16 +3105,24 @@ export function Chat(p: {
       : p.w.items();
   });
   effect(() => {
-    if (!p.canAutoRead || p.w.historicalJump() || query().trim()) return;
+    if (autoReadPending() || !p.canAutoRead || p.w.historicalJump() || query().trim()) return;
     const first = firstUnreadId() ?? p.w.items().at(-1)?.id;
-    if (first && visibleMessages().has(first)) void p.w.markRead();
+    if (!first || !visibleMessages().has(first)) return;
+    const read = p.w.markRead();
+    if (!read) return;
+    // Re-evaluate the current viewport if more unread messages arrived during this request.
+    autoReadPending.set(true);
+    void read.finally(() => {
+      if (alive) autoReadPending.set(false);
+    });
   });
   effect(() => {
-    const count = filtered().length;
-    if (awayFromBottom() && count > lastListCount && lastListCount > 0) {
-      newBelowCount.update((n) => n + (count - lastListCount));
-    }
-    lastListCount = count;
+    const messages = p.w.items();
+    const previous = lastMessageId;
+    lastMessageId = messages.at(-1)?.id ?? "";
+    if (!awayFromBottom() || !previous || previous === lastMessageId || query().trim()) return;
+    const index = messages.findIndex((m) => m.id === previous);
+    if (index >= 0) newBelowCount.update((n) => n + messages.length - index - 1);
   });
   function jumpTo(id: string) {
     const scrollAndHighlight = () => {
