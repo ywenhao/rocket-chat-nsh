@@ -32,7 +32,7 @@ export function roomIcon(room: Room): Glyph {
 
 export function TabStrip(p: {
   spaces: Workspace[];
-  current: Workspace;
+  current: Workspace | null;
   adding: boolean;
   activate: (w: Workspace) => void;
   add: () => void;
@@ -68,7 +68,7 @@ export function TabStrip(p: {
               onPress={() => p.activate(w())}
               testID={"tab-" + w().me.name}
               accessibilityState={{ selected: !p.adding && w() === p.current }}
-              tooltip={w().client ? w().client!.base + " · " + w().me.name : t("status.demo")}
+              tooltip={w().client.base + " · " + w().me.name}
               style={{
                 width: windowSize().width < 850 ? 148 : 205,
                 height: 32,
@@ -95,12 +95,14 @@ export function TabStrip(p: {
           )}
         </Each>
       </Scroll>
-      <Tool
-        id="add"
-        label={p.adding ? t("nav.cancelAdd") : t("nav.add")}
-        icon={p.adding ? "close" : "plus"}
-        action={p.add}
-      />
+      <If when={p.spaces.length > 0}>
+        <Tool
+          id="add"
+          label={p.adding ? t("nav.cancelAdd") : t("nav.add")}
+          icon={p.adding ? "close" : "plus"}
+          action={p.add}
+        />
+      </If>
       <View testID="window-drag" style={{ flex: 1, minWidth: 48, height: "100%" }} />
       <View desktop={{ windowDrag: false }} style={{ flexDirection: "row", flexShrink: 0 }}>
         <Each of={controls}>
@@ -174,7 +176,7 @@ export function Toolbar(p: {
   open: () => void;
   go: (by: number) => void;
   refresh: () => void;
-  createRoom?: () => void;
+  createRoom: () => void;
 }) {
   return (
     <View
@@ -190,17 +192,13 @@ export function Toolbar(p: {
       <View
         style={{
           flexDirection: "row",
-          width: windowSize().width > 900 ? 260 : p.createRoom ? 104 : 75,
+          width: windowSize().width > 900 ? 260 : 104,
           alignItems: "center",
         }}
       >
         <Tool id="toggle" rail label={t("nav.toggle")} icon="menu" action={p.toggle} />
         <Tool id="refresh" rail label={t("nav.refreshAll")} icon="refresh" action={p.refresh} />
-        <If when={p.createRoom}>
-          {(openCreate) => (
-            <Tool id="new-room" rail label={t("rooms.title")} icon="plus" action={openCreate()} />
-          )}
-        </If>
+        <Tool id="new-room" rail label={t("rooms.title")} icon="plus" action={p.createRoom} />
       </View>
       <View
         style={{
@@ -373,8 +371,7 @@ export function Sidebar(p: {
               width: 8,
               height: 8,
               borderRadius: 4,
-              backgroundColor:
-                p.workspace.status() === "connected" ? "#3cd5a1" : p.workspace.client ? "#ffb961" : "#98a7c0",
+              backgroundColor: p.workspace.status() === "connected" ? "#3cd5a1" : "#ffb961",
             }}
           />
           <Text style={{ color: c().railText, fontSize: 12, numberOfLines: 1, flex: 1 }}>
@@ -391,7 +388,7 @@ export function SignIn(p: {
   selectLanguage: (language: Language) => void;
   initial: string;
   connected: (w: Workspace) => void;
-  cancel: () => void;
+  cancel?: () => void;
 }) {
   const address = signal(p.initial);
   const user = signal("");
@@ -414,7 +411,7 @@ export function SignIn(p: {
       const workspace = await Workspace.open(address(), user(), password());
       if (cancelled) {
         workspace.close();
-        await workspace.client?.logout();
+        await workspace.client.logout();
       } else p.connected(workspace);
     } catch (e) {
       if (!cancelled) error.set(reason(e));
@@ -449,15 +446,19 @@ export function SignIn(p: {
           justifyContent: "space-between",
         }}
       >
-        <Tool
-          label={t("login.back")}
-          rail
-          icon="left"
-          action={() => {
-            cancelled = true;
-            p.cancel();
-          }}
-        />
+        <If when={p.cancel} else={<View />}>
+          {(cancel) => (
+            <Tool
+              label={t("login.back")}
+              rail
+              icon="left"
+              action={() => {
+                cancelled = true;
+                cancel()();
+              }}
+            />
+          )}
+        </If>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
           <LanguageSwitch select={p.selectLanguage} rail />
           <ThemeSwitch theme={p.theme} rail />

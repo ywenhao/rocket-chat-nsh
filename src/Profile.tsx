@@ -68,7 +68,7 @@ function AvatarEditor(p: { w: Workspace; busy: boolean; setBusy: (value: boolean
   const url = signal("");
   const error = signal<Notice | null>(null);
   const saved = signal(false);
-  const locked = () => !w.client || w.policy().AllowUserAvatarChange === false || w.status() === "expired";
+  const locked = () => w.policy().AllowUserAvatarChange === false || w.status() === "expired";
   const preview = () => {
     const next = draft();
     if (next?.type === "file") return next.preview;
@@ -106,7 +106,7 @@ function AvatarEditor(p: { w: Workspace; busy: boolean; setBusy: (value: boolean
   }
   async function apply() {
     const next = draft();
-    if (!w.client || locked() || p.busy || !next) return;
+    if (locked() || p.busy || !next) return;
     p.setBusy(true);
     error.set(null);
     try {
@@ -218,7 +218,6 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
   });
 
   const locked = () =>
-    !w.client ||
     w.status() === "expired" ||
     w.policy().AllowUserProfileChange === false ||
     (p.security &&
@@ -267,7 +266,7 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
     edited();
   }
   async function save() {
-    if (!w.client || disabled()) return;
+    if (disabled()) return;
     const verification = method();
     const data = p.security ? { newPassword: password() } : changes();
     busy.set(true);
@@ -326,7 +325,7 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
     <View style={{ flex: 1, minHeight: 0 }}>
       <Scroll style={{ flex: 1 }} contentStyle={{ padding: 22, gap: 16 }}>
         <If when={locked()}>
-          <Text style={hint()}>{w.client ? t("account.locked") : t("account.local")}</Text>
+          <Text style={hint()}>{t("account.locked")}</Text>
         </If>
         <If when={!method() && !p.security}>
           <AvatarEditor w={w} busy={busy()} setBusy={(value) => busy.set(value)} />

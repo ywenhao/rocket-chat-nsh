@@ -67,7 +67,7 @@ export interface Message {
   tcount?: number;
   attachments?: WireAttachment[];
 }
-export interface MessageQuote {
+interface MessageQuote {
   id: string;
   author: string;
   text: string;
@@ -200,7 +200,7 @@ export type AccountPolicy = Partial<
   Record<(typeof accountSettings)[number] | keyof typeof displaySettings, boolean>
 >;
 export type VerificationMethod = "password" | "totp" | "email";
-export interface Verification {
+interface Verification {
   method: VerificationMethod;
   code: string;
 }
@@ -282,7 +282,7 @@ function timestamp(value: Stamp) {
   return (typeof date === "string" ? Date.parse(date) : date) || 0;
 }
 
-export interface WireMessage {
+interface WireMessage {
   _id: string;
   rid: string;
   msg?: string;
@@ -400,7 +400,7 @@ function errorKey(status: number, code?: string): ErrorKey {
   if (code === "error-duplicate-channel-name") return "error.channelDuplicate";
   if (code === "error-invalid-room-name") return "error.channelName";
   if (code === "error-you-are-last-owner") return "error.lastOwner";
-  if (code === "error-code-invalid") return "error.joinCode";
+  if (code === "error-code-required" || code === "error-code-invalid") return "error.joinCode";
   if (status === 401) return "error.unauthorized";
   if (status === 403) return "error.forbidden";
   if (status === 429) return "error.rateLimit";
@@ -433,6 +433,17 @@ export class Client {
 
   private authHeaders(): Record<string, string> {
     return this.token ? { "X-Auth-Token": this.token, "X-User-Id": this.uid } : {};
+  }
+
+  // Rocket.Chat's /avatar/ and /file-upload/ Express routes verify rc_uid/rc_token
+  // cookies when FileUpload_ProtectFiles is enabled. Only send on same-origin
+  // requests with redirect: "error".
+  private mediaHeaders(): Record<string, string> {
+    if (!this.token) return {};
+    return {
+      ...this.authHeaders(),
+      Cookie: `rc_uid=${encodeURIComponent(this.uid)}; rc_token=${encodeURIComponent(this.token)}`,
+    };
   }
 
   private async request<T>(path: string, data?: object, verification?: Verification): Promise<T> {
@@ -722,7 +733,7 @@ export class Client {
     const username = encodeURIComponent(trimmed);
     const params = new URLSearchParams({ size: "160", etag: etag ?? "" });
     const response = await fetch(this.base + "/avatar/" + username + "?" + params.toString(), {
-      headers: this.authHeaders(),
+      headers: this.mediaHeaders(),
       redirect: "error",
       signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(15000)]),
     });
@@ -738,7 +749,7 @@ export class Client {
     const url = imageURL(this.base, source);
     if (!url || !this.token) throw new Error("Invalid image URL");
     const response = await fetch(url, {
-      headers: this.authHeaders(),
+      headers: this.mediaHeaders(),
       redirect: "error",
       signal: AbortSignal.any([this.abort.signal, signal, AbortSignal.timeout(30000)]),
     });
@@ -751,7 +762,7 @@ export class Client {
     let response: Response;
     try {
       response = await fetch(url, {
-        headers: this.authHeaders(),
+        headers: this.mediaHeaders(),
         redirect: "error",
         signal: AbortSignal.any([this.abort.signal, signal, AbortSignal.timeout(60000)]),
       });
@@ -868,7 +879,7 @@ export class Client {
   }
 }
 
-export type Status = "connecting" | "connected" | "reconnecting" | "limited" | "expired" | "demo";
+export type Status = "connecting" | "connected" | "reconnecting" | "limited" | "expired";
 interface ChatEvents {
   status: (status: Status) => void;
   activity: (args: unknown) => void;

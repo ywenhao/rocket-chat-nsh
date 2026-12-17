@@ -61,7 +61,7 @@ async function drawTrayIcon(badge: Badge | "transparent") {
 
 export function setupTray(
   spaces: Accessor<Workspace[]>,
-  active: Accessor<Workspace>,
+  active: Accessor<Workspace | null>,
   dismiss: () => boolean,
 ) {
   const win = currentWindow();
@@ -116,19 +116,23 @@ export function setupTray(
       onClick: show,
       tooltip: display === "off" ? "Rocket Chat NSH" : "Rocket Chat NSH · " + unreadLabel(total),
       menu: [
-        {
-          label: statusLabel(workspace.presence()),
-          submenu: presences.map((status) => ({
-            label: statusLabel(status),
-            checked: workspace.presence() === status,
-            disabled: !workspace.canSetStatus(status),
-            onSelect: () => {
-              if (active() === workspace && workspace.presence() !== status)
-                void workspace.changeStatus({ status });
-            },
-          })),
-        },
-        { type: "separator" },
+        ...(workspace
+          ? [
+              {
+                label: statusLabel(workspace.presence()),
+                submenu: presences.map((status) => ({
+                  label: statusLabel(status),
+                  checked: workspace.presence() === status,
+                  disabled: !workspace.canSetStatus(status),
+                  onSelect: () => {
+                    if (active() === workspace && workspace.presence() !== status)
+                      void workspace.changeStatus({ status });
+                  },
+                })),
+              },
+              { type: "separator" as const },
+            ]
+          : []),
         { label: t("tray.show"), onSelect: show },
         { type: "separator" },
         { label: t("tray.quit"), role: "quit" },

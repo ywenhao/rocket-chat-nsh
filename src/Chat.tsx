@@ -262,14 +262,10 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
     lastLookupKey = key;
     suggestionIndex.set(0);
     clearTimeout(lookupTimer);
-    if (!w.client) {
-      remoteSuggestions.set([]);
-      return;
-    }
     const req = ++lookupVersion;
     const kind = current.kind;
     lookupTimer = setTimeout(() => {
-      if (!alive || !w.client) return;
+      if (!alive) return;
       if (kind === "mention") {
         void w.client
           .exportRecipients(q)
@@ -707,15 +703,13 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
               action={openLink}
             />
           </Scroll>
-          <If when={p.w.client}>
-            <Tool
-              id="attach"
-              label={t("composer.attach")}
-              icon="clip"
-              disabled={locked() || !!p.w.editing()}
-              action={pick}
-            />
-          </If>
+          <Tool
+            id="attach"
+            label={t("composer.attach")}
+            icon="clip"
+            disabled={locked() || !!p.w.editing()}
+            action={pick}
+          />
           <View style={{ flex: 1 }} />
           <If when={windowSize().width > 940 || (p.w.sending() && p.w.file())}>
             <Text style={{ fontSize: 11, color: c().muted, marginRight: 9 }}>
@@ -789,12 +783,12 @@ function Row(p: {
 }) {
   const author = () => authorLabel(p.message, p.w);
   const images = computed(() => {
-    const base = p.w.client?.base;
-    return base && p.message.images ? p.message.images.filter((image) => imageURL(base, image.url)) : [];
+    const base = p.w.client.base;
+    return p.message.images ? p.message.images.filter((image) => imageURL(base, image.url)) : [];
   });
   const files = computed(() => {
-    const base = p.w.client?.base;
-    return base && p.message.files ? p.message.files.filter((file) => imageURL(base, file.url)) : [];
+    const base = p.w.client.base;
+    return p.message.files ? p.message.files.filter((file) => imageURL(base, file.url)) : [];
   });
   const quotes = computed(() => messageQuotes(p.message));
   const text = () => messageText(p.message);
@@ -992,7 +986,6 @@ export function Chat(p: {
   w: Workspace;
   room: Room;
   tool: Signal<"more" | "export" | "threads" | null>;
-  connect: () => void;
   hide: () => void;
   blocked: boolean;
 }) {
@@ -1142,7 +1135,7 @@ export function Chat(p: {
           />
         </If>
       </View>
-      <If when={!p.w.client || p.room.announcement}>
+      <If when={p.room.announcement}>
         <View
           style={{
             paddingHorizontal: 14,
@@ -1155,22 +1148,8 @@ export function Chat(p: {
           }}
         >
           <Text style={{ fontSize: 13, color: c().infoText, numberOfLines: 2, flexShrink: 1 }}>
-            {p.w.client ? p.room.announcement : t("room.demo")}
+            {p.room.announcement}
           </Text>
-          <If when={!p.w.client}>
-            <View role="button" testID="sign-in" onPress={p.connect} style={{ cursor: "pointer" }}>
-              <Text
-                style={{
-                  fontSize: 13,
-                  fontWeight: 600,
-                  color: c().infoText,
-                  textDecorationLine: "underline",
-                }}
-              >
-                {t("login.connect")}
-              </Text>
-            </View>
-          </If>
         </View>
       </If>
       <If when={info()}>
@@ -1179,7 +1158,7 @@ export function Chat(p: {
             <Text style={{ fontWeight: 600, color: c().ink, flex: 1 }}>
               {p.room.name + "  ·  " + t(`section.${p.room.section}`)}
             </Text>
-            <If when={p.w.client && !leaving()}>
+            <If when={!leaving()}>
               <Action
                 id="room-leave"
                 label={t(p.room.section === "direct" ? "rooms.closeDm" : "rooms.leave")}
@@ -1189,7 +1168,7 @@ export function Chat(p: {
           </View>
           <Text style={{ fontSize: 13, color: c().muted }}>{p.room.topic || t("room.noTopic")}</Text>
           <Text style={{ fontSize: 13, color: c().muted }}>
-            {p.w.client?.base || t("room.local")} · {t(`status.${p.w.status()}`)}
+            {p.w.client.base} · {t(`status.${p.w.status()}`)}
           </Text>
           <If when={leaving()}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 4 }}>

@@ -3,13 +3,13 @@ import { t } from "nsh/i18n";
 import { combineBadges, type IncomingNotification, type Presence } from "./protocol";
 import type { Workspace } from "./workspace";
 
-export interface NotificationTarget {
+interface NotificationTarget {
   workspaceKey: string;
   rid: string;
   tmid?: string;
 }
 
-export interface NotificationFilter {
+interface NotificationFilter {
   enabled: boolean;
   presence: Presence;
   inForeground: boolean;
@@ -52,7 +52,7 @@ export function formatNotification(
 
 export function setupNotifications(options: {
   spaces: Accessor<Workspace[]>;
-  active: Accessor<Workspace>;
+  active: Accessor<Workspace | null>;
   adding: Accessor<boolean>;
   settingsOpen: Accessor<boolean>;
   inForeground: () => boolean;
@@ -119,8 +119,8 @@ export function setupNotifications(options: {
         enabled: enabled(),
         presence: workspace.presence(),
         inForeground: options.inForeground(),
-        activeWorkspaceKey: options.active().key,
-        activeRoomId: options.active().selected(),
+        activeWorkspaceKey: options.active()?.key ?? "",
+        activeRoomId: options.active()?.selected() ?? "",
         adding: options.adding(),
         settingsOpen: options.settingsOpen(),
         workspaceKey: workspace.key,
@@ -152,7 +152,7 @@ export function setupNotifications(options: {
       targets.delete(id);
       void Notifications.close(id).catch(() => {});
     }
-    if (!options.spaces().some((w) => w.client && w.key !== workspaceKey)) {
+    if (!options.spaces().some((w) => w.key !== workspaceKey)) {
       void Notifications.closeAll().catch(() => {});
     }
   }

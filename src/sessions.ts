@@ -10,7 +10,7 @@ export interface SavedSession {
   roomId?: string;
 }
 
-export interface SessionStore {
+interface SessionStore {
   active?: string;
   sessions: SavedSession[];
 }

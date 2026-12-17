@@ -6,7 +6,7 @@ An unofficial desktop client for [Rocket.Chat](https://www.rocket.chat/). It dra
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/dark-en.png">
-  <img src="docs/light-en.png" alt="The native desktop client with a workspace tab, a grouped room list and a conversation in the local sample workspace">
+  <img src="docs/light-en.png" alt="The native desktop client with a workspace tab bar, a grouped room list and a conversation timeline">
 </picture>
 
 [Light appearance](docs/light-en.png) · [Dark appearance](docs/dark-en.png)
@@ -21,9 +21,9 @@ pnpm install --frozen-lockfile
 nsh run
 ```
 
-The **Local demo** tab opens with sample conversations. You can search rooms, compose, edit, delete or download messages and change themes without a network connection. The demo sends nothing to a server.
+On first launch the app opens directly to the **workspace sign-in** screen with no mock demo workspace.
 
-1. Click **+** or **Connect to a workspace**. Enter a trusted Rocket.Chat base URL, including any deployment subpath, and sign in with your username or email and password. The client requires HTTPS except on loopback.
+1. Enter a trusted Rocket.Chat base URL, including any deployment subpath, and sign in with your username or email and password (use **+** in the tab bar to add more workspaces or accounts). The client requires HTTPS except on loopback.
 2. Switch workspaces in the tab bar. Click **+** in the toolbar to start a 1:1 or group DM, create a public/private/read-only channel, or browse and join directory channels. Select a team, channel or direct message in the sidebar, star a room to pin it to Favorites, or leave/close a room from Room Info.
 3. Press Enter to send and Shift+Enter to add a line. Type `@` or `#` for member, `@all`/`@here` and channel autocomplete. Use the paperclip in a connected room to select a file up to 16 MiB. Sending uploads the file and confirms it with the workspace. The server can impose a lower limit.
 4. Use Ctrl+K to find a room and Ctrl+F to filter loaded messages. On macOS use Command. Hover over a message to quote, reply in a thread, copy, edit or delete; use the header Threads button to browse room threads. Click the account avatar to sign out.
@@ -56,7 +56,7 @@ Open **… → Export messages** at the top right of a conversation. The [export
 
 **Select all loaded** covers the messages already in the timeline. During a search it selects the matching messages. Switching methods clears the selection. Close the panel to return to your draft. A successful email request confirms submission. Delivery depends on the workspace mail service.
 
-Downloads are saved unencrypted in `~/Downloads/Rocket Chat NSH` or `~/下载/Rocket Chat NSH` on Chinese Linux desktops. Copy the path from the confirmation. NSH 0.9 limits each write to 8 MiB. Select fewer messages if a file exceeds the limit. The demo supports local downloads only. Encrypted rooms are excluded until this client supports decryption.
+Downloads are saved unencrypted in `~/Downloads/Rocket Chat NSH` or `~/下载/Rocket Chat NSH` on Chinese Linux desktops. Copy the path from the confirmation. NSH 0.9 limits each write to 8 MiB. Select fewer messages if a file exceeds the limit. Encrypted rooms are excluded until this client supports decryption.
 
 ## Presence and account
 
@@ -68,11 +68,9 @@ Click your avatar to open the [account menu](docs/account.png). Choose **Online*
 - **Security** lets you enter and confirm a new password. When prompted, verify the change with your current password, authenticator code or email code. The client respects published account restrictions. The workspace validates each change.
 - **Preferences** controls language, appearance, tray indicators and desktop notifications (enable/disable and message preview privacy) on this device. **Sign out** in the avatar menu ends the current account session.
 
-In the local demo you can try presence and preferences. Sign in to change your profile or password.
-
 ## Language, appearance and tray
 
-On first launch, the app uses **Simplified Chinese** for any Chinese system language, including Traditional Chinese, and **English** for all other languages. Choose **简体中文** or **English** at the top right of the sign-in screen or under **Preferences** in the avatar menu. The choice takes effect immediately and is saved on this device. Switching languages preserves drafts, sign-in fields and workspace content. Only the built-in sample conversations are translated.
+On first launch, the app uses **Simplified Chinese** for any Chinese system language, including Traditional Chinese, and **English** for all other languages. Choose **简体中文** or **English** at the top right of the sign-in screen or under **Preferences** in the avatar menu. The choice takes effect immediately and is saved on this device. Switching languages preserves drafts, sign-in fields and workspace content. Workspace messages, channel names and filenames stay in their original text.
 
 Click your avatar and open **Preferences → Theme**. The monitor, sun and moon select **System**, **Light** and **Dark**. System is the default and follows desktop appearance changes. The sign-in screen shares this preference. Your choice is saved between launches.
 

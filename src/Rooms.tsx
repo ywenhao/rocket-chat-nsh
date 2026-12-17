@@ -57,7 +57,7 @@ function UserPicker(p: {
   effect(() => {
     const term = query().trim();
     clearTimeout(timer);
-    if (!term || !p.w.client) {
+    if (!term) {
       results.set([]);
       searching.set(false);
       return;
@@ -66,7 +66,7 @@ function UserPicker(p: {
     searching.set(true);
     timer = setTimeout(() => {
       void p.w.client
-        ?.exportRecipients(term)
+        .exportRecipients(term)
         .then((items) => {
           if (alive && id === request) results.set(items);
         })
@@ -214,13 +214,13 @@ export function RoomDialog(p: { w: Workspace; close: () => void; openRoom: (id: 
     const activeTab = tab();
     const term = browseQuery();
     clearTimeout(dirTimer);
-    if (activeTab !== "browse" || !p.w.client) return;
+    if (activeTab !== "browse") return;
     const id = ++dirReq;
     loadingDir.set(true);
     dirTimer = setTimeout(
       () => {
         void p.w.client
-          ?.directoryChannels(term)
+          .directoryChannels(term)
           .then((items) => {
             if (alive && id === dirReq) directory.set(items);
           })

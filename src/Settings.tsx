@@ -240,7 +240,7 @@ export function Settings(
             <Avatar name={p.w.me.name} src={p.w.avatar()} size={30} square />
             <View style={{ flex: 1, gap: 3 }}>
               <Text style={{ ...label(), fontSize: 13, numberOfLines: 1 }}>{p.w.me.name}</Text>
-              <Text style={{ fontSize: 11, color: c().muted, numberOfLines: 1 }} tooltip={p.w.client?.base}>
+              <Text style={{ fontSize: 11, color: c().muted, numberOfLines: 1 }} tooltip={p.w.client.base}>
                 {p.w.name}
               </Text>
             </View>

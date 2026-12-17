@@ -107,12 +107,11 @@ export function ExportMenu(p: { tool: Signal<"more" | "export" | "threads" | nul
 }
 
 export function useExportSelection(w: Workspace) {
-  const initial = w.client ? "email" : "download";
-  const method = signal<ExportMethod>(initial);
+  const method = signal<ExportMethod>("email");
   const ids = signal<Set<string>>(new Set());
   const busy = signal(false);
   const chosen = computed(() => w.items().filter((m) => selectable(m, w.selected()) && ids().has(m.id)));
-  function reset(next: ExportMethod = initial) {
+  function reset(next: ExportMethod = "email") {
     method.set(next);
     ids.set(new Set());
   }
@@ -290,7 +289,7 @@ function Recipients(p: { w: Workspace; users: Signal<string[]>; query: Signal<st
     matches.set([]);
     error.set(null);
     looking.set(!!term);
-    if (!client || !term) return;
+    if (!term) return;
     let current = true;
     const timer = setTimeout(() => {
       void client
@@ -383,7 +382,7 @@ export function ExportPanel(p: {
   const w = p.w;
   const room = w.room()!;
   const { chosen, method, ids, busy } = p.selection;
-  const format = signal<ExportFormat>(w.client ? "html" : "json");
+  const format = signal<ExportFormat>("html");
   const from = signal("");
   const to = signal("");
   const users = signal<string[]>([]);
@@ -401,7 +400,7 @@ export function ExportPanel(p: {
     busy.set(false);
   });
   const methods = () =>
-    (w.client ? (["email", "file", "download"] as const) : (["download"] as const)).map((value) => ({
+    (["email", "file", "download"] as const).map((value) => ({
       value,
       title: t(`export.${value}`),
     }));
@@ -436,7 +435,7 @@ export function ExportPanel(p: {
   }
   function reset() {
     batch(() => {
-      change(w.client ? "email" : "download");
+      change("email");
       from.set("");
       to.set("");
       users.set([]);
@@ -474,11 +473,11 @@ export function ExportPanel(p: {
         const data =
           kind === "pdf"
             ? await (await import("./exportPdf")).exportPDF(room.name, current, w.client, signal, w.me)
-            : exportJSON(room, w.me, w.client?.base ?? "", w.items(), chosenIds);
+            : exportJSON(room, w.me, w.client.base, w.items(), chosenIds);
         signal.throwIfAborted();
         const path = await saveDownload(kind, data, signal);
         if (!signal.aborted) saved.set(path);
-      } else if (w.client) {
+      } else {
         const failed = await w.client.exportRoom(
           type === "file"
             ? {

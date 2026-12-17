@@ -235,6 +235,7 @@ export function Avatar(p: { name: string; src?: string; size?: number; square?: 
       </Text>
       <If when={p.src}>
         <Image
+          testID="avatar-image"
           src={p.src}
           style={{
             position: "absolute",

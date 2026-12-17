@@ -95,7 +95,6 @@ export function AccountMenu(p: {
   toggle: (open: boolean) => void;
   navigate: (page: AccountPage) => void;
   logout: () => void;
-  connect: () => void;
 }) {
   return (
     <Popover
@@ -203,12 +202,7 @@ export function AccountMenu(p: {
           action={() => p.navigate("preferences")}
         />
         <Rule />
-        <If when={p.w.client}>
-          <Entry id="logout" label={t("nav.logout")} icon="logout" action={p.logout} />
-        </If>
-        <If when={!p.w.client}>
-          <Entry id="connect-account" label={t("nav.add")} icon="plus" action={p.connect} />
-        </If>
+        <Entry id="logout" label={t("nav.logout")} icon="logout" action={p.logout} />
       </Scroll>
     </Popover>
   );

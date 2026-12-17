@@ -91,7 +91,7 @@ async function drawPage(doc: PDFDocument, page: PDFPage, png: Buffer) {
 export async function exportPDF(
   name: string,
   messages: Message[],
-  client: Client | undefined,
+  client: Client,
   signal: AbortSignal,
   me: Identity,
 ) {
@@ -196,7 +196,6 @@ export async function exportPDF(
     await paragraph(author + "     " + new Date(message.time).toLocaleString() + replies, x, true);
     if (message.text) await paragraph(message.text, x);
     for (const image of message.images ?? []) {
-      if (!client) continue;
       try {
         const src = await client.image(image.url, signal);
         // Embed attachments directly. Offscreen canvases can finish rendering

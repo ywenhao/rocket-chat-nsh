@@ -187,7 +187,7 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
   const load = () => attempt.update((v) => v + 1);
 
   async function downloadImage() {
-    if (!p.w.client || saving()) return;
+    if (saving()) return;
     saveAbort?.abort();
     const controller = new AbortController();
     saveAbort = controller;
@@ -255,22 +255,18 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
             overflow: "hidden",
           }}
         >
-          <If when={p.w.client}>
-            {(client) => (
-              <If when={auto() || attempt() > 0} else={<LoadButton load={load} />}>
-                <Each of={[attempt()]} key={(id) => id}>
-                  {() => (
-                    <ImageRequest
-                      client={client()}
-                      image={p.image}
-                      retry={load}
-                      preview={openLightbox}
-                      onFetched={(data) => fetchedSrc.set(data)}
-                    />
-                  )}
-                </Each>
-              </If>
-            )}
+          <If when={auto() || attempt() > 0} else={<LoadButton load={load} />}>
+            <Each of={[attempt()]} key={(id) => id}>
+              {() => (
+                <ImageRequest
+                  client={p.w.client}
+                  image={p.image}
+                  retry={load}
+                  preview={openLightbox}
+                  onFetched={(data) => fetchedSrc.set(data)}
+                />
+              )}
+            </Each>
           </If>
         </View>
       </If>
@@ -402,10 +398,10 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
     abort?.abort();
     clearTimeout(timer);
   });
-  const canDownload = () => !!(p.w.client && imageURL(p.w.client.base, p.file.url));
+  const canDownload = () => !!imageURL(p.w.client.base, p.file.url);
 
   async function download() {
-    if (!p.w.client || downloading() || !canDownload()) return;
+    if (downloading() || !canDownload()) return;
     abort?.abort();
     const controller = new AbortController();
     abort = controller;

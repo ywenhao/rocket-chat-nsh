@@ -1,7 +1,7 @@
 import { colorScheme, setColorScheme, signal, Storage } from "nsh";
 
 export const modes = ["system", "light", "dark"] as const;
-export type Appearance = (typeof modes)[number];
+type Appearance = (typeof modes)[number];
 
 const light = {
   paper: "#ffffff",

@@ -36,8 +36,15 @@ async function preferences(app: App) {
   await app.press("id:preferences");
 }
 
+async function signedIn(options: OpenOptions = {}) {
+  const app = await desktop({ network: routes, ...options });
+  await login(app);
+  await app.waitFor("id:composer");
+  return app;
+}
+
 test("follows OS appearance, permits overrides and restores the saved preference", async () => {
-  const app = await desktop();
+  const app = await signedIn();
   const background = () => app.viewStyle("id:root")!.backgroundColor;
   const light = background();
   await app.setColorScheme("dark");
@@ -58,7 +65,7 @@ test("follows OS appearance, permits overrides and restores the saved preference
 });
 
 test("preferences share the sign-in theme without changing tray preferences or drafts", async () => {
-  const app = await desktop({ storage: { trayMode: "number" } });
+  const app = await signedIn({ storage: { trayMode: "number" } });
   const background = () => app.viewStyle("id:root")!.backgroundColor;
   const checkChatToolbar = () => {
     expect(app.shows("id:account")).toBe(true);
@@ -109,18 +116,18 @@ test("preferences share the sign-in theme without changing tray preferences or d
   await preferences(app);
   await app.press("id:settings-theme-light");
   expect(app.storage()).toMatchObject({ appearance: "light", trayMode: "number", language: "en" });
-  const restarted = await desktop({ storage: app.storage() });
+  const restarted = await desktop({ storage: app.storage(), network: routes });
   await restarted.setColorScheme("dark");
   expect(restarted.viewStyle("id:root")!.backgroundColor).toBe(light);
 });
 
 test("keeps the conversation accessible after shrinking and expanding the window", async () => {
-  const app = await desktop();
+  const app = await signedIn();
   expect(app.shows("id:sidebar")).toBe(true);
   await app.setViewport(695, 535);
   expect(app.shows("id:sidebar")).toBe(false);
   await app.press("id:toggle");
-  await app.press("id:room-general");
+  await app.press("id:room-two");
   expect(app.shows("id:sidebar")).toBe(false);
   await app.setViewport(1170, 780);
   expect(app.layout("id:root")!.width).toBe(1170);
@@ -128,44 +135,76 @@ test("keeps the conversation accessible after shrinking and expanding the window
   expect(app.layout("id:composer")!.clipped).toBe(false);
 });
 
-test("keeps local drafts separate and searches rooms and loaded messages without networking", async () => {
-  const app = await desktop();
+test("keeps drafts separate across rooms and searches rooms and loaded messages", async () => {
+  const app = await signedIn({
+    network: {
+      ...routes,
+      [v1 + "rooms.get"]: {
+        body: {
+          update: [
+            { _id: "one", t: "c", name: "设计组" },
+            { _id: "three", t: "c", name: "前端开发" },
+          ],
+        },
+      },
+      [v1 + "subscriptions.get"]: { body: { update: [{ rid: "one" }, { rid: "three" }] } },
+      ["POST " + v1 + "chat.sendMessage"]: (req) => {
+        const { message } = JSON.parse(req.body!);
+        return { body: { message: { ...message, ts: 500, u: user } } };
+      },
+    },
+  });
   await app.type("id:composer", "第一条草稿");
   await app.type("id:search", "前端");
-  expect(app.shows("id:room-general")).toBe(false);
+  expect(app.shows("id:room-one")).toBe(false);
   await app.submit("id:search");
   expect(app.value("id:composer")).toBe("");
   await app.type("id:composer", "新消息");
   await app.submit("id:composer");
-  expect(app.texts()).toContain("新消息");
+  await app.waitFor("text:新消息");
   await app.press("id:find");
   await app.type("id:find-input", "新消息");
   expect(app.texts()).toContain("1 条");
-  await app.press("id:room-studio");
+  await app.press("id:room-one");
   expect(app.value("id:composer")).toBe("第一条草稿");
   await app.press("id:send");
+  await app.waitFor("text:第一条草稿");
   expect(app.value("id:composer")).toBe("");
-  expect(app.texts()).toContain("第一条草稿");
-  expect(app.requests()).toHaveLength(0);
 });
 
-test("formats, edits and deletes a local message only after confirmation", async () => {
-  const app = await desktop();
-  await app.press("id:room-general");
+test("formats, edits and deletes a message only after confirmation", async () => {
+  const app = await signedIn({
+    network: {
+      ...routes,
+      ["POST " + v1 + "chat.sendMessage"]: (req) => {
+        const { message } = JSON.parse(req.body!);
+        return { body: { message: { ...message, ts: 500, u: user } } };
+      },
+      ["POST " + v1 + "chat.update"]: (req) => {
+        const { roomId, msgId, text } = JSON.parse(req.body!);
+        return {
+          body: {
+            message: { _id: msgId, rid: roomId, msg: text, ts: 500, _updatedAt: 600, editedAt: 600, u: user },
+          },
+        };
+      },
+      ["POST " + v1 + "chat.delete"]: { body: { success: true } },
+    },
+  });
   await app.type("id:composer", "*hello*");
   await app.press("id:send");
-  expect(app.texts().join(" ")).toContain("hello");
+  await app.waitUntil(() => app.texts().join(" ").includes("hello"));
   await app.hover("text:hello");
   await app.press("id:edit");
   await app.clear("id:composer");
   await app.type("id:composer", "edited");
   await app.press("id:send");
-  expect(app.texts()).toContain("edited");
+  await app.waitFor("text:edited");
   await app.hover("text:edited");
   await app.press("id:delete");
   expect(app.texts()).toContain("edited");
   await app.press("id:confirm-delete");
-  expect(app.texts()).not.toContain("edited");
+  await app.waitUntil(() => !app.texts().includes("edited"));
 });
 
 test("normalizes subpaths and only accepts plaintext on loopback", () => {
@@ -247,7 +286,7 @@ const routes = {
 } satisfies OpenOptions["network"];
 
 async function login(app: App) {
-  await app.press("id:add");
+  if (!app.shows("id:server")) await app.press("id:add");
   await app.type("id:server", "https://chat.example.org/tenant/");
   await app.type("id:username", "sample");
   await app.type("id:password", "test-only");
@@ -275,7 +314,7 @@ test("signs in, sends directly, blocks plaintext in encrypted rooms and clears t
   expect(app.enabled("id:send")).toBe(false);
   await app.press("id:account");
   await app.press("id:logout");
-  expect(app.shows("id:sign-in")).toBe(true);
+  expect(app.shows("id:server")).toBe(true);
   expect(JSON.stringify(app.storage())).not.toContain("fixture-only");
   expect(JSON.stringify(app.storage())).not.toContain("test-only");
   expect(app.requests().every((req) => req.url.startsWith(base))).toBe(true);
@@ -599,12 +638,9 @@ test("all desktops share the same frameless tab bar and localized window control
     };
     checkBar(1170, zh.window);
     await app.setViewport(620, 475);
-    await app.press("id:add");
     expect(app.shows("id:server")).toBe(true);
     await app.press("id:language-en");
     await app.press("id:theme-dark");
-    checkBar(620, en.window);
-    await app.press("id:add");
     checkBar(620, en.window);
     for (const edge of [
       "top",
@@ -651,7 +687,7 @@ test("narrow windows reserve space for dragging and controls even when workspace
 });
 
 test("Escape and the close button hide the same window without discarding drafts", async () => {
-  const app = await desktop();
+  const app = await signedIn();
   const main = app.window("main");
   await app.type("id:composer", "unsent draft");
   await app.keyboard.press("Escape");
@@ -699,7 +735,11 @@ test("blink alternates the whole unbadged icon with transparency only while unre
 });
 
 test("tray settings default to a dot, save immediately and keep in-app counts and drafts intact", async () => {
-  const app = await desktop({ width: 620, height: 475, clock: {} });
+  const unreadRoutes = {
+    ...routes,
+    [v1 + "subscriptions.get"]: { body: { update: [{ rid: "one" }, { rid: "two", unread: 6 }] } },
+  };
+  const app = await signedIn({ width: 620, height: 475, clock: {}, network: unreadRoutes });
   await app.type("id:composer", "unsent");
   await preferences(app);
   expect(app.texts()).toContain("托盘未读提醒");
@@ -725,12 +765,13 @@ test("tray settings default to a dot, save immediately and keep in-app counts an
   await app.reopen();
   expect(app.value("id:composer")).toBe("unsent");
   expect(app.storage()).toMatchObject({ trayMode: "off", language: "en" });
-  const restarted = await desktop({ storage: app.storage() });
+  const restarted = await desktop({ storage: app.storage(), network: unreadRoutes });
+  await restarted.waitFor("id:room-one");
   await preferences(restarted);
   expect(restarted.viewStyle("id:tray-off")!.backgroundColor).toBe(selected);
   expect(restarted.viewStyle("id:tray-dot")!.backgroundColor).not.toBe(selected);
   expect(restarted.shows("label:6 unread")).toBe(true);
-  const invalid = await desktop({ storage: { trayMode: "unknown" } });
+  const invalid = await signedIn({ storage: { trayMode: "unknown" }, network: unreadRoutes });
   await preferences(invalid);
   expect(invalid.viewStyle("id:tray-dot")!.backgroundColor).toBe(selected);
 });
@@ -768,52 +809,57 @@ test("uses Simplified Chinese for Chinese locales and English for every other pr
     expect(initialLanguage(tag)).toBe("en");
   }
   const chinese = await desktop({ locale: "zh-Hant-TW" });
-  expect(chinese.texts()).toContain("频道");
-  expect(chinese.texts()).toContain("星河设计组");
+  expect(chinese.texts()).toContain("连接工作区");
+  expect(chinese.texts()).toContain("登录");
   expect(chinese.storage().language).toBe(undefined);
   const regional = await desktop({ locale: "en-US", localeSettings: { languages: ["zh-HK", "en-US"] } });
-  expect(regional.texts()).toContain("频道");
+  expect(regional.texts()).toContain("连接工作区");
   const english = await desktop({ locale: "fr-FR", localeSettings: { languages: ["fr-FR", "zh-CN"] } });
-  expect(english.texts()).toContain("Channels");
-  expect(english.texts()).toContain("Orbit Design");
-  expect(english.shows("label:6 unread")).toBe(true);
+  expect(english.texts()).toContain("Connect to a workspace");
+  expect(english.texts()).toContain("Sign in");
   expect(english.storage().language).toBe(undefined);
   const invalid = await desktop({ locale: "ja-JP", storage: { language: "de" } });
-  expect(invalid.texts()).toContain("Local demo");
+  expect(invalid.texts()).toContain("Connect to a workspace");
 });
 
-test("switches language from the account menu and keeps local drafts, messages and appearance", async () => {
-  const app = await desktop({ locale: "en-US", storage: { appearance: "dark" } });
+test("switches language from the account menu and keeps drafts, messages and appearance", async () => {
+  const langRoutes = {
+    ...routes,
+    [v1 + "subscriptions.get"]: { body: { update: [{ rid: "one" }, { rid: "two", unread: 4 }] } },
+    ["POST " + v1 + "rooms.favorite"]: { body: { success: true } },
+    ["POST " + v1 + "chat.sendMessage"]: (req: { body?: string | null }) => {
+      const { message } = JSON.parse(req.body!);
+      return { body: { message: { ...message, ts: 500, u: user } } };
+    },
+  };
+  const app = await signedIn({ locale: "en-US", storage: { appearance: "dark" }, network: langRoutes });
   const background = app.viewStyle("id:root")!.backgroundColor;
-  await app.press("id:room-planning");
   await app.press("id:favorite");
   await app.type("id:composer", "Original 消息");
   await app.press("id:send");
+  await app.waitFor("text:Original 消息");
   await app.type("id:composer", "keep this draft");
   await app.press("id:account");
-  expect(app.texts()).toContain("Add workspace");
+  expect(app.texts()).toContain("Sign out");
   await app.press("id:preferences");
   await app.press("id:language-zh-CN");
   await app.press("id:settings-close");
   await app.press("id:account");
-  expect(app.texts()).toContain("添加工作区");
-  expect(app.texts()).toContain("产品规划");
-  expect(app.texts()).toContain("这周的规划会改到周四了。");
+  expect(app.texts()).toContain("退出");
   expect(app.shows("label:取消收藏")).toBe(true);
   expect(app.shows("label:4 条未读")).toBe(true);
   expect(app.texts()).toContain("Original 消息");
   expect(app.value("id:composer")).toBe("keep this draft");
   expect(app.viewStyle("id:root")!.backgroundColor).toBe(background);
   expect(app.storage()).toMatchObject({ language: "zh-CN", appearance: "dark" });
-  const restarted = await desktop({ locale: "en-US", storage: app.storage() });
+  const restarted = await desktop({ locale: "en-US", storage: app.storage(), network: langRoutes });
+  await restarted.waitFor("id:room-one");
   expect(restarted.texts()).toContain("频道");
-  expect(restarted.texts()).toContain("星河设计组");
   expect(restarted.shows("label:发送")).toBe(true);
 });
 
 test("switches language at sign-in without losing form values or a visible error", async () => {
   const app = await desktop({ locale: "zh-HK", width: 620, height: 630 });
-  await app.press("id:add");
   await app.type("id:server", "http://chat.example.org");
   await app.type("id:username", "sample");
   await app.type("id:password", "test-only");
@@ -830,8 +876,8 @@ test("switches language at sign-in without losing form values or a visible error
   await app.press("id:language-en");
   expect(app.storage().language).toBe("en");
   const restarted = await desktop({ locale: "zh-CN", storage: app.storage() });
-  expect(restarted.texts()).toContain("Channels");
-  expect(restarted.texts()).toContain("Orbit Design");
+  expect(restarted.texts()).toContain("Connect to a workspace");
+  expect(restarted.texts()).toContain("Sign in");
   expect(app.requests()).toHaveLength(0);
 });
 
@@ -1163,7 +1209,7 @@ test("composer select-all, clear and formatting shortcuts work on every desktop 
 });
 
 test("the avatar opens a compact menu and modal without moving the conversation", async () => {
-  const app = await desktop({ width: 620, height: 475 });
+  const app = await signedIn({ width: 620, height: 475 });
   const before = app.layout("id:composer")!;
   await app.press("id:account");
   for (const text of ["状态", "自定义状态", "在线", "离开", "忙碌", "离线", "账户", "资料", "偏好设置"])
@@ -1171,7 +1217,7 @@ test("the avatar opens a compact menu and modal without moving the conversation"
   expect(app.texts()).not.toContain("键盘快捷键");
   expect(app.texts()).not.toContain("无障碍与外观");
   expect(app.shows("id:settings")).toBe(false);
-  expect(app.layout("id:connect-account")!.clipped).toBe(false);
+  expect(app.layout("id:logout")!.clipped).toBe(false);
   expect(app.layout("id:composer")).toEqual(before);
   await app.keyboard.press("Escape");
   expect(app.window("main").state()?.visible).toBe(true);
@@ -1179,14 +1225,13 @@ test("the avatar opens a compact menu and modal without moving the conversation"
   await app.press("id:account");
   await app.press("id:profile");
   expect(app.enabled("id:save-profile")).toBe(false);
-  expect(app.enabled("id:avatar-pick")).toBe(false);
+  expect(app.enabled("id:avatar-pick")).toBe(true);
   await app.press("id:settings-security");
   expect(app.enabled("id:save-password")).toBe(false);
   await app.press("id:settings-preferences");
   expect(app.shows("id:tray-number")).toBe(true);
   await app.press("id:settings-close");
   expect(app.layout("id:composer")).toEqual(before);
-  expect(app.requests()).toHaveLength(0);
 });
 
 test("presence changes use the active user, retain the selected status on a custom message and handle rejection", async () => {
@@ -1849,23 +1894,25 @@ test("export preserves selection after a refusal and distinguishes missing recip
   expect(attempts).toBe(2);
 });
 
-test("export selection works in the offline demo, follows search results and keeps the narrow timeline usable", async () => {
-  const app = await desktop({ width: 620, height: 475, locale: "en" });
+test("export selection follows search results and keeps the narrow timeline usable", async () => {
+  const app = await signedIn({ width: 620, height: 475, locale: "en", network: exportRoutes });
+  await app.waitFor("text:Welcome");
   await app.type("id:composer", "Unsent draft");
   await openExport(app);
+  await app.press("id:export-method");
+  await app.press("text:Download file");
   expect(app.texts()).toContain("Download file");
   expect(app.shows("id:export-emails")).toBe(false);
   expect(app.layout("id:export-submit")!.clipped).toBe(false);
   expect(app.layout("id:timeline")!.width > 300).toBe(true);
   await app.press("id:find");
-  await app.type("id:find-input", "Morning");
+  await app.type("id:find-input", "Welcome");
   await app.press("id:export-all");
   expect(app.texts()).toContain("Selected messages · 1");
   await app.press("id:export-clear");
   expect(app.texts()).toContain("Selected messages · 0");
   await app.press("id:export-close");
   expect(app.value("id:composer")).toBe("Unsent draft");
-  expect(app.requests()).toHaveLength(0);
 });
 
 test("restores saved workspace sessions across restarts, preserves offline sessions and drops expired tokens", async () => {
@@ -1967,7 +2014,7 @@ test("restores saved workspace sessions across restarts, preserves offline sessi
 });
 
 test("persists desktop notification and preview toggles in preferences", async () => {
-  const app = await desktop();
+  const app = await signedIn();
   await preferences(app);
   expect(app.shows("id:notifications-toggle")).toBe(true);
   expect(app.shows("id:notifications-preview")).toBe(true);
@@ -1976,7 +2023,8 @@ test("persists desktop notification and preview toggles in preferences", async (
   await app.press("id:notifications-toggle");
   expect(app.storage().notifications).toBe("off");
   expect(app.shows("id:notifications-preview")).toBe(false);
-  const restarted = await desktop({ storage: app.storage() });
+  const restarted = await desktop({ storage: app.storage(), network: routes });
+  await restarted.waitFor("id:room-one");
   await preferences(restarted);
   expect(restarted.texts()).toContain(zh.notifications.disabled);
   expect(restarted.shows("id:notifications-preview")).toBe(false);
@@ -2050,7 +2098,8 @@ test("fetches authenticated same-origin avatars for other users and direct messa
       (r) =>
         r.url.startsWith("https://chat.example.org/tenant/avatar/") &&
         Object.values(r.headers).includes("fixture-only") &&
-        Object.values(r.headers).includes("me"),
+        Object.values(r.headers).includes("me") &&
+        Object.values(r.headers).some((v) => v.includes("rc_uid=me") && v.includes("rc_token=fixture-only")),
     ),
   ).toBe(true);
 });
@@ -2095,6 +2144,10 @@ test("creates direct messages and channels, joins directory channels with code r
         const body = JSON.parse(req.body!);
         if (++joinAttempts === 1) {
           expect(body).toEqual({ roomId: "pub-2" });
+          return { status: 400, body: { errorType: "error-code-required" } };
+        }
+        if (joinAttempts === 2) {
+          expect(body).toEqual({ roomId: "pub-2", joinCode: "wrong" });
           return { status: 400, body: { errorType: "error-code-invalid" } };
         }
         expect(body).toEqual({ roomId: "pub-2", joinCode: "secret123" });
@@ -2143,7 +2196,7 @@ test("creates direct messages and channels, joins directory channels with code r
   await app.waitUntil(() => !app.shows("id:room-dialog"));
   await app.waitFor("id:room-priv-1");
 
-  // Browse directory & join with join code retry
+  // Browse directory & join with join code retry (required -> invalid -> valid)
   await app.press("id:new-room");
   await app.waitFor("id:room-dialog");
   await app.press("id:room-tab-browse");
@@ -2151,6 +2204,10 @@ test("creates direct messages and channels, joins directory channels with code r
   await app.press("id:join-pub-2");
   await app.waitFor("id:join-code");
   expect(app.texts()).toContain(zh.error.joinCode);
+  await app.type("id:join-code", "wrong");
+  await app.press("id:submit-join-code");
+  await app.waitFor("text:" + zh.error.joinCode);
+  await app.clear("id:join-code");
   await app.type("id:join-code", "secret123");
   await app.press("id:submit-join-code");
   await app.waitUntil(() => !app.shows("id:room-dialog"));
