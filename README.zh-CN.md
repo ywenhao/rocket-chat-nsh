@@ -106,13 +106,14 @@ pnpm test
 pnpm build
 ```
 
-| 命令                                | 用途                                                        |
-| ----------------------------------- | ----------------------------------------------------------- |
-| `pnpm run check`                    | 执行和 CI 一致的质量检查，不改写源码                        |
-| `pnpm typecheck`                    | 生成 NSH 类型声明，检查应用与测试，再单独检查 Node 图标脚本 |
-| `pnpm lint` / `pnpm lint:fix`       | 使用 Oxlint 进行类型感知检查，或应用安全修复                |
-| `pnpm format:check` / `pnpm format` | 使用 Oxfmt 检查格式，或直接格式化文件                       |
-| `pnpm icons:check` / `pnpm icons`   | 检查或重新生成 [nsh.json](nsh.json) 引用的 PNG 图标         |
+| 命令                                | 用途                                                                                    |
+| ----------------------------------- | --------------------------------------------------------------------------------------- |
+| `pnpm run check`                    | 执行和 CI 一致的质量检查，不改写源码                                                    |
+| `pnpm typecheck`                    | 生成 NSH 类型声明，检查应用与测试，再单独检查 Node 图标脚本                             |
+| `pnpm lint` / `pnpm lint:fix`       | 使用 Oxlint 进行类型感知检查，或应用安全修复                                            |
+| `pnpm format:check` / `pnpm format` | 使用 Oxfmt 检查格式，或直接格式化文件                                                   |
+| `pnpm icons:check` / `pnpm icons`   | 检查或重新生成 [nsh.json](nsh.json) 引用的 PNG 图标                                     |
+| `pnpm release`                      | 使用 `bumpp` 同步更新 `package.json` 与 `nsh.json` 版本、校验、提交、打 `v*` 标签并推送 |
 
 新克隆的仓库先运行一次 `pnpm typecheck`，让 NSH 在 `.nsh/` 生成类型声明，再单独运行 lint 或使用编辑器诊断。[EditorConfig](.editorconfig) 和 [Git 属性](.gitattributes) 统一不同操作系统的文本格式。
 
@@ -130,4 +131,4 @@ pnpm build
 
 [Linux 打包脚本](scripts/package-linux.ts)会在应用目录和压缩包内生成 `rocketchatnsh.desktop`、`rocketchatnsh.png` 和 `rocketchatnsh.metainfo.xml`，保留原有 GTK 应用 ID 和窗口类名。
 
-[GitHub Actions](.github/workflows/ci.yml) 通过 [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) 安装固定版本。质量检查通过后，三个平台分别执行无界面测试、构建和桌面打包，核对平台图标后再上传测试压缩包。测试包没有配置面向公开分发的签名或公证。
+[桌面端 CI](.github/workflows/ci.yml) 在分支推送和 PR 时通过 [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) 安装固定版本，运行质量检查和三平台无界面测试与构建（不生成安装包）。[发布工作流](.github/workflows/release.yml) 仅在推送 `v*` 标签（如运行 `pnpm release`）时触发，校验版本号一致后在 Linux x64、macOS arm64/x64 和 Windows x64 上打包并核对图标，使用 `git-cliff`（[cliff.toml](cliff.toml)）自动生成发布说明并连同 `SHA256SUMS.txt` 发布到 GitHub Releases。发行包暂未配置代码签名或公证。

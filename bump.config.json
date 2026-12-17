@@ -1,0 +1,9 @@
+{
+  "files": ["package.json", "nsh.json"],
+  "commit": "chore: release v{version}",
+  "tag": "v{version}",
+  "push": true,
+  "confirm": true,
+  "noGitCheck": false,
+  "execute": "pnpm run check"
+}

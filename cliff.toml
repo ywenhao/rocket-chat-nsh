@@ -1,0 +1,47 @@
+[changelog]
+header = """
+# Changelog
+"""
+body = """
+{%- if version %}
+## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
+{%- else %}
+## [Unreleased]
+{%- endif %}
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim | upper_first }}
+{% for commit in commits %}
+- {% if commit.scope %}**{{ commit.scope }}**: {% endif %}{{ commit.message | split(pat="\n") | first | upper_first | trim }} ([{{ commit.id | truncate(length=7, end="") }}](https://github.com/ywenhao/rocket-chat-nsh/commit/{{ commit.id }}))
+{%- endfor %}
+{% endfor %}
+{%- if previous.version and version %}
+
+**Full Changelog**: https://github.com/ywenhao/rocket-chat-nsh/compare/{{ previous.version }}...{{ version }}
+{%- endif %}
+"""
+trim = true
+postprocessors = []
+
+[git]
+conventional_commits = true
+filter_unconventional = false
+split_commits = false
+commit_parsers = [
+  { message = "^chore(\\(release\\))?:\\s*release\\b", skip = true },
+  { message = "^Merge ", skip = true },
+  { message = "^feat", group = "<!-- 0 -->Features" },
+  { message = "^(Implement|Add|Build|Export|Show|Integrate|Support)\\b", group = "<!-- 0 -->Features" },
+  { message = "^fix", group = "<!-- 1 -->Bug Fixes" },
+  { message = "^Fix\\b", group = "<!-- 1 -->Bug Fixes" },
+  { message = "^perf", group = "<!-- 2 -->Performance" },
+  { message = "^refactor", group = "<!-- 3 -->Refactoring & Cleanup" },
+  { message = "^(Remove|Clean|Refactor)\\b", group = "<!-- 3 -->Refactoring & Cleanup" },
+  { message = "^docs", group = "<!-- 4 -->Documentation" },
+  { message = "^(Track|Mark|Document|Update README|Initialize)\\b", group = "<!-- 4 -->Documentation" },
+  { message = "^(ci|build|chore|test|style)", group = "<!-- 5 -->CI & Maintenance" },
+  { body = ".*", group = "<!-- 6 -->Other Changes" },
+]
+protect_breaking_commits = false
+filter_commits = false
+tag_pattern = "v[0-9].*"
+sort_commits = "newest"

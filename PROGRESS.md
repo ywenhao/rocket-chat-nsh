@@ -51,7 +51,7 @@
 - [x] NSH 应用和 Node 图标脚本各自进行严格 TypeScript 检查
 - [x] SVG 源图、Linux 和 Windows 共用图标、macOS 留白图标与生成一致性校验
 - [x] [Linux 打包脚本](scripts/package-linux.ts)统一启动器、图标和 AppStream 元数据文件名，CI 检查目录和压缩包
-- [x] 三平台 CI 配置，包含质量检查、测试、构建、打包、图标检查和测试包归档
+- [x] 拆分 [CI](.github/workflows/ci.yml)（日常质量检查与三平台测试）与 [Release](.github/workflows/release.yml)（仅 `v*` 标签触发三平台四架构打包、`git-cliff` 自动发布说明与 GitHub Release），并提供 `pnpm release`（`bumpp`）一键改版本、提交与打标签
 
 ## 待验证和下一步
 

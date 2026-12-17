@@ -2,6 +2,8 @@ name: Desktop CI
 
 on:
   push:
+    branches:
+      - main
   pull_request:
   workflow_dispatch:
 
@@ -32,24 +34,21 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run check
 
-  desktop:
+  test:
     needs: quality
-    name: NSH · ${{ matrix.target }}
+    name: NSH Test · ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
             target: linux
-            icon: Rocket Chat NSH/rocketchatnsh.png
-          - os: macos-latest
+          - os: macos-15-intel
             target: macos
-            icon: Rocket Chat NSH.app/Contents/Resources/AppIcon.icns
           - os: windows-latest
             target: windows
-            icon: Rocket Chat NSH/nsh/icon.ico
     steps:
       - uses: actions/checkout@v7
         with:
@@ -67,30 +66,3 @@ jobs:
         run: nsh test --release
       - name: Compile release bundle
         run: nsh build --release
-      - name: Package Linux app and check archive entries
-        if: runner.os == 'Linux'
-        run: |
-          node scripts/package-linux.ts
-          for file in rocketchatnsh.desktop rocketchatnsh.png rocketchatnsh.metainfo.xml; do
-            test -s "dist/Rocket Chat NSH/$file"
-            tar -tzf "dist/Rocket Chat NSH.tar.gz" "Rocket Chat NSH/$file"
-          done
-      - name: Package desktop app
-        if: runner.os != 'Linux'
-        run: nsh package --target ${{ matrix.target }} --out dist
-      - name: Verify packaged desktop icon
-        shell: bash
-        env:
-          ICON_FILE: ${{ matrix.icon }}
-        run: test -s "dist/$ICON_FILE"
-      - name: Archive the macOS app bundle
-        if: runner.os == 'macOS'
-        run: ditto -c -k --keepParent "dist/Rocket Chat NSH.app" dist/rocket-chat-nsh-macos.zip
-      - uses: actions/upload-artifact@v7
-        with:
-          name: rocket-chat-nsh-${{ matrix.target }}
-          path: |
-            dist/*.tar.gz
-            dist/*.zip
-          if-no-files-found: error
-          retention-days: 7

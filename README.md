@@ -113,6 +113,7 @@ pnpm build
 | `pnpm lint` / `pnpm lint:fix`       | Run type-aware Oxlint or apply safe fixes.                                                         |
 | `pnpm format:check` / `pnpm format` | Check formatting with Oxfmt or format files in place.                                              |
 | `pnpm icons:check` / `pnpm icons`   | Verify or regenerate the PNGs referenced by [nsh.json](nsh.json).                                  |
+| `pnpm release`                      | Bump `package.json` and `nsh.json` via `bumpp`, run checks, commit, create a `v*` tag and push.    |
 
 Run `pnpm typecheck` on a new checkout before using standalone linting or editor diagnostics. NSH generates its local type declarations under `.nsh/`. [EditorConfig](.editorconfig) and [Git attributes](.gitattributes) keep text files consistent across systems.
 
@@ -130,4 +131,4 @@ Run the matching packaging command on each desktop OS.
 
 The [Linux packaging script](scripts/package-linux.ts) writes `rocketchatnsh.desktop`, `rocketchatnsh.png` and `rocketchatnsh.metainfo.xml` to both the app directory and the archive. It keeps the GTK application ID and window class unchanged.
 
-[GitHub Actions](.github/workflows/ci.yml) uses [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) to install the pinned CLI. After the quality checks pass, each OS runs the headless tests, builds the app and verifies the packaged desktop icon before uploading the archive. The archives are for testing and have no distribution signing or notarization.
+[Desktop CI](.github/workflows/ci.yml) installs the pinned NSH CLI with [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) and runs quality checks plus headless tests and builds across Linux, macOS (`macos-15-intel`) and Windows on branch pushes and pull requests. [Desktop Release](.github/workflows/release.yml) runs only when a `v*` tag is pushed (for example via `pnpm release`), verifies the tag matches `package.json` and `nsh.json`, packages Linux x64, macOS arm64/x64 and Windows x64 archives, generates `SHA256SUMS.txt` and release notes via `git-cliff` ([cliff.toml](cliff.toml)), and publishes the GitHub Release. Archives have no code signing or notarization yet.

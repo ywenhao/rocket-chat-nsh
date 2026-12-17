@@ -1,0 +1,170 @@
+name: Desktop Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  quality:
+    name: Verify code and version
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: "0.9.0"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check
+      - name: Verify tag matches package.json and nsh.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const tag = process.env.TAG_NAME.replace(/^v/, "");
+            const pkg = JSON.parse(readFileSync("package.json", "utf8")).version;
+            const nsh = JSON.parse(readFileSync("nsh.json", "utf8")).version;
+            if (pkg !== tag || nsh !== tag) {
+              console.error(`Version mismatch: tag=${tag}, package.json=${pkg}, nsh.json=${nsh}`);
+              process.exit(1);
+            }
+            console.log(`Verified release version ${tag}`);
+          '
+
+  package:
+    needs: quality
+    name: Package · ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux
+            label: linux-x64
+            icon: Rocket Chat NSH/rocketchatnsh.png
+            artifact: rocket-chat-nsh-linux-x64.tar.gz
+          - os: macos-15
+            target: macos
+            label: macos-arm64
+            icon: Rocket Chat NSH.app/Contents/Resources/AppIcon.icns
+            artifact: rocket-chat-nsh-macos-arm64.zip
+          - os: macos-15-intel
+            target: macos
+            label: macos-x64
+            icon: Rocket Chat NSH.app/Contents/Resources/AppIcon.icns
+            artifact: rocket-chat-nsh-macos-x64.zip
+          - os: windows-latest
+            target: windows
+            label: windows-x64
+            icon: Rocket Chat NSH/nsh/icon.ico
+            artifact: rocket-chat-nsh-windows-x64.zip
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: "0.9.0"
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --prod
+      - name: Run headless tests
+        run: nsh test --release
+      - name: Package Linux app and check archive entries
+        if: runner.os == 'Linux'
+        env:
+          ARTIFACT_NAME: ${{ matrix.artifact }}
+        run: |
+          node scripts/package-linux.ts
+          for file in rocketchatnsh.desktop rocketchatnsh.png rocketchatnsh.metainfo.xml; do
+            test -s "dist/Rocket Chat NSH/$file"
+            tar -tzf "dist/Rocket Chat NSH.tar.gz" "Rocket Chat NSH/$file"
+          done
+          mv "dist/Rocket Chat NSH.tar.gz" "dist/$ARTIFACT_NAME"
+      - name: Package desktop app
+        if: runner.os != 'Linux'
+        run: nsh package --target ${{ matrix.target }} --out dist
+      - name: Verify packaged desktop icon
+        shell: bash
+        env:
+          ICON_FILE: ${{ matrix.icon }}
+        run: test -s "dist/$ICON_FILE"
+      - name: Archive macOS app bundle
+        if: runner.os == 'macOS'
+        env:
+          ARTIFACT_NAME: ${{ matrix.artifact }}
+        run: ditto -c -k --keepParent "dist/Rocket Chat NSH.app" "dist/$ARTIFACT_NAME"
+      - name: Rename Windows archive
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          ARTIFACT_NAME: ${{ matrix.artifact }}
+        run: mv "dist/Rocket Chat NSH.zip" "dist/$ARTIFACT_NAME"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.label }}
+          path: dist/${{ matrix.artifact }}
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA-256 checksums
+        working-directory: release-assets
+        run: |
+          sha256sum rocket-chat-nsh-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Generate release notes with git-cliff
+        id: changelog
+        uses: orhun/git-cliff-action@v4
+        with:
+          config: cliff.toml
+          args: --latest --strip header
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          name: Rocket Chat NSH ${{ github.ref_name }}
+          body: ${{ steps.changelog.outputs.content }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            release-assets/rocket-chat-nsh-*
+            release-assets/SHA256SUMS.txt
+          fail_on_unmatched_files: true

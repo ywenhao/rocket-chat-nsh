@@ -1,5 +1,6 @@
 {
   "name": "rocket-chat-nsh",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -14,7 +15,8 @@
     "icons:check": "node scripts/icons.ts --check",
     "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm icons:check",
     "test": "nsh test --release",
-    "icons": "node scripts/icons.ts"
+    "icons": "node scripts/icons.ts",
+    "release": "bumpp"
   },
   "dependencies": {
     "@rocket.chat/message-parser": "0.33.1",
@@ -23,6 +25,7 @@
   "devDependencies": {
     "@resvg/resvg-js": "2.6.2",
     "@types/node": "24.19.5",
+    "bumpp": "^12.3.0",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",
     "oxlint-tsgolint": "7.0.2009",
