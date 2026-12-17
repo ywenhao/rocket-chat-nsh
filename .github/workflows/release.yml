@@ -61,7 +61,7 @@ jobs:
           - os: ubuntu-latest
             target: linux
             label: linux-x64
-            icon: rocket-chat-nsh/rocketchatnsh.png
+            icon: rocket-chat-nsh/io.github.ywenhao.rocketchatnsh.png
             artifact: rocket-chat-nsh-linux-x64.tar.gz
           - os: macos-15
             target: macos
@@ -99,7 +99,7 @@ jobs:
           ARTIFACT_NAME: ${{ matrix.artifact }}
         run: |
           node scripts/package-linux.ts
-          for file in rocketchatnsh.desktop rocketchatnsh.png io.github.ywenhao.rocketchatnsh.png rocketchatnsh.metainfo.xml; do
+          for file in rocketchatnsh.desktop io.github.ywenhao.rocketchatnsh.png rocketchatnsh.metainfo.xml; do
             test -s "dist/rocket-chat-nsh/$file"
             tar -tzf "dist/rocket-chat-nsh.tar.gz" "rocket-chat-nsh/$file"
           done

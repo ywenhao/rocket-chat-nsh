@@ -857,7 +857,7 @@ export class Workspace {
       },
     });
     const preferred = initialRoomId && rooms.some((r) => r.id === initialRoomId) ? initialRoomId : "";
-    workspace.select(preferred || rooms[0]?.id || "");
+    workspace.select(preferred || rooms[0]?.id || "", false);
     return workspace;
   }
 
@@ -1041,7 +1041,7 @@ export class Workspace {
     }
   }
 
-  select(id: string) {
+  select(id: string, notifySession = true) {
     if (this.disposed || (id && !this.rooms().some((r) => r.id === id))) return;
     const old = this.selected();
     if (old === id) return;
@@ -1097,7 +1097,7 @@ export class Workspace {
     if (room.section !== "direct" && !this.cachedOffline()) {
       void this.loadRoomRoles(room.id);
     }
-    this.hooks?.onSessionChange?.();
+    if (notifySession) this.hooks?.onSessionChange?.();
     if (room.encrypted) {
       if (this.e2e.isReady()) {
         void this.ensureRoomE2EKey(room).then((ok) => {

@@ -12,9 +12,12 @@ type TrayMode = (typeof trayModes)[number];
 type TrayFrame = Badge | "plain" | "transparent";
 
 // Linux dbusmenu exposes labels and check marks but omits MenuItem.icon.
+// Qt QMenu underestimates color emoji width, so pad trailing space before
+// the submenu arrow to keep the label from crowding `>`.
 const statusMarks = { online: "🟢", away: "🟡", busy: "⛔", offline: "⚪" };
-function statusLabel(status: Presence) {
-  return statusMarks[status] + "  " + t(`presence.${status}`);
+function statusLabel(status: Presence, submenuParent = false) {
+  const pad = platform() === "linux" ? (submenuParent ? "\u2003\u2003" : "\u2002") : "";
+  return statusMarks[status] + "  " + t(`presence.${status}`) + pad;
 }
 
 export function trayFrame(mode: TrayMode, unread: Badge, blinkOn = true): TrayFrame {
@@ -121,7 +124,7 @@ export function setupTray(
     const workspace = active();
     const menuKey = workspace
       ? [
-          statusLabel(workspace.presence()),
+          statusLabel(workspace.presence(), true),
           ...presences.map(
             (status) => `${statusLabel(status)}:${workspace.canSetStatus(status) ? "1" : "0"}`,
           ),
@@ -136,7 +139,7 @@ export function setupTray(
         ...(workspace
           ? [
               {
-                label: statusLabel(workspace.presence()),
+                label: statusLabel(workspace.presence(), true),
                 submenu: presences.map((status) => ({
                   label: statusLabel(status),
                   checked: workspace.presence() === status,

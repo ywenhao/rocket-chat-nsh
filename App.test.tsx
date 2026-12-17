@@ -1953,9 +1953,47 @@ test("restores saved workspace sessions across restarts, preserves offline sessi
   expect(saved.sessions).toContain("three");
   expect(JSON.stringify(saved)).not.toContain("test-only");
 
-  // Restart restores workspace and last selected room without calling login.
+  // Restart restores workspace and last selected room without calling login or flashing SignIn.
   const restored = await desktop({
     storage: saved,
+    network: {
+      ...routes,
+      [v1 + "me"]: { delay: 200, body: user },
+      [v1 + "rooms.get"]: {
+        body: {
+          update: [
+            { _id: "one", t: "c", name: "Lobby" },
+            { _id: "three", t: "c", name: "Design" },
+          ],
+        },
+      },
+      [v1 + "subscriptions.get"]: { body: { update: [{ rid: "one" }, { rid: "three" }] } },
+      [v1 + "rooms.history?*"]: (req) => ({
+        body: {
+          messages: [
+            {
+              _id: req.url.includes("three") ? "m3" : "m1",
+              rid: req.url.includes("three") ? "three" : "one",
+              msg: req.url.includes("three") ? "Design notes" : "Lobby welcome",
+              ts: 100,
+              u: user,
+            },
+          ],
+        },
+      }),
+    },
+  });
+  expect(restored.shows("id:startup-loading")).toBe(true);
+  expect(restored.shows("id:server")).toBe(false);
+  await restored.waitFor("text:Design notes");
+  expect(restored.shows("id:startup-loading")).toBe(false);
+  expect(restored.requests().some((r) => r.url.endsWith("v1/login"))).toBe(false);
+  // Cold restart must NEVER wipe saved sessions before spaces[] is populated (even without switching rooms).
+  expect(restored.storage().sessions).toContain("fixture-only");
+
+  // Second consecutive cold restart without interacting must still restore the same session cleanly.
+  const restoredAgain = await desktop({
+    storage: restored.storage(),
     network: {
       ...routes,
       [v1 + "rooms.get"]: {
@@ -1982,8 +2020,8 @@ test("restores saved workspace sessions across restarts, preserves offline sessi
       }),
     },
   });
-  await restored.waitFor("text:Design notes");
-  expect(restored.requests().some((r) => r.url.endsWith("v1/login"))).toBe(false);
+  await restoredAgain.waitFor("text:Design notes");
+  expect(restoredAgain.storage().sessions).toContain("fixture-only");
 
   // Transient server error preserves saved session so offline restarts do not log users out.
   const offline = await desktop({

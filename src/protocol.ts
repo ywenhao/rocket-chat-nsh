@@ -2672,20 +2672,29 @@ export class LiveConnection {
   }
 
   private isAuthExpiredError(err: unknown): boolean {
-    if (!err || typeof err !== "object") return true;
+    if (!err || typeof err !== "object") return false;
     const obj = err as { error?: unknown; reason?: unknown; message?: unknown };
     const code = obj.error;
-    if (code === 429 || code === "too-many-requests" || (typeof code === "number" && code >= 500)) {
-      return false;
-    }
-    if (code === 403 || code === 401 || code === "not-authorized" || code === "error-invalid-user") {
-      return true;
-    }
     const reason = typeof obj.reason === "string" ? obj.reason : "";
     const message = typeof obj.message === "string" ? obj.message : "";
     const text = `${reason} ${message}`.toLowerCase();
-    if (/too many|rate limit|temporar|timeout|try again|unavailable/.test(text)) return false;
-    return true;
+    if (
+      code === 429 ||
+      code === "too-many-requests" ||
+      (typeof code === "number" && code >= 500) ||
+      /too many|rate limit|slow down|temporar|timeout|try again|unavailable|econn|network/.test(text)
+    ) {
+      return false;
+    }
+    if (code === 401 || code === "not-authorized" || code === "error-invalid-user") {
+      return true;
+    }
+    if (code === 403) {
+      return (
+        !text || /logged out|invalid|expired|token|user not found|unauthorized|incorrect|disabled/.test(text)
+      );
+    }
+    return false;
   }
 
   private receive(f: Frame) {

@@ -47,7 +47,7 @@ import { RoomDialog, type RoomDialogTab } from "./src/Rooms";
 import { loadSessions, persistSessions, type SavedSession } from "./src/sessions";
 import { palette as c, useAppearance } from "./src/theme";
 import { setupTray } from "./src/tray";
-import { Action, Tool } from "./src/ui";
+import { Action, Icon, Tool } from "./src/ui";
 import { Workspace, type WorkspaceHooks } from "./src/workspace";
 
 function App() {
@@ -58,9 +58,10 @@ function App() {
   hydrateDownloads();
   const spaces = signal<Workspace[]>([]);
   const current = signal<Workspace | null>(null);
+  const restoring = signal(true);
   const adding = signal(false);
   const loginInitial = signal("");
-  const signingIn = () => adding() || !current();
+  const signingIn = () => adding() || (!restoring() && !current());
   const account = signal(false);
   const showHome = signal(false);
   const creatingRoom = signal(false);
@@ -266,6 +267,7 @@ function App() {
   let retained: SavedSession[] = [];
   let mounted = true;
   function saveState() {
+    if (restoring()) return;
     const active: SavedSession[] = [];
     const seen = new Set<string>();
     for (const w of spaces()) {
@@ -423,44 +425,50 @@ function App() {
       }
     },
   });
-  void loadSessions().then(async (store) => {
-    if (!mounted || !store.sessions.length) return;
-    const restored: Workspace[] = [];
-    const keep: SavedSession[] = [];
-    let expired = false;
-    const results = await Promise.allSettled(store.sessions.map((item) => Workspace.resume(item, hooks)));
-    if (!mounted) {
-      for (const res of results) if (res.status === "fulfilled") res.value.close();
-      return;
-    }
-    results.forEach((res, index) => {
-      const saved = store.sessions[index];
-      if (res.status === "fulfilled") restored.push(res.value);
-      else if (res.reason instanceof RequestError && res.reason.status === 401) expired = true;
-      else keep.push(saved);
-    });
-    retained = keep;
-    if (restored.length) {
+  void loadSessions()
+    .then(async (store) => {
+      if (!mounted || !store.sessions.length) return;
+      retained = [...store.sessions];
+      const restored: Workspace[] = [];
+      const keep: SavedSession[] = [];
+      let expired = false;
+      const results = await Promise.allSettled(store.sessions.map((item) => Workspace.resume(item, hooks)));
+      if (!mounted) {
+        for (const res of results) if (res.status === "fulfilled") res.value.close();
+        return;
+      }
+      results.forEach((res, index) => {
+        const saved = store.sessions[index];
+        if (res.status === "fulfilled") restored.push(res.value);
+        else if (res.reason instanceof RequestError && res.reason.status === 401) expired = true;
+        else keep.push(saved);
+      });
+      retained = keep;
       const existing = new Set(spaces().map((w) => w.key));
       const added: Workspace[] = [];
       for (const w of restored) {
         if (existing.has(w.key)) w.close();
         else added.push(w);
       }
-      if (added.length) {
-        const wasEmpty = !current() && !adding();
-        spaces.update((list) => [...added, ...list]);
-        if (wasEmpty) {
-          const target = added.find((w) => w.key === store.active) ?? added[0];
-          activate(target, false);
+      batch(() => {
+        if (added.length) {
+          const wasEmpty = !current() && !adding();
+          spaces.update((list) => [...added, ...list]);
+          if (wasEmpty) {
+            const target = added.find((w) => w.key === store.active) ?? added[0];
+            activate(target, false);
+          }
         }
-      }
-    }
-    if (expired) {
-      warning.set({ key: "error.sessionExpired" });
-      saveState();
-    }
-  });
+        if (expired) {
+          warning.set({ key: "error.sessionExpired" });
+        }
+        restoring.set(false);
+      });
+      if (expired) saveState();
+    })
+    .finally(() => {
+      if (mounted && restoring()) restoring.set(false);
+    });
   effect(() => {
     const active = current();
     if (!active) return;
@@ -584,6 +592,21 @@ function App() {
         move={moveWorkspace}
         remove={removeWorkspace}
       />
+      <If when={restoring() && !adding() && !current()}>
+        <View
+          testID="startup-loading"
+          style={{
+            flex: 1,
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 12,
+            backgroundColor: c().paper,
+          }}
+        >
+          <Icon name="chat" size={42} color={c().accent} />
+          <Text style={{ fontSize: 14, color: c().muted }}>{t("login.signingIn")}</Text>
+        </View>
+      </If>
       <If when={signingIn()}>
         <If when={warning()}>
           <View
