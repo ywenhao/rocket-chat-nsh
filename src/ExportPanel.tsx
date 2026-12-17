@@ -12,6 +12,7 @@ import {
   type Signal,
 } from "nsh";
 import { DatePicker, Input, Popover, Select } from "nsh/base";
+import { openPath, revealPath } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import {
   emailAddresses,
@@ -513,6 +514,12 @@ export function ExportPanel(p: {
       if (!signal.aborted) busy.set(false);
     }
   }
+  function openSaved(path: string, reveal: boolean) {
+    notice.set(null);
+    void (reveal ? revealPath(path) : openPath(path)).catch((e: unknown) => {
+      if (!abort.signal.aborted) notice.set(reason(e));
+    });
+  }
   return (
     <View
       testID="export-panel"
@@ -661,23 +668,29 @@ export function ExportPanel(p: {
           </Text>
         </If>
         <If when={saved()}>
-          <View style={{ ...row, backgroundColor: c().info, padding: 8, borderRadius: 7 }}>
-            <View style={{ flex: 1, minWidth: 0, gap: 5 }} selectable>
-              <Text style={{ fontSize: 13, fontWeight: 600, color: c().infoText }}>
-                {t(copied() ? "message.copied" : "export.saved")}
-              </Text>
-              <Text testID="export-path" style={{ fontSize: 12, color: c().infoText, numberOfLines: 4 }}>
-                {saved()}
-              </Text>
+          <View style={{ gap: 6, backgroundColor: c().info, padding: 8, borderRadius: 7 }}>
+            <View style={row}>
+              <View style={{ flex: 1, minWidth: 0, gap: 5 }} selectable>
+                <Text style={{ fontSize: 13, fontWeight: 600, color: c().infoText }}>
+                  {t(copied() ? "message.copied" : "export.saved")}
+                </Text>
+                <Text testID="export-path" style={{ fontSize: 12, color: c().infoText, numberOfLines: 4 }}>
+                  {saved()}
+                </Text>
+              </View>
+              <Tool
+                id="export-copy"
+                label={t("export.copy")}
+                icon={copied() ? "check" : "copy"}
+                action={async () => {
+                  if ((await Clipboard.writeText(saved())) !== "failed") copied.set(true);
+                }}
+              />
             </View>
-            <Tool
-              id="export-copy"
-              label={t("export.copy")}
-              icon={copied() ? "check" : "copy"}
-              action={async () => {
-                if ((await Clipboard.writeText(saved())) !== "failed") copied.set(true);
-              }}
-            />
+            <View style={{ ...row, flexWrap: "wrap" }}>
+              <Action id="export-open" label={t("file.open")} action={() => openSaved(saved(), false)} />
+              <Action id="export-reveal" label={t("file.reveal")} action={() => openSaved(saved(), true)} />
+            </View>
           </View>
         </If>
         <View style={{ ...row, justifyContent: "flex-end" }}>

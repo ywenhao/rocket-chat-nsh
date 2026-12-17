@@ -1,5 +1,6 @@
 import { cleanup, Clipboard, computed, effect, Image, signal, Text, View, windowSize } from "nsh";
 import { Dialog } from "nsh/base";
+import { openPath, revealPath } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { saveAttachment } from "./export";
 import {
@@ -205,6 +206,13 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
     }
   }
 
+  function openSaved(path: string, reveal: boolean) {
+    saveError.set(null);
+    void (reveal ? revealPath(path) : openPath(path)).catch((e: unknown) => {
+      if (alive) saveError.set(reason(e));
+    });
+  }
+
   return (
     <View style={{ gap: 5, minWidth: 0 }}>
       <If when={p.image.description}>
@@ -372,6 +380,16 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
               </Text>
               <If when={savedPath()}>
                 <Action
+                  id="image-open-file"
+                  label={t("file.open")}
+                  action={() => openSaved(savedPath(), false)}
+                />
+                <Action
+                  id="image-reveal-file"
+                  label={t("file.reveal")}
+                  action={() => openSaved(savedPath(), true)}
+                />
+                <Action
                   id="image-copy-path"
                   label={t("export.copy")}
                   action={() => void Clipboard.writeText(savedPath())}
@@ -424,6 +442,13 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
     copied.set(true);
     clearTimeout(timer);
     timer = setTimeout(() => copied.set(false), 1200);
+  }
+
+  function openSaved(path: string, reveal: boolean) {
+    error.set(null);
+    void (reveal ? revealPath(path) : openPath(path)).catch((e: unknown) => {
+      if (alive) error.set(reason(e));
+    });
   }
 
   return (
@@ -484,15 +509,19 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
         <Text style={{ fontSize: 12, color: c().accent }}>{noticeText(error())}</Text>
       </If>
       <If when={saved()}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Text style={{ flex: 1, fontSize: 12, color: c().muted, numberOfLines: 1 }}>
+        <View style={{ gap: 6 }}>
+          <Text style={{ fontSize: 12, color: c().muted, numberOfLines: 1 }}>
             {t("file.saved", { path: saved() })}
           </Text>
-          <Action
-            id="file-copy-path"
-            label={t(copied() ? "message.copied" : "export.copy")}
-            action={() => void copyPath()}
-          />
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <Action id="file-open" label={t("file.open")} action={() => openSaved(saved(), false)} />
+            <Action id="file-reveal" label={t("file.reveal")} action={() => openSaved(saved(), true)} />
+            <Action
+              id="file-copy-path"
+              label={t(copied() ? "message.copied" : "export.copy")}
+              action={() => void copyPath()}
+            />
+          </View>
         </View>
       </If>
     </View>

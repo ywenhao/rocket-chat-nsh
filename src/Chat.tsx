@@ -198,10 +198,9 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
       suggestion({ key: "channel", char: "#", captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"] }),
       submit,
       history(),
-      // Bind Mod-a and Mod-e ahead of starterKeymap/baseKeymap: in NSH 0.9.0,
-      // createRichEditor runs outside the reactive graph so those built-in
-      // keymaps fall back to the host OS, letting macOS Ctrl-a/Ctrl-e
-      // overwrite Mod-a/Mod-e in the non-Apple lookup table.
+      // Bind Mod-a and Mod-e ahead of starterKeymap/baseKeymap so cross-platform
+      // Select All and inline-code shortcuts always take precedence over host
+      // Ctrl-a/Ctrl-e bindings (especially on macOS).
       editorKeymap({
         "Mod-a": selectAll(),
         "Mod-e": toggleMark("code"),

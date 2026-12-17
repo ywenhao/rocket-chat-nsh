@@ -110,7 +110,9 @@
     "save": "另存为",
     "downloading": "正在下载…",
     "retry": "重试下载",
-    "saved": "已保存到 %{path}"
+    "saved": "已保存到 %{path}",
+    "open": "打开文件",
+    "reveal": "在文件夹中显示"
   },
   "composer": {
     "editing": "正在编辑消息",

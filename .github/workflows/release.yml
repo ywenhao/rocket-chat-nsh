@@ -29,7 +29,7 @@ jobs:
           cache: pnpm
       - uses: native-shell/setup-nsh@v1
         with:
-          version: "0.9.0"
+          version: "0.10.0"
       - run: pnpm install --frozen-lockfile
       - run: pnpm run check
       - name: Verify tag matches package.json and nsh.json
@@ -84,7 +84,7 @@ jobs:
           persist-credentials: false
       - uses: native-shell/setup-nsh@v1
         with:
-          version: "0.9.0"
+          version: "0.10.0"
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -104,9 +104,12 @@ jobs:
             tar -tzf "dist/Rocket Chat NSH.tar.gz" "Rocket Chat NSH/$file"
           done
           mv "dist/Rocket Chat NSH.tar.gz" "dist/$ARTIFACT_NAME"
-      - name: Package desktop app
-        if: runner.os != 'Linux'
-        run: nsh package --target ${{ matrix.target }} --out dist
+      - name: Package macOS app
+        if: runner.os == 'macOS'
+        run: nsh package --target macos --sign - --out dist
+      - name: Package Windows app
+        if: runner.os == 'Windows'
+        run: nsh package --target windows --out dist
       - name: Verify packaged desktop icon
         shell: bash
         env:

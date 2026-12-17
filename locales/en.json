@@ -110,7 +110,9 @@
     "save": "Save",
     "downloading": "Downloading…",
     "retry": "Retry download",
-    "saved": "Saved to %{path}"
+    "saved": "Saved to %{path}",
+    "open": "Open file",
+    "reveal": "Show in folder"
   },
   "composer": {
     "editing": "Editing message",

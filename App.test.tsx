@@ -613,8 +613,8 @@ test("isolates two accounts with identical room IDs on the same server", async (
   expect(app.value("id:composer")).toBe("second draft");
 });
 
-test("all desktops share the same frameless tab bar and localized window controls", async () => {
-  expect(config.window.frame).toBe("none");
+test("all desktops share the same app-drawn tab bar and localized window controls", async () => {
+  expect(config.window.titleBar).toEqual({ style: "hidden", height: 41, controls: "app" });
   expect(config.window.closeOnPress).toBe(false);
   for (const platform of ["linux", "windows", "macos"] as const) {
     const app = await desktop({ platform });
@@ -643,18 +643,6 @@ test("all desktops share the same frameless tab bar and localized window control
     await app.press("id:language-en");
     await app.press("id:theme-dark");
     checkBar(620, en.window);
-    for (const edge of [
-      "top",
-      "bottom",
-      "left",
-      "right",
-      "topLeft",
-      "topRight",
-      "bottomLeft",
-      "bottomRight",
-    ]) {
-      expect(app.layout("id:resize-" + edge)!.clipped).toBe(false);
-    }
   }
 });
 
@@ -2253,13 +2241,20 @@ test("renders file attachments with authenticated download, oversize protection 
           ],
         },
       },
-      [fileAddress]: () =>
-        ++fileAttempts === 1
-          ? { status: 500, body: "boom" }
-          : {
-              headers: { "content-type": "application/pdf", "content-length": String(9 * 1024 * 1024) },
-              body: "too-big",
-            },
+      [fileAddress]: () => {
+        fileAttempts++;
+        if (fileAttempts === 1) return { status: 500, body: "boom" };
+        if (fileAttempts === 2) {
+          return {
+            headers: { "content-type": "application/pdf", "content-length": String(9 * 1024 * 1024) },
+            body: "too-big",
+          };
+        }
+        return {
+          headers: { "content-type": "application/pdf" } as Record<string, string>,
+          body: "%PDF-1.4\n",
+        };
+      },
       [imageAddress]: {
         headers: { "content-type": "image/png" },
         body: Buffer.from(png, "base64"),
@@ -2271,7 +2266,7 @@ test("renders file attachments with authenticated download, oversize protection 
   expect(app.texts()).toContain("spec.pdf");
   expect(app.requests().some((r) => r.url.includes("evil.example"))).toBe(false);
 
-  // Download failure -> retry -> 8 MiB oversize guard
+  // Download failure -> retry -> 8 MiB oversize guard -> retry success with open/reveal actions
   await app.press("id:file-download");
   await app.waitFor("id:file-retry");
   const downloadReq = app.requests().find((r) => r.url === fileAddress)!;
@@ -2280,6 +2275,18 @@ test("renders file attachments with authenticated download, oversize protection 
   await app.press("id:file-retry");
   await app.waitFor("text:" + zh.error.downloadSize);
   expect(fileAttempts).toBe(2);
+  let savedFile = "";
+  try {
+    await app.press("id:file-retry");
+    await app.waitFor("id:file-open");
+    expect(app.shows("id:file-reveal")).toBe(true);
+    expect(app.shows("id:file-copy-path")).toBe(true);
+    const savedLine = app.texts().find((line) => line.startsWith("已保存到 ")) ?? "";
+    savedFile = savedLine.slice("已保存到 ".length);
+    expect(savedFile).toContain("spec");
+  } finally {
+    if (savedFile) await unlink(savedFile).catch(() => {});
+  }
 
   // Loaded image opens lightbox with zoom controls and closes cleanly
   await app.waitFor("id:image-open");

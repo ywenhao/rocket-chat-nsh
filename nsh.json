@@ -12,7 +12,11 @@
   "appearance": "system",
   "application": { "quitMode": "explicit" },
   "window": {
-    "frame": "none",
+    "titleBar": {
+      "style": "hidden",
+      "height": 41,
+      "controls": "app"
+    },
     "closeOnPress": false,
     "title": "Rocket Chat NSH",
     "defaultSize": {
