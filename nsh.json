@@ -1,7 +1,7 @@
 {
   "name": "Rocket Chat NSH",
   "id": "io.github.ywenhao.rocketchatnsh",
-  "version": "0.3.1",
+  "version": "0.3.3",
   "build": 1,
   "icon": {
     "linux": "assets/icon.png",
