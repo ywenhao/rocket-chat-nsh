@@ -9,7 +9,8 @@ import { palette as c } from "./theme";
 import { Action, Avatar, Icon, Tool } from "./ui";
 import type { Workspace } from "./workspace";
 
-type Tab = "dm" | "create" | "team" | "browse";
+export type RoomDialogTab = "dm" | "create" | "team" | "browse";
+type Tab = RoomDialogTab;
 const tabs: readonly {
   id: Tab;
   icon: "user" | "hash" | "team" | "search";
@@ -186,8 +187,13 @@ function UserPicker(p: {
   );
 }
 
-export function RoomDialog(p: { w: Workspace; close: () => void; openRoom: (id: string) => void }) {
-  const tab = signal<Tab>("dm");
+export function RoomDialog(p: {
+  w: Workspace;
+  initialTab?: RoomDialogTab;
+  close: () => void;
+  openRoom: (id: string) => void;
+}) {
+  const tab = signal<Tab>(p.initialTab ?? "dm");
   const busy = signal(false);
   const error = signal<Notice | null>(null);
 
@@ -664,7 +670,7 @@ export function RoomDialog(p: { w: Workspace; close: () => void; openRoom: (id: 
                       backgroundColor: c().panel,
                     }}
                   >
-                    <Icon name={item().private ? "lock" : "hash"} size={16} color={c().muted} />
+                    <Icon name={item().private ? "hashLock" : "hash"} size={16} color={c().muted} />
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                       <Text style={{ fontSize: 14, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
                         {item().name}

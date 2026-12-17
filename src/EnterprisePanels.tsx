@@ -1693,7 +1693,7 @@ export function TeamChannelsPanel(p: {
               style={{ gap: 8, padding: 10, borderRadius: 8, backgroundColor: c().panel }}
             >
               <View style={row}>
-                <Icon name={r().private ? "lock" : "hash"} size={15} color={c().muted} />
+                <Icon name={r().private ? "hashLock" : "hash"} size={15} color={c().muted} />
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
                     {r().name}

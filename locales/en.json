@@ -25,10 +25,43 @@
     "expired": "Session expired"
   },
   "section": {
+    "unread": "Unread",
     "favorites": "Favorites",
     "teams": "Teams",
     "channels": "Channels",
-    "direct": "Direct messages"
+    "direct": "Direct messages",
+    "conversations": "Conversations"
+  },
+  "sidebar": {
+    "display": "Display",
+    "extended": "Extended",
+    "medium": "Medium",
+    "condensed": "Condensed",
+    "hideAvatars": "Hide avatars",
+    "sortBy": "Sort by",
+    "activity": "Activity",
+    "alphabetical": "Alphabetical",
+    "groupBy": "Group by",
+    "unreadOnTop": "Unread on top",
+    "favorites": "Favorites",
+    "types": "Types"
+  },
+  "createNew": {
+    "title": "Create new",
+    "direct": "Direct message",
+    "discussion": "Discussion",
+    "channel": "Channel",
+    "team": "Team",
+    "browse": "Browse channels"
+  },
+  "home": {
+    "welcome": "Welcome to %{workspace}",
+    "subtitle": "Jump into active conversations, browse the directory, or start a new space.",
+    "unreadRooms": "%{count} unread rooms",
+    "totalRooms": "%{count} rooms",
+    "quickActions": "Quick actions",
+    "recentRooms": "Recent conversations",
+    "backToChat": "Back to chat"
   },
   "nav": {
     "account": "Account and settings",
@@ -39,6 +72,9 @@
     "empty": "You haven’t joined any rooms yet",
     "refresh": "Refresh",
     "toggle": "Toggle sidebar",
+    "home": "Home",
+    "display": "Display",
+    "createNew": "Create new",
     "refreshAll": "Refresh rooms and messages",
     "search": "Search rooms",
     "clear": "Clear search",
@@ -48,8 +84,7 @@
     "noRooms": "No rooms",
     "settings": "Settings",
     "channels": "Channels",
-    "teams": "Teams",
-    "unreadOnly": "Unread only"
+    "teams": "Teams"
   },
   "login": {
     "back": "Back",
@@ -142,7 +177,7 @@
     "send": "Send",
     "dropHint": "Drop file to attach",
     "fileCaption": "Caption (optional)",
-    "searchEmoji": "Search custom emoji…",
+    "searchEmoji": "Search emojis…",
     "recentEmoji": "Recent"
   },
   "message": {
@@ -153,7 +188,12 @@
     "edited": "edited",
     "copied": "Copied",
     "copy": "Copy",
+    "copyText": "Copy text",
     "copyLink": "Copy link",
+    "more": "More",
+    "follow": "Follow message",
+    "unfollow": "Unfollow message",
+    "reactions": "Reactions",
     "edit": "Edit",
     "delete": "Delete",
     "confirm": "Delete this message?",
@@ -165,15 +205,23 @@
     "star": "Star",
     "unstar": "Remove star",
     "starred": "Starred",
-    "forward": "Forward",
-    "markUnread": "Mark unread from here",
+    "forward": "Forward message",
+    "markUnread": "Mark unread",
     "reactedBy": "%{emoji} · %{users}",
+    "reactionYou": "You reacted with %{emoji}",
+    "reactionYouAndUsers": "You and %{users} reacted with %{emoji}",
+    "reactionUsers": "%{users} reacted with %{emoji}",
+    "reactionYouAndMore": "You, %{users} and %{count} more reacted with %{emoji}",
+    "reactionUsersAndMore": "%{users} and %{count} more reacted with %{emoji}",
     "replyDm": "Reply in direct message",
-    "report": "Report message",
+    "report": "Report",
     "reportReason": "Reason for reporting",
     "reportSubmit": "Submit report",
     "readReceipts": "Read receipts",
-    "noReceipts": "No read receipts yet."
+    "noReceipts": "No read receipts yet.",
+    "roomRoles": "Room roles: %{roles}",
+    "workspaceRoles": "Workspace roles: %{roles}",
+    "bot": "Bot"
   },
   "quote": {
     "action": "Quote",
@@ -194,7 +242,9 @@
   },
   "mention": {
     "all": "Notify everyone in this room",
-    "here": "Notify online members"
+    "here": "Notify online members",
+    "allTooltip": "Mentions all room members",
+    "hereTooltip": "Mentions online room members"
   },
   "export": {
     "weekdays": "Su,Mo,Tu,We,Th,Fr,Sa",
@@ -245,7 +295,9 @@
     "unfavorite": "Remove from favorites",
     "favorite": "Add to favorites",
     "info": "Room info",
-    "find": "Search loaded messages",
+    "teamInfo": "Team info",
+    "userInfo": "User info",
+    "find": "Search messages",
     "noTopic": "No topic",
     "search": "Search loaded messages",
     "match": "%{count} match",
@@ -257,8 +309,11 @@
     "noMatches": "No matching messages",
     "noMessages": "No messages yet",
     "members": "Members",
+    "teamMembers": "Team members",
     "pinnedList": "Pinned messages",
     "starredList": "Starred messages",
+    "notificationPrefs": "Notification preferences",
+    "pruneMessages": "Prune messages",
     "serverSearch": "Server search",
     "serverSearchHint": "Search full room history on server",
     "searchAction": "Search",

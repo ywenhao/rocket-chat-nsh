@@ -131,6 +131,6 @@ Run the matching packaging command on each desktop OS.
 | macOS   | `nsh package --target macos --sign - --out dist` |
 | Windows | `nsh package --target windows --out dist`        |
 
-The [Linux packaging script](scripts/package-linux.ts) writes `rocketchatnsh.desktop`, `rocketchatnsh.png` and `rocketchatnsh.metainfo.xml` to both the app directory and the archive. It keeps the GTK application ID and window class unchanged.
+The [Linux packaging script](scripts/package-linux.ts) writes `rocketchatnsh.desktop`, `rocketchatnsh.png`, `io.github.ywenhao.rocketchatnsh.png`, and `rocketchatnsh.metainfo.xml` to both the app directory and the archive so Wayland/XDG taskbars and URL schemes resolve the app icon automatically while keeping the GTK application ID and window class unchanged.
 
 [Desktop CI](.github/workflows/ci.yml) installs the pinned NSH CLI with [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) and runs quality checks plus headless tests and builds across Linux, macOS (`macos-15-intel`) and Windows on branch pushes and pull requests. [Desktop Release](.github/workflows/release.yml) runs only when a `v*` tag is pushed (for example via `pnpm release`), verifies the tag matches `package.json` and `nsh.json`, packages Linux x64, macOS arm64/x64 (ad-hoc signed with `--sign -`) and Windows x64 archives, generates `SHA256SUMS.txt` and release notes via `git-cliff` ([cliff.toml](cliff.toml)), and publishes the GitHub Release. Archives have no Developer ID notarization or Authenticode signing yet.

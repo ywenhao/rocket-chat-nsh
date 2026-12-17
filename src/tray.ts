@@ -1,3 +1,4 @@
+import { platform } from "os";
 import { cleanup, computed, effect, keymap, OffscreenCanvas, signal, Storage, type Accessor } from "nsh";
 import { Application, currentWindow, Tray, type TrayOptions } from "nsh/desktop";
 import { t } from "nsh/i18n";
@@ -107,11 +108,27 @@ export function setupTray(
 
   // Reuse the two fixed PNGs. Numeric badges are generated on demand.
   const frames: Partial<Record<"transparent" | "dot", Promise<string>>> = {};
+  // KDE Plasma's DBusMenuImporter treats `children-display`, `type` and
+  // `toggle-type` as immutable per item ID and does not refresh submenu
+  // children on root LayoutUpdated(rev, 0). Re-register the tray item on Linux
+  // whenever the menu structure, presence, status permissions or language
+  // changes (while keeping unread/blink icon updates flicker-free).
+  let lastMenuKey: string | null = null;
   effect(() => {
     const display = mode() ?? "off";
     const total = display === "off" ? 0 : unread();
     const frame = trayFrame(display, total, blinkOn());
     const workspace = active();
+    const menuKey = workspace
+      ? [
+          statusLabel(workspace.presence()),
+          ...presences.map(
+            (status) => `${statusLabel(status)}:${workspace.canSetStatus(status) ? "1" : "0"}`,
+          ),
+          t("tray.show"),
+          t("tray.quit"),
+        ].join("|")
+      : ["none", t("tray.show"), t("tray.quit")].join("|");
     const options: TrayOptions = {
       onClick: show,
       tooltip: display === "off" ? "Rocket Chat NSH" : "Rocket Chat NSH · " + unreadLabel(total),
@@ -138,8 +155,15 @@ export function setupTray(
         { label: t("tray.quit"), role: "quit" },
       ],
     };
+    const apply = (iconData: typeof icon | string) => {
+      if (platform() === "linux" && lastMenuKey !== null && lastMenuKey !== menuKey) {
+        Tray.set(null);
+      }
+      Tray.set({ ...options, icon: iconData });
+      lastMenuKey = menuKey;
+    };
     if (frame === "plain") {
-      Tray.set({ ...options, icon });
+      apply(icon);
       return;
     }
     // A late rasterization must never overwrite a newer unread count.
@@ -148,13 +172,16 @@ export function setupTray(
     void image
       .catch(() => icon)
       .then((result) => {
-        if (current) Tray.set({ ...options, icon: result });
+        if (current) apply(result);
       });
     return () => {
       current = false;
     };
   });
-  cleanup(() => Tray.set(null));
+  cleanup(() => {
+    lastMenuKey = null;
+    Tray.set(null);
+  });
   return {
     show,
     escape,

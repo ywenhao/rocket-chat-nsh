@@ -15,11 +15,24 @@ import {
   type JSX,
   type ViewRef,
 } from "nsh";
-import { Dialog, Input } from "nsh/base";
+import { Dialog, Input, Popover } from "nsh/base";
 import { currentWindow, Menu } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { clearWorkspaceCache } from "./cache";
-import { sidebarExtended } from "./desktop";
+import {
+  setSidebarGroupFavorites,
+  setSidebarGroupTypes,
+  setSidebarGroupUnread,
+  setSidebarHideAvatars,
+  setSidebarSortBy,
+  setSidebarViewMode,
+  sidebarGroupFavorites,
+  sidebarGroupTypes,
+  sidebarGroupUnread,
+  sidebarHideAvatars,
+  sidebarSortBy,
+  sidebarViewMode,
+} from "./desktop";
 import { noticeText, type Language, type Notice } from "./language";
 import {
   animateLayout,
@@ -28,12 +41,14 @@ import {
   colorTransition,
   dialogMotion,
   playShake,
+  pressTransition,
   PulseDot,
   springTransform,
 } from "./motion";
+import type { RoomDialogTab } from "./Rooms";
 import { useDismiss } from "./overlay";
 import { palette as c, type Theme } from "./theme";
-import { Action, Avatar, Icon, LanguageSwitch, ThemeSwitch, Tool, type Glyph } from "./ui";
+import { Action, Avatar, Icon, LanguageSwitch, ThemeSwitch, Tip, Tool, type Glyph } from "./ui";
 import {
   Client,
   type OAuthProvider,
@@ -48,11 +63,13 @@ import { Workspace } from "./workspace";
 
 export function roomIcon(room: Room): Glyph {
   return room.section === "teams"
-    ? "team"
+    ? room.private
+      ? "teamLock"
+      : "team"
     : room.section === "direct"
       ? "user"
       : room.private
-        ? "lock"
+        ? "hashLock"
         : "hash";
 }
 
@@ -124,7 +141,17 @@ export function TabStrip(p: {
               }}
               testID={"tab-" + w().me.name}
               accessibilityState={{ selected: !p.adding && w() === p.current }}
-              tooltip={w().client.base + " · " + w().me.name}
+              tooltip={
+                <Tip
+                  text={
+                    (w().siteName().trim() ? w().siteName().trim() + " · " : "") +
+                    w().client.base +
+                    " · " +
+                    w().me.name
+                  }
+                  placement="bottom"
+                />
+              }
               style={{
                 width: windowSize().width < 850 ? 148 : 205,
                 height: 32,
@@ -141,9 +168,14 @@ export function TabStrip(p: {
             >
               <Icon name="chat" color={w() === p.current ? c().accent : c().muted} size={17} />
               <Text style={{ flex: 1, color: c().ink, fontWeight: 500, fontSize: 13, numberOfLines: 1 }}>
-                {p.spaces.filter((other) => other.name === w().name).length > 1
-                  ? w().me.name + " · " + w().name
-                  : w().name}
+                {(() => {
+                  const title = w().displayName();
+                  const sameTitle = p.spaces.filter((other) => other.displayName() === title);
+                  if (sameTitle.length <= 1) return title;
+                  const sameHost = sameTitle.filter((other) => other.name === w().name);
+                  if (sameHost.length > 1) return w().me.name + " · " + title;
+                  return title + " · " + w().name;
+                })()}
               </Text>
               <If when={!!w().unread()}>
                 <Badge count={w().unread()} />
@@ -180,7 +212,7 @@ export function TabStrip(p: {
                 testID={"window-" + control()}
                 role="button"
                 accessibilityLabel={label()}
-                tooltip={label()}
+                tooltip={<Tip text={label()} placement="bottom" />}
                 desktop={{ windowControl: exitFullScreen() ? undefined : control() }}
                 onPress={exitFullScreen() ? () => win.setMode("normal") : undefined}
                 onMouseEnter={() => hovered.set(true)}
@@ -230,6 +262,103 @@ function Badge(p: { count: number | "dot" }) {
   );
 }
 
+function RailPopupButton(p: { id: string; label: string; icon: Glyph; active: boolean }) {
+  return (
+    <View
+      testID={p.id}
+      role="button"
+      accessibilityLabel={p.label}
+      accessibilityState={{ expanded: p.active }}
+      tooltip={<Tip text={p.label} placement="bottom" />}
+      style={{
+        width: 32,
+        height: 32,
+        flexShrink: 0,
+        borderRadius: 7,
+        alignItems: "center",
+        justifyContent: "center",
+        cursor: "pointer",
+        backgroundColor: p.active ? c().railActive : "transparent",
+        ...pressTransition(),
+      }}
+      hoverStyle={{ backgroundColor: c().railHover }}
+      activeStyle={{ opacity: 0.78, scale: 0.94 }}
+    >
+      <Icon name={p.icon} color={p.active ? "#ffffff" : c().railText} />
+    </View>
+  );
+}
+
+function MenuSectionHeading(p: { label: string }) {
+  return (
+    <Text
+      style={{
+        fontSize: 11,
+        fontWeight: 700,
+        color: c().muted,
+        paddingHorizontal: 10,
+        paddingTop: 6,
+        paddingBottom: 3,
+      }}
+    >
+      {p.label}
+    </Text>
+  );
+}
+
+function SidebarMenuRow(p: {
+  id: string;
+  label: string;
+  icon?: Glyph;
+  checked?: boolean;
+  radio?: boolean;
+  action: () => void;
+}) {
+  return (
+    <View
+      testID={p.id}
+      role={p.radio ? "radio" : p.checked !== undefined ? "checkbox" : "button"}
+      accessibilityLabel={p.label}
+      accessibilityState={p.checked !== undefined ? { checked: p.checked } : undefined}
+      onPress={p.action}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 9,
+        height: 33,
+        paddingHorizontal: 10,
+        borderRadius: 6,
+        cursor: "pointer",
+        ...colorTransition(100),
+      }}
+      hoverStyle={{ backgroundColor: c().hover }}
+    >
+      <If when={p.icon}>{(name) => <Icon name={name()} size={16} color={c().text} />}</If>
+      <Text style={{ fontSize: 13, color: c().ink, flex: 1 }}>{p.label}</Text>
+      <If when={p.checked !== undefined}>
+        <View
+          style={{
+            width: 16,
+            height: 16,
+            borderRadius: p.radio ? 8 : 4,
+            borderWidth: 1.5,
+            borderColor: p.checked ? c().accent : c().line,
+            backgroundColor: p.checked ? c().accent : "transparent",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <If when={p.checked}>
+            <If when={p.radio} else={<Icon name="check" size={11} color="#ffffff" />}>
+              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: "#ffffff" }} />
+            </If>
+          </If>
+        </View>
+      </If>
+    </View>
+  );
+}
+
 export function Toolbar(p: {
   children: JSX.Element;
   query: string;
@@ -239,9 +368,22 @@ export function Toolbar(p: {
   open: () => void;
   go: (by: number) => void;
   refresh: () => void;
-  createRoom: () => void;
+  homeActive?: boolean;
+  openHome?: () => void;
+  createRoom: (tab?: RoomDialogTab) => void;
+  openDiscussion?: () => void;
   openDirectory?: () => void;
 }) {
+  const displayOpen = signal(false);
+  const createOpen = signal(false);
+  const popupStyle = () => ({
+    backgroundColor: c().paper,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: c().border,
+    padding: 4,
+    boxShadow: "0 4px 18px #11182724",
+  });
   return (
     <View
       style={{
@@ -256,16 +398,207 @@ export function Toolbar(p: {
       <View
         style={{
           flexDirection: "row",
-          width: windowSize().width > 900 ? 260 : 136,
+          width: windowSize().width > 900 ? 268 : 204,
           alignItems: "center",
+          gap: 2,
         }}
       >
-        <Tool id="toggle" rail label={t("nav.toggle")} icon="menu" action={p.toggle} />
-        <Tool id="refresh" rail label={t("nav.refreshAll")} icon="refresh" action={p.refresh} />
-        <Tool id="new-room" rail label={t("rooms.title")} icon="plus" action={p.createRoom} />
-        <If when={p.openDirectory}>
-          {(open) => <Tool id="directory" rail label={t("directory.title")} icon="team" action={open()} />}
+        <Tool
+          id="toggle"
+          rail
+          label={t("nav.toggle")}
+          icon="menu"
+          tooltipPlacement="bottom"
+          action={p.toggle}
+        />
+        <If when={p.openHome}>
+          {(openHome) => (
+            <Tool
+              id="nav-home"
+              rail
+              label={t("nav.home")}
+              icon="home"
+              active={!!p.homeActive}
+              color={p.homeActive ? "#ffffff" : undefined}
+              tooltipPlacement="bottom"
+              action={openHome()}
+            />
+          )}
         </If>
+        <If when={p.openDirectory}>
+          {(openDir) => (
+            <Tool
+              id="directory"
+              rail
+              label={t("directory.title")}
+              icon="directory"
+              tooltipPlacement="bottom"
+              action={openDir()}
+            />
+          )}
+        </If>
+        <Popover
+          open={displayOpen()}
+          onOpenChange={({ open }) => {
+            displayOpen.set(open);
+            if (open) createOpen.set(false);
+          }}
+          placement="bottom"
+          align="start"
+          offset={4}
+          popupStyle={popupStyle()}
+          trigger={
+            <RailPopupButton
+              id="sidebar-display"
+              label={t("nav.display")}
+              icon="sort"
+              active={displayOpen()}
+            />
+          }
+        >
+          <View testID="sidebar-display-menu" style={{ minWidth: 210, paddingVertical: 2 }}>
+            <MenuSectionHeading label={t("sidebar.display")} />
+            <SidebarMenuRow
+              id="sidebar-view-extended"
+              label={t("sidebar.extended")}
+              radio
+              checked={sidebarViewMode() === "extended"}
+              action={() => setSidebarViewMode("extended")}
+            />
+            <SidebarMenuRow
+              id="sidebar-view-medium"
+              label={t("sidebar.medium")}
+              radio
+              checked={sidebarViewMode() === "medium"}
+              action={() => setSidebarViewMode("medium")}
+            />
+            <SidebarMenuRow
+              id="sidebar-view-condensed"
+              label={t("sidebar.condensed")}
+              radio
+              checked={sidebarViewMode() === "condensed"}
+              action={() => setSidebarViewMode("condensed")}
+            />
+            <SidebarMenuRow
+              id="sidebar-hide-avatars"
+              label={t("sidebar.hideAvatars")}
+              checked={sidebarHideAvatars()}
+              action={() => setSidebarHideAvatars(!sidebarHideAvatars())}
+            />
+            <View style={{ height: 1, backgroundColor: c().border, marginVertical: 4 }} />
+            <MenuSectionHeading label={t("sidebar.sortBy")} />
+            <SidebarMenuRow
+              id="sidebar-sort-activity"
+              label={t("sidebar.activity")}
+              radio
+              checked={sidebarSortBy() === "activity"}
+              action={() => setSidebarSortBy("activity")}
+            />
+            <SidebarMenuRow
+              id="sidebar-sort-alphabetical"
+              label={t("sidebar.alphabetical")}
+              radio
+              checked={sidebarSortBy() === "alphabetical"}
+              action={() => setSidebarSortBy("alphabetical")}
+            />
+            <View style={{ height: 1, backgroundColor: c().border, marginVertical: 4 }} />
+            <MenuSectionHeading label={t("sidebar.groupBy")} />
+            <SidebarMenuRow
+              id="sidebar-group-unread"
+              label={t("sidebar.unreadOnTop")}
+              checked={sidebarGroupUnread()}
+              action={() => setSidebarGroupUnread(!sidebarGroupUnread())}
+            />
+            <SidebarMenuRow
+              id="sidebar-group-favorites"
+              label={t("sidebar.favorites")}
+              checked={sidebarGroupFavorites()}
+              action={() => setSidebarGroupFavorites(!sidebarGroupFavorites())}
+            />
+            <SidebarMenuRow
+              id="sidebar-group-types"
+              label={t("sidebar.types")}
+              checked={sidebarGroupTypes()}
+              action={() => setSidebarGroupTypes(!sidebarGroupTypes())}
+            />
+          </View>
+        </Popover>
+        <Popover
+          open={createOpen()}
+          onOpenChange={({ open }) => {
+            createOpen.set(open);
+            if (open) displayOpen.set(false);
+          }}
+          placement="bottom"
+          align="start"
+          offset={4}
+          popupStyle={popupStyle()}
+          trigger={
+            <RailPopupButton id="new-room" label={t("nav.createNew")} icon="plus" active={createOpen()} />
+          }
+        >
+          <View testID="create-new-menu" style={{ minWidth: 186, paddingVertical: 2 }}>
+            <MenuSectionHeading label={t("createNew.title")} />
+            <SidebarMenuRow
+              id="create-new-dm"
+              label={t("createNew.direct")}
+              icon="chat"
+              action={() => {
+                createOpen.set(false);
+                p.createRoom("dm");
+              }}
+            />
+            <If when={p.openDiscussion}>
+              {(openDisc) => (
+                <SidebarMenuRow
+                  id="create-new-discussion"
+                  label={t("createNew.discussion")}
+                  icon="discussion"
+                  action={() => {
+                    createOpen.set(false);
+                    openDisc()();
+                  }}
+                />
+              )}
+            </If>
+            <SidebarMenuRow
+              id="create-new-channel"
+              label={t("createNew.channel")}
+              icon="hash"
+              action={() => {
+                createOpen.set(false);
+                p.createRoom("create");
+              }}
+            />
+            <SidebarMenuRow
+              id="create-new-team"
+              label={t("createNew.team")}
+              icon="team"
+              action={() => {
+                createOpen.set(false);
+                p.createRoom("team");
+              }}
+            />
+            <View style={{ height: 1, backgroundColor: c().border, marginVertical: 4 }} />
+            <SidebarMenuRow
+              id="create-new-browse"
+              label={t("createNew.browse")}
+              icon="search"
+              action={() => {
+                createOpen.set(false);
+                p.createRoom("browse");
+              }}
+            />
+          </View>
+        </Popover>
+        <Tool
+          id="refresh"
+          rail
+          label={t("nav.refreshAll")}
+          icon="refresh"
+          tooltipPlacement="bottom"
+          action={p.refresh}
+        />
       </View>
       <View
         style={{
@@ -295,19 +628,147 @@ export function Toolbar(p: {
           style={{ color: "#fcfcfe", fontSize: 13, height: 29, flex: 1, placeholderColor: c().railMuted }}
         />
         <If when={p.query}>
-          <Tool rail label={t("nav.clear")} icon="close" action={() => p.change("")} />
+          <Tool
+            rail
+            label={t("nav.clear")}
+            icon="close"
+            tooltipPlacement="bottom"
+            action={() => p.change("")}
+          />
         </If>
       </View>
       <If when={windowSize().width > 780}>
-        <Tool rail label={t("nav.previous")} icon="left" action={() => p.go(-1)} />
-        <Tool rail label={t("nav.next")} icon="right" action={() => p.go(1)} />
+        <Tool rail label={t("nav.previous")} icon="left" tooltipPlacement="bottom" action={() => p.go(-1)} />
+        <Tool rail label={t("nav.next")} icon="right" tooltipPlacement="bottom" action={() => p.go(1)} />
       </If>
       <View style={{ width: windowSize().width > 900 ? 200 : 42, alignItems: "flex-end" }}>{p.children}</View>
     </View>
   );
 }
 
-const sections = ["favorites", "teams", "channels", "direct"] as const;
+const typedSections = ["teams", "channels", "direct"] as const;
+type SidebarSection = "unread" | "favorites" | "teams" | "channels" | "direct" | "conversations";
+
+export function HomeView(p: {
+  workspace: Workspace;
+  rooms: Room[];
+  choose: (id: string) => void;
+  close: () => void;
+  openDirectory: () => void;
+  createRoom: (tab?: RoomDialogTab) => void;
+}) {
+  const unreadRooms = computed(() => p.rooms.filter((r) => r.unread > 0 || r.alert));
+  const recentRooms = computed(() =>
+    [...p.rooms].sort((a, b) => (b.lastMessageTime ?? 0) - (a.lastMessageTime ?? 0)).slice(0, 8),
+  );
+  return (
+    <Scroll
+      testID="home-view"
+      style={{ flex: 1, backgroundColor: c().paper }}
+      contentStyle={{ padding: 28, gap: 20 }}
+    >
+      <View style={{ maxWidth: 760, width: "100%", alignSelf: "center", gap: 20 }}>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap",
+          }}
+        >
+          <View style={{ gap: 4, flex: 1, minWidth: 220 }}>
+            <Text style={{ fontSize: 22, fontWeight: 700, color: c().ink }}>
+              {t("home.welcome", { workspace: p.workspace.siteName() || p.workspace.name })}
+            </Text>
+            <Text style={{ fontSize: 13, color: c().muted }}>{t("home.subtitle")}</Text>
+          </View>
+          <If when={p.workspace.room()}>
+            <Action id="home-back-chat" label={t("home.backToChat")} action={p.close} />
+          </If>
+        </View>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+          <View
+            style={{
+              paddingHorizontal: 14,
+              paddingVertical: 10,
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor: c().border,
+              backgroundColor: c().panel,
+              gap: 2,
+            }}
+          >
+            <Text style={{ fontSize: 12, color: c().muted }}>{p.workspace.client.base}</Text>
+            <Text style={{ fontSize: 14, fontWeight: 600, color: c().ink }}>
+              {t("home.totalRooms", { count: p.rooms.length })} ·{" "}
+              {t("home.unreadRooms", { count: unreadRooms().length })}
+            </Text>
+          </View>
+        </View>
+        <View style={{ gap: 10 }}>
+          <Text style={{ fontSize: 14, fontWeight: 700, color: c().ink }}>{t("home.quickActions")}</Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            <Action id="home-directory" primary label={t("directory.title")} action={p.openDirectory} />
+            <Action id="home-new-dm" label={t("createNew.direct")} action={() => p.createRoom("dm")} />
+            <Action
+              id="home-new-channel"
+              label={t("createNew.channel")}
+              action={() => p.createRoom("create")}
+            />
+            <Action id="home-new-team" label={t("createNew.team")} action={() => p.createRoom("team")} />
+          </View>
+        </View>
+        <If when={recentRooms().length > 0}>
+          <View style={{ gap: 8 }}>
+            <Text style={{ fontSize: 14, fontWeight: 700, color: c().ink }}>{t("home.recentRooms")}</Text>
+            <View style={{ gap: 6 }}>
+              <Each of={recentRooms()} key={(r) => r.id}>
+                {(room) => (
+                  <View
+                    testID={"home-room-" + room().id}
+                    role="button"
+                    onPress={() => p.choose(room().id)}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 10,
+                      paddingHorizontal: 12,
+                      paddingVertical: 9,
+                      borderRadius: 9,
+                      borderWidth: 1,
+                      borderColor: c().border,
+                      backgroundColor: c().panel,
+                      cursor: "pointer",
+                      ...colorTransition(120),
+                    }}
+                    hoverStyle={{ backgroundColor: c().hover }}
+                  >
+                    <Avatar name={room().name} src={p.workspace.roomAvatarOf(room())} size={30} square />
+                    <Icon name={roomIcon(room())} size={15} color={c().muted} />
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                      <Text style={{ fontSize: 14, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
+                        {room().name}
+                      </Text>
+                      <If when={room().lastMessageText || room().topic}>
+                        <Text style={{ fontSize: 12, color: c().muted, numberOfLines: 1 }}>
+                          {room().lastMessageText || room().topic}
+                        </Text>
+                      </If>
+                    </View>
+                    <If when={room().unread > 0 || room().alert}>
+                      <Badge count={room().unread || "dot"} />
+                    </If>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </View>
+        </If>
+      </View>
+    </Scroll>
+  );
+}
 
 export function Sidebar(p: {
   workspace: Workspace;
@@ -317,59 +778,50 @@ export function Sidebar(p: {
   account: () => void;
 }) {
   const folded = signal<string[]>([]);
-  const unreadOnly = signal(false);
-  const visibleRooms = computed(() =>
-    unreadOnly() ? p.rooms.filter((r) => r.unread > 0 || r.alert) : p.rooms,
-  );
-  const groups = computed(() =>
-    sections
-      .map((section) => ({
-        section,
-        rooms: visibleRooms().filter((room) =>
-          section === "favorites" ? room.favorite : room.section === section && !room.favorite,
-        ),
-      }))
-      .filter((group) => group.rooms.length),
-  );
+  const visibleRooms = computed(() => {
+    const list = [...p.rooms];
+    if (sidebarSortBy() === "alphabetical") {
+      list.sort((a, b) => a.name.localeCompare(b.name));
+    } else {
+      list.sort((a, b) => (b.lastMessageTime ?? 0) - (a.lastMessageTime ?? 0));
+    }
+    return list;
+  });
+  const groups = computed(() => {
+    const list = visibleRooms();
+    const out: { section: SidebarSection; rooms: Room[] }[] = [];
+    const claimed = new Set<string>();
+    if (sidebarGroupUnread()) {
+      const unread = list.filter((r) => r.unread > 0 || r.alert);
+      if (unread.length) {
+        out.push({ section: "unread", rooms: unread });
+        for (const r of unread) claimed.add(r.id);
+      }
+    }
+    if (sidebarGroupFavorites()) {
+      const favs = list.filter((r) => !claimed.has(r.id) && r.favorite);
+      if (favs.length) {
+        out.push({ section: "favorites", rooms: favs });
+        for (const r of favs) claimed.add(r.id);
+      }
+    }
+    const remaining = list.filter((r) => !claimed.has(r.id));
+    if (sidebarGroupTypes()) {
+      for (const section of typedSections) {
+        const subset = remaining.filter((r) => r.section === section);
+        if (subset.length) out.push({ section, rooms: subset });
+      }
+    } else if (remaining.length) {
+      out.push({ section: "conversations", rooms: remaining });
+    }
+    return out;
+  });
   return (
     <View
       testID="sidebar"
       style={{ width: windowSize().width > 1000 ? 280 : 224, backgroundColor: c().rail }}
     >
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          paddingHorizontal: 12,
-          paddingTop: 6,
-          paddingBottom: 2,
-        }}
-      >
-        <View
-          role="button"
-          testID="filter-unread"
-          onPress={() => unreadOnly.set(!unreadOnly())}
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 5,
-            paddingHorizontal: 8,
-            paddingVertical: 3,
-            borderRadius: 6,
-            cursor: "pointer",
-            backgroundColor: unreadOnly() ? c().railActive : "transparent",
-            ...colorTransition(130),
-          }}
-          hoverStyle={{ backgroundColor: c().railHover }}
-        >
-          <Icon name="unread" size={13} color={unreadOnly() ? "#ffffff" : c().railMuted} />
-          <Text style={{ fontSize: 11, fontWeight: 600, color: unreadOnly() ? "#ffffff" : c().railMuted }}>
-            {t("nav.unreadOnly")}
-          </Text>
-        </View>
-      </View>
-      <Scroll smoothWheel style={{ flex: 1 }} contentStyle={{ paddingTop: 2, paddingBottom: 12 }}>
+      <Scroll smoothWheel style={{ flex: 1 }} contentStyle={{ paddingTop: 6, paddingBottom: 12 }}>
         <Each of={groups()} key={(g) => g.section}>
           {(group) => {
             const closed = () => !p.query && folded().includes(group().section);
@@ -436,8 +888,13 @@ export function Sidebar(p: {
                           accessibilityState={{ selected: active() }}
                           style={{
                             flexDirection: "row",
-                            minHeight: sidebarExtended() ? 52 : 39,
-                            paddingVertical: sidebarExtended() ? 6 : 0,
+                            minHeight:
+                              sidebarViewMode() === "extended"
+                                ? 52
+                                : sidebarViewMode() === "condensed"
+                                  ? 30
+                                  : 39,
+                            paddingVertical: sidebarViewMode() === "extended" ? 6 : 0,
                             alignItems: "center",
                             gap: 7,
                             paddingHorizontal: 12,
@@ -449,19 +906,25 @@ export function Sidebar(p: {
                           }}
                           hoverStyle={{ backgroundColor: active() ? c().railActive : c().railHover }}
                         >
-                          <Avatar
-                            name={room().name}
-                            src={
-                              room().section === "direct" ? p.workspace.avatarOf(room().username) : undefined
-                            }
-                            size={27}
-                            square
-                          />
+                          <If when={!sidebarHideAvatars()}>
+                            <Avatar
+                              name={room().name}
+                              src={p.workspace.roomAvatarOf(room())}
+                              size={
+                                sidebarViewMode() === "extended"
+                                  ? 32
+                                  : sidebarViewMode() === "condensed"
+                                    ? 20
+                                    : 27
+                              }
+                              square
+                            />
+                          </If>
                           <Icon name={roomIcon(room())} color={c().railMuted} size={15} />
                           <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
                             <Text
                               style={{
-                                fontSize: 14,
+                                fontSize: sidebarViewMode() === "condensed" ? 13 : 14,
                                 numberOfLines: 1,
                                 color: active() || room().unread || room().alert ? "#fff" : c().railText,
                                 fontWeight: active() || room().unread || room().alert ? 600 : 400,
@@ -470,7 +933,10 @@ export function Sidebar(p: {
                               {room().name}
                             </Text>
                             <If
-                              when={sidebarExtended() && (room().lastMessageText || room().lastMessageTime)}
+                              when={
+                                sidebarViewMode() === "extended" &&
+                                (room().lastMessageText || room().lastMessageTime)
+                              }
                             >
                               <Text style={{ fontSize: 11, color: c().railMuted, numberOfLines: 1 }}>
                                 {[

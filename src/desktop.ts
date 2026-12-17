@@ -13,6 +13,8 @@ import { t } from "nsh/i18n";
 import { logEvent } from "./logger";
 
 type MessageDensity = "comfortable" | "compact";
+export type SidebarViewMode = "extended" | "medium" | "condensed";
+export type SidebarSortBy = "activity" | "alphabetical";
 export const fontScales = [0.9, 1, 1.1, 1.25] as const;
 type FontScaleOption = (typeof fontScales)[number];
 
@@ -20,22 +22,97 @@ const placementKey = "windowPlacement:v1";
 const densityKey = "messageDensity";
 const fontScaleKey = "fontScale";
 const sidebarExtendedKey = "sidebarExtended";
+const sidebarViewKey = "sidebarViewMode";
+const sidebarHideAvatarsKey = "sidebarHideAvatars";
+const sidebarSortKey = "sidebarSortBy";
+const sidebarGroupUnreadKey = "sidebarGroupUnread";
+const sidebarGroupFavoritesKey = "sidebarGroupFavorites";
+const sidebarGroupTypesKey = "sidebarGroupTypes";
 
 const density = signal<MessageDensity>("comfortable");
 const fontScale = signal<FontScaleOption>(1);
-const extendedSidebar = signal(false);
+const viewMode = signal<SidebarViewMode>("medium");
+const hideAvatars = signal(false);
+const sortBy = signal<SidebarSortBy>("activity");
+const groupUnread = signal(false);
+const groupFavorites = signal(true);
+const groupTypes = signal(true);
 let densityTouched = false;
 let fontScaleTouched = false;
 let sidebarTouched = false;
+let hideAvatarsTouched = false;
+let sortByTouched = false;
+let groupUnreadTouched = false;
+let groupFavoritesTouched = false;
+let groupTypesTouched = false;
+
+export function sidebarViewMode(): SidebarViewMode {
+  return viewMode();
+}
+
+export function setSidebarViewMode(next: SidebarViewMode) {
+  sidebarTouched = true;
+  viewMode.set(next);
+  void Storage.setItem(sidebarViewKey, next).catch(() => {});
+  void Storage.setItem(sidebarExtendedKey, next === "extended" ? "1" : "0").catch(() => {});
+}
 
 export function sidebarExtended(): boolean {
-  return extendedSidebar();
+  return viewMode() === "extended";
 }
 
 export function setSidebarExtended(next: boolean) {
-  sidebarTouched = true;
-  extendedSidebar.set(next);
-  void Storage.setItem(sidebarExtendedKey, next ? "1" : "0").catch(() => {});
+  setSidebarViewMode(next ? "extended" : "medium");
+}
+
+export function sidebarHideAvatars(): boolean {
+  return hideAvatars();
+}
+
+export function setSidebarHideAvatars(next: boolean) {
+  hideAvatarsTouched = true;
+  hideAvatars.set(next);
+  void Storage.setItem(sidebarHideAvatarsKey, next ? "1" : "0").catch(() => {});
+}
+
+export function sidebarSortBy(): SidebarSortBy {
+  return sortBy();
+}
+
+export function setSidebarSortBy(next: SidebarSortBy) {
+  sortByTouched = true;
+  sortBy.set(next);
+  void Storage.setItem(sidebarSortKey, next).catch(() => {});
+}
+
+export function sidebarGroupUnread(): boolean {
+  return groupUnread();
+}
+
+export function setSidebarGroupUnread(next: boolean) {
+  groupUnreadTouched = true;
+  groupUnread.set(next);
+  void Storage.setItem(sidebarGroupUnreadKey, next ? "1" : "0").catch(() => {});
+}
+
+export function sidebarGroupFavorites(): boolean {
+  return groupFavorites();
+}
+
+export function setSidebarGroupFavorites(next: boolean) {
+  groupFavoritesTouched = true;
+  groupFavorites.set(next);
+  void Storage.setItem(sidebarGroupFavoritesKey, next ? "1" : "0").catch(() => {});
+}
+
+export function sidebarGroupTypes(): boolean {
+  return groupTypes();
+}
+
+export function setSidebarGroupTypes(next: boolean) {
+  groupTypesTouched = true;
+  groupTypes.set(next);
+  void Storage.setItem(sidebarGroupTypesKey, next ? "1" : "0").catch(() => {});
 }
 
 export async function saveBytesWithPicker(suggestedName: string, bytes: Uint8Array): Promise<string | null> {
@@ -77,9 +154,41 @@ export function initDesktopPreferences() {
       if (!densityTouched && (saved === "compact" || saved === "comfortable")) density.set(saved);
     })
     .catch(() => {});
-  void Storage.getItem(sidebarExtendedKey)
+  void Storage.getItem(sidebarViewKey)
     .then((saved) => {
-      if (!sidebarTouched && (saved === "1" || saved === "0")) extendedSidebar.set(saved === "1");
+      if (sidebarTouched) return;
+      if (saved === "extended" || saved === "medium" || saved === "condensed") {
+        viewMode.set(saved);
+        return;
+      }
+      return Storage.getItem(sidebarExtendedKey).then((legacy) => {
+        if (!sidebarTouched && legacy === "1") viewMode.set("extended");
+      });
+    })
+    .catch(() => {});
+  void Storage.getItem(sidebarHideAvatarsKey)
+    .then((saved) => {
+      if (!hideAvatarsTouched && (saved === "1" || saved === "0")) hideAvatars.set(saved === "1");
+    })
+    .catch(() => {});
+  void Storage.getItem(sidebarSortKey)
+    .then((saved) => {
+      if (!sortByTouched && (saved === "activity" || saved === "alphabetical")) sortBy.set(saved);
+    })
+    .catch(() => {});
+  void Storage.getItem(sidebarGroupUnreadKey)
+    .then((saved) => {
+      if (!groupUnreadTouched && (saved === "1" || saved === "0")) groupUnread.set(saved === "1");
+    })
+    .catch(() => {});
+  void Storage.getItem(sidebarGroupFavoritesKey)
+    .then((saved) => {
+      if (!groupFavoritesTouched && (saved === "1" || saved === "0")) groupFavorites.set(saved === "1");
+    })
+    .catch(() => {});
+  void Storage.getItem(sidebarGroupTypesKey)
+    .then((saved) => {
+      if (!groupTypesTouched && (saved === "1" || saved === "0")) groupTypes.set(saved === "1");
     })
     .catch(() => {});
   void Storage.getItem(fontScaleKey)

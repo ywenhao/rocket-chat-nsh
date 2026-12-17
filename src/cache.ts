@@ -10,6 +10,7 @@ const MAX_WORKSPACE_BYTES = 350_000;
 export interface WorkspaceCache {
   version: 1;
   savedAt: number;
+  siteName?: string;
   rooms: Room[];
   roomOrder: string[];
   messages: Record<string, Message[]>;
@@ -42,6 +43,7 @@ function sanitizeRoom(raw: unknown): Room | null {
     lastSeen: typeof r.lastSeen === "number" && Number.isFinite(r.lastSeen) ? r.lastSeen : undefined,
     roles: Array.isArray(r.roles) ? r.roles.filter((x): x is string => typeof x === "string") : [],
     exportable: !!r.exportable,
+    avatarETag: typeof r.avatarETag === "string" && r.avatarETag ? r.avatarETag : undefined,
   };
 }
 
@@ -114,6 +116,8 @@ export function parseWorkspaceCache(raw: string | null): WorkspaceCache | null {
     return {
       version: 1,
       savedAt: typeof parsed.savedAt === "number" ? parsed.savedAt : 0,
+      siteName:
+        typeof parsed.siteName === "string" && parsed.siteName.trim() ? parsed.siteName.trim() : undefined,
       rooms,
       roomOrder,
       messages,
@@ -127,6 +131,7 @@ export function buildWorkspaceCache(
   rooms: Room[],
   existing: WorkspaceCache | null,
   activeRoom?: { id: string; encrypted: boolean; messages: Message[] },
+  siteName?: string,
 ): WorkspaceCache {
   const safeRooms = rooms.map((r) => sanitizeRoom(r)).filter((r): r is Room => r !== null);
   const encrypted = new Set(safeRooms.filter((r) => r.encrypted).map((r) => r.id));
@@ -167,9 +172,11 @@ export function buildWorkspaceCache(
     const oldest = order.shift();
     if (oldest) delete messages[oldest];
   }
+  const cleanSiteName = (siteName ?? existing?.siteName ?? "").trim();
   return {
     version: 1,
     savedAt: Date.now(),
+    ...(cleanSiteName ? { siteName: cleanSiteName } : {}),
     rooms: safeRooms,
     roomOrder: order,
     messages,

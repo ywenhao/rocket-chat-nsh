@@ -10,6 +10,7 @@ export interface WorkspacePermissions {
   bypassTimeLimit?: string[];
   pin?: string[];
   postReadonly?: string[];
+  cleanHistory?: string[];
 }
 
 function hasRoomRole(me: Identity, room: Room, allowed?: readonly string[]) {
@@ -110,6 +111,17 @@ export function canStarMessage(
 ) {
   if (!room || (room.encrypted && !e2eReady) || message.placeholder || isSystemMessage(message)) return false;
   return policy.Message_AllowStarring !== false;
+}
+
+export function canPruneMessages(me: Identity, room: Room | undefined, perms?: WorkspacePermissions) {
+  if (!room || room.encrypted) return false;
+  if (perms?.cleanHistory) return hasRoomRole(me, room, perms.cleanHistory);
+  if (room.section === "direct") return !!me.roles?.includes("admin");
+  return !!(
+    me.roles?.includes("admin") ||
+    room.roles?.includes("owner") ||
+    room.roles?.includes("moderator")
+  );
 }
 
 export function copyableMessageText(message: Message, displayText: string): string {

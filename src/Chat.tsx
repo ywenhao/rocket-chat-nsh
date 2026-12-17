@@ -1,6 +1,7 @@
 import { readFile, stat } from "fs/promises";
 import {
   Clipboard,
+  Image,
   openUrl,
   computed,
   effect,
@@ -20,6 +21,7 @@ import {
 } from "nsh";
 import {
   Input,
+  Popover,
   RichEditor,
   TextView,
   RichEditorPlugin,
@@ -49,15 +51,23 @@ import {
   setSuggestionOpen,
   exitSuggestion,
   type RichEditorPastedFiles,
+  type TextViewCustomNode,
 } from "nsh/base";
 import { displayMessage, webLink } from "./richText";
 import { activityText } from "./activity";
-import { ExportMenu, ExportPanel, panelWidth, useExportSelection } from "./ExportPanel";
+import { ExportPanel, panelWidth, useExportSelection } from "./ExportPanel";
 import { selectable } from "./export";
 import { FileAttachment, FileIcon, ImageAttachment } from "./ImageAttachment";
 import { imageURL, maxAttachmentBytes } from "./images";
 import { copyableMessageText } from "./permissions";
-import { quickReactions, reactionGlyph, reactionList } from "./reactions";
+import {
+  customEmojiUrl,
+  formatReactionTooltip,
+  quickReactions,
+  reactionGlyph,
+  reactionList,
+  searchPickerEmojis,
+} from "./reactions";
 import {
   ForwardDialog,
   MembersPanel,
@@ -95,7 +105,7 @@ import { roomIcon } from "./Navigation";
 import { useDismiss } from "./overlay";
 import { ThreadPanel } from "./ThreadPanel";
 import { palette as c } from "./theme";
-import { Action, authorName, Avatar, Icon, Tool } from "./ui";
+import { Action, authorName, Avatar, Icon, MentionBadge, RoleBadge, Tip, Tool, type Glyph } from "./ui";
 import { messageQuotes, quoteLink, reason, stripLeadingQuote, type Message, type Room } from "./protocol";
 import type { Workspace } from "./workspace";
 
@@ -989,24 +999,47 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
                   </View>
                 </If>
                 <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-                  <Each of={faces}>
-                    {(face) => (
-                      <View
-                        role="button"
-                        onPress={() => {
-                          editor.insertContent(face(), "text");
-                          recentEmojis.set(recordRecentEmoji(recentEmojis(), face()));
-                          picker.set(false);
-                          emojiSearch.set("");
-                          editor.focus();
-                        }}
-                        style={{ cursor: "pointer", padding: 5, borderRadius: 5 }}
-                        hoverStyle={{ backgroundColor: c().hover }}
-                      >
-                        <Text style={{ fontSize: 20 }}>{face()}</Text>
-                      </View>
-                    )}
-                  </Each>
+                  <If when={!emojiSearch().trim()}>
+                    <Each of={faces}>
+                      {(face) => (
+                        <View
+                          role="button"
+                          onPress={() => {
+                            editor.insertContent(face(), "text");
+                            recentEmojis.set(recordRecentEmoji(recentEmojis(), face()));
+                            picker.set(false);
+                            emojiSearch.set("");
+                            editor.focus();
+                          }}
+                          style={{ cursor: "pointer", padding: 5, borderRadius: 5 }}
+                          hoverStyle={{ backgroundColor: c().hover }}
+                        >
+                          <Text style={{ fontSize: 20 }}>{face()}</Text>
+                        </View>
+                      )}
+                    </Each>
+                  </If>
+                  <If when={emojiSearch().trim()}>
+                    <Each of={searchPickerEmojis(emojiSearch(), 40)} key={(pair) => pair[0]}>
+                      {(pair) => (
+                        <View
+                          role="button"
+                          tooltip={<Tip text={":" + pair()[0] + ":"} />}
+                          onPress={() => {
+                            editor.insertContent(pair()[1], "text");
+                            recentEmojis.set(recordRecentEmoji(recentEmojis(), pair()[1]));
+                            picker.set(false);
+                            emojiSearch.set("");
+                            editor.focus();
+                          }}
+                          style={{ cursor: "pointer", padding: 5, borderRadius: 5 }}
+                          hoverStyle={{ backgroundColor: c().hover }}
+                        >
+                          <Text style={{ fontSize: 20 }}>{pair()[1]}</Text>
+                        </View>
+                      )}
+                    </Each>
+                  </If>
                   <Each
                     of={w
                       .customEmojis()
@@ -1021,30 +1054,40 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
                       .slice(0, 16)}
                     key={(e) => e.name}
                   >
-                    {(custom) => (
-                      <View
-                        role="button"
-                        onPress={() => {
-                          const token = `:${custom().name}: `;
-                          editor.insertContent(token, "text");
-                          recentEmojis.set(recordRecentEmoji(recentEmojis(), token.trim()));
-                          picker.set(false);
-                          emojiSearch.set("");
-                          editor.focus();
-                        }}
-                        style={{
-                          cursor: "pointer",
-                          paddingHorizontal: 6,
-                          paddingVertical: 4,
-                          borderRadius: 5,
-                          backgroundColor: c().paper,
-                          margin: 2,
-                        }}
-                        hoverStyle={{ backgroundColor: c().hover }}
-                      >
-                        <Text style={{ fontSize: 12, color: c().ink }}>:{custom().name}:</Text>
-                      </View>
-                    )}
+                    {(custom) => {
+                      const img = () => customEmojiUrl(w.client.base, custom().name, [custom()]);
+                      return (
+                        <View
+                          role="button"
+                          tooltip={<Tip text={":" + custom().name + ":"} />}
+                          onPress={() => {
+                            const token = `:${custom().name}: `;
+                            editor.insertContent(token, "text");
+                            recentEmojis.set(recordRecentEmoji(recentEmojis(), token.trim()));
+                            picker.set(false);
+                            emojiSearch.set("");
+                            editor.focus();
+                          }}
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 4,
+                            cursor: "pointer",
+                            paddingHorizontal: 6,
+                            paddingVertical: 4,
+                            borderRadius: 5,
+                            backgroundColor: c().paper,
+                            margin: 2,
+                          }}
+                          hoverStyle={{ backgroundColor: c().hover }}
+                        >
+                          <If when={img()}>
+                            {(src) => <Image src={src()} style={{ width: 16, height: 16 }} />}
+                          </If>
+                          <Text style={{ fontSize: 12, color: c().ink }}>:{custom().name}:</Text>
+                        </View>
+                      );
+                    }}
                   </Each>
                 </View>
               </View>
@@ -1199,18 +1242,50 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
   );
 }
 
-function Body(p: { text: string; w: Workspace }) {
+function Body(p: { text: string; w: Workspace; openUser?: (username: string) => void }) {
   const document = computed(() => displayMessage(p.text));
   async function open(url: string) {
     if (!webLink(url)) return;
     const result = await openUrl(url).catch(() => ({ opened: false }));
     if (!result.opened) p.w.error.set({ key: "error.openLink" });
   }
+  function renderCustom(node: TextViewCustomNode) {
+    if (node.name !== "mention") {
+      return <Text style={{ color: c().text }}>{node.text ?? ""}</Text>;
+    }
+    const kind = node.attributes?.kind === "channel" ? "channel" : "user";
+    const value = node.attributes?.value ?? "";
+    const press =
+      kind === "user" && value !== "all" && value !== "here" && p.openUser
+        ? () => p.openUser!(value)
+        : kind === "channel"
+          ? () => {
+              const target = p.w
+                .rooms()
+                .find(
+                  (r) =>
+                    r.slug?.toLowerCase() === value.toLowerCase() ||
+                    r.name.toLowerCase() === value.toLowerCase(),
+                );
+              if (target) p.w.select(target.id);
+            }
+          : undefined;
+    return (
+      <MentionBadge
+        kind={kind}
+        value={value}
+        selfUsername={p.w.me.profile.username}
+        displayName={kind === "user" ? p.w.displayNameOf(value) : undefined}
+        onPress={press}
+      />
+    );
+  }
   return (
     <TextView
       document={document()}
       links="report"
       onLinkPress={(e) => void open(e.url)}
+      renderCustom={renderCustom}
       selectable
       styles={{
         root: { fontSize: 15, lineHeight: 23, color: c().text },
@@ -1286,10 +1361,170 @@ function Row(p: {
   const copyText = () => copyableMessageText(p.message, displayText());
   const hover = signal(false);
   const reacting = signal(false);
+  const reactSearch = signal("");
+  const moreOpen = signal(false);
   const copied = signal(false);
   const mine = () => p.message.uid === p.w.me.id;
   const starred = () => p.w.isStarred(p.message);
+  const following = () => (p.message.replies ?? []).includes(p.w.me.id);
   const isSystem = () => Boolean(p.message.systemType && p.message.systemType !== "e2e");
+  const canReact = () => !p.room.encrypted && !p.message.placeholder && !isSystem();
+  effect(() => {
+    if (reactions().some((r) => r.glyph === r.emoji)) {
+      void p.w.loadCustomEmojis();
+    }
+  });
+  interface MessageMenuEntry {
+    id: string;
+    label: string;
+    icon: Glyph;
+    filled?: boolean;
+    color?: string;
+    danger?: boolean;
+    action: () => void;
+  }
+  const menuSections = computed(() => {
+    const closeAnd = (fn: () => void) => () => {
+      moreOpen.set(false);
+      fn();
+    };
+    const communication: MessageMenuEntry[] = [];
+    if (!mine() && p.message.username && p.room.section !== "direct" && !p.message.placeholder) {
+      communication.push({
+        id: "reply-dm",
+        label: t("message.replyDm"),
+        icon: "replyDm",
+        action: closeAnd(() => {
+          void p.w.replyInDirect(p.message).catch((e: unknown) => {
+            if (alive) p.w.error.set(reason(e));
+          });
+        }),
+      });
+    }
+    if (!p.room.encrypted && !p.message.placeholder && !p.message.tmid && !isSystem()) {
+      communication.push({
+        id: "start-discussion",
+        label: t("discussions.start"),
+        icon: "discussion",
+        action: closeAnd(() => p.onDiscuss(p.message)),
+      });
+    }
+
+    const interaction: MessageMenuEntry[] = [];
+    if (!p.room.encrypted && !p.message.placeholder && !p.message.tmid && !isSystem()) {
+      interaction.push({
+        id: "follow-msg",
+        label: following() ? t("message.unfollow") : t("message.follow"),
+        icon: "bell",
+        action: closeAnd(() => void p.w.toggleFollowThread(p.message)),
+      });
+    }
+    if (p.w.canPin(p.message)) {
+      interaction.push({
+        id: "pin",
+        label: p.message.pinned ? t("message.unpin") : t("message.pin"),
+        icon: "pin",
+        color: p.message.pinned ? c().accent : undefined,
+        action: closeAnd(() => void p.w.togglePin(p.message)),
+      });
+    }
+    if (p.w.canStar(p.message)) {
+      interaction.push({
+        id: "star",
+        label: starred() ? t("message.unstar") : t("message.star"),
+        icon: "star",
+        filled: starred(),
+        color: starred() ? "#e2951a" : undefined,
+        action: closeAnd(() => void p.w.toggleStar(p.message)),
+      });
+    }
+    if (!mine() && !p.message.placeholder) {
+      interaction.push({
+        id: "mark-unread",
+        label: t("message.markUnread"),
+        icon: "flag",
+        action: closeAnd(() => void p.w.markMessageUnread(p.message)),
+      });
+    }
+    if (canReact()) {
+      interaction.push({
+        id: "react-menu",
+        label: t("message.reactions"),
+        icon: "smile",
+        action: () => {
+          moreOpen.set(false);
+          reactSearch.set("");
+          reacting.set(true);
+          void p.w.loadCustomEmojis();
+        },
+      });
+    }
+    if (!p.room.encrypted && !p.message.placeholder && !isSystem() && p.message.text) {
+      interaction.push({
+        id: "translate-msg",
+        label: t(showTranslated() ? "extra.showOriginal" : "extra.translate"),
+        icon: "translate",
+        color: showTranslated() ? c().accent : undefined,
+        action: closeAnd(() => void toggleTranslate()),
+      });
+    }
+
+    const duplication: MessageMenuEntry[] = [];
+    if (!p.message.placeholder) {
+      duplication.push({
+        id: "copy-link",
+        label: t("message.copyLink"),
+        icon: "link",
+        action: closeAnd(() => void copy(quoteLink(p.w.client.base, p.room, p.message.id))),
+      });
+    }
+    if (copyText()) {
+      duplication.push({
+        id: "copy-text",
+        label: t("message.copyText"),
+        icon: "copy",
+        action: closeAnd(() => void copy(copyText())),
+      });
+    }
+    if (!p.message.placeholder) {
+      duplication.push({
+        id: "read-receipts",
+        label: t("message.readReceipts"),
+        icon: "check",
+        action: closeAnd(() => p.onReceipts(p.message)),
+      });
+    }
+
+    const management: MessageMenuEntry[] = [];
+    if (p.w.canEdit(p.message)) {
+      management.push({
+        id: "edit",
+        label: t("message.edit"),
+        icon: "edit",
+        action: closeAnd(() => p.w.edit(p.message)),
+      });
+    }
+    if (!mine() && !p.message.placeholder) {
+      management.push({
+        id: "report-msg",
+        label: t("message.report"),
+        icon: "report",
+        danger: true,
+        action: closeAnd(() => p.onReport(p.message)),
+      });
+    }
+    if (p.w.canDelete(p.message)) {
+      management.push({
+        id: "delete",
+        label: t("message.delete"),
+        icon: "trash",
+        danger: true,
+        action: closeAnd(p.remove),
+      });
+    }
+
+    return [communication, interaction, duplication, management].filter((group) => group.length > 0);
+  });
   let timeout: number | undefined;
   let alive = true;
   cleanup(() => {
@@ -1369,7 +1604,6 @@ function Row(p: {
         onMouseEnter={() => hover.set(true)}
         onMouseLeave={() => {
           hover.set(false);
-          reacting.set(false);
         }}
         onContextMenu={() => hover.set(true)}
         hoverStyle={{ backgroundColor: c().panel }}
@@ -1417,12 +1651,18 @@ function Row(p: {
         </If>
         <View style={{ flex: 1, gap: 3, minWidth: 0 }} selectable>
           <If when={!p.grouped}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 9, flexWrap: "wrap" }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <View
                 role={p.message.username ? "button" : undefined}
                 testID={p.message.username ? "author-" + p.message.id : undefined}
                 onPress={p.message.username ? () => p.openUser(p.message.username!) : undefined}
-                style={{ cursor: p.message.username ? "pointer" : "default", flexShrink: 1 }}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 5,
+                  cursor: p.message.username ? "pointer" : "default",
+                  flexShrink: 1,
+                }}
               >
                 <Text
                   style={{
@@ -1434,8 +1674,43 @@ function Row(p: {
                 >
                   {author()}
                 </Text>
+                <If when={p.message.username && p.message.username !== author()}>
+                  <Text style={{ fontSize: 13, color: c().muted, numberOfLines: 1 }}>
+                    {"@" + p.message.username}
+                  </Text>
+                </If>
               </View>
-              <Text style={{ fontSize: 12, color: c().muted }}>
+              <If when={p.w.workspaceRolesOf(p.message.uid).length > 0}>
+                {() => {
+                  const roles = () => p.w.workspaceRolesOf(p.message.uid);
+                  return (
+                    <RoleBadge
+                      testID={"workspace-roles-" + p.message.id}
+                      roles={roles()}
+                      label={t("message.workspaceRoles", { roles: roles().join(", ") })}
+                    />
+                  );
+                }}
+              </If>
+              <If when={p.w.roomRolesOf(p.message.uid).length > 0}>
+                {() => {
+                  const roles = () => p.w.roomRolesOf(p.message.uid);
+                  return (
+                    <RoleBadge
+                      testID={"room-roles-" + p.message.id}
+                      roles={roles()}
+                      label={t("message.roomRoles", { roles: roles().join(", ") })}
+                    />
+                  );
+                }}
+              </If>
+              <If when={p.message.bot}>
+                <RoleBadge roles={[t("message.bot")]} label={t("message.bot")} />
+              </If>
+              <Text
+                style={{ fontSize: 12, color: c().muted }}
+                tooltip={<Tip text={new Date(p.message.time).toLocaleString()} />}
+              >
                 {timeLabel(p.message.time) +
                   (p.message.decrypted ? " · 🔒" : "") +
                   (p.message.edited ? " · " + t("message.edited") : "") +
@@ -1470,7 +1745,7 @@ function Row(p: {
             )}
           </Each>
           <If when={displayText()}>
-            <Body text={displayText()} w={p.w} />
+            <Body text={displayText()} w={p.w} openUser={p.openUser} />
           </If>
           <Each of={images()} key={(image) => image.url}>
             {(image) => <ImageAttachment w={p.w} image={image()} />}
@@ -1487,43 +1762,108 @@ function Row(p: {
             </View>
           </If>
           <If when={reactions().length > 0}>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5, paddingTop: 2 }}>
+            <View
+              style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 5, paddingTop: 2 }}
+            >
               <Each of={reactions()} key={(r) => r.emoji}>
-                {(r) => (
-                  <View
-                    role="button"
-                    testID={"reaction-" + p.message.id + "-" + r().emoji.replace(/:/g, "")}
-                    tooltip={t("message.reactedBy", { emoji: r().glyph, users: r().usernames.join(", ") })}
-                    onPress={() => void p.w.react(p.message, r().emoji)}
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 4,
-                      paddingHorizontal: 7,
-                      paddingVertical: 2,
-                      borderRadius: 12,
-                      borderWidth: 1,
-                      borderColor: r().reacted ? c().accent : c().border,
-                      backgroundColor: r().reacted ? c().tint : c().panel,
-                      cursor: "pointer",
-                      ...pressTransition(),
-                    }}
-                    hoverStyle={{ backgroundColor: c().hover }}
-                    activeStyle={{ scale: 0.92 }}
-                  >
-                    <Text style={{ fontSize: 13 }}>{r().glyph}</Text>
-                    <Text
+                {(r) => {
+                  const customUrl = () =>
+                    r().glyph === r().emoji
+                      ? customEmojiUrl(p.w.client.base, r().emoji, p.w.customEmojis())
+                      : undefined;
+                  const tipText = () =>
+                    formatReactionTooltip(r(), p.w.me.profile.username, (u) => p.w.displayNameOf(u), {
+                      you: (emoji) => t("message.reactionYou", { emoji }),
+                      youAndUsers: (users, emoji) => t("message.reactionYouAndUsers", { users, emoji }),
+                      users: (users, emoji) => t("message.reactionUsers", { users, emoji }),
+                      youAndMore: (users, count, emoji) =>
+                        t("message.reactionYouAndMore", { users, count, emoji }),
+                      usersAndMore: (users, count, emoji) =>
+                        t("message.reactionUsersAndMore", { users, count, emoji }),
+                    });
+                  return (
+                    <View
+                      role="button"
+                      testID={"reaction-" + p.message.id + "-" + r().emoji.replace(/:/g, "")}
+                      accessibilityLabel={tipText()}
+                      tooltip={
+                        <Tip
+                          text={tipText()}
+                          placement="top"
+                          delay={200}
+                          maxWidth={280}
+                          onOpen={() => void p.w.loadReactionNames(p.message)}
+                        />
+                      }
+                      onPress={() => void p.w.react(p.message, r().emoji)}
                       style={{
-                        fontSize: 12,
-                        fontWeight: r().reacted ? 700 : 500,
-                        color: r().reacted ? c().accent : c().text,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 4,
+                        height: 24,
+                        paddingHorizontal: 7,
+                        borderRadius: 6,
+                        borderWidth: 1,
+                        borderColor: r().reacted ? c().accent : c().border,
+                        backgroundColor: r().reacted ? c().tint : c().panel,
+                        cursor: "pointer",
+                        ...pressTransition(),
                       }}
+                      hoverStyle={{ backgroundColor: c().hover }}
+                      activeStyle={{ scale: 0.92 }}
                     >
-                      {String(r().count)}
-                    </Text>
-                  </View>
-                )}
+                      <If
+                        when={customUrl()}
+                        else={
+                          <Text style={{ fontSize: r().glyph === r().emoji ? 12 : 14, color: c().ink }}>
+                            {r().glyph}
+                          </Text>
+                        }
+                      >
+                        {(src) => <Image src={src()} style={{ width: 16, height: 16 }} />}
+                      </If>
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: r().reacted ? 700 : 500,
+                          color: r().reacted ? c().accent : c().text,
+                        }}
+                      >
+                        {String(r().count)}
+                      </Text>
+                    </View>
+                  );
+                }}
               </Each>
+              <If when={canReact()}>
+                <View
+                  role="button"
+                  testID={"reaction-add-" + p.message.id}
+                  accessibilityLabel={t("message.react")}
+                  tooltip={<Tip text={t("message.react")} placement="top" delay={200} />}
+                  onPress={() => {
+                    reactSearch.set("");
+                    reacting.update((v) => !v);
+                    void p.w.loadCustomEmojis();
+                  }}
+                  style={{
+                    width: 26,
+                    height: 24,
+                    borderRadius: 6,
+                    borderWidth: 1,
+                    borderColor: c().border,
+                    backgroundColor: c().panel,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    cursor: "pointer",
+                    ...pressTransition(),
+                  }}
+                  hoverStyle={{ backgroundColor: c().hover }}
+                  activeStyle={{ scale: 0.92 }}
+                >
+                  <Icon name="smilePlus" size={14} color={c().muted} />
+                </View>
+              </If>
             </View>
           </If>
           <If when={(p.message.tcount ?? 0) > 0 && !p.message.tmid}>
@@ -1564,9 +1904,34 @@ function Row(p: {
             style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, cursor: "pointer" }}
           />
         </If>
-        <If when={!p.selecting && hover()}>
+        <If when={!p.selecting && copied() && !hover() && !moreOpen() && !reacting()}>
+          <View
+            style={{
+              position: "absolute",
+              top: 4,
+              right: 15,
+              paddingHorizontal: 8,
+              paddingVertical: 3,
+              borderWidth: 1,
+              borderRadius: 6,
+              borderColor: c().border,
+              backgroundColor: c().paper,
+            }}
+          >
+            <Text style={{ fontSize: 12, color: c().muted }}>{t("message.copied")}</Text>
+          </View>
+        </If>
+        <If when={!p.selecting && (hover() || moreOpen() || reacting())}>
           {() => {
             const barMotion = hoverBarMotion();
+            const popupStyle = {
+              backgroundColor: c().paper,
+              borderRadius: 8,
+              borderWidth: 1,
+              borderColor: c().border,
+              padding: 4,
+              boxShadow: "0 4px 18px #11182724",
+            };
             return (
               <View
                 style={{
@@ -1580,38 +1945,197 @@ function Row(p: {
                 }}
               >
                 <View
+                  testID="message-toolbar"
                   style={{
                     flexDirection: "row",
-                    flexWrap: "wrap",
-                    justifyContent: "flex-end",
                     alignItems: "center",
-                    maxWidth: "100%",
+                    padding: 2,
+                    gap: 1,
                     borderWidth: 1,
                     borderRadius: 8,
                     borderColor: c().border,
                     backgroundColor: c().paper,
+                    boxShadow: "0 2px 8px #11182714",
                   }}
                 >
                   <If when={copied()}>
-                    <Text style={{ fontSize: 12, color: c().muted, marginLeft: 7 }}>
+                    <Text style={{ fontSize: 12, color: c().muted, marginHorizontal: 7 }}>
                       {t("message.copied")}
                     </Text>
                   </If>
-                  <If when={!p.room.encrypted && !p.message.placeholder && !isSystem()}>
-                    <Tool
-                      id="react-open"
-                      label={t("message.react")}
-                      icon="smile"
-                      active={reacting()}
-                      action={() => reacting.update((v) => !v)}
-                    />
+                  <If when={canReact()}>
+                    <Popover
+                      open={reacting()}
+                      onOpenChange={({ open }) => {
+                        reacting.set(open);
+                        if (open) {
+                          moreOpen.set(false);
+                          reactSearch.set("");
+                          void p.w.loadCustomEmojis();
+                        }
+                      }}
+                      placement="bottom"
+                      align="end"
+                      offset={4}
+                      popupStyle={popupStyle}
+                      trigger={
+                        <View
+                          testID="react-open"
+                          role="button"
+                          accessibilityLabel={t("message.react")}
+                          accessibilityState={{ expanded: reacting() }}
+                          tooltip={<Tip text={t("message.react")} />}
+                          style={{
+                            width: 32,
+                            height: 32,
+                            flexShrink: 0,
+                            borderRadius: 7,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            cursor: "pointer",
+                            backgroundColor: reacting() ? c().tint : "transparent",
+                            ...pressTransition(),
+                          }}
+                          hoverStyle={{ backgroundColor: c().hover }}
+                          activeStyle={{ opacity: 0.78, scale: 0.94 }}
+                        >
+                          <Icon name="smilePlus" color={reacting() ? c().accent : c().text} />
+                        </View>
+                      }
+                    >
+                      <View testID="quick-react-bar" style={{ width: 276, padding: 6, gap: 6 }}>
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 2,
+                          }}
+                        >
+                          <Each of={quickReactions}>
+                            {(emoji) => (
+                              <View
+                                role="button"
+                                testID={"quick-react-" + emoji().replace(/:/g, "")}
+                                tooltip={<Tip text={emoji()} />}
+                                onPress={() => {
+                                  reacting.set(false);
+                                  hover.set(false);
+                                  void p.w.react(p.message, emoji());
+                                }}
+                                style={{
+                                  padding: 4,
+                                  borderRadius: 6,
+                                  cursor: "pointer",
+                                  ...pressTransition(),
+                                }}
+                                hoverStyle={{ backgroundColor: c().hover, scale: 1.15 }}
+                                activeStyle={{ scale: 0.9 }}
+                              >
+                                <Text style={{ fontSize: 17 }}>{reactionGlyph(emoji())}</Text>
+                              </View>
+                            )}
+                          </Each>
+                        </View>
+                        <Input
+                          testID="react-emoji-search"
+                          placeholder={t("composer.searchEmoji")}
+                          value={reactSearch()}
+                          onChange={(e) => reactSearch.set(e.value)}
+                          style={{
+                            height: 28,
+                            fontSize: 12,
+                            color: c().ink,
+                            placeholderColor: c().muted,
+                            backgroundColor: c().panel,
+                            borderWidth: 1,
+                            borderColor: c().line,
+                            borderRadius: 6,
+                            paddingHorizontal: 8,
+                          }}
+                        />
+                        <If when={reactSearch().trim()}>
+                          <Scroll style={{ maxHeight: 140 }}>
+                            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 2 }}>
+                              <Each of={searchPickerEmojis(reactSearch(), 36)} key={(pair) => pair[0]}>
+                                {(pair) => (
+                                  <View
+                                    role="button"
+                                    testID={"react-search-" + pair()[0]}
+                                    tooltip={<Tip text={":" + pair()[0] + ":"} />}
+                                    onPress={() => {
+                                      reacting.set(false);
+                                      reactSearch.set("");
+                                      hover.set(false);
+                                      void p.w.react(p.message, ":" + pair()[0] + ":");
+                                    }}
+                                    style={{ padding: 4, borderRadius: 6, cursor: "pointer" }}
+                                    hoverStyle={{ backgroundColor: c().hover }}
+                                  >
+                                    <Text style={{ fontSize: 18 }}>{pair()[1]}</Text>
+                                  </View>
+                                )}
+                              </Each>
+                              <Each
+                                of={p.w
+                                  .customEmojis()
+                                  .filter((item) => {
+                                    const q = reactSearch().trim().toLowerCase();
+                                    return (
+                                      item.name.toLowerCase().includes(q) ||
+                                      item.aliases.some((a) => a.toLowerCase().includes(q))
+                                    );
+                                  })
+                                  .slice(0, 12)}
+                                key={(item) => item.name}
+                              >
+                                {(custom) => {
+                                  const src = () =>
+                                    customEmojiUrl(p.w.client.base, custom().name, [custom()]);
+                                  return (
+                                    <View
+                                      role="button"
+                                      tooltip={<Tip text={":" + custom().name + ":"} />}
+                                      onPress={() => {
+                                        reacting.set(false);
+                                        reactSearch.set("");
+                                        hover.set(false);
+                                        void p.w.react(p.message, ":" + custom().name + ":");
+                                      }}
+                                      style={{
+                                        flexDirection: "row",
+                                        alignItems: "center",
+                                        gap: 4,
+                                        paddingHorizontal: 6,
+                                        paddingVertical: 4,
+                                        borderRadius: 6,
+                                        cursor: "pointer",
+                                      }}
+                                      hoverStyle={{ backgroundColor: c().hover }}
+                                    >
+                                      <If when={src()}>
+                                        {(url) => <Image src={url()} style={{ width: 16, height: 16 }} />}
+                                      </If>
+                                      <Text style={{ fontSize: 12, color: c().ink }}>:{custom().name}:</Text>
+                                    </View>
+                                  );
+                                }}
+                              </Each>
+                            </View>
+                          </Scroll>
+                        </If>
+                      </View>
+                    </Popover>
                   </If>
                   <If when={p.w.canPost() && !p.message.placeholder && !isSystem()}>
                     <Tool
                       id="quote"
                       label={t("quote.action")}
                       icon="quote"
-                      action={() => p.w.quote(p.message)}
+                      action={() => {
+                        hover.set(false);
+                        p.w.quote(p.message);
+                      }}
                     />
                   </If>
                   <If when={!p.room.encrypted && !p.message.placeholder && !p.message.tmid && !isSystem()}>
@@ -1619,7 +2143,10 @@ function Row(p: {
                       id="reply-thread"
                       label={t("thread.reply")}
                       icon="thread"
-                      action={() => p.openThread(p.message)}
+                      action={() => {
+                        hover.set(false);
+                        p.openThread(p.message);
+                      }}
                     />
                   </If>
                   <If when={!p.room.encrypted && !p.message.placeholder && !isSystem()}>
@@ -1627,153 +2154,98 @@ function Row(p: {
                       id="forward"
                       label={t("message.forward")}
                       icon="forward"
-                      action={() => p.openForward(p.message)}
+                      action={() => {
+                        hover.set(false);
+                        p.openForward(p.message);
+                      }}
                     />
                   </If>
-                  <If when={p.w.canStar(p.message)}>
-                    <Tool
-                      id="star"
-                      label={starred() ? t("message.unstar") : t("message.star")}
-                      icon="star"
-                      filled={starred()}
-                      color={starred() ? "#e2951a" : undefined}
-                      action={() => void p.w.toggleStar(p.message)}
-                    />
-                  </If>
-                  <If when={p.w.canPin(p.message)}>
-                    <Tool
-                      id="pin"
-                      label={p.message.pinned ? t("message.unpin") : t("message.pin")}
-                      icon="pin"
-                      active={!!p.message.pinned}
-                      action={() => void p.w.togglePin(p.message)}
-                    />
-                  </If>
-                  <If when={copyText()}>
-                    <Tool label={t("message.copy")} icon="copy" action={() => void copy(copyText())} />
-                  </If>
-                  <If when={!p.message.placeholder}>
-                    <Tool
-                      id="copy-link"
-                      label={t("message.copyLink")}
-                      icon="link"
-                      action={() => void copy(quoteLink(p.w.client.base, p.room, p.message.id))}
-                    />
-                  </If>
-                  <If when={!mine() && !p.message.placeholder}>
-                    <Tool
-                      id="mark-unread"
-                      label={t("message.markUnread")}
-                      icon="unread"
-                      action={() => void p.w.markMessageUnread(p.message)}
-                    />
-                  </If>
-                  <If
-                    when={
-                      !mine() && p.message.username && p.room.section !== "direct" && !p.message.placeholder
-                    }
-                  >
-                    <Tool
-                      id="reply-dm"
-                      label={t("message.replyDm")}
-                      icon="user"
-                      action={() =>
-                        void p.w.replyInDirect(p.message).catch((e: unknown) => {
-                          if (alive) p.w.error.set(reason(e));
-                        })
+                  <If when={menuSections().length > 0}>
+                    <Popover
+                      open={moreOpen()}
+                      onOpenChange={({ open }) => {
+                        moreOpen.set(open);
+                        if (open) reacting.set(false);
+                      }}
+                      placement="bottom"
+                      align="end"
+                      offset={4}
+                      popupStyle={popupStyle}
+                      trigger={
+                        <View
+                          testID="message-more"
+                          role="button"
+                          accessibilityLabel={t("message.more")}
+                          accessibilityState={{ expanded: moreOpen() }}
+                          tooltip={<Tip text={t("message.more")} />}
+                          style={{
+                            width: 32,
+                            height: 32,
+                            flexShrink: 0,
+                            borderRadius: 7,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            cursor: "pointer",
+                            backgroundColor: moreOpen() ? c().tint : "transparent",
+                            ...pressTransition(),
+                          }}
+                          hoverStyle={{ backgroundColor: c().hover }}
+                          activeStyle={{ opacity: 0.78, scale: 0.94 }}
+                        >
+                          <Icon name="moreVertical" fill color={moreOpen() ? c().accent : c().text} />
+                        </View>
                       }
-                    />
-                  </If>
-                  <If when={!p.room.encrypted && !p.message.placeholder && !p.message.tmid && !isSystem()}>
-                    <Tool
-                      id="start-discussion"
-                      label={t("discussions.start")}
-                      icon="chat"
-                      action={() => p.onDiscuss(p.message)}
-                    />
-                  </If>
-                  <If when={!p.room.encrypted && !p.message.placeholder && !isSystem() && p.message.text}>
-                    <Tool
-                      id="translate-msg"
-                      label={t(showTranslated() ? "extra.showOriginal" : "extra.translate")}
-                      icon="translate"
-                      active={showTranslated()}
-                      action={() => void toggleTranslate()}
-                    />
-                  </If>
-                  <If when={!p.message.placeholder}>
-                    <Tool
-                      id="read-receipts"
-                      label={t("message.readReceipts")}
-                      icon="check"
-                      action={() => p.onReceipts(p.message)}
-                    />
-                  </If>
-                  <If when={!mine() && !p.message.placeholder}>
-                    <Tool
-                      id="report-msg"
-                      label={t("message.report")}
-                      icon="info"
-                      action={() => p.onReport(p.message)}
-                    />
-                  </If>
-                  <If when={p.w.canEdit(p.message)}>
-                    <Tool
-                      id="edit"
-                      label={t("message.edit")}
-                      icon="edit"
-                      action={() => p.w.edit(p.message)}
-                    />
-                  </If>
-                  <If when={p.w.canDelete(p.message)}>
-                    <Tool
-                      id="delete"
-                      label={t("message.delete")}
-                      icon="trash"
-                      color={c().accent}
-                      action={p.remove}
-                    />
-                  </If>
-                </View>
-                <If when={reacting()}>
-                  {() => {
-                    const reactMotion = popoverMotion();
-                    return (
-                      <View
-                        testID="quick-react-bar"
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          padding: 4,
-                          gap: 2,
-                          borderWidth: 1,
-                          borderRadius: 8,
-                          borderColor: c().border,
-                          backgroundColor: c().paper,
-                          ...reactMotion.style,
-                        }}
-                      >
-                        <Each of={quickReactions}>
-                          {(emoji) => (
-                            <View
-                              role="button"
-                              testID={"quick-react-" + emoji().replace(/:/g, "")}
-                              onPress={() => {
-                                reacting.set(false);
-                                void p.w.react(p.message, emoji());
-                              }}
-                              style={{ padding: 4, borderRadius: 6, cursor: "pointer", ...pressTransition() }}
-                              hoverStyle={{ backgroundColor: c().hover, scale: 1.15 }}
-                              activeStyle={{ scale: 0.9 }}
-                            >
-                              <Text style={{ fontSize: 16 }}>{reactionGlyph(emoji())}</Text>
+                    >
+                      <View testID="message-more-menu" style={{ minWidth: 184, paddingVertical: 2 }}>
+                        <Each of={menuSections()}>
+                          {(section, sIdx) => (
+                            <View>
+                              <If when={sIdx() > 0}>
+                                <View style={{ height: 1, backgroundColor: c().border, marginVertical: 4 }} />
+                              </If>
+                              <Each of={section()} key={(item) => item.id}>
+                                {(item) => (
+                                  <View
+                                    role="button"
+                                    testID={item().id}
+                                    accessibilityLabel={item().label}
+                                    onPress={() => item().action()}
+                                    style={{
+                                      flexDirection: "row",
+                                      alignItems: "center",
+                                      gap: 10,
+                                      height: 34,
+                                      paddingHorizontal: 10,
+                                      borderRadius: 6,
+                                      cursor: "pointer",
+                                      ...colorTransition(100),
+                                    }}
+                                    hoverStyle={{ backgroundColor: c().hover }}
+                                  >
+                                    <Icon
+                                      name={item().icon}
+                                      size={16}
+                                      fill={item().filled}
+                                      color={item().color ?? (item().danger ? c().accent : c().text)}
+                                    />
+                                    <Text
+                                      style={{
+                                        fontSize: 13,
+                                        color: item().danger ? c().accent : c().ink,
+                                      }}
+                                    >
+                                      {item().label}
+                                    </Text>
+                                  </View>
+                                )}
+                              </Each>
                             </View>
                           )}
                         </Each>
                       </View>
-                    );
-                  }}
-                </If>
+                    </Popover>
+                  </If>
+                </View>
               </View>
             );
           }}
@@ -1872,7 +2344,7 @@ export function Chat(p: {
     void p.w.openThread(message);
   };
   effect(() => {
-    if ((p.tool() === "more" || p.tool() === "export") && !p.w.exportAccess().allowed) closeExport();
+    if (p.tool() === "export" && !p.w.exportAccess().allowed) closeExport();
   });
   effect(() => {
     if (p.tool() !== "threads" && p.w.activeThread()) p.w.closeThread();
@@ -1958,6 +2430,167 @@ export function Chat(p: {
     if (tooLarge) p.w.error.set({ key: "error.tooLarge" });
     else if (readFailed) p.w.error.set({ key: "error.fileRead" });
   }
+  interface HeaderToolboxItem {
+    id: string;
+    label: string;
+    icon: Glyph;
+    group: string;
+    active: boolean;
+    action: () => void;
+  }
+  const openExport = () => {
+    deletion.set(null);
+    info.set(false);
+    p.w.activity.stopTyping();
+    selection.reset();
+    p.tool.set("export");
+  };
+  const headerActions = computed(() => {
+    const isDirect = p.room.section === "direct";
+    const isSingleDm = isDirect && !!p.room.username;
+    const list: HeaderToolboxItem[] = [
+      {
+        id: "info",
+        label: isSingleDm ? t("room.userInfo") : p.room.teamMain ? t("room.teamInfo") : t("room.info"),
+        icon: isSingleDm ? "user" : "info",
+        group: "info",
+        active: info(),
+        action: () => info.set(!info()),
+      },
+    ];
+    if (!p.room.encrypted) {
+      list.push({
+        id: "room-threads",
+        label: t("thread.list"),
+        icon: "thread",
+        group: "chat",
+        active: threading(),
+        action: () => (threading() ? closeThreads() : openThreadsList()),
+      });
+    }
+    if (p.room.teamMain && p.room.teamId) {
+      list.push({
+        id: "room-team-channels",
+        label: t("extra.teamChannels"),
+        icon: "hash",
+        group: "team",
+        active: p.tool() === "teamChannels",
+        action: () => openPanel("teamChannels"),
+      });
+    }
+    if (!p.room.encrypted) {
+      list.push({
+        id: "room-discussions",
+        label: t("discussions.title"),
+        icon: "discussion",
+        group: "chat",
+        active: p.tool() === "discussions",
+        action: () => openPanel("discussions"),
+      });
+    }
+    list.push({
+      id: "find",
+      label: t("room.find"),
+      icon: "search",
+      group: "search",
+      active: search(),
+      action: toggleSearch,
+    });
+    if (!p.room.encrypted && !isDirect) {
+      list.push({
+        id: "room-mentions",
+        label: t("mentions.title"),
+        icon: "at",
+        group: "chat",
+        active: p.tool() === "mentions",
+        action: () => openPanel("mentions"),
+      });
+    }
+    if (!isSingleDm) {
+      list.push({
+        id: "room-members",
+        label: p.room.teamMain ? t("room.teamMembers") : t("room.members"),
+        icon: "users",
+        group: "members",
+        active: p.tool() === "members",
+        action: () => openPanel("members"),
+      });
+    }
+    list.push({
+      id: "room-files",
+      label: t("files.title"),
+      icon: "clip",
+      group: "attachments",
+      active: p.tool() === "files",
+      action: () => openPanel("files"),
+    });
+    if (!p.room.encrypted) {
+      list.push(
+        {
+          id: "room-pinned",
+          label: t("room.pinnedList"),
+          icon: "pin",
+          group: "attachments",
+          active: p.tool() === "pinned",
+          action: () => openPanel("pinned"),
+        },
+        {
+          id: "room-starred",
+          label: t("room.starredList"),
+          icon: "star",
+          group: "attachments",
+          active: p.tool() === "starred",
+          action: () => openPanel("starred"),
+        },
+      );
+    }
+    list.push({
+      id: "room-settings",
+      label: t("room.notificationPrefs"),
+      icon: "bell",
+      group: "preferences",
+      active: p.tool() === "settings",
+      action: () => openPanel("settings"),
+    });
+    if (p.w.exportAccess().allowed) {
+      list.push({
+        id: "export-messages",
+        label: t("export.title"),
+        icon: "mail",
+        group: "preferences",
+        active: p.tool() === "export",
+        action: openExport,
+      });
+    }
+    if (p.w.canPrune(p.room)) {
+      list.push({
+        id: "room-prune-action",
+        label: t("room.pruneMessages"),
+        icon: "eraser",
+        group: "preferences",
+        active: false,
+        action: () => openPanel("settings"),
+      });
+    }
+    return list;
+  });
+  const headerVisibleCount = () => 6;
+  const visibleHeaderActions = computed(() => headerActions().slice(0, headerVisibleCount()));
+  const overflowHeaderSections = computed(() => {
+    const rest = headerActions().slice(headerVisibleCount());
+    const sections: HeaderToolboxItem[][] = [];
+    const byGroup = new Map<string, HeaderToolboxItem[]>();
+    for (const item of rest) {
+      let bucket = byGroup.get(item.group);
+      if (!bucket) {
+        bucket = [];
+        byGroup.set(item.group, bucket);
+        sections.push(bucket);
+      }
+      bucket.push(item);
+    }
+    return sections;
+  });
   cleanup(keymap.bind("mod+f", toggleSearch));
   const firstUnreadId = () => p.w.firstUnreadId();
   return (
@@ -2007,6 +2640,7 @@ export function Chat(p: {
               </View>
             );
           })()}
+          <Avatar name={p.room.name} src={p.w.roomAvatarOf(p.room)} size={26} square />
           <Icon name={roomIcon(p.room)} color={c().ink} />
           <Text
             style={{
@@ -2035,56 +2669,123 @@ export function Chat(p: {
             </Text>
           </If>
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 }}>
           <Tool
-            label={t("room.members")}
-            id="room-members"
-            icon="users"
-            active={p.tool() === "members"}
-            action={() => openPanel("members")}
+            label={t("call.title")}
+            id="room-videoconf"
+            icon="video"
+            active={p.tool() === "videoconf"}
+            tooltipPlacement="bottom"
+            action={() => openPanel("videoconf")}
           />
-          <If when={!p.room.encrypted}>
-            <Tool
-              label={t("thread.list")}
-              id="room-threads"
-              icon="thread"
-              active={threading()}
-              action={() => (threading() ? closeThreads() : openThreadsList())}
-            />
-            <Tool
-              label={t("room.pinnedList")}
-              id="room-pinned"
-              icon="pin"
-              active={p.tool() === "pinned"}
-              action={() => openPanel("pinned")}
-            />
-            <Tool
-              label={t("room.starredList")}
-              id="room-starred"
-              icon="star"
-              active={p.tool() === "starred"}
-              action={() => openPanel("starred")}
-            />
-          </If>
-          <Tool
-            label={t("room.info")}
-            id="info"
-            icon="info"
-            active={info()}
-            action={() => info.set(!info())}
-          />
-          <Tool label={t("room.find")} id="find" icon="search" active={search()} action={toggleSearch} />
-          <If when={p.w.exportAccess().allowed}>
-            <ExportMenu
-              tool={p.tool}
-              open={() => {
-                deletion.set(null);
-                info.set(false);
-                p.w.activity.stopTyping();
-                selection.reset();
-                p.tool.set("export");
+          <View style={{ width: 1, height: 18, backgroundColor: c().line, marginHorizontal: 3 }} />
+          <Each of={visibleHeaderActions()} key={(item) => item.id}>
+            {(item) => (
+              <Tool
+                label={item().label}
+                id={item().id}
+                icon={item().icon}
+                active={item().active}
+                tooltipPlacement="bottom"
+                action={item().action}
+              />
+            )}
+          </Each>
+          <If when={overflowHeaderSections().length > 0}>
+            <Popover
+              open={p.tool() === "more"}
+              onOpenChange={({ open }) => {
+                if (open) p.tool.set("more");
+                else if (p.tool() === "more") p.tool.set(null);
               }}
-            />
+              placement="bottom"
+              align="end"
+              offset={4}
+              popupStyle={{
+                backgroundColor: c().paper,
+                borderRadius: 8,
+                borderWidth: 1,
+                borderColor: c().border,
+                padding: 4,
+                boxShadow: "0 4px 18px #11182724",
+              }}
+              trigger={
+                <View
+                  testID="room-more"
+                  role="button"
+                  accessibilityLabel={t("export.more")}
+                  accessibilityState={{ expanded: p.tool() === "more" }}
+                  tooltip={<Tip text={t("export.more")} placement="bottom" />}
+                  style={{
+                    width: 32,
+                    height: 32,
+                    flexShrink: 0,
+                    borderRadius: 7,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    cursor: "pointer",
+                    backgroundColor: p.tool() === "more" ? c().tint : "transparent",
+                    ...pressTransition(),
+                  }}
+                  hoverStyle={{ backgroundColor: c().hover }}
+                  activeStyle={{ opacity: 0.78, scale: 0.94 }}
+                >
+                  <Icon name="moreVertical" fill color={p.tool() === "more" ? c().accent : c().text} />
+                </View>
+              }
+            >
+              <View testID="room-more-menu" style={{ minWidth: 186, paddingVertical: 2 }}>
+                <Each of={overflowHeaderSections()}>
+                  {(section, sIdx) => (
+                    <View>
+                      <If when={sIdx() > 0}>
+                        <View style={{ height: 1, backgroundColor: c().border, marginVertical: 4 }} />
+                      </If>
+                      <Each of={section()} key={(item) => item.id}>
+                        {(item) => (
+                          <View
+                            testID={item().id}
+                            role="button"
+                            accessibilityLabel={item().label}
+                            onPress={() => {
+                              if (p.tool() === "more") p.tool.set(null);
+                              item().action();
+                            }}
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 10,
+                              height: 34,
+                              paddingHorizontal: 10,
+                              borderRadius: 6,
+                              cursor: "pointer",
+                              backgroundColor: item().active ? c().tint : "transparent",
+                              ...colorTransition(100),
+                            }}
+                            hoverStyle={{ backgroundColor: c().hover }}
+                          >
+                            <Icon
+                              name={item().icon}
+                              size={16}
+                              color={item().active ? c().accent : c().text}
+                            />
+                            <Text
+                              style={{
+                                fontSize: 13,
+                                color: item().active ? c().accent : c().ink,
+                                fontWeight: item().active ? 600 : 400,
+                              }}
+                            >
+                              {item().label}
+                            </Text>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </Popover>
           </If>
         </View>
       </View>
@@ -2150,26 +2851,14 @@ export function Chat(p: {
                 {p.w.client.base} · {t(`status.${p.w.status()}`)}
               </Text>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingTop: 2 }}>
-                <Action id="room-files" label={t("files.title")} action={() => openPanel("files")} />
-                <Action id="room-mentions" label={t("mentions.title")} action={() => openPanel("mentions")} />
-                <If when={!p.room.encrypted}>
+                <If when={p.room.section === "direct" && p.room.username}>
                   <Action
-                    id="room-discussions"
-                    label={t("discussions.title")}
-                    action={() => openPanel("discussions")}
-                  />
-                </If>
-                <Action id="room-videoconf" label={t("call.title")} action={() => openPanel("videoconf")} />
-                <Action
-                  id="room-settings"
-                  label={t("roomSettings.title")}
-                  action={() => openPanel("settings")}
-                />
-                <If when={p.room.teamId}>
-                  <Action
-                    id="room-team-channels"
-                    label={t("extra.teamChannels")}
-                    action={() => openPanel("teamChannels")}
+                    id="room-user-card"
+                    label={t("room.userInfo")}
+                    action={() => {
+                      info.set(false);
+                      selectedUser.set(p.room.username!);
+                    }}
                   />
                 </If>
                 <Action

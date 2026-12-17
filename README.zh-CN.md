@@ -131,6 +131,6 @@ pnpm build
 | macOS   | `nsh package --target macos --sign - --out dist` |
 | Windows | `nsh package --target windows --out dist`        |
 
-[Linux 打包脚本](scripts/package-linux.ts)会在应用目录和压缩包内生成 `rocketchatnsh.desktop`、`rocketchatnsh.png` 和 `rocketchatnsh.metainfo.xml`，保留原有 GTK 应用 ID 和窗口类名。
+[Linux 打包脚本](scripts/package-linux.ts)会在应用目录和压缩包内生成 `rocketchatnsh.desktop`、`rocketchatnsh.png`、`io.github.ywenhao.rocketchatnsh.png` 和 `rocketchatnsh.metainfo.xml`，让 Wayland/XDG 任务栏与协议注册自动识别应用图标，并保留原有 GTK 应用 ID 和窗口类名。
 
 [桌面端 CI](.github/workflows/ci.yml) 在分支推送和 PR 时通过 [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) 安装固定版本，运行质量检查和三平台无界面测试与构建（不生成安装包）。[发布工作流](.github/workflows/release.yml) 仅在推送 `v*` 标签（如运行 `pnpm release`）时触发，校验版本号一致后在 Linux x64、macOS arm64/x64（使用 `--sign -` 临时签名）和 Windows x64 上打包并核对图标，使用 `git-cliff`（[cliff.toml](cliff.toml)）自动生成发布说明并连同 `SHA256SUMS.txt` 发布到 GitHub Releases。发行包暂未配置正式开发者签名或公证。

@@ -6,6 +6,7 @@ import type {
   TextViewBlock,
   TextViewDocument,
 } from "nsh/base";
+import { reactionGlyph, shortnameToUnicode } from "./reactions";
 
 export function webLink(value: unknown): string | undefined {
   if (typeof value !== "string" || !/^https?:\/\/[^\s]+$/i.test(value)) return;
@@ -180,7 +181,9 @@ function displayInline(node: Node): TextViewInline {
   const value = node.text ?? "";
   const marks = node.marks ?? [];
   const hasCode = marks.some((m) => m.type === "code");
-  let span: TextViewInline = hasCode ? { type: "code", code: value } : { type: "text", text: value };
+  let span: TextViewInline = hasCode
+    ? { type: "code", code: value }
+    : { type: "text", text: shortnameToUnicode(value) };
   for (const mark of marks) {
     switch (mark.type) {
       case "code":
@@ -233,6 +236,156 @@ function displayBlock(node: Node): TextViewBlock {
   }
 }
 
+function wrapMarks(
+  span: TextViewInline,
+  marks: readonly ("bold" | "italic" | "strike" | { link: string })[],
+): TextViewInline {
+  let out = span;
+  for (let i = marks.length - 1; i >= 0; i--) {
+    const mark = marks[i];
+    if (typeof mark === "object") {
+      out = { type: "link", url: mark.link, content: [out] };
+    } else {
+      out = {
+        type: mark === "bold" ? "strong" : mark === "italic" ? "emphasis" : "strikethrough",
+        content: [out],
+      };
+    }
+  }
+  return out;
+}
+
+function displayAstInlines(
+  nodes: Inlines[],
+  marks: readonly ("bold" | "italic" | "strike" | { link: string })[] = [],
+): TextViewInline[] {
+  const out: TextViewInline[] = [];
+  for (const node of nodes) {
+    switch (node.type) {
+      case "PLAIN_TEXT":
+        if (node.value) out.push(wrapMarks({ type: "text", text: shortnameToUnicode(node.value) }, marks));
+        break;
+      case "BOLD":
+        out.push(...displayAstInlines(node.value, [...marks, "bold"]));
+        break;
+      case "ITALIC":
+        out.push(...displayAstInlines(node.value, [...marks, "italic"]));
+        break;
+      case "STRIKE":
+        out.push(...displayAstInlines(node.value, [...marks, "strike"]));
+        break;
+      case "INLINE_CODE":
+        out.push(wrapMarks({ type: "code", code: node.value.value }, marks));
+        break;
+      case "LINK": {
+        const { src, label } = node.value;
+        const href = webLink(src.value);
+        const children = Array.isArray(label) ? label : [label];
+        if (href) out.push(...displayAstInlines(children, [...marks, { link: href }]));
+        else out.push(...displayAstInlines(children, marks));
+        break;
+      }
+      case "MENTION_USER": {
+        const value = node.value.value;
+        out.push(
+          wrapMarks(
+            {
+              type: "custom",
+              name: "mention",
+              attributes: { kind: "user", value },
+              text: "@" + value,
+            },
+            marks,
+          ),
+        );
+        break;
+      }
+      case "MENTION_CHANNEL": {
+        const value = node.value.value;
+        out.push(
+          wrapMarks(
+            {
+              type: "custom",
+              name: "mention",
+              attributes: { kind: "channel", value },
+              text: "#" + value,
+            },
+            marks,
+          ),
+        );
+        break;
+      }
+      case "EMOJI": {
+        const glyph = node.value ? reactionGlyph(":" + node.shortCode + ":") : node.unicode;
+        if (glyph) out.push(wrapMarks({ type: "text", text: glyph }, marks));
+        break;
+      }
+      default:
+        throw new Error("Unsupported inline");
+    }
+  }
+  return out;
+}
+
+function joinDisplayParagraphs(blocks: TextViewBlock[]): TextViewBlock[] {
+  const result: TextViewBlock[] = [];
+  for (const next of blocks) {
+    const last = result.at(-1);
+    if (last?.type === "paragraph" && next.type === "paragraph") {
+      last.content.push({ type: "break" }, ...next.content);
+    } else {
+      result.push(next);
+    }
+  }
+  return result;
+}
+
+function displayAstBlock(node: Root[number]): TextViewBlock {
+  switch (node.type) {
+    case "PARAGRAPH":
+    case "BIG_EMOJI":
+      return { type: "paragraph", content: displayAstInlines(node.value) };
+    case "LINE_BREAK":
+      return { type: "paragraph", content: [] };
+    case "QUOTE":
+      return { type: "blockquote", children: joinDisplayParagraphs(node.value.map(displayAstBlock)) };
+    case "HEADING":
+      return {
+        type: "heading",
+        level: node.level as 1 | 2 | 3 | 4,
+        content: displayAstInlines(node.value),
+      };
+    case "CODE":
+      return {
+        type: "codeBlock",
+        code: node.value.map((line) => line.value.value).join("\n"),
+        language: typeof node.language === "string" && /^[\w.+#-]+$/.test(node.language) ? node.language : "",
+        wrap: true,
+      };
+    case "ORDERED_LIST":
+    case "UNORDERED_LIST":
+      return {
+        type: "list",
+        ordered: node.type === "ORDERED_LIST",
+        start: node.type === "ORDERED_LIST" ? (node.value[0]?.number ?? 1) : 1,
+        items: node.value.map((item) => ({
+          children: [
+            { type: "paragraph", content: displayAstInlines(item.value) },
+            ...(item.nested ?? []).map(displayAstBlock),
+          ],
+        })),
+      };
+    default:
+      throw new Error("Unsupported block");
+  }
+}
+
 export function displayMessage(source: string): TextViewDocument {
+  try {
+    const blocks = parse(source, { colors: false, emoticons: false }).map(displayAstBlock);
+    if (blocks.length) return { blocks: joinDisplayParagraphs(blocks) };
+  } catch {
+    // Fall back to safe plain-text block conversion for malformed or unsupported AST nodes.
+  }
   return { blocks: (messageDocument(source).content ?? []).map(displayBlock) };
 }

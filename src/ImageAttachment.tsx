@@ -27,7 +27,7 @@ import {
 } from "./MediaAttachment";
 import { reason, type Client } from "./protocol";
 import { palette as c } from "./theme";
-import { Action, Icon, Tool } from "./ui";
+import { Action, Icon, Tip, Tool } from "./ui";
 import type { Workspace } from "./workspace";
 
 export function FileIcon(p: { file: File }) {
@@ -69,7 +69,7 @@ function LoadButton(p: { retry?: boolean; load: () => void }) {
       role="button"
       testID={p.retry ? "image-retry" : "image-load"}
       accessibilityLabel={label()}
-      tooltip={label()}
+      tooltip={<Tip text={label()} />}
       onPress={p.load}
       style={{ ...fill, alignItems: "center", justifyContent: "center", gap: 6, cursor: "pointer" }}
       hoverStyle={{ backgroundColor: c().hover }}
@@ -337,7 +337,7 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
           testID="image-toggle"
           role="button"
           accessibilityLabel={t(open() ? "image.collapse" : "image.expand")}
-          tooltip={t(open() ? "image.collapse" : "image.expand")}
+          tooltip={<Tip text={t(open() ? "image.collapse" : "image.expand")} />}
           onPress={() => expanded.set(!open())}
           style={{
             flexDirection: "row",

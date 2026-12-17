@@ -11,7 +11,7 @@ import {
   windowSize,
   type Signal,
 } from "nsh";
-import { DatePicker, Input, Popover, Select } from "nsh/base";
+import { DatePicker, Input, Select } from "nsh/base";
 import { openPath, revealPath } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import {
@@ -28,7 +28,6 @@ import { panelMotion } from "./motion";
 import { reason, RequestError, type Message } from "./protocol";
 import { palette as c } from "./theme";
 import { Action, Icon, Tool } from "./ui";
-import type { RoomTool } from "./RoomPanels";
 import type { Workspace } from "./workspace";
 
 export const panelWidth = () => (windowSize().width < 800 ? 282 : 326);
@@ -54,65 +53,6 @@ const popup = () =>
     padding: 5,
     boxShadow: "0 4px 18px #11182720",
   }) as const;
-
-export function ExportMenu(p: { tool: Signal<RoomTool>; open: () => void }) {
-  return (
-    <Popover
-      open={p.tool() === "more"}
-      onOpenChange={({ open }) => {
-        if (open) p.tool.set("more");
-        else if (p.tool() === "more") p.tool.set(null);
-      }}
-      placement="bottom"
-      align="end"
-      offset={4}
-      popupStyle={popup()}
-      trigger={
-        <View
-          testID="room-more"
-          role="button"
-          accessibilityLabel={t("export.more")}
-          tooltip={t("export.more")}
-          style={{
-            width: 32,
-            height: 32,
-            flexShrink: 0,
-            borderRadius: 7,
-            alignItems: "center",
-            justifyContent: "center",
-            cursor: "pointer",
-            backgroundColor: p.tool() === "more" || p.tool() === "export" ? c().tint : "transparent",
-          }}
-          hoverStyle={{ backgroundColor: c().hover }}
-        >
-          <Icon
-            name="more"
-            fill
-            color={p.tool() === "more" || p.tool() === "export" ? c().accent : c().text}
-          />
-        </View>
-      }
-    >
-      <View
-        testID="export-messages"
-        role="button"
-        onPress={p.open}
-        style={{
-          ...row,
-          paddingHorizontal: 12,
-          height: 36,
-          minWidth: 176,
-          borderRadius: 6,
-          cursor: "pointer",
-        }}
-        hoverStyle={{ backgroundColor: c().hover }}
-      >
-        <Icon name="mail" size={17} />
-        <Text style={{ fontSize: 14, color: c().ink }}>{t("export.title")}</Text>
-      </View>
-    </Popover>
-  );
-}
 
 export function useExportSelection(w: Workspace) {
   const method = signal<ExportMethod>("email");

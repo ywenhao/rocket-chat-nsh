@@ -1,9 +1,12 @@
-export type ReactionMap = Record<string, { usernames: string[] }>;
+import { allPickerEmojis, emojiShortcodeMap } from "./emojiData";
 
-interface ReactionItem {
+export type ReactionMap = Record<string, { usernames: string[]; names?: string[] }>;
+
+export interface ReactionItem {
   emoji: string;
   glyph: string;
   usernames: string[];
+  names?: string[];
   count: number;
   reacted: boolean;
 }
@@ -19,41 +22,52 @@ export const quickReactions = [
   ":thinking:",
 ] as const;
 
-const emojiMap: Record<string, string> = {
-  ":thumbsup:": "👍",
-  ":+1:": "👍",
-  ":thumbsdown:": "👎",
-  ":-1:": "👎",
-  ":heart:": "❤️",
-  ":smile:": "😄",
-  ":grinning:": "😀",
-  ":joy:": "😂",
-  ":laughing:": "😆",
-  ":blush:": "😊",
-  ":wink:": "😉",
-  ":tada:": "🎉",
-  ":rocket:": "🚀",
-  ":fire:": "🔥",
-  ":clap:": "👏",
-  ":thinking:": "🤔",
-  ":eyes:": "👀",
-  ":100:": "💯",
-  ":sparkles:": "✨",
-  ":pray:": "🙏",
-  ":ok_hand:": "👌",
-  ":wave:": "👋",
-  ":sob:": "😭",
-  ":sweat_smile:": "😅",
-  ":white_check_mark:": "✅",
-  ":check:": "✅",
-  ":x:": "❌",
-  ":warning:": "⚠️",
-  ":star:": "⭐",
-  ":partying_face:": "🥳",
-};
+export function stripColons(shortcode: string): string {
+  return shortcode.startsWith(":") && shortcode.endsWith(":") && shortcode.length > 2
+    ? shortcode.slice(1, -1)
+    : shortcode;
+}
 
 export function reactionGlyph(shortcode: string): string {
-  return emojiMap[shortcode.toLowerCase()] ?? shortcode;
+  const key = stripColons(shortcode).toLowerCase();
+  return emojiShortcodeMap()[key] ?? shortcode;
+}
+
+export function shortnameToUnicode(text: string): string {
+  if (!text.includes(":")) return text;
+  const map = emojiShortcodeMap();
+  return text.replace(/:([a-zA-Z0-9_+-]+):/g, (match, code: string) => map[code.toLowerCase()] ?? match);
+}
+
+export function searchPickerEmojis(query: string, limit = 64): readonly (readonly [string, string])[] {
+  const all = allPickerEmojis();
+  const q = query.trim().replace(/^:|:$/g, "").toLowerCase();
+  if (!q) return all.slice(0, limit);
+  const starts: (readonly [string, string])[] = [];
+  const contains: (readonly [string, string])[] = [];
+  for (const pair of all) {
+    const code = pair[0].toLowerCase();
+    if (code.startsWith(q)) starts.push(pair);
+    else if (code.includes(q)) contains.push(pair);
+    if (starts.length >= limit) break;
+  }
+  return starts.length >= limit ? starts.slice(0, limit) : [...starts, ...contains].slice(0, limit);
+}
+
+export function customEmojiUrl(
+  base: string,
+  shortcode: string,
+  list: readonly { name: string; aliases: string[]; extension: string }[],
+): string | undefined {
+  if (!base || !list.length) return undefined;
+  const target = stripColons(shortcode).toLowerCase();
+  if (!target) return undefined;
+  const match = list.find(
+    (item) =>
+      item.name.toLowerCase() === target || item.aliases.some((alias) => alias.toLowerCase() === target),
+  );
+  if (!match?.extension) return undefined;
+  return `${base.replace(/\/+$/, "")}/emoji-custom/${encodeURIComponent(match.name)}.${encodeURIComponent(match.extension)}`;
 }
 
 export function decodeReactions(value: unknown): ReactionMap | undefined {
@@ -62,11 +76,26 @@ export function decodeReactions(value: unknown): ReactionMap | undefined {
   let hasAny = false;
   for (const [emoji, raw] of Object.entries(value as Record<string, unknown>)) {
     if (!emoji || !raw || typeof raw !== "object") continue;
-    const usernames = (raw as { usernames?: unknown }).usernames;
+    const rawObj = raw as { usernames?: unknown; names?: unknown };
+    const usernames = rawObj.usernames;
     if (!Array.isArray(usernames)) continue;
-    const clean = [...new Set(usernames.filter((u): u is string => typeof u === "string" && !!u))];
+    const rawNames = Array.isArray(rawObj.names) ? rawObj.names : undefined;
+    const clean: string[] = [];
+    const cleanNames: string[] = [];
+    const seen = new Set<string>();
+    for (let i = 0; i < usernames.length; i++) {
+      const u = usernames[i];
+      if (typeof u !== "string" || !u || seen.has(u)) continue;
+      seen.add(u);
+      clean.push(u);
+      if (rawNames) {
+        const n = rawNames[i];
+        cleanNames.push(typeof n === "string" && n.trim() ? n.trim() : "");
+      }
+    }
     if (!clean.length) continue;
-    result[emoji] = { usernames: clean };
+    const hasNames = rawNames && cleanNames.some(Boolean);
+    result[emoji] = hasNames ? { usernames: clean, names: cleanNames } : { usernames: clean };
     hasAny = true;
   }
   return hasAny ? result : undefined;
@@ -78,13 +107,15 @@ export function reactionList(reactions: ReactionMap | undefined, selfUsername: s
   for (const [emoji, data] of Object.entries(reactions)) {
     const usernames = data?.usernames ?? [];
     if (!usernames.length) continue;
-    list.push({
+    const item: ReactionItem = {
       emoji,
       glyph: reactionGlyph(emoji),
       usernames,
       count: usernames.length,
       reacted: !!selfUsername && usernames.includes(selfUsername),
-    });
+    };
+    if (data.names?.length) item.names = data.names;
+    list.push(item);
   }
   return list;
 }
@@ -93,15 +124,65 @@ export function toggleReactionMap(
   reactions: ReactionMap | undefined,
   emoji: string,
   username: string,
+  displayName?: string,
 ): { next: ReactionMap | undefined; shouldReact: boolean } {
-  const current = reactions?.[emoji]?.usernames ?? [];
-  const reacted = current.includes(username);
+  const entry = reactions?.[emoji];
+  const current = entry?.usernames ?? [];
+  const currentNames = entry?.names;
+  const index = current.indexOf(username);
+  const reacted = index >= 0;
   const nextUsers = reacted ? current.filter((u) => u !== username) : [...current, username];
+  let nextNames: string[] | undefined;
+  if (currentNames?.length) {
+    nextNames = reacted
+      ? currentNames.filter((_, i) => i !== index)
+      : [...currentNames, displayName?.trim() || username];
+  }
   const copy: ReactionMap = { ...reactions };
-  if (nextUsers.length) copy[emoji] = { usernames: nextUsers };
-  else delete copy[emoji];
+  if (nextUsers.length) {
+    copy[emoji] = nextNames?.some(Boolean)
+      ? { usernames: nextUsers, names: nextNames }
+      : { usernames: nextUsers };
+  } else {
+    delete copy[emoji];
+  }
   return {
     next: Object.keys(copy).length ? copy : undefined,
     shouldReact: !reacted,
   };
+}
+
+export interface ReactionTooltipCopy {
+  you: (emoji: string) => string;
+  youAndUsers: (users: string, emoji: string) => string;
+  users: (users: string, emoji: string) => string;
+  youAndMore: (users: string, count: number, emoji: string) => string;
+  usersAndMore: (users: string, count: number, emoji: string) => string;
+}
+
+export function formatReactionTooltip(
+  item: ReactionItem,
+  selfUsername: string,
+  resolveName: (username: string) => string | undefined,
+  copy: ReactionTooltipCopy,
+): string {
+  const others: string[] = [];
+  for (let i = 0; i < item.usernames.length; i++) {
+    const username = item.usernames[i];
+    if (selfUsername && username === selfUsername) continue;
+    const named = item.names?.[i]?.trim() || resolveName(username)?.trim();
+    others.push(named || "@" + username);
+  }
+  const emoji = item.emoji;
+  if (others.length === 0) {
+    if (item.reacted) return copy.you(emoji);
+    return copy.users(item.usernames.map((u) => "@" + u).join(", "), emoji);
+  }
+  if (others.length > 10) {
+    const shown = others.slice(0, 10).join(", ");
+    const extra = others.length - 10;
+    return item.reacted ? copy.youAndMore(shown, extra, emoji) : copy.usersAndMore(shown, extra, emoji);
+  }
+  const shown = others.join(", ");
+  return item.reacted ? copy.youAndUsers(shown, emoji) : copy.users(shown, emoji);
 }

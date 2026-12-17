@@ -29,6 +29,9 @@ const light = {
   railMuted: "#acb6c6",
   field: "#252a33",
   divider: "#48505f",
+  mentionAllBg: "#fef3c7",
+  mentionAllText: "#92400e",
+  roleBg: "#e4e7ea",
 };
 const dark: typeof light = {
   paper: "#191e28",
@@ -56,6 +59,9 @@ const dark: typeof light = {
   railMuted: "#98a7c0",
   field: "#202635",
   divider: "#323b4b",
+  mentionAllBg: "#4a3619",
+  mentionAllText: "#f6c967",
+  roleBg: "#2e3545",
 };
 export const palette = () => (colorScheme() === "dark" ? dark : light);
 

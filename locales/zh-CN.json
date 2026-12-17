@@ -25,10 +25,43 @@
     "expired": "登录已过期"
   },
   "section": {
+    "unread": "未读",
     "favorites": "收藏",
     "teams": "团队",
     "channels": "频道",
-    "direct": "私聊消息"
+    "direct": "私聊消息",
+    "conversations": "会话"
+  },
+  "sidebar": {
+    "display": "显示",
+    "extended": "已扩展",
+    "medium": "中",
+    "condensed": "简明",
+    "hideAvatars": "隐藏头像",
+    "sortBy": "排序方式",
+    "activity": "活动",
+    "alphabetical": "按英文字母顺序",
+    "groupBy": "分组依据",
+    "unreadOnTop": "未读在最上面",
+    "favorites": "收藏",
+    "types": "类型"
+  },
+  "createNew": {
+    "title": "新建",
+    "direct": "私聊消息",
+    "discussion": "讨论",
+    "channel": "频道",
+    "team": "团队",
+    "browse": "浏览频道"
+  },
+  "home": {
+    "welcome": "欢迎回到 %{workspace}",
+    "subtitle": "快速进入常用会话、浏览目录或新建沟通空间。",
+    "unreadRooms": "%{count} 个未读会话",
+    "totalRooms": "共 %{count} 个会话",
+    "quickActions": "快捷操作",
+    "recentRooms": "最近活跃",
+    "backToChat": "返回会话"
   },
   "nav": {
     "account": "账号与设置",
@@ -39,6 +72,9 @@
     "empty": "暂无已加入的聊天室",
     "refresh": "刷新",
     "toggle": "展开或收起会话列表",
+    "home": "主页",
+    "display": "显示",
+    "createNew": "新建",
     "refreshAll": "刷新会话和消息",
     "search": "搜索聊天室",
     "clear": "清除搜索",
@@ -48,8 +84,7 @@
     "noRooms": "暂无会话",
     "settings": "设置",
     "channels": "频道",
-    "teams": "团队",
-    "unreadOnly": "仅看未读"
+    "teams": "团队"
   },
   "login": {
     "back": "返回",
@@ -142,7 +177,7 @@
     "send": "发送",
     "dropHint": "松开以添加为附件",
     "fileCaption": "附件说明（可选）",
-    "searchEmoji": "搜索自定义表情…",
+    "searchEmoji": "搜索表情…",
     "recentEmoji": "最近使用"
   },
   "message": {
@@ -153,7 +188,12 @@
     "edited": "已编辑",
     "copied": "已复制",
     "copy": "复制",
+    "copyText": "复制文本",
     "copyLink": "复制链接",
+    "more": "更多",
+    "follow": "关注消息",
+    "unfollow": "取消关注消息",
+    "reactions": "反应",
     "edit": "编辑",
     "delete": "删除",
     "confirm": "确定删除这条消息？",
@@ -162,18 +202,26 @@
     "pin": "置顶",
     "unpin": "取消置顶",
     "pinned": "已置顶",
-    "star": "星标",
-    "unstar": "取消星标",
-    "starred": "已星标",
-    "forward": "转发",
-    "markUnread": "从此消息标为未读",
+    "star": "标星",
+    "unstar": "取消标星",
+    "starred": "已标星",
+    "forward": "转发消息",
+    "markUnread": "标记为未读",
     "reactedBy": "%{emoji} · %{users}",
-    "replyDm": "私聊回复",
-    "report": "举报消息",
+    "reactionYou": "你使用 %{emoji} 作出反应",
+    "reactionYouAndUsers": "你和 %{users} 使用 %{emoji} 作出反应",
+    "reactionUsers": "%{users} 使用 %{emoji} 作出反应",
+    "reactionYouAndMore": "你、%{users} 及另外 %{count} 人使用 %{emoji} 作出反应",
+    "reactionUsersAndMore": "%{users} 及另外 %{count} 人使用 %{emoji} 作出反应",
+    "replyDm": "在私聊中回复",
+    "report": "举报",
     "reportReason": "填写举报原因",
     "reportSubmit": "提交举报",
     "readReceipts": "已读回执",
-    "noReceipts": "暂无已读记录。"
+    "noReceipts": "暂无已读记录。",
+    "roomRoles": "Room roles: %{roles}",
+    "workspaceRoles": "Workspace roles: %{roles}",
+    "bot": "Bot"
   },
   "quote": {
     "action": "引用回复",
@@ -194,7 +242,9 @@
   },
   "mention": {
     "all": "通知所有人",
-    "here": "通知在线成员"
+    "here": "通知在线成员",
+    "allTooltip": "提及所有房间成员",
+    "hereTooltip": "提及在线房间成员"
   },
   "export": {
     "weekdays": "日,一,二,三,四,五,六",
@@ -245,7 +295,9 @@
     "unfavorite": "取消收藏",
     "favorite": "收藏",
     "info": "会话信息",
-    "find": "查找已加载的消息",
+    "teamInfo": "团队信息",
+    "userInfo": "用户信息",
+    "find": "搜索消息",
     "noTopic": "暂无话题",
     "search": "在已加载的消息中查找",
     "match": "%{count} 条",
@@ -257,8 +309,11 @@
     "noMatches": "没有匹配的消息",
     "noMessages": "暂无消息",
     "members": "成员列表",
-    "pinnedList": "置顶消息",
+    "teamMembers": "团队成员",
+    "pinnedList": "已固定的信息",
     "starredList": "星标消息",
+    "notificationPrefs": "通知首选项",
+    "pruneMessages": "修剪消息",
     "serverSearch": "服务端全文搜索",
     "serverSearchHint": "在服务端搜索整个会话历史",
     "searchAction": "搜索",

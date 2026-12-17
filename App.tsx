@@ -37,13 +37,13 @@ import { Settings } from "./src/Settings";
 import { noticeText, useLanguage, type Notice } from "./src/language";
 import { logEvent, sanitizeLogText } from "./src/logger";
 import { Chat } from "./src/Chat";
-import { Sidebar, SignIn, TabStrip, Toolbar } from "./src/Navigation";
+import { HomeView, Sidebar, SignIn, TabStrip, Toolbar } from "./src/Navigation";
 import { setupNotifications } from "./src/notifications";
 import { dismissTopOverlay, hasOpenDialog } from "./src/overlay";
 import { RequestError } from "./src/protocol";
 import { clearQueuedMessages } from "./src/queue";
 import { UserCardDialog, type RoomTool } from "./src/RoomPanels";
-import { RoomDialog } from "./src/Rooms";
+import { RoomDialog, type RoomDialogTab } from "./src/Rooms";
 import { loadSessions, persistSessions, type SavedSession } from "./src/sessions";
 import { palette as c, useAppearance } from "./src/theme";
 import { setupTray } from "./src/tray";
@@ -62,7 +62,20 @@ function App() {
   const loginInitial = signal("");
   const signingIn = () => adding() || !current();
   const account = signal(false);
+  const showHome = signal(false);
   const creatingRoom = signal(false);
+  const roomDialogTab = signal<RoomDialogTab>("dm");
+  function openCreateRoom(tab: RoomDialogTab = "dm") {
+    roomDialogTab.set(tab);
+    creatingRoom.set(true);
+  }
+  function openDiscussionPanel() {
+    const active = current();
+    if (!active) return;
+    showHome.set(false);
+    if (!active.room() && active.rooms().length) active.select(active.rooms()[0].id);
+    roomTool.set("discussions");
+  }
   const showDownloads = signal(false);
   const showDiagnostics = signal(false);
   const diagnosticsTab = signal<"logs" | "server" | "about">("logs");
@@ -96,6 +109,7 @@ function App() {
     else if (creatingRoom()) creatingRoom.set(false);
     else if (account()) account.set(false);
     else if (roomTool()) roomTool.set(null);
+    else if (showHome()) showHome.set(false);
     else if (adding() && current()) {
       loginInitial.set("");
       adding.set(false);
@@ -167,6 +181,7 @@ function App() {
 
   function activate(workspace: Workspace | null, persist = true) {
     batch(() => {
+      showHome.set(false);
       roomTool.set(null);
       creatingRoom.set(false);
       showDirectory.set(false);
@@ -246,6 +261,7 @@ function App() {
   function choose(id?: string) {
     const active = current();
     if (!id || !active) return;
+    showHome.set(false);
     roomTool.set(null);
     active.select(id);
     notifications.clearRoom(active.key, id);
@@ -261,6 +277,7 @@ function App() {
   }
   function openLogin(initial = "") {
     batch(() => {
+      showHome.set(false);
       roomTool.set(null);
       creatingRoom.set(false);
       showDirectory.set(false);
@@ -351,7 +368,7 @@ function App() {
     workspaces: () =>
       spaces().map((w) => ({
         key: w.key,
-        name: w.name,
+        name: w.displayName(),
         active: !signingIn() && current() === w,
         select: () => activate(w),
       })),
@@ -509,7 +526,10 @@ function App() {
               }}
               go={go}
               refresh={() => void active().refresh()}
-              createRoom={() => creatingRoom.set(true)}
+              homeActive={showHome()}
+              openHome={() => showHome.update((v) => !v)}
+              createRoom={openCreateRoom}
+              openDiscussion={openDiscussionPanel}
               openDirectory={() => showDirectory.set(true)}
             >
               <AccountMenu
@@ -521,7 +541,12 @@ function App() {
               />
             </Toolbar>
             <If when={creatingRoom()}>
-              <RoomDialog w={active()} close={() => creatingRoom.set(false)} openRoom={choose} />
+              <RoomDialog
+                w={active()}
+                initialTab={roomDialogTab()}
+                close={() => creatingRoom.set(false)}
+                openRoom={choose}
+              />
             </If>
             <If when={page()}>
               <Settings
@@ -601,13 +626,26 @@ function App() {
                     <Tool icon="close" label={t("nav.closeAlert")} action={dismissAlert} />
                   </View>
                 </If>
-                <If when={!active().room()}>
+                <If when={showHome()}>
+                  <HomeView
+                    workspace={active()}
+                    rooms={rooms()}
+                    choose={choose}
+                    close={() => showHome.set(false)}
+                    openDirectory={() => showDirectory.set(true)}
+                    createRoom={openCreateRoom}
+                  />
+                </If>
+                <If when={!showHome() && !active().room()}>
                   <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 14 }}>
                     <Text style={{ color: c().muted }}>{t("nav.empty")}</Text>
                     <Action label={t("nav.refresh")} action={() => void active().refresh()} />
                   </View>
                 </If>
-                <Each of={active().room() ? [active().room()!] : []} key={(r) => active().key + "/" + r.id}>
+                <Each
+                  of={!showHome() && active().room() ? [active().room()!] : []}
+                  key={(r) => active().key + "/" + r.id}
+                >
                   {(room) => (
                     <Chat
                       w={active()}

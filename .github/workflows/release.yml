@@ -99,7 +99,7 @@ jobs:
           ARTIFACT_NAME: ${{ matrix.artifact }}
         run: |
           node scripts/package-linux.ts
-          for file in rocketchatnsh.desktop rocketchatnsh.png rocketchatnsh.metainfo.xml; do
+          for file in rocketchatnsh.desktop rocketchatnsh.png io.github.ywenhao.rocketchatnsh.png rocketchatnsh.metainfo.xml; do
             test -s "dist/rocket-chat-nsh/$file"
             tar -tzf "dist/rocket-chat-nsh.tar.gz" "rocket-chat-nsh/$file"
           done

@@ -27,7 +27,16 @@ import {
   type Presence,
   type Room,
 } from "./src/protocol";
-import { decodeReactions, reactionGlyph, reactionList, toggleReactionMap } from "./src/reactions";
+import {
+  customEmojiUrl,
+  decodeReactions,
+  formatReactionTooltip,
+  reactionGlyph,
+  reactionList,
+  searchPickerEmojis,
+  shortnameToUnicode,
+  toggleReactionMap,
+} from "./src/reactions";
 import { parseSessions } from "./src/sessions";
 import { extractDeepLinkFromArgs, parseDeepLink } from "./src/deeplink";
 import {
@@ -1213,4 +1222,101 @@ test("hardens log redaction, filenames, semver, E2EE confidentiality, idle autom
   preparedRoom!.commit();
   expect(mgr.hasRoomKey("room-2p", preparedRoom!.keyId)).toBe(true);
   expect(mgr.hasRoomKey("room-2p", "rotated-key-id")).toBe(false);
+});
+
+test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real names and room avatar invalidation", () => {
+  expect(reactionGlyph(":palms_up_together:")).toBe("🤲");
+  expect(reactionGlyph(":+1:")).toBe("👍");
+  expect(reactionGlyph(":thumbsup_tone1:")).toBe("👍🏻");
+  expect(reactionGlyph(":digit_one:")).toBe("1️⃣");
+  expect(shortnameToUnicode("Great :palms_up_together: :rocket: :unknown_x:")).toBe(
+    "Great 🤲 🚀 :unknown_x:",
+  );
+
+  const doc = displayMessage("Hi :palms_up_together: `:palms_up_together:` @all @here #general");
+  expect(JSON.stringify(doc)).toContain("🤲");
+  expect(JSON.stringify(doc)).toContain(":palms_up_together:");
+  expect(JSON.stringify(doc)).toContain('"name":"mention"');
+  expect(JSON.stringify(doc)).toContain('"value":"all"');
+  expect(JSON.stringify(doc)).toContain('"value":"here"');
+  expect(JSON.stringify(doc)).toContain('"kind":"channel"');
+
+  expect(
+    searchPickerEmojis("palms_up").some(([code, glyph]) => code === "palms_up_together" && glyph === "🤲"),
+  ).toBe(true);
+  expect(
+    customEmojiUrl("https://chat.example.org", ":party_parrot:", [
+      { name: "parrot", aliases: ["party_parrot"], extension: "gif" },
+    ]),
+  ).toBe("https://chat.example.org/emoji-custom/parrot.gif");
+
+  const decoded = decodeReactions({
+    ":palms_up_together:": {
+      usernames: ["me", "tyb", "hsh", "zyb"],
+      names: ["我", "唐元彬", "何诗海", "赵义博"],
+    },
+  });
+  const [item] = reactionList(decoded, "me");
+  const copy = {
+    you: (emoji: string) => `你使用 ${emoji} 作出反应`,
+    youAndUsers: (users: string, emoji: string) => `你和 ${users} 使用 ${emoji} 作出反应`,
+    users: (users: string, emoji: string) => `${users} 使用 ${emoji} 作出反应`,
+    youAndMore: (users: string, count: number, emoji: string) =>
+      `你、${users} 及另外 ${count} 人使用 ${emoji} 作出反应`,
+    usersAndMore: (users: string, count: number, emoji: string) =>
+      `${users} 及另外 ${count} 人使用 ${emoji} 作出反应`,
+  };
+  expect(formatReactionTooltip(item, "me", () => undefined, copy)).toBe(
+    "你和 唐元彬, 何诗海, 赵义博 使用 :palms_up_together: 作出反应",
+  );
+  const [solo] = reactionList(decodeReactions({ ":thumbsup:": { usernames: ["me"] } }), "me");
+  expect(formatReactionTooltip(solo, "me", () => undefined, copy)).toBe("你使用 :thumbsup: 作出反应");
+  const [othersOnly] = reactionList(decodeReactions({ ":fire:": { usernames: ["alice", "bob"] } }), "me");
+  expect(
+    formatReactionTooltip(othersOnly, "me", (u) => (u === "alice" ? "Alice Lin" : undefined), copy),
+  ).toBe("Alice Lin, @bob 使用 :fire: 作出反应");
+
+  // LiveConnection routes updateAvatar { rid } to roomAvatarUpdated
+  const roomAvatarIds: string[] = [];
+  const socket = {
+    readyState: 1,
+    onmessage: (_event: { data: string }) => {},
+    send: () => {},
+    close: () => {},
+  };
+  const original = WebSocket;
+  let live: LiveConnection | undefined;
+  try {
+    Reflect.set(globalThis, "WebSocket", function () {
+      return socket;
+    });
+    live = new LiveConnection("https://chat.example.org", "u1", "tok", {
+      status: () => {},
+      activity: () => {},
+      presence: () => {},
+      authenticated: () => {},
+      message: () => {},
+      roomAvatarUpdated: (rid) => roomAvatarIds.push(rid),
+      ready: () => {},
+      refreshRooms: () => {},
+    });
+    socket.onmessage({ data: JSON.stringify({ msg: "connected" }) });
+    socket.onmessage({ data: JSON.stringify({ msg: "result", id: "login", result: { id: "u1" } }) });
+    socket.onmessage({
+      data: JSON.stringify({
+        msg: "changed",
+        collection: "stream-notify-logged",
+        fields: { eventName: "updateAvatar", args: [{ rid: "team-web3", etag: "v2" }] },
+      }),
+    });
+    expect(roomAvatarIds).toEqual(["team-web3"]);
+  } finally {
+    live?.stop();
+    Reflect.set(globalThis, "WebSocket", original);
+  }
+
+  // Workspace cache preserves Site_Name for offline tab titles
+  const cached = buildWorkspaceCache([], null, undefined, "智云视界");
+  const restored = parseWorkspaceCache(serializeWorkspaceCache(cached));
+  expect(restored?.siteName).toBe("智云视界");
 });

@@ -1,12 +1,12 @@
 import { cleanup, effect, openUrl, Scroll, signal, Text, View } from "nsh";
-import { Input, TextView } from "nsh/base";
+import { Input, TextView, type TextViewCustomNode } from "nsh/base";
 import { t } from "nsh/i18n";
 import { panelWidth } from "./ExportPanel";
 import { colorTransition, panelMotion, TypingDots } from "./motion";
 import { displayMessage, webLink } from "./richText";
 import type { Room } from "./protocol";
 import { palette as c } from "./theme";
-import { Action, authorName, Avatar, Icon, Tool } from "./ui";
+import { Action, authorName, Avatar, Icon, MentionBadge, Tool } from "./ui";
 import type { Workspace } from "./workspace";
 
 function ThreadBody(p: { text: string; w: Workspace }) {
@@ -16,11 +16,25 @@ function ThreadBody(p: { text: string; w: Workspace }) {
     const result = await openUrl(safe).catch(() => ({ opened: false }));
     if (!result.opened) p.w.error.set({ key: "error.openLink" });
   }
+  function renderCustom(node: TextViewCustomNode) {
+    if (node.name !== "mention") return <Text style={{ color: c().text }}>{node.text ?? ""}</Text>;
+    const kind = node.attributes?.kind === "channel" ? "channel" : "user";
+    const value = node.attributes?.value ?? "";
+    return (
+      <MentionBadge
+        kind={kind}
+        value={value}
+        selfUsername={p.w.me.profile.username}
+        displayName={kind === "user" ? p.w.displayNameOf(value) : undefined}
+      />
+    );
+  }
   return (
     <TextView
       document={displayMessage(p.text)}
       links="report"
       onLinkPress={(e) => void open(e.url)}
+      renderCustom={renderCustom}
       selectable
       styles={{
         root: { fontSize: 13, lineHeight: 20, color: c().text },

@@ -203,12 +203,14 @@ test("formats, edits and deletes a message only after confirmation", async () =>
   await app.press("id:send");
   await app.waitUntil(() => app.texts().join(" ").includes("hello"));
   await app.hover("text:hello");
+  await app.press("id:message-more");
   await app.press("id:edit");
   await app.clear("id:composer");
   await app.type("id:composer", "edited");
   await app.press("id:send");
   await app.waitFor("text:edited");
   await app.hover("text:edited");
+  await app.press("id:message-more");
   await app.press("id:delete");
   expect(app.texts()).toContain("edited");
   await app.press("id:confirm-delete");
@@ -1060,6 +1062,7 @@ test("keeps formatted drafts when changing rooms and restores them after editing
   expect(app.value("id:composer")).toBe("draft");
   await app.waitFor("text:Title");
   await app.hover("text:Title");
+  await app.press("id:message-more");
   await app.press("id:edit");
   expect(app.value("id:composer")).toBe("Title");
   await app.keyboard.press("mod+a");
@@ -1691,7 +1694,7 @@ test("export visibility respects the room role and the separate PDF permission",
   await openExport(app);
   await app.press("id:room-two");
   expect(app.shows("id:export-panel")).toBe(false);
-  expect(app.shows("id:room-more")).toBe(false);
+  expect(app.shows("id:export-messages")).toBe(false);
   expect(exportsSent(app)).toHaveLength(0);
 });
 
@@ -1767,7 +1770,8 @@ test("export stays unavailable when membership or permission is missing", async 
   const app = await desktop({ network: routes });
   await login(app);
   await app.waitFor("text:Welcome");
-  expect(app.shows("id:room-more")).toBe(false);
+  await app.press("id:room-more");
+  expect(app.shows("id:export-messages")).toBe(false);
   expect(exportsSent(app)).toHaveLength(0);
 });
 
@@ -2169,8 +2173,10 @@ test("creates direct messages and channels, joins directory channels with code r
   await login(app);
   await app.waitFor("id:new-room");
 
-  // Create multi-user DM
+  // Create multi-user DM (via Create new menu)
   await app.press("id:new-room");
+  await app.waitFor("id:create-new-menu");
+  await app.press("id:create-new-dm");
   await app.waitFor("id:room-dialog");
   await app.type("id:dm-search", "bo");
   await app.waitFor("id:pick-user-bob");
@@ -2182,10 +2188,10 @@ test("creates direct messages and channels, joins directory channels with code r
   await app.waitUntil(() => !app.shows("id:room-dialog"));
   await app.waitFor("id:room-dm-group");
 
-  // Create private read-only channel
+  // Create private read-only channel (opens directly onto Create channel tab)
   await app.press("id:new-room");
+  await app.press("id:create-new-channel");
   await app.waitFor("id:room-dialog");
-  await app.press("id:room-tab-create");
   await app.type("id:channel-name", "design-ops");
   await app.press("id:channel-private");
   await app.press("id:channel-readonly");
@@ -2195,8 +2201,8 @@ test("creates direct messages and channels, joins directory channels with code r
 
   // Browse directory & join with join code retry (required -> invalid -> valid)
   await app.press("id:new-room");
+  await app.press("id:create-new-browse");
   await app.waitFor("id:room-dialog");
-  await app.press("id:room-tab-browse");
   await app.waitFor("id:join-pub-2");
   await app.press("id:join-pub-2");
   await app.waitFor("id:join-code");
@@ -2596,20 +2602,28 @@ test("pins, stars, forwards messages, copies attachment fallback and permalink",
   await login(app);
   await app.waitFor("text:Welcome");
 
-  // Pin & Star message "a"
+  // Pin & Star message "a" from the More menu (primary bar keeps only react/quote/thread/forward/more)
   await app.hover("id:message-a");
+  expect(app.shows("id:pin")).toBe(false);
+  expect(app.shows("id:star")).toBe(false);
+  await app.press("id:message-more");
   await app.press("id:pin");
   await app.waitUntil(() => pins.includes("a"));
+  await app.hover("id:message-a");
+  await app.press("id:message-more");
   await app.press("id:star");
   await app.waitUntil(() => stars.includes("a"));
 
   // Copy permalink
+  await app.hover("id:message-a");
+  await app.press("id:message-more");
   await app.press("id:copy-link");
   expect(app.clipboard()).toBe("https://chat.example.org/tenant/channel/Lobby?msg=a");
 
   // Attachment-only message copy falls back to description
   await app.hover("id:message-att1");
-  await app.press(`label:${zh.message.copy}`);
+  await app.press("id:message-more");
+  await app.press("id:copy-text");
   expect(app.clipboard()).toBe("Release checklist caption");
 
   // Forward message to Announcements (encrypted room Secret must not appear)
@@ -2624,14 +2638,16 @@ test("pins, stars, forwards messages, copies attachment fallback and permalink",
     { rid: "three", msg: "[ ](https://chat.example.org/tenant/channel/Lobby?msg=a)" },
   ]);
 
-  // Pinned panel lists and unpins message
+  // Pinned panel lists and unpins message (via room More menu)
+  await app.press("id:room-more");
   await app.press("id:room-pinned");
   await app.waitFor("id:pinned-panel");
   await app.waitFor("id:pinned-a");
   await app.press("id:unpin-a");
   await app.waitUntil(() => unpins.includes("a"));
 
-  // Starred panel lists and unstars message
+  // Starred panel lists and unstars message (via room More menu)
+  await app.press("id:room-more");
   await app.press("id:room-starred");
   await app.waitFor("id:starred-panel");
   await app.waitFor("id:starred-a");
@@ -2761,8 +2777,9 @@ test("shows unread banner and divider on room entry, jumps to first unread and m
   await app.press("id:dismiss-unread");
   await app.waitUntil(() => !app.shows("id:unread-banner"));
 
-  // Mark an incoming message as unread from hover toolbar
+  // Mark an incoming message as unread from More menu
   await app.hover("id:message-new2");
+  await app.press("id:message-more");
   await app.press("id:mark-unread");
   await app.waitUntil(() => unreadMarked.includes("new2"));
   await app.waitFor("id:unread-banner");
@@ -3113,30 +3130,28 @@ test("supports room files, mentions, discussions, video conference, room setting
   await login(app);
   await app.waitFor("text:Welcome");
 
-  // Files panel
-  await app.press("id:info");
+  // Files panel (inside room More menu)
+  await app.press("id:room-more");
   await app.press("id:room-files");
   await app.waitFor("id:files-panel");
   await app.waitFor("text:arch.pdf");
   await app.press("id:files-close");
 
-  // Mentions panel
-  await app.press("id:info");
+  // Mentions panel (promoted directly onto header toolbar)
   await app.press("id:room-mentions");
   await app.waitFor("id:mentions-panel");
   await app.waitFor("text:Ping @sample");
   await app.press("id:mentions-close");
 
-  // Video Conference panel
-  await app.press("id:info");
+  // Video Conference panel (featured icon left of divider in header toolbar)
   await app.press("id:room-videoconf");
   await app.waitFor("id:videoconf-panel");
   await app.press("id:call-start");
   await app.waitFor("id:call-open-browser");
   await app.press("id:call-close");
 
-  // Room Settings & Notifications
-  await app.press("id:info");
+  // Room Settings & Notifications (inside room More menu)
+  await app.press("id:room-more");
   await app.press("id:room-settings");
   await app.waitFor("id:room-settings-panel");
   await app.press("id:room-mute-toggle");
@@ -3149,8 +3164,7 @@ test("supports room files, mentions, discussions, video conference, room setting
   expect(roomSaveCalls[0]).toMatchObject({ rid: "one", roomTopic: "Sprint 12" });
   await app.press("id:room-settings-close");
 
-  // Discussions panel -> create discussion -> switch back to parent room
-  await app.press("id:info");
+  // Discussions panel (promoted directly onto header toolbar) -> create discussion -> switch back
   await app.press("id:room-discussions");
   await app.waitFor("id:discussions-panel");
   await app.waitFor("text:Existing topic");
@@ -3160,7 +3174,7 @@ test("supports room files, mentions, discussions, video conference, room setting
   await app.press("id:discussion-back-parent");
   await app.waitUntil(() => !app.shows("id:discussion-parent-bar"));
 
-  // Hide room
+  // Hide room (still inside Room Info drawer)
   await app.press("id:info");
   await app.press("id:room-hide");
   await app.waitUntil(() => hiddenRooms.includes("one"));
@@ -3219,12 +3233,16 @@ test("supports directory, create team, unread filter, slash commands and custom 
   await login(app);
   await app.waitFor("text:Welcome");
 
-  // Unread-only sidebar filter hides read room "two"
+  // No standalone "Unread only" bar above sidebar; unread grouping lives in Display menu
+  expect(app.shows("id:filter-unread")).toBe(false);
   expect(app.shows("id:room-two")).toBe(true);
-  await app.press("id:filter-unread");
-  expect(app.shows("id:room-two")).toBe(false);
-  await app.press("id:filter-unread");
-  expect(app.shows("id:room-two")).toBe(true);
+  await app.press("id:sidebar-display");
+  await app.waitFor("id:sidebar-display-menu");
+  await app.press("id:sidebar-group-unread");
+  expect(app.storage().sidebarGroupUnread).toBe("1");
+  await app.press("id:sidebar-group-unread");
+  expect(app.storage().sidebarGroupUnread).toBe("0");
+  await app.keyboard.press("Escape");
 
   // Directory dialog browses channels, users, teams
   await app.press("id:directory");
@@ -3236,10 +3254,10 @@ test("supports directory, create team, unread filter, slash commands and custom 
   await app.waitFor("text:Core");
   await app.press("id:dir-close");
 
-  // Create Team tab inside room modal
+  // Create Team tab inside room modal (via Create new menu)
   await app.press("id:new-room");
+  await app.press("id:create-new-team");
   await app.waitFor("id:room-dialog");
-  await app.press("id:room-tab-team");
   await app.type("id:team-name", "Platform");
   await app.press("id:team-private");
   await app.press("id:create-team");
@@ -3492,6 +3510,7 @@ test("queues failed outgoing sends for lossless retry and supports report, read 
 
   // Report message
   await app.hover("id:message-m1");
+  await app.press("id:message-more");
   await app.press("id:report-msg");
   await app.waitFor("id:report-dialog");
   await app.type("id:report-reason", "Spam content");
@@ -3501,6 +3520,7 @@ test("queues failed outgoing sends for lossless retry and supports report, read 
 
   // Read receipts dialog
   await app.hover("id:message-m1");
+  await app.press("id:message-more");
   await app.press("id:read-receipts");
   await app.waitFor("id:receipts-dialog");
   await app.waitFor("text:Bob");
@@ -3508,6 +3528,7 @@ test("queues failed outgoing sends for lossless retry and supports report, read 
 
   // Reply in DM opens DM with Bob
   await app.hover("id:message-m1");
+  await app.press("id:message-more");
   await app.press("id:reply-dm");
   await app.waitUntil(() => createdDms.includes("bob"));
 });
@@ -3694,20 +3715,20 @@ test("supports room invite links, 2-step history prune, room delete, auto-transl
 
   // Translate a single message inline
   await app.hover("id:message-m-hi");
+  await app.press("id:message-more");
   await app.press("id:translate-msg");
   await app.waitUntil(() => translateCalls === 1);
   await app.waitFor("text:Hello");
 
-  // Open Team Channels panel and inspect rooms
-  await app.press("id:info");
+  // Open Team Channels panel directly from header toolbar (official Rocket.Chat layout)
   await app.press("id:room-team-channels");
   await app.waitFor("id:team-channels-panel");
   await app.waitFor("id:team-room-ch-a");
   await app.waitFor("id:team-room-ch-b");
   await app.press("id:team-channels-close");
 
-  // Room Settings: invite link + boolean autoTranslate + invalid date guard + 2-step prune + room delete
-  await app.press("id:info");
+  // Room Settings from room More menu: invite link + boolean autoTranslate + invalid date guard + 2-step prune + room delete
+  await app.press("id:room-more");
   await app.press("id:room-settings");
   await app.waitFor("id:room-invite-create");
   await app.press("id:room-invite-create");
@@ -3826,9 +3847,9 @@ test("supports Find Prev/Next, Jump-to-Date, Back-to-Latest, timestamp inserter,
   await app.waitUntil(() => !app.shows("id:timestamp-picker"));
   expect(app.value("id:composer")).toContain("UTC");
 
-  // Public channel preview before joining
+  // Public channel preview before joining (via Create new -> Browse channels)
   await app.press("id:new-room");
-  await app.press("id:room-tab-browse");
+  await app.press("id:create-new-browse");
   await app.waitFor("id:preview-pub-1");
   await app.press("id:preview-pub-1");
   await app.waitFor("id:channel-preview-box");
@@ -3942,4 +3963,298 @@ test("supports Admin invites/moderation/omnichannel, server prefs refresh and na
   await app.waitUntil(() => closed.length === 1);
   expect(closed[0]).toMatchObject({ rid: "lc-1", comment: "Resolved" });
   await app.press("id:admin-close");
+});
+
+test("renders custom team/channel room icons, full Unicode emoji reactions, inline reaction add button and More menu follow action", async () => {
+  const pngBytes = Buffer.from(png, "base64");
+  const svgIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#00a86b"/></svg>`;
+  const followed: string[] = [];
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "settings.public?*"]: {
+        body: { settings: [{ _id: "Site_Name", value: "智云视界" }] },
+      },
+      [v1 + "permissions.listAll"]: {
+        body: {
+          update: [{ _id: "clean-channel-history", roles: ["admin", "owner", "moderator"] }],
+          remove: [],
+          success: true,
+        },
+      },
+      [v1 + "rooms.get"]: {
+        body: {
+          update: [
+            {
+              _id: "team-web3",
+              t: "p",
+              name: "web3",
+              teamId: "t-web3",
+              teamMain: true,
+              avatarETag: "et-png",
+            },
+            { _id: "ch-cloud", t: "c", name: "cloud", teamId: "t-web3", avatarETag: "et-svg" },
+            { _id: "ch-plain", t: "c", name: "plain" },
+            { _id: "dm-alice", t: "d", name: "alice" },
+          ],
+        },
+      },
+      [v1 + "subscriptions.get"]: {
+        body: {
+          update: [
+            { rid: "team-web3", name: "web3", teamMain: true, roles: ["moderator"] },
+            { rid: "ch-cloud", name: "cloud" },
+            { rid: "ch-plain", name: "plain" },
+            { rid: "dm-alice", t: "d", name: "alice", fname: "Alice" },
+          ],
+        },
+      },
+      "https://chat.example.org/tenant/avatar/room/team-web3?*": {
+        headers: { "content-type": "image/png" },
+        body: pngBytes,
+      },
+      "https://chat.example.org/tenant/avatar/room/ch-cloud?*": {
+        headers: { "content-type": "image/svg+xml", "last-modified": "Wed, 17 Dec 2026 06:00:00 GMT" },
+        body: svgIcon,
+      },
+      "https://chat.example.org/tenant/avatar/room/ch-plain?*": {
+        headers: { "content-type": "image/svg+xml", "last-modified": "Thu, 01 Jan 2015 00:00:00 GMT" },
+        body: svgIcon,
+      },
+      [v1 + "rooms.roles?*"]: {
+        body: {
+          roles: [
+            {
+              u: { _id: "u-zl", username: "zhanglong", name: "张茂" },
+              roles: ["moderator", "leader", "owner"],
+            },
+          ],
+        },
+      },
+      [v1 + "rooms.history?*"]: {
+        body: {
+          messages: [
+            {
+              _id: "m-react",
+              rid: "team-web3",
+              msg: "@all Upgrade notice :palms_up_together:",
+              ts: 100,
+              u: { _id: "u-zl", username: "zhanglong", name: "张茂" },
+              reactions: {
+                ":palms_up_together:": {
+                  usernames: ["sample", "tyb", "hsh", "zyb"],
+                  names: ["sample", "唐元彬", "何诗海", "赵义博"],
+                },
+              },
+            },
+          ],
+        },
+      },
+      ["POST " + v1 + "chat.followMessage"]: (req) => {
+        followed.push(JSON.parse(req.body!).mid);
+        return { body: { success: true } };
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("id:reaction-m-react-palms_up_together");
+
+  // Workspace tab prefers Site_Name over domain, and sidebar omits legacy unread-only bar
+  expect(app.texts()).toContain("智云视界");
+  expect(app.shows("id:filter-unread")).toBe(false);
+
+  // Room icon mapping uses top-right lock variants for private teams and private channels
+  const { roomIcon } = await import("./src/Navigation");
+  expect(
+    roomIcon({
+      id: "t-priv",
+      name: "web3",
+      section: "teams",
+      topic: "",
+      announcement: "",
+      private: true,
+      encrypted: false,
+      readonly: false,
+      favorite: false,
+      unread: 0,
+      alert: false,
+      roles: [],
+      exportable: true,
+    }),
+  ).toBe("teamLock");
+  expect(
+    roomIcon({
+      id: "t-pub",
+      name: "pub-team",
+      section: "teams",
+      topic: "",
+      announcement: "",
+      private: false,
+      encrypted: false,
+      readonly: false,
+      favorite: false,
+      unread: 0,
+      alert: false,
+      roles: [],
+      exportable: true,
+    }),
+  ).toBe("team");
+  expect(
+    roomIcon({
+      id: "c-priv",
+      name: "fe",
+      section: "channels",
+      topic: "",
+      announcement: "",
+      private: true,
+      encrypted: false,
+      readonly: false,
+      favorite: false,
+      unread: 0,
+      alert: false,
+      roles: [],
+      exportable: true,
+    }),
+  ).toBe("hashLock");
+  expect(
+    roomIcon({
+      id: "c-pub",
+      name: "general",
+      section: "channels",
+      topic: "",
+      announcement: "",
+      private: false,
+      encrypted: false,
+      readonly: false,
+      favorite: false,
+      unread: 0,
+      alert: false,
+      roles: [],
+      exportable: true,
+    }),
+  ).toBe("hash");
+
+  // Full Unicode shortcode rendered in both reaction pill and message body, with inline add-reaction button
+  expect(app.texts()).toContain("🤲");
+  expect(app.texts()).toContain("4");
+  expect(app.shows("id:reaction-add-m-react")).toBe(true);
+
+  // Message header shows display name, @username, and room role badge ("Moderator +2") + inline @all mention
+  expect(app.texts()).toContain("张茂");
+  expect(app.texts()).toContain("@zhanglong");
+  await app.waitFor("id:room-roles-m-react");
+  expect(app.texts()).toContain("Moderator +2");
+  expect(app.shows("id:mention-user-all")).toBe(true);
+  expect(app.texts()).toContain("all");
+
+  // Room avatars fetched for teams & channels on authenticated origin
+  await app.waitUntil(
+    () =>
+      app.requests().some((r) => r.url.includes("/avatar/room/team-web3?size=160&etag=et-png")) &&
+      app.requests().some((r) => r.url.includes("/avatar/room/ch-cloud?size=160&etag=et-svg")),
+  );
+  // Fallback initial for ch-plain stays visible (fallback SVG ignored), while custom icons render images
+  expect(app.shows("id:avatar-image")).toBe(true);
+
+  // Compact hover toolbar + follow action inside More menu
+  await app.hover("id:message-m-react");
+  expect(app.shows("id:react-open")).toBe(true);
+  expect(app.shows("id:quote")).toBe(true);
+  expect(app.shows("id:reply-thread")).toBe(true);
+  expect(app.shows("id:forward")).toBe(true);
+  expect(app.shows("id:message-more")).toBe(true);
+  expect(app.shows("id:follow-msg")).toBe(false);
+  await app.press("id:message-more");
+  await app.waitFor("id:message-more-menu");
+  await app.press("id:follow-msg");
+  await app.waitUntil(() => followed.includes("m-react"));
+
+  // Official Rocket.Chat team room header toolbar: featured video + 6 normal icons + grouped More menu
+  expect(app.shows("id:room-videoconf")).toBe(true);
+  expect(app.shows("id:info")).toBe(true);
+  expect(app.shows("id:room-threads")).toBe(true);
+  expect(app.shows("id:room-team-channels")).toBe(true);
+  expect(app.shows("id:room-discussions")).toBe(true);
+  expect(app.shows("id:find")).toBe(true);
+  expect(app.shows("id:room-mentions")).toBe(true);
+  expect(app.shows("id:room-members")).toBe(false);
+  expect(app.shows("id:room-more")).toBe(true);
+  await app.press("id:room-more");
+  await app.waitFor("id:room-more-menu");
+  expect(app.shows("id:room-members")).toBe(true);
+  expect(app.shows("id:room-files")).toBe(true);
+  expect(app.shows("id:room-pinned")).toBe(true);
+  expect(app.shows("id:room-starred")).toBe(true);
+  expect(app.shows("id:room-settings")).toBe(true);
+  expect(app.shows("id:room-prune-action")).toBe(true);
+  await app.keyboard.press("Escape");
+
+  // Channel header toolbar (even when channel belongs to a team): no # team-channels, members promoted to slot #6, no prune without permission
+  await app.press("id:room-ch-cloud");
+  await app.waitUntil(() => app.shows("id:room-members") && !app.shows("id:room-team-channels"));
+  expect(app.shows("id:room-videoconf")).toBe(true);
+  expect(app.shows("id:info")).toBe(true);
+  expect(app.shows("id:room-threads")).toBe(true);
+  expect(app.shows("id:room-discussions")).toBe(true);
+  expect(app.shows("id:find")).toBe(true);
+  expect(app.shows("id:room-mentions")).toBe(true);
+  expect(app.shows("id:room-members")).toBe(true);
+  expect(app.shows("id:room-files")).toBe(false);
+  await app.press("id:room-more");
+  await app.waitFor("id:room-more-menu");
+  expect(app.shows("id:room-files")).toBe(true);
+  expect(app.shows("id:room-pinned")).toBe(true);
+  expect(app.shows("id:room-starred")).toBe(true);
+  expect(app.shows("id:room-settings")).toBe(true);
+  expect(app.shows("id:room-prune-action")).toBe(false);
+  await app.keyboard.press("Escape");
+
+  // 1-on-1 DM header toolbar: user info + threads + discussions + search + files + pinned; More menu only starred + notifications
+  await app.press("id:room-dm-alice");
+  await app.waitUntil(() => app.shows("id:room-files") && app.shows("id:room-pinned"));
+  expect(app.shows("id:room-videoconf")).toBe(true);
+  expect(app.shows("id:info")).toBe(true);
+  expect(app.shows("id:room-threads")).toBe(true);
+  expect(app.shows("id:room-discussions")).toBe(true);
+  expect(app.shows("id:find")).toBe(true);
+  expect(app.shows("id:room-files")).toBe(true);
+  expect(app.shows("id:room-pinned")).toBe(true);
+  expect(app.shows("id:room-team-channels")).toBe(false);
+  expect(app.shows("id:room-mentions")).toBe(false);
+  expect(app.shows("id:room-members")).toBe(false);
+  expect(app.shows("id:room-starred")).toBe(false);
+  await app.press("id:room-more");
+  await app.waitFor("id:room-more-menu");
+  expect(app.shows("id:room-starred")).toBe(true);
+  expect(app.shows("id:room-settings")).toBe(true);
+  expect(app.shows("id:room-prune-action")).toBe(false);
+  await app.keyboard.press("Escape");
+
+  // Switch back to team-web3 for navbar checks
+  await app.press("id:room-team-web3");
+  await app.waitFor("id:reaction-m-react-palms_up_together");
+
+  // Left navbar: Home, Directory, Display (View/Sort/Group), Create new (without Marketplace)
+  expect(app.shows("id:nav-home")).toBe(true);
+  expect(app.shows("id:directory")).toBe(true);
+  expect(app.shows("id:sidebar-display")).toBe(true);
+  expect(app.shows("id:new-room")).toBe(true);
+  await app.press("id:nav-home");
+  await app.waitFor("id:home-view");
+  await app.press("id:home-room-team-web3");
+  await app.waitUntil(() => !app.shows("id:home-view"));
+
+  await app.press("id:sidebar-display");
+  await app.waitFor("id:sidebar-display-menu");
+  await app.press("id:sidebar-view-condensed");
+  await app.press("id:sidebar-sort-alphabetical");
+  await app.press("id:sidebar-hide-avatars");
+  expect(app.storage().sidebarViewMode).toBe("condensed");
+  expect(app.storage().sidebarSortBy).toBe("alphabetical");
+  expect(app.storage().sidebarHideAvatars).toBe("1");
+  // Reset display toggles cleanly so subsequent tests stay on default medium + visible avatars
+  await app.press("id:sidebar-view-medium");
+  await app.press("id:sidebar-sort-activity");
+  await app.press("id:sidebar-hide-avatars");
+  await app.keyboard.press("Escape");
 });

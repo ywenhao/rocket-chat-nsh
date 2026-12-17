@@ -23,7 +23,7 @@ import { reason, type ServerUserPreferences } from "./protocol";
 import { palette as c, type Theme } from "./theme";
 import { trayModes, type setupTray } from "./tray";
 import type { setupNotifications } from "./notifications";
-import { Action, Avatar, Icon, LanguageSwitch, ThemeSwitch, Tool } from "./ui";
+import { Action, Avatar, Icon, LanguageSwitch, ThemeSwitch, Tip, Tool } from "./ui";
 import type { Workspace } from "./workspace";
 
 interface PreferencesProps {
@@ -533,7 +533,10 @@ export function Settings(
             <Avatar name={p.w.me.name} src={p.w.avatar()} size={30} square />
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
               <Text style={{ ...label(), fontSize: 13, numberOfLines: 1 }}>{p.w.me.name}</Text>
-              <Text style={{ fontSize: 11, color: c().muted, numberOfLines: 1 }} tooltip={p.w.client.base}>
+              <Text
+                style={{ fontSize: 11, color: c().muted, numberOfLines: 1 }}
+                tooltip={<Tip text={p.w.client.base} />}
+              >
                 {p.w.name}
               </Text>
             </View>

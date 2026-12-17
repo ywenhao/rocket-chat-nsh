@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import config from "../nsh.json" with { type: "json" };
@@ -30,9 +30,13 @@ function updateReference(extension: string, from: string, to: string) {
 
 updateReference(".desktop", `Icon=${id}\n`, `Icon=${basename}\n`);
 updateReference(".metainfo.xml", `>${id}.desktop</launchable>`, `>${basename}.desktop</launchable>`);
-for (const extension of [".desktop", ".png", ".metainfo.xml"]) {
+for (const extension of [".desktop", ".metainfo.xml"]) {
   renameSync(join(staged, id + extension), join(staged, basename + extension));
 }
+// NSH's Linux runner reads `<exe_dir>/<app_id>.png` when generating the XDG
+// desktop entry used by Wayland/KDE taskbars and URL schemes; keep both the
+// app-id icon and the shorter `rocketchatnsh.png` alias.
+copyFileSync(join(staged, id + ".png"), join(staged, basename + ".png"));
 
 // Rename the extracted folder to a space-free slug so desktop Exec/Icon paths need no quoting.
 renameSync(staged, dir);

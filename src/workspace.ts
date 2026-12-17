@@ -17,11 +17,12 @@ import {
   canEditMessage,
   canPinMessage,
   canPostInRoom,
+  canPruneMessages,
   canStarMessage,
   type WorkspacePermissions,
 } from "./permissions";
 import { clearQueuedMessages, loadQueuedMessages, saveQueuedMessages, type QueuedMessage } from "./queue";
-import { toggleReactionMap } from "./reactions";
+import { reactionGlyph, toggleReactionMap } from "./reactions";
 import { messageDocument, messageSource } from "./richText";
 import type { SavedSession } from "./sessions";
 import type { Notice } from "./language";
@@ -80,6 +81,9 @@ export class Workspace {
   readonly extraFiles = signal<StagedAttachment[]>([]);
   private commandsLoaded = false;
   private emojisLoaded = false;
+  private reactionNamesFetched = new Map<string, string>();
+  private reactionNamesPending = new Set<string>();
+  private readonly knownNames = new Map<string, string>();
   private serverMetaLoaded = false;
   private draftTimer?: number;
   private readonly identity;
@@ -114,6 +118,9 @@ export class Workspace {
   readonly unreadMark = signal<{ count: number; since: number } | null>(null);
   readonly cachedOffline = signal(false);
   readonly permissions = signal<WorkspacePermissions>();
+  readonly roomRoles = signal<Record<string, string[]>>({});
+  private readonly roomRolesCache = new Map<string, Record<string, string[]>>();
+  private readonly roomRolesLoaded = new Set<string>();
   private permissionRequest = 0;
   private cache: WorkspaceCache | null = null;
   private cacheTimer?: number;
@@ -445,6 +452,11 @@ export class Workspace {
     return canStarMessage(room, message, this.policy(), this.roomE2EReady(room));
   }
 
+  canPrune(room = this.room()) {
+    if (this.disposed || this.status() === "expired") return false;
+    return canPruneMessages(this.me, room, this.permissions());
+  }
+
   isStarred(message: Message) {
     return !!message.starredIds?.includes(this.me.id);
   }
@@ -462,6 +474,15 @@ export class Workspace {
     return list[index]?.id ?? null;
   }
 
+  displayName() {
+    return this.siteName().trim() || this.name;
+  }
+
+  private applyPolicy(next: AccountPolicy) {
+    this.policy.set(next);
+    if (next.Site_Name) this.siteName.set(next.Site_Name);
+  }
+
   dismissUnread() {
     this.unreadMark.set(null);
   }
@@ -476,6 +497,7 @@ export class Workspace {
         this.rooms(),
         this.cache,
         room ? { id: room.id, encrypted: room.encrypted, messages: this.items() } : undefined,
+        this.siteName(),
       );
       this.cache = next;
       void saveWorkspaceCache(this.key, next);
@@ -550,6 +572,51 @@ export class Workspace {
       const next = { ...map, [username]: image };
       for (const key of evicted) delete next[key];
       return next;
+    });
+  }
+
+  roomAvatarOf(room: Pick<Room, "id" | "section" | "username" | "avatarETag" | "prid">) {
+    if (this.disposed || this.status() === "expired") return "";
+    if (room.section === "direct" && room.username) return this.avatarOf(room.username);
+    const parent = !room.avatarETag && room.prid ? this.rooms().find((r) => r.id === room.prid) : undefined;
+    const rid = room.avatarETag ? room.id : parent?.avatarETag ? parent.id : "";
+    const etag = room.avatarETag || parent?.avatarETag || "";
+    if (!rid || !etag) return "";
+    const key = "room:" + rid + ":" + etag;
+    const cached = this.avatars()[key];
+    if (cached !== undefined) return cached;
+    if (!this.avatarFetched.has(key)) {
+      this.avatarFetched.add(key);
+      void this.client
+        .avatarForRoom(rid, etag)
+        .catch(() => "")
+        .then((image) => {
+          if (this.disposed || !this.avatarFetched.has(key)) return;
+          this.storeAvatar(key, image);
+        });
+    }
+    return "";
+  }
+
+  invalidateRoomAvatar(rid: string) {
+    if (!rid || this.disposed) return;
+    const prefix = "room:" + rid + ":";
+    const keys = [...this.avatarFetched].filter((k) => k.startsWith(prefix));
+    for (const key of keys) {
+      this.avatarFetched.delete(key);
+      const index = this.avatarOrder.indexOf(key);
+      if (index >= 0) this.avatarOrder.splice(index, 1);
+    }
+    this.avatars.update((map) => {
+      let changed = false;
+      const next = { ...map };
+      for (const key of Object.keys(next)) {
+        if (key.startsWith(prefix)) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : map;
     });
   }
 
@@ -660,6 +727,7 @@ export class Workspace {
     workspace.hooks = hooks;
     const cached = offlineCache ?? (await loadWorkspaceCache(workspace.key).catch(() => null));
     workspace.cache = cached;
+    if (cached?.siteName) workspace.siteName.set(cached.siteName);
     let rooms: Room[];
     let policy: AccountPolicy = {};
     if (offlineCache) {
@@ -673,7 +741,7 @@ export class Workspace {
       rooms = fetchedRooms;
       policy = fetchedPolicy;
     }
-    workspace.policy.set(policy);
+    workspace.applyPolicy(policy);
     if (!offlineCache) void workspace.refreshPermissions();
     if (!offlineCache && me.avatarETag) void workspace.loadAvatar(me, workspace.profileRequest);
     workspace.rooms.set(rooms);
@@ -716,7 +784,7 @@ export class Workspace {
           void workspace.client
             .policy()
             .then((next) => {
-              if (!workspace.disposed) workspace.policy.set(next);
+              if (!workspace.disposed) workspace.applyPolicy(next);
             })
             .catch(() => {});
           void workspace.refreshRooms().then(() => workspace.flushOutboxOnReconnect());
@@ -759,6 +827,11 @@ export class Workspace {
         if (!workspace.disposed) workspace.hooks?.onNotification?.(workspace, item);
       },
       avatarUpdated: (username) => workspace.invalidateAvatar(username),
+      roomAvatarUpdated: (rid) => {
+        workspace.invalidateRoomAvatar(rid);
+        clearTimeout(workspace.refreshTimer);
+        workspace.refreshTimer = setTimeout(() => void workspace.refreshRooms(), 300);
+      },
       ready: () => void workspace.load(),
       refreshRooms: () => {
         clearTimeout(workspace.refreshTimer);
@@ -924,11 +997,15 @@ export class Workspace {
       this.threadSending.set(false);
       this.threadList.set([]);
       this.threadListLoading.set(false);
+      this.roomRoles.set(this.roomRolesCache.get(id) ?? {});
     });
     const room = this.room();
     if (!room) {
       this.connection?.select("");
       return;
+    }
+    if (room.section !== "direct" && !this.cachedOffline()) {
+      void this.loadRoomRoles(room.id);
     }
     this.hooks?.onSessionChange?.();
     if (room.encrypted) {
@@ -1632,7 +1709,7 @@ export class Workspace {
       return;
     const username = this.me.profile.username;
     if (!username) return;
-    const { next, shouldReact } = toggleReactionMap(message.reactions, emoji, username);
+    const { next, shouldReact } = toggleReactionMap(message.reactions, emoji, username, this.me.name);
     const optimistic: Message = { ...message, reactions: next };
     this.patchMessageLocal(optimistic);
     try {
@@ -1642,6 +1719,120 @@ export class Workspace {
         this.patchMessageLocal(message);
         this.error.set(reason(e));
       }
+    }
+  }
+
+  private static formatRole(role: string): string {
+    switch (role.toLowerCase()) {
+      case "owner":
+        return "Owner";
+      case "leader":
+        return "Leader";
+      case "moderator":
+        return "Moderator";
+      case "admin":
+        return "Admin";
+      case "bot":
+        return "Bot";
+      case "app":
+        return "App";
+      default:
+        return role.charAt(0).toUpperCase() + role.slice(1);
+    }
+  }
+
+  roomRolesOf(uid: string): string[] {
+    if (!uid) return [];
+    return this.roomRoles()[uid] ?? [];
+  }
+
+  workspaceRolesOf(uid: string): string[] {
+    if (!uid || uid !== this.me.id) return [];
+    const ignored = new Set(["user", "livechat-agent", "livechat-manager"]);
+    return (this.me.roles ?? [])
+      .filter((r) => !ignored.has(r.toLowerCase()))
+      .map((r) => Workspace.formatRole(r));
+  }
+
+  private async loadRoomRoles(rid: string) {
+    if (!rid || this.disposed || this.status() === "expired" || this.roomRolesLoaded.has(rid)) return;
+    this.roomRolesLoaded.add(rid);
+    try {
+      const entries = await this.client.roomRoles(rid);
+      if (this.disposed) return;
+      const map: Record<string, string[]> = {};
+      for (const entry of entries) {
+        if (entry.username && entry.name && entry.name !== entry.username) {
+          this.knownNames.set(entry.username, entry.name);
+        }
+        const formatted = [...new Set(entry.roles.map((r) => Workspace.formatRole(r)))];
+        if (formatted.length) map[entry.uid] = formatted;
+      }
+      this.roomRolesCache.set(rid, map);
+      if (this.selected() === rid) this.roomRoles.set(map);
+    } catch {
+      // Optional endpoint on restricted or older servers; omit badges silently.
+    }
+  }
+
+  displayNameOf(username: string): string | undefined {
+    if (!username) return undefined;
+    if (this.me.profile.username === username && this.me.name) return this.me.name;
+    const cached = this.knownNames.get(username);
+    if (cached) return cached;
+    for (const m of this.items()) {
+      if (m.username === username && m.author && m.author !== username) {
+        this.knownNames.set(username, m.author);
+        return m.author;
+      }
+    }
+    for (const m of this.threadItems()) {
+      if (m.username === username && m.author && m.author !== username) {
+        this.knownNames.set(username, m.author);
+        return m.author;
+      }
+    }
+    return undefined;
+  }
+
+  async loadReactionNames(message: Message) {
+    if (this.disposed || this.cachedOffline() || this.status() === "expired" || !message.reactions) return;
+    const entries = Object.entries(message.reactions);
+    if (!entries.length) return;
+    const self = this.me.profile.username;
+    const needsCustom = entries.some(([emoji]) => reactionGlyph(emoji) === emoji);
+    if (needsCustom && !this.emojisLoaded) void this.loadCustomEmojis();
+    const needsNames = entries.some(([, data]) => {
+      const others = data.usernames.filter((u) => u !== self);
+      return others.length > 0 && (!data.names || data.names.length < data.usernames.length);
+    });
+    if (!needsNames) return;
+    const sig = entries.map(([k, v]) => `${k}:${v.usernames.join(",")}`).join("|");
+    if (this.reactionNamesFetched.get(message.id) === sig || this.reactionNamesPending.has(message.id)) {
+      return;
+    }
+    this.reactionNamesPending.add(message.id);
+    try {
+      const full = await this.client.getMessage(message.id);
+      if (this.disposed) return;
+      this.reactionNamesFetched.set(message.id, sig);
+      if (!full?.reactions) return;
+      for (const [, data] of Object.entries(full.reactions)) {
+        if (!data.names) continue;
+        for (let i = 0; i < data.usernames.length; i++) {
+          const u = data.usernames[i];
+          const n = data.names[i];
+          if (u && n && n !== u) this.knownNames.set(u, n);
+        }
+      }
+      const current = this.items().find((m) => m.id === message.id);
+      if (current && current.reactions) {
+        this.patchMessageLocal({ ...current, reactions: full.reactions });
+      }
+    } catch {
+      // Fall back silently to locally known display names / @usernames.
+    } finally {
+      this.reactionNamesPending.delete(message.id);
     }
   }
 

@@ -13,7 +13,9 @@
     "format": "oxfmt --write",
     "format:check": "oxfmt --check",
     "icons:check": "node scripts/icons.ts --check",
-    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm icons:check",
+    "emojis": "node scripts/emojis.ts",
+    "emojis:check": "node scripts/emojis.ts --check",
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm icons:check && pnpm emojis:check",
     "test": "nsh test --release",
     "icons": "node scripts/icons.ts",
     "release": "bumpp"
@@ -26,6 +28,7 @@
     "@resvg/resvg-js": "2.6.2",
     "@types/node": "24.19.5",
     "bumpp": "^12.3.0",
+    "emojibase-data": "17.0.0",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",
     "oxlint-tsgolint": "7.0.2009",

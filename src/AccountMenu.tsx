@@ -4,7 +4,7 @@ import { t } from "nsh/i18n";
 import { colorTransition, popoverMotion } from "./motion";
 import { presences, type Presence } from "./protocol";
 import { palette as c } from "./theme";
-import { Avatar, Icon, type Glyph } from "./ui";
+import { Avatar, Icon, Tip, type Glyph } from "./ui";
 import type { Workspace } from "./workspace";
 
 export type AccountPage = "profile" | "preferences" | "security" | "custom";
@@ -119,7 +119,7 @@ export function AccountMenu(p: {
           role="button"
           accessibilityLabel={t("nav.account")}
           accessibilityState={{ expanded: p.open }}
-          tooltip={p.w.me.name + " · " + t("nav.settings")}
+          tooltip={<Tip text={p.w.me.name + " · " + t("nav.settings")} placement="bottom" />}
           style={{ cursor: "pointer", padding: 2 }}
         >
           <Avatar name={p.w.me.name} src={p.w.avatar()} size={30} square />

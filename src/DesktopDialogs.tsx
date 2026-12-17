@@ -513,7 +513,7 @@ export function DiagnosticsDialog(p: {
                   }}
                 >
                   <Text style={{ fontSize: 14, fontWeight: 700, color: c().ink }}>
-                    {w().name} · @{w().me.profile.username}
+                    {w().displayName()} · @{w().me.profile.username}
                   </Text>
                   <Text style={{ fontSize: 12, color: c().muted }}>{w().client.base}</Text>
                   <Text style={{ fontSize: 13, color: c().text }}>

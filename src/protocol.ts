@@ -48,6 +48,7 @@ export interface Room {
   teamId?: string;
   teamMain?: boolean;
   prid?: string;
+  avatarETag?: string;
   e2eKeyId?: string;
   e2eKey?: string;
   suggestedE2EKey?: string;
@@ -239,11 +240,18 @@ export interface IncomingNotification {
   senderName?: string;
   encrypted?: boolean;
 }
+export interface RoomRoleEntry {
+  uid: string;
+  username?: string;
+  name?: string;
+  roles: string[];
+}
 export interface Message {
   id: string;
   rid: string;
   author: string;
   uid: string;
+  bot?: boolean;
   text: string;
   placeholder?: "message.encrypted" | "message.system";
   time: number;
@@ -413,7 +421,9 @@ export type AccountPolicy = Partial<
     (typeof accountSettings)[number] | keyof typeof displaySettings | (typeof messageBoolSettings)[number],
     boolean
   > &
-    Record<(typeof messageNumberSettings)[number], number>
+    Record<(typeof messageNumberSettings)[number], number> & {
+      Site_Name: string;
+    }
 >;
 export type VerificationMethod = "password" | "totp" | "email";
 interface Verification {
@@ -440,6 +450,7 @@ interface ServerRoom {
   teamId?: string;
   teamMain?: boolean;
   prid?: string;
+  avatarETag?: string;
   encrypted?: boolean;
   e2eKeyId?: string;
   ro?: boolean;
@@ -527,6 +538,7 @@ export function roomIndex(rooms: ServerRoom[], subs: Subscription[]): Room[] {
       teamId: room.teamId || sub.teamId,
       teamMain: !!(room.teamMain || sub.teamMain),
       prid: room.prid || sub.prid,
+      avatarETag: typeof room.avatarETag === "string" && room.avatarETag ? room.avatarETag : undefined,
       e2eKeyId: room.e2eKeyId,
       e2eKey: typeof sub.E2EKey === "string" ? sub.E2EKey : undefined,
       suggestedE2EKey:
@@ -558,6 +570,7 @@ interface WireMessage {
   _updatedAt?: Stamp;
   editedAt?: Stamp;
   u?: { _id: string; name?: string; username?: string };
+  bot?: unknown;
   file?: WireFile;
   attachments?: WireAttachment[];
   tmid?: string;
@@ -600,6 +613,7 @@ export function decodeMessage(m: WireMessage): Message {
     author: m.u?.name || m.u?.username || "",
     uid: m.u?._id || "",
     username: m.u?.username,
+    bot: !!m.bot,
     tmid: m.tmid,
     tlm: m.tlm ? timestamp(m.tlm) : undefined,
     replies: m.replies,
@@ -891,6 +905,7 @@ export class Client {
 
   async policy(): Promise<AccountPolicy> {
     const ids: string[] = [
+      "Site_Name",
       ...accountSettings.map((key) => "Accounts_" + key),
       ...Object.values(displaySettings),
       ...messageBoolSettings,
@@ -900,6 +915,8 @@ export class Client {
       "v1/settings.public?_id=" + ids.join(",") + "&count=" + ids.length,
     );
     const result: AccountPolicy = {};
+    const siteName = settings.find((setting) => setting._id === "Site_Name")?.value;
+    if (typeof siteName === "string" && siteName.trim()) result.Site_Name = siteName.trim();
     for (const key of accountSettings) {
       const value = settings.find((setting) => setting._id === "Accounts_" + key)?.value;
       if (typeof value === "boolean") result[key] = value;
@@ -937,6 +954,7 @@ export class Client {
       bypassTimeLimit: optionalRoles("bypass-time-limit-edit-and-delete"),
       pin: optionalRoles("pin-message"),
       postReadonly: optionalRoles("post-readonly"),
+      cleanHistory: optionalRoles("clean-channel-history"),
     };
   }
 
@@ -1101,6 +1119,30 @@ export class Client {
     return { messages, hasMore: offset + messages.length < total && messages.length >= count };
   }
 
+  async roomRoles(rid: string): Promise<RoomRoleEntry[]> {
+    const res = await this.request<{
+      roles?: {
+        u?: { _id?: string; username?: string; name?: string };
+        roles?: unknown;
+      }[];
+    }>("v1/rooms.roles?rid=" + encodeURIComponent(rid));
+    if (!Array.isArray(res.roles)) return [];
+    const out: RoomRoleEntry[] = [];
+    for (const item of res.roles) {
+      const uid = item?.u?._id;
+      if (typeof uid !== "string" || !uid || !Array.isArray(item.roles)) continue;
+      const roles = item.roles.filter((r): r is string => typeof r === "string" && !!r.trim());
+      if (!roles.length) continue;
+      out.push({
+        uid,
+        username: typeof item.u?.username === "string" ? item.u.username : undefined,
+        name: typeof item.u?.name === "string" ? item.u.name : undefined,
+        roles,
+      });
+    }
+    return out;
+  }
+
   async roomMembers(
     room: Pick<Room, "id" | "section" | "private" | "livechat">,
     filter = "",
@@ -1224,11 +1266,50 @@ export class Client {
       await response.body?.cancel();
       return "";
     }
+    const contentType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+    if (
+      etag &&
+      contentType === "image/svg+xml" &&
+      response.headers.get("last-modified") !== "Thu, 01 Jan 2015 00:00:00 GMT"
+    ) {
+      const bytes = await readBinary(response, 256 * 1024).catch(() => null);
+      return bytes && bytes.byteLength > 0
+        ? "data:image/svg+xml;base64," + Buffer.from(bytes).toString("base64")
+        : "";
+    }
     return readImage(response, maxAvatarSize).catch(() => "");
   }
 
   avatar(me: Identity) {
     return this.avatarFor(me.profile.username, me.avatarETag);
+  }
+
+  async avatarForRoom(rawRoomId: string, etag?: string) {
+    const trimmed = rawRoomId.trim();
+    if (!trimmed || trimmed === "." || trimmed === ".." || /[\\/?#\r\n\t]/.test(trimmed)) return "";
+    const roomId = encodeURIComponent(trimmed);
+    const params = new URLSearchParams({ size: "160", etag: etag ?? "" });
+    const response = await fetch(this.base + "/avatar/room/" + roomId + "?" + params.toString(), {
+      headers: this.mediaHeaders(),
+      redirect: "error",
+      signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(15000)]),
+    });
+    if (!response.ok || Number(response.headers.get("content-length")) > maxAvatarSize) {
+      await response.body?.cancel();
+      return "";
+    }
+    const contentType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+    if (
+      etag &&
+      contentType === "image/svg+xml" &&
+      response.headers.get("last-modified") !== "Thu, 01 Jan 2015 00:00:00 GMT"
+    ) {
+      const bytes = await readBinary(response, 256 * 1024).catch(() => null);
+      return bytes && bytes.byteLength > 0
+        ? "data:image/svg+xml;base64," + Buffer.from(bytes).toString("base64")
+        : "";
+    }
+    return readImage(response, maxAvatarSize).catch(() => "");
   }
 
   async image(source: string, signal: AbortSignal) {
@@ -2257,6 +2338,7 @@ interface ChatEvents {
   threadMessage?: (message: Message) => void;
   notification?: (notification: IncomingNotification) => void;
   avatarUpdated?: (username: string) => void;
+  roomAvatarUpdated?: (rid: string) => void;
   ready: () => void;
   refreshRooms: () => void;
 }
@@ -2503,9 +2585,12 @@ export class LiveConnection {
       if (incoming) this.events.notification?.(incoming);
     }
     if (f.collection === "stream-notify-logged" && fields?.eventName === "updateAvatar") {
-      const payload = fields.args?.[0] as { username?: unknown } | undefined;
+      const payload = fields.args?.[0] as { username?: unknown; rid?: unknown } | undefined;
       if (typeof payload?.username === "string" && payload.username) {
         this.events.avatarUpdated?.(payload.username);
+      }
+      if (typeof payload?.rid === "string" && payload.rid) {
+        this.events.roomAvatarUpdated?.(payload.rid);
       }
     }
     if (f.collection === "stream-room-messages" && fields?.eventName === this.rid) {
