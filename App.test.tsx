@@ -1,5 +1,6 @@
+import { mkdir, unlink, writeFile } from "fs/promises";
 import { expect, open, test, type App, type OpenOptions, type Platform } from "nsh/test";
-import { platform as hostOS } from "os";
+import { homedir, platform as hostOS } from "os";
 import en from "./locales/en.json";
 import zh from "./locales/zh-CN.json";
 import config from "./nsh.json";
@@ -2469,4 +2470,468 @@ test("autocompletes @mentions and #channels with keyboard navigation and Escape 
   await app.keyboard.press("Enter");
   await app.waitUntil(() => sent.length === 1);
   expect(sent).toEqual(["See #engineering"]);
+});
+
+test("adds and removes message reactions with live chip counts", async () => {
+  const reactCalls: { messageId: string; emoji: string; shouldReact: boolean }[] = [];
+  const app = await desktop({
+    network: {
+      ...routes,
+      ["POST " + v1 + "chat.react"]: (req) => {
+        reactCalls.push(JSON.parse(req.body!));
+        return { body: { success: true } };
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+
+  await app.hover("id:message-a");
+  await app.press("id:react-open");
+  await app.waitFor("id:quick-react-bar");
+  await app.press("id:quick-react-thumbsup");
+  await app.waitFor("id:reaction-a-thumbsup");
+  expect(reactCalls).toEqual([{ messageId: "a", emoji: ":thumbsup:", shouldReact: true }]);
+
+  await app.press("id:reaction-a-thumbsup");
+  await app.waitUntil(() => !app.shows("id:reaction-a-thumbsup"));
+  expect(reactCalls).toHaveLength(2);
+  expect(reactCalls[1]).toEqual({ messageId: "a", emoji: ":thumbsup:", shouldReact: false });
+});
+
+test("pins, stars, forwards messages, copies attachment fallback and permalink", async () => {
+  const pins: string[] = [];
+  const unpins: string[] = [];
+  const stars: string[] = [];
+  const unstars: string[] = [];
+  const forwarded: { rid: string; msg: string }[] = [];
+  const attachMsg = {
+    _id: "att1",
+    rid: "one",
+    msg: "",
+    ts: 200,
+    u: user,
+    attachments: [{ description: "Release checklist caption", title: "spec.pdf" }],
+  };
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "rooms.get"]: {
+        body: {
+          update: [
+            { _id: "one", t: "c", name: "Lobby" },
+            { _id: "three", t: "c", name: "Announcements" },
+            { _id: "two", t: "p", name: "Secret", encrypted: true },
+          ],
+        },
+      },
+      [v1 + "subscriptions.get"]: {
+        body: {
+          update: [
+            { rid: "one", roles: ["owner"] },
+            { rid: "three", roles: ["owner"] },
+            { rid: "two", roles: ["owner"] },
+          ],
+        },
+      },
+      [v1 + "permissions.listAll"]: {
+        body: {
+          update: [
+            { _id: "pin-message", roles: ["owner", "admin"] },
+            { _id: "delete-own-message", roles: ["user"] },
+          ],
+        },
+      },
+      [v1 + "rooms.history?*"]: {
+        body: {
+          messages: [{ _id: "a", rid: "one", msg: "Welcome", ts: 100, u: user }, attachMsg],
+        },
+      },
+      ["POST " + v1 + "chat.pinMessage"]: (req) => {
+        pins.push(JSON.parse(req.body!).messageId);
+        return { body: { success: true } };
+      },
+      ["POST " + v1 + "chat.unPinMessage"]: (req) => {
+        unpins.push(JSON.parse(req.body!).messageId);
+        return { body: { success: true } };
+      },
+      ["POST " + v1 + "chat.starMessage"]: (req) => {
+        stars.push(JSON.parse(req.body!).messageId);
+        return { body: { success: true } };
+      },
+      ["POST " + v1 + "chat.unStarMessage"]: (req) => {
+        unstars.push(JSON.parse(req.body!).messageId);
+        return { body: { success: true } };
+      },
+      [v1 + "chat.getPinnedMessages?*"]: {
+        body: { messages: [{ _id: "a", rid: "one", msg: "Welcome", ts: 100, pinned: true, u: user }] },
+      },
+      [v1 + "chat.getStarredMessages?*"]: {
+        body: {
+          messages: [{ _id: "a", rid: "one", msg: "Welcome", ts: 100, starred: [{ _id: "u1" }], u: user }],
+        },
+      },
+      ["POST " + v1 + "chat.sendMessage"]: (req) => {
+        const { message } = JSON.parse(req.body!);
+        forwarded.push({ rid: message.rid, msg: message.msg });
+        return { body: { message: { ...message, ts: 600, u: user } } };
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+
+  // Pin & Star message "a"
+  await app.hover("id:message-a");
+  await app.press("id:pin");
+  await app.waitUntil(() => pins.includes("a"));
+  await app.press("id:star");
+  await app.waitUntil(() => stars.includes("a"));
+
+  // Copy permalink
+  await app.press("id:copy-link");
+  expect(app.clipboard()).toBe("https://chat.example.org/tenant/channel/Lobby?msg=a");
+
+  // Attachment-only message copy falls back to description
+  await app.hover("id:message-att1");
+  await app.press(`label:${zh.message.copy}`);
+  expect(app.clipboard()).toBe("Release checklist caption");
+
+  // Forward message to Announcements (encrypted room Secret must not appear)
+  await app.hover("id:message-a");
+  await app.press("id:forward");
+  await app.waitFor("id:forward-dialog");
+  expect(app.shows("id:forward-room-two")).toBe(false);
+  await app.press("id:forward-room-three");
+  await app.press("id:forward-submit");
+  await app.waitUntil(() => !app.shows("id:forward-dialog"));
+  expect(forwarded).toEqual([
+    { rid: "three", msg: "[ ](https://chat.example.org/tenant/channel/Lobby?msg=a)" },
+  ]);
+
+  // Pinned panel lists and unpins message
+  await app.press("id:room-pinned");
+  await app.waitFor("id:pinned-panel");
+  await app.waitFor("id:pinned-a");
+  await app.press("id:unpin-a");
+  await app.waitUntil(() => unpins.includes("a"));
+
+  // Starred panel lists and unstars message
+  await app.press("id:room-starred");
+  await app.waitFor("id:starred-panel");
+  await app.waitFor("id:starred-a");
+  await app.press("id:unstar-a");
+  await app.waitUntil(() => unstars.includes("a"));
+});
+
+test("runs server-side full-text search with pagination and opens member list and user profile card", async () => {
+  const searchQueries: string[] = [];
+  const createdDms: string[] = [];
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "chat.search?*"]: (req) => {
+        const url = new URL(req.url);
+        searchQueries.push(url.searchParams.get("searchText") ?? "");
+        return {
+          body: {
+            messages: [{ _id: "a", rid: "one", msg: "Welcome quarterly report", ts: 100, u: user }],
+            total: 1,
+          },
+        };
+      },
+      [v1 + "channels.members?*"]: {
+        body: {
+          members: [
+            { _id: "u2", username: "bob", name: "Bob Li", status: "online", statusText: "Reviewing PRs" },
+          ],
+          total: 1,
+        },
+      },
+      [v1 + "users.info?*"]: {
+        body: {
+          user: {
+            _id: "u2",
+            username: "bob",
+            name: "Bob Li",
+            nickname: "Bobby",
+            status: "online",
+            statusText: "Reviewing PRs",
+            bio: "Backend engineer",
+            roles: ["user", "moderator"],
+          },
+        },
+      },
+      ["POST " + v1 + "im.create"]: (req) => {
+        createdDms.push(JSON.parse(req.body!).username);
+        return { body: { room: { _id: "dm-bob", rid: "dm-bob" } } };
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+
+  // Open room search -> switch to server search panel
+  await app.press("id:find");
+  await app.press("id:server-search-open");
+  await app.waitFor("id:server-search-panel");
+  await app.type("id:server-search-input", "quarterly");
+  await app.press("id:server-search-go");
+  await app.waitFor("id:search-hit-a");
+  expect(searchQueries).toEqual(["quarterly"]);
+
+  // Open members panel -> click bob -> open User Profile Card -> click Direct message
+  await app.press("id:room-members");
+  await app.waitFor("id:members-panel");
+  await app.waitFor("id:member-bob");
+  await app.press("id:member-bob");
+  await app.waitFor("id:user-card");
+  await app.waitFor("text:Backend engineer");
+  await app.press("id:user-card-dm");
+  await app.waitUntil(() => createdDms.includes("bob"));
+  expect(createdDms).toEqual(["bob"]);
+});
+
+test("shows unread banner and divider on room entry, jumps to first unread and marks message unread", async () => {
+  const unreadMarked: string[] = [];
+  const other = { _id: "u2", name: "Bob", username: "bob" };
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "rooms.get"]: {
+        body: {
+          update: [
+            { _id: "one", t: "c", name: "Lobby" },
+            { _id: "u-room", t: "c", name: "Alerts" },
+          ],
+        },
+      },
+      [v1 + "subscriptions.get"]: {
+        body: {
+          update: [
+            { rid: "one", unread: 0 },
+            { rid: "u-room", unread: 2, alert: true, ls: 150 },
+          ],
+        },
+      },
+      [v1 + "rooms.history?*"]: (req) => {
+        const rid = new URL(req.url).searchParams.get("roomId");
+        if (rid === "u-room") {
+          return {
+            body: {
+              messages: [
+                { _id: "old1", rid: "u-room", msg: "Already read", ts: 100, u: other },
+                { _id: "new1", rid: "u-room", msg: "First unread msg", ts: 200, u: other },
+                { _id: "new2", rid: "u-room", msg: "Second unread msg", ts: 300, u: other },
+              ],
+            },
+          };
+        }
+        return { body: { messages: [{ _id: "a", rid: "one", msg: "Welcome", ts: 100, u: other }] } };
+      },
+      ["POST " + v1 + "subscriptions.read"]: { body: { success: true } },
+      ["POST " + v1 + "subscriptions.unread"]: (req) => {
+        unreadMarked.push(JSON.parse(req.body!).firstUnreadMessage._id);
+        return { body: { success: true } };
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+
+  await app.press("id:room-u-room");
+  await app.waitFor("id:unread-banner");
+  await app.waitFor("id:unread-divider");
+  await app.press("id:jump-unread");
+  await app.press("id:dismiss-unread");
+  await app.waitUntil(() => !app.shows("id:unread-banner"));
+
+  // Mark an incoming message as unread from hover toolbar
+  await app.hover("id:message-new2");
+  await app.press("id:mark-unread");
+  await app.waitUntil(() => unreadMarked.includes("new2"));
+  await app.waitFor("id:unread-banner");
+});
+
+test("attaches images via clipboard paste and files via drag-and-drop", async () => {
+  let uploadedName = "";
+  const dropDir = `${homedir()}/Downloads/Rocket Chat NSH`;
+  await mkdir(dropDir, { recursive: true });
+  const tmpFile = `${dropDir}/.rc-nsh-drop-${Date.now()}.png`;
+  const pngBytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=",
+    "base64",
+  );
+  await writeFile(tmpFile, pngBytes);
+  const fileUri = hostPlatform === "windows" ? "file:///" + tmpFile.replace(/\\/g, "/") : "file://" + tmpFile;
+  try {
+    const app = await desktop({
+      network: {
+        ...routes,
+        ["POST " + v1 + "rooms.media/one"]: (req) => {
+          const match = req.body?.match(/filename="([^"]+)"/);
+          uploadedName = match?.[1] ?? "uploaded";
+          return { body: { file: { _id: "f-paste" } } };
+        },
+        ["POST " + v1 + "rooms.mediaConfirm/one/f-paste"]: {
+          body: {
+            message: {
+              _id: "m-up",
+              rid: "one",
+              msg: "",
+              ts: 800,
+              u: user,
+              file: { _id: "f-paste", name: "pasted.png", type: "image/png" },
+            },
+          },
+        },
+      },
+    });
+    await login(app);
+    await app.waitFor("text:Welcome");
+
+    // 1. Paste image into composer
+    await app.paste("id:composer", { files: [tmpFile] });
+    await app.waitFor("id:clear-attachment");
+    await app.press("id:clear-attachment");
+    await app.waitUntil(() => !app.shows("id:clear-attachment"));
+
+    // 2. Drag-and-drop file onto chat drop zone and send
+    await app.dropFiles("id:chat-drop-zone", [fileUri]);
+    await app.waitFor("id:clear-attachment");
+    await app.press("id:send");
+    await app.waitUntil(() => !!uploadedName);
+    expect(uploadedName).toContain(".rc-nsh-drop-");
+  } finally {
+    await unlink(tmpFile).catch(() => {});
+  }
+});
+
+test("hydrates cached messages offline on restart and clears cache on sign out", async () => {
+  const app1 = await desktop({ network: routes });
+  await login(app1);
+  await app1.waitFor("text:Welcome");
+  await app1.wait(450);
+  const savedStorage = app1.storage();
+  const cacheKeys = Object.keys(savedStorage).filter((k) => k.startsWith("rocket-chat-nsh.cache.v1."));
+  expect(cacheKeys.length).toBeGreaterThan(0);
+
+  // Restart offline: me() fails with network error -> opens cached rooms & messages with offline banner
+  const app2 = await desktop({
+    storage: savedStorage,
+    network: {
+      [v1 + "me"]: { error: "network" },
+    },
+  });
+  await app2.waitFor("id:offline-banner");
+  await app2.waitFor("text:Welcome");
+
+  // Sign out wipes the workspace cache cleanly
+  await app2.press("id:account");
+  await app2.press("id:logout");
+  await app2.waitFor("id:server");
+  const afterLogout = Object.keys(app2.storage()).filter(
+    (k) => k.startsWith("rocket-chat-nsh.cache.v1.") && !k.endsWith(".index"),
+  );
+  expect(afterLogout).toEqual([]);
+});
+
+test("handles login 2FA email challenge with resend/retry and discovers workspace SSO providers", async () => {
+  let resent = "";
+  let attempts = 0;
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "settings.oauth"]: {
+        body: {
+          services: [
+            { name: "github", buttonLabelText: "GitHub" },
+            { name: "keycloak", buttonLabelText: "Keycloak SSO" },
+          ],
+          success: true,
+        },
+      },
+      ["POST " + v1 + "users.2fa.sendEmailCode"]: (req) => {
+        resent = JSON.parse(req.body!).emailOrUsername;
+        return { body: { success: true } };
+      },
+      ["POST " + v1 + "login"]: (req) => {
+        attempts++;
+        const body = JSON.parse(req.body!);
+        if (!body.code) {
+          return {
+            status: 401,
+            body: { status: "error", error: "totp-required", details: { method: "email" } },
+          };
+        }
+        if (body.code !== "654321") {
+          return {
+            status: 401,
+            body: { status: "error", error: "totp-invalid", details: { method: "email" } },
+          };
+        }
+        return { body: { data: { userId: user._id, authToken: "tok-2fa" } } };
+      },
+    },
+  });
+
+  await app.type("id:server", "https://chat.example.org/tenant/");
+  await app.press("id:check-sso");
+  await app.waitFor("id:sso-providers");
+  expect(app.texts()).toContain("GitHub");
+  expect(app.texts()).toContain("Keycloak SSO");
+
+  await app.type("id:username", "sample");
+  await app.type("id:password", "test-only");
+  await app.press("id:connect");
+  await app.waitFor("id:login-2fa-panel");
+
+  await app.press("id:resend-2fa");
+  await app.waitUntil(() => resent === "sample");
+
+  await app.type("id:login-2fa-code", "000000");
+  await app.press("id:connect");
+  await app.waitFor(`text:${zh.error.verification}`);
+
+  await app.clear("id:login-2fa-code");
+  await app.type("id:login-2fa-code", "654321");
+  await app.press("id:connect");
+  await app.waitFor("text:Welcome");
+  expect(attempts).toBe(3);
+});
+
+test("persists auto-away preference, clears offline cache and enforces edit/delete time limits", async () => {
+  const oldTs = Date.now() - 20 * 60_000;
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "settings.public?*"]: {
+        body: {
+          settings: [
+            { _id: "Message_AllowEditing", value: true },
+            { _id: "Message_AllowEditing_BlockEditInMinutes", value: 5 },
+            { _id: "Message_AllowDeleting", value: true },
+            { _id: "Message_AllowDeleting_BlockDeleteInMinutes", value: 5 },
+          ],
+        },
+      },
+      [v1 + "rooms.history?*"]: {
+        body: { messages: [{ _id: "old", rid: "one", msg: "Ancient msg", ts: oldTs, u: user }] },
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Ancient msg");
+
+  // Past 5-minute edit/delete window -> edit and delete tools are hidden
+  await app.hover("id:message-old");
+  expect(app.shows("id:edit")).toBe(false);
+  expect(app.shows("id:delete")).toBe(false);
+
+  // Auto-away preference persists and clear-cache works
+  await preferences(app);
+  await app.press("id:idle-10");
+  await app.press("id:clear-cache");
+  await app.waitFor(`text:${zh.idle.cacheCleared}`);
+  expect(app.storage()["rocket-chat-nsh.idle.v1"]).toBe("10");
 });

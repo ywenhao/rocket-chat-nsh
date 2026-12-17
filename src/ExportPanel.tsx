@@ -26,6 +26,7 @@ import { noticeText, type Notice } from "./language";
 import { reason, RequestError, type Message } from "./protocol";
 import { palette as c } from "./theme";
 import { Action, Icon, Tool } from "./ui";
+import type { RoomTool } from "./RoomPanels";
 import type { Workspace } from "./workspace";
 
 export const panelWidth = () => (windowSize().width < 800 ? 282 : 326);
@@ -52,7 +53,7 @@ const popup = () =>
     boxShadow: "0 4px 18px #11182720",
   }) as const;
 
-export function ExportMenu(p: { tool: Signal<"more" | "export" | "threads" | null>; open: () => void }) {
+export function ExportMenu(p: { tool: Signal<RoomTool>; open: () => void }) {
   return (
     <Popover
       open={p.tool() === "more"}

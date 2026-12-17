@@ -2,6 +2,7 @@ import {
   batch,
   cleanup,
   computed,
+  openUrl,
   signal,
   Scroll,
   Text,
@@ -16,7 +17,7 @@ import { t } from "nsh/i18n";
 import { noticeText, type Language, type Notice } from "./language";
 import { palette as c, type Theme } from "./theme";
 import { Action, Avatar, Icon, LanguageSwitch, ThemeSwitch, Tool, type Glyph } from "./ui";
-import { type Room, reason } from "./protocol";
+import { Client, type OAuthProvider, RequestError, type Room, reason, workspaceURL } from "./protocol";
 import { unreadLabel } from "./tray";
 import { Workspace } from "./workspace";
 
@@ -393,6 +394,14 @@ export function SignIn(p: {
   const address = signal(p.initial);
   const user = signal("");
   const password = signal("");
+  const twoFactor = signal<"totp" | "email" | null>(null);
+  const code = signal("");
+  const codeSent = signal(false);
+  const resending = signal(false);
+  const ssoLoading = signal(false);
+  const ssoChecked = signal(false);
+  const ssoProviders = signal<OAuthProvider[]>([]);
+  const ssoBase = signal("");
   const busy = signal(false);
   const error = signal<Notice | null>(null);
   let username!: InputRef;
@@ -400,26 +409,106 @@ export function SignIn(p: {
   let cancelled = false;
   cleanup(() => {
     cancelled = true;
+    password.set("");
+    code.set("");
   });
-  const disabled = () => busy() || !address().trim() || !user().trim() || !password();
+  const disabled = () =>
+    busy() || !address().trim() || !user().trim() || !password() || (twoFactor() !== null && !code().trim());
+
+  function cancelTwoFactor() {
+    batch(() => {
+      twoFactor.set(null);
+      code.set("");
+      codeSent.set(false);
+      password.set("");
+      error.set(null);
+    });
+  }
 
   async function login() {
     if (disabled()) return;
     busy.set(true);
     error.set(null);
+    let keepSecretFor2FA = false;
     try {
-      const workspace = await Workspace.open(address(), user(), password());
+      const workspace = await Workspace.open(
+        address(),
+        user(),
+        password(),
+        twoFactor() ? code().trim() : undefined,
+      );
       if (cancelled) {
         workspace.close();
         await workspace.client.logout();
-      } else p.connected(workspace);
+      } else {
+        batch(() => {
+          password.set("");
+          code.set("");
+          twoFactor.set(null);
+        });
+        p.connected(workspace);
+      }
     } catch (e) {
-      if (!cancelled) error.set(reason(e));
+      if (!cancelled) {
+        if (e instanceof RequestError && (e.challenge === "totp" || e.challenge === "email")) {
+          keepSecretFor2FA = true;
+          const alreadyPrompted = twoFactor() !== null;
+          batch(() => {
+            twoFactor.set(e.challenge === "email" ? "email" : "totp");
+            code.set("");
+            error.set(alreadyPrompted ? reason(e) : null);
+          });
+        } else {
+          error.set(reason(e));
+        }
+      }
     } finally {
       batch(() => {
         busy.set(false);
-        password.set("");
+        if (!keepSecretFor2FA) {
+          password.set("");
+          code.set("");
+          twoFactor.set(null);
+        }
       });
+    }
+  }
+
+  async function resendEmailCode() {
+    if (resending() || !address().trim() || !user().trim()) return;
+    resending.set(true);
+    error.set(null);
+    codeSent.set(false);
+    try {
+      const client = new Client(workspaceURL(address()));
+      await client.sendLoginEmailCode(user());
+      if (!cancelled) codeSent.set(true);
+    } catch (e) {
+      if (!cancelled) error.set(reason(e));
+    } finally {
+      if (!cancelled) resending.set(false);
+    }
+  }
+
+  async function checkSso() {
+    if (ssoLoading() || !address().trim()) return;
+    ssoLoading.set(true);
+    error.set(null);
+    try {
+      const base = workspaceURL(address());
+      const client = new Client(base);
+      const list = await client.oauthProviders();
+      if (!cancelled) {
+        batch(() => {
+          ssoBase.set(base);
+          ssoProviders.set(list);
+          ssoChecked.set(true);
+        });
+      }
+    } catch (e) {
+      if (!cancelled) error.set(reason(e));
+    } finally {
+      if (!cancelled) ssoLoading.set(false);
     }
   }
 
@@ -485,50 +574,111 @@ export function SignIn(p: {
           <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("login.address")}</Text>
           <Input
             value={address()}
-            onChange={(e) => address.set(e.value)}
+            onChange={(e) => {
+              address.set(e.value);
+              ssoChecked.set(false);
+              ssoProviders.set([]);
+            }}
             testID="server"
             accessibilityLabel={t("login.address")}
             placeholder="https://chat.example.com"
             autoFocus
-            readonly={busy()}
+            readonly={busy() || twoFactor() !== null}
             autoCapitalize="none"
             autoCorrect={false}
             onSubmit={() => username.focus()}
             style={field()}
             focusStyle={{ borderColor: c().accent }}
           />
-          <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("login.user")}</Text>
-          <Input
-            ref={(node) => {
-              username = node;
-            }}
-            value={user()}
-            onChange={(e) => user.set(e.value)}
-            testID="username"
-            accessibilityLabel={t("login.user")}
-            autoCapitalize="none"
-            autoCorrect={false}
-            readonly={busy()}
-            onSubmit={() => secret.focus()}
-            style={field()}
-            focusStyle={{ borderColor: c().accent }}
-          />
-          <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("login.password")}</Text>
-          <Input
-            ref={(node) => {
-              secret = node;
-            }}
-            masked
-            value={password()}
-            onChange={(e) => password.set(e.value)}
-            testID="password"
-            accessibilityLabel={t("login.password")}
-            autoComplete="off"
-            readonly={busy()}
-            onSubmit={login}
-            style={field()}
-            focusStyle={{ borderColor: c().accent }}
-          />
+          <If when={twoFactor() === null}>
+            <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("login.user")}</Text>
+            <Input
+              ref={(node) => {
+                username = node;
+              }}
+              value={user()}
+              onChange={(e) => user.set(e.value)}
+              testID="username"
+              accessibilityLabel={t("login.user")}
+              autoCapitalize="none"
+              autoCorrect={false}
+              readonly={busy()}
+              onSubmit={() => secret.focus()}
+              style={field()}
+              focusStyle={{ borderColor: c().accent }}
+            />
+            <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("login.password")}</Text>
+            <Input
+              ref={(node) => {
+                secret = node;
+              }}
+              masked
+              value={password()}
+              onChange={(e) => password.set(e.value)}
+              testID="password"
+              accessibilityLabel={t("login.password")}
+              autoComplete="off"
+              readonly={busy()}
+              onSubmit={login}
+              style={field()}
+              focusStyle={{ borderColor: c().accent }}
+            />
+          </If>
+          <If when={twoFactor() !== null}>
+            <View
+              testID="login-2fa-panel"
+              style={{
+                padding: 12,
+                borderRadius: 8,
+                backgroundColor: c().panel,
+                borderWidth: 1,
+                borderColor: c().border,
+                gap: 8,
+              }}
+            >
+              <Text style={{ fontSize: 14, fontWeight: 700, color: c().ink }}>
+                {t("login.twoFactorTitle")}
+              </Text>
+              <Text style={{ fontSize: 13, color: c().muted }}>
+                {t(twoFactor() === "email" ? "login.twoFactorEmail" : "login.twoFactorTotp")}
+              </Text>
+              <Input
+                testID="login-2fa-code"
+                autoFocus
+                value={code()}
+                onChange={(e) => code.set(e.value)}
+                onSubmit={login}
+                autoComplete="off"
+                autoCorrect={false}
+                readonly={busy()}
+                placeholder={t("login.twoFactorCode")}
+                accessibilityLabel={t("login.twoFactorCode")}
+                style={field()}
+                focusStyle={{ borderColor: c().accent }}
+              />
+              <If when={codeSent()}>
+                <Text style={{ fontSize: 12, color: c().accent }}>{t("login.codeSent")}</Text>
+              </If>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                }}
+              >
+                <Action id="cancel-2fa" label={t("login.back")} action={cancelTwoFactor} />
+                <If when={twoFactor() === "email"}>
+                  <Action
+                    id="resend-2fa"
+                    label={t("login.resendCode")}
+                    disabled={resending() || busy()}
+                    action={() => void resendEmailCode()}
+                  />
+                </If>
+              </View>
+            </View>
+          </If>
           <If when={error()}>
             <Text accessibilityLiveRegion="polite" style={{ color: c().accent, fontSize: 13 }}>
               {noticeText(error())}
@@ -537,10 +687,61 @@ export function SignIn(p: {
           <Action
             id="connect"
             primary
-            label={busy() ? t("login.signingIn") : t("login.signIn")}
+            label={
+              busy()
+                ? t("login.signingIn")
+                : twoFactor() !== null
+                  ? t("login.verifyLogin")
+                  : t("login.signIn")
+            }
             disabled={disabled()}
             action={login}
           />
+          <If when={twoFactor() === null && address().trim()}>
+            <View style={{ gap: 8, paddingTop: 4 }}>
+              <Action
+                id="check-sso"
+                label={t("login.checkSso")}
+                disabled={ssoLoading() || busy()}
+                action={() => void checkSso()}
+              />
+              <If when={ssoChecked()}>
+                <If
+                  when={ssoProviders().length > 0}
+                  else={<Text style={{ fontSize: 12, color: c().muted }}>{t("login.ssoNone")}</Text>}
+                >
+                  <View testID="sso-providers" style={{ gap: 6 }}>
+                    <Text style={{ fontSize: 12, color: c().muted }}>{t("login.ssoHint")}</Text>
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                      <Each of={ssoProviders()} key={(item) => item.name}>
+                        {(item) => (
+                          <View
+                            style={{
+                              paddingHorizontal: 8,
+                              paddingVertical: 4,
+                              borderRadius: 6,
+                              backgroundColor: c().panel,
+                              borderWidth: 1,
+                              borderColor: c().border,
+                            }}
+                          >
+                            <Text style={{ fontSize: 12, fontWeight: 600, color: c().ink }}>
+                              {item().label}
+                            </Text>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                    <Action
+                      id="sso-open-browser"
+                      label={t("login.ssoOpen")}
+                      action={() => void openUrl(ssoBase())}
+                    />
+                  </View>
+                </If>
+              </If>
+            </View>
+          </If>
         </View>
       </Scroll>
     </View>

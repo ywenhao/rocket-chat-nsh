@@ -1,0 +1,224 @@
+import { Storage } from "nsh";
+import type { Message, Room } from "./protocol";
+
+const CACHE_PREFIX = "rocket-chat-nsh.cache.v1.";
+const INDEX_KEY = "rocket-chat-nsh.cache.v1.index";
+const MAX_ROOMS_CACHED = 10;
+const MAX_MESSAGES_PER_ROOM = 40;
+const MAX_WORKSPACE_BYTES = 350_000;
+
+export interface WorkspaceCache {
+  version: 1;
+  savedAt: number;
+  rooms: Room[];
+  roomOrder: string[];
+  messages: Record<string, Message[]>;
+}
+
+function cacheKey(workspaceKey: string) {
+  return CACHE_PREFIX + workspaceKey;
+}
+
+function sanitizeRoom(raw: unknown): Room | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Partial<Room>;
+  if (typeof r.id !== "string" || !r.id || typeof r.name !== "string") return null;
+  const section =
+    r.section === "teams" || r.section === "channels" || r.section === "direct" ? r.section : "channels";
+  return {
+    id: r.id,
+    name: r.name,
+    slug: typeof r.slug === "string" ? r.slug : undefined,
+    username: typeof r.username === "string" ? r.username : undefined,
+    section,
+    topic: typeof r.topic === "string" ? r.topic : "",
+    announcement: typeof r.announcement === "string" ? r.announcement : "",
+    private: !!r.private,
+    encrypted: !!r.encrypted,
+    readonly: !!r.readonly,
+    favorite: !!r.favorite,
+    unread: typeof r.unread === "number" && Number.isSafeInteger(r.unread) && r.unread > 0 ? r.unread : 0,
+    alert: !!r.alert,
+    lastSeen: typeof r.lastSeen === "number" && Number.isFinite(r.lastSeen) ? r.lastSeen : undefined,
+    roles: Array.isArray(r.roles) ? r.roles.filter((x): x is string => typeof x === "string") : [],
+    exportable: !!r.exportable,
+  };
+}
+
+function sanitizeMessage(raw: unknown, rid: string): Message | null {
+  if (!raw || typeof raw !== "object") return null;
+  const m = raw as Partial<Message>;
+  if (typeof m.id !== "string" || !m.id || m.rid !== rid) return null;
+  if (m.placeholder === "message.encrypted") return null;
+  return {
+    id: m.id,
+    rid,
+    author: typeof m.author === "string" ? m.author : "",
+    uid: typeof m.uid === "string" ? m.uid : "",
+    username: typeof m.username === "string" ? m.username : undefined,
+    text: typeof m.text === "string" ? m.text : "",
+    placeholder: m.placeholder === "message.system" ? "message.system" : undefined,
+    time: typeof m.time === "number" && Number.isFinite(m.time) ? m.time : 0,
+    updated: typeof m.updated === "number" && Number.isFinite(m.updated) ? m.updated : 0,
+    edited: !!m.edited,
+    attachment: typeof m.attachment === "string" ? m.attachment : undefined,
+    images: Array.isArray(m.images) ? m.images : undefined,
+    files: Array.isArray(m.files) ? m.files : undefined,
+    tmid: typeof m.tmid === "string" ? m.tmid : undefined,
+    tlm: typeof m.tlm === "number" ? m.tlm : undefined,
+    replies: Array.isArray(m.replies)
+      ? m.replies.filter((x): x is string => typeof x === "string")
+      : undefined,
+    tcount: typeof m.tcount === "number" ? m.tcount : undefined,
+    attachments: Array.isArray(m.attachments) ? m.attachments : undefined,
+    reactions: m.reactions && typeof m.reactions === "object" ? m.reactions : undefined,
+    pinned: !!m.pinned,
+    pinnedBy: typeof m.pinnedBy === "string" ? m.pinnedBy : undefined,
+    starredIds: Array.isArray(m.starredIds)
+      ? m.starredIds.filter((x): x is string => typeof x === "string")
+      : undefined,
+  };
+}
+
+export function parseWorkspaceCache(raw: string | null): WorkspaceCache | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<WorkspaceCache>;
+    if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.rooms)) return null;
+    const rooms: Room[] = [];
+    const encrypted = new Set<string>();
+    for (const item of parsed.rooms) {
+      const clean = sanitizeRoom(item);
+      if (!clean) continue;
+      rooms.push(clean);
+      if (clean.encrypted) encrypted.add(clean.id);
+    }
+    const messages: Record<string, Message[]> = {};
+    if (parsed.messages && typeof parsed.messages === "object") {
+      for (const [rid, list] of Object.entries(parsed.messages)) {
+        if (encrypted.has(rid) || !Array.isArray(list)) continue;
+        const cleanList = list
+          .map((item) => sanitizeMessage(item, rid))
+          .filter((item): item is Message => item !== null)
+          .slice(-MAX_MESSAGES_PER_ROOM);
+        if (cleanList.length) messages[rid] = cleanList;
+      }
+    }
+    const roomOrder = Array.isArray(parsed.roomOrder)
+      ? parsed.roomOrder.filter((id): id is string => typeof id === "string" && !!messages[id])
+      : Object.keys(messages);
+    return {
+      version: 1,
+      savedAt: typeof parsed.savedAt === "number" ? parsed.savedAt : 0,
+      rooms,
+      roomOrder,
+      messages,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function buildWorkspaceCache(
+  rooms: Room[],
+  existing: WorkspaceCache | null,
+  activeRoom?: { id: string; encrypted: boolean; messages: Message[] },
+): WorkspaceCache {
+  const encrypted = new Set(rooms.filter((r) => r.encrypted).map((r) => r.id));
+  const validRoomIds = new Set(rooms.map((r) => r.id));
+  const messages: Record<string, Message[]> = {};
+  const order: string[] = [];
+
+  if (existing) {
+    for (const rid of existing.roomOrder) {
+      if (!validRoomIds.has(rid) || encrypted.has(rid)) continue;
+      const list = existing.messages[rid];
+      if (list?.length) {
+        messages[rid] = list.slice(-MAX_MESSAGES_PER_ROOM);
+        order.push(rid);
+      }
+    }
+  }
+  if (activeRoom && validRoomIds.has(activeRoom.id) && !activeRoom.encrypted) {
+    const clean = activeRoom.messages
+      .filter((m) => m.rid === activeRoom.id && m.placeholder !== "message.encrypted")
+      .slice(-MAX_MESSAGES_PER_ROOM);
+    if (clean.length) {
+      messages[activeRoom.id] = clean;
+      const idx = order.indexOf(activeRoom.id);
+      if (idx >= 0) order.splice(idx, 1);
+      order.push(activeRoom.id);
+    } else {
+      delete messages[activeRoom.id];
+    }
+  }
+  while (order.length > MAX_ROOMS_CACHED) {
+    const oldest = order.shift();
+    if (oldest) delete messages[oldest];
+  }
+  return {
+    version: 1,
+    savedAt: Date.now(),
+    rooms,
+    roomOrder: order,
+    messages,
+  };
+}
+
+export function serializeWorkspaceCache(cache: WorkspaceCache): string {
+  const copy: WorkspaceCache = {
+    ...cache,
+    roomOrder: [...cache.roomOrder],
+    messages: { ...cache.messages },
+  };
+  let encoded = JSON.stringify(copy);
+  while (encoded.length > MAX_WORKSPACE_BYTES && copy.roomOrder.length > 0) {
+    const oldest = copy.roomOrder.shift();
+    if (oldest) delete copy.messages[oldest];
+    encoded = JSON.stringify(copy);
+  }
+  return encoded;
+}
+
+async function readIndex(): Promise<string[]> {
+  const raw = await Storage.getItem(INDEX_KEY).catch(() => null);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function loadWorkspaceCache(workspaceKey: string): Promise<WorkspaceCache | null> {
+  const raw = await Storage.getItem(cacheKey(workspaceKey)).catch(() => null);
+  return parseWorkspaceCache(raw);
+}
+
+export async function saveWorkspaceCache(workspaceKey: string, cache: WorkspaceCache): Promise<void> {
+  const encoded = serializeWorkspaceCache(cache);
+  try {
+    await Storage.setItem(cacheKey(workspaceKey), encoded);
+    const index = await readIndex();
+    if (!index.includes(workspaceKey)) {
+      await Storage.setItem(INDEX_KEY, JSON.stringify([...index, workspaceKey])).catch(() => {});
+    }
+  } catch {
+    // Quota or storage error: keep the app running without crashing.
+  }
+}
+
+export async function clearWorkspaceCache(workspaceKey: string): Promise<void> {
+  await Storage.removeItem(cacheKey(workspaceKey)).catch(() => {});
+  const index = await readIndex();
+  if (index.includes(workspaceKey)) {
+    await Storage.setItem(INDEX_KEY, JSON.stringify(index.filter((k) => k !== workspaceKey))).catch(() => {});
+  }
+}
+
+export async function clearAllCaches(): Promise<void> {
+  const index = await readIndex();
+  await Promise.all(index.map((key) => Storage.removeItem(cacheKey(key)).catch(() => {})));
+  await Storage.removeItem(INDEX_KEY).catch(() => {});
+}

@@ -16,7 +16,7 @@ export type RoomExport =
       toEmails: string[];
       subject: string;
     };
-export type ExportPermissions = { mail: string[]; pdf: string[] };
+type ExportPermissions = { mail: string[]; pdf: string[] };
 
 export function exportAccess(me: Identity, room: Room, permissions?: ExportPermissions) {
   const roles = me.roles ?? [];

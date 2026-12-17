@@ -1,0 +1,799 @@
+import { cleanup, computed, effect, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
+import { Dialog, Input } from "nsh/base";
+import { t } from "nsh/i18n";
+import { panelWidth } from "./ExportPanel";
+import { noticeText, type Notice } from "./language";
+import { canPostInRoom } from "./permissions";
+import {
+  reason,
+  type Message,
+  type Presence,
+  type Room,
+  type RoomMember,
+  type UserProfileInfo,
+} from "./protocol";
+import { palette as c } from "./theme";
+import { Action, Avatar, Icon, Tool } from "./ui";
+import type { Workspace } from "./workspace";
+
+export type RoomTool = "more" | "export" | "threads" | "members" | "pinned" | "starred" | "search" | null;
+
+const presenceColor: Record<Presence, string> = {
+  online: "#2de0a5",
+  away: "#ffd21f",
+  busy: "#f5455c",
+  offline: "#9ea2a8",
+};
+
+function PanelShell(p: {
+  testID: string;
+  title: string;
+  close: () => void;
+  children: JSX.Element | JSX.Element[];
+}) {
+  return (
+    <View
+      testID={p.testID}
+      style={{
+        position: "absolute",
+        top: 0,
+        right: 0,
+        bottom: 0,
+        width: panelWidth(),
+        backgroundColor: c().paper,
+        borderLeftWidth: 1,
+        borderLeftColor: c().border,
+      }}
+    >
+      <View
+        style={{
+          height: 47,
+          paddingLeft: 14,
+          paddingRight: 8,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          borderBottomWidth: 1,
+          borderBottomColor: c().border,
+        }}
+      >
+        <Text style={{ flex: 1, fontSize: 15, fontWeight: 700, color: c().ink, numberOfLines: 1 }}>
+          {p.title}
+        </Text>
+        <Tool id={p.testID + "-close"} label={t("message.cancel")} icon="close" action={p.close} />
+      </View>
+      {p.children}
+    </View>
+  );
+}
+
+function MessageCard(p: {
+  w: Workspace;
+  message: Message;
+  testIDPrefix: string;
+  onJump: (message: Message) => void;
+  actionLabel?: string;
+  actionId?: string;
+  onAction?: () => void;
+}) {
+  const m = p.message;
+  const author = m.uid === p.w.me.id ? p.w.me.name : m.author || t("message.systemAuthor");
+  return (
+    <View
+      testID={p.testIDPrefix + "-" + m.id}
+      style={{
+        padding: 10,
+        gap: 6,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: c().border,
+        backgroundColor: c().panel,
+      }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Avatar
+          name={author}
+          src={m.uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(m.username)}
+          size={24}
+          square
+        />
+        <Text style={{ flex: 1, fontSize: 13, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
+          {author}
+        </Text>
+      </View>
+      <Text style={{ fontSize: 13, color: c().text, numberOfLines: 4 }}>
+        {m.placeholder ? t(m.placeholder) : m.text || m.attachment || ""}
+      </Text>
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 6 }}>
+        <Action id={p.testIDPrefix + "-jump-" + m.id} label={t("room.jump")} action={() => p.onJump(m)} />
+        <If when={p.actionLabel && p.onAction}>
+          <Action id={p.actionId} label={p.actionLabel!} action={() => p.onAction!()} />
+        </If>
+      </View>
+    </View>
+  );
+}
+
+export function MembersPanel(p: {
+  w: Workspace;
+  room: Room;
+  close: () => void;
+  openUser: (username: string) => void;
+}) {
+  const filter = signal("");
+  const members = signal<RoomMember[]>([]);
+  const loading = signal(false);
+  const hasMore = signal(false);
+  const error = signal<Notice | null>(null);
+  let requestId = 0;
+  let timer: number | undefined;
+  let alive = true;
+
+  async function fetchPage(reset: boolean) {
+    const req = ++requestId;
+    const offset = reset ? 0 : members().length;
+    loading.set(true);
+    error.set(null);
+    try {
+      const res = await p.w.client.roomMembers(p.room, filter(), offset);
+      if (!alive || req !== requestId) return;
+      members.set(reset ? res.members : [...members(), ...res.members]);
+      hasMore.set(res.hasMore);
+    } catch (e) {
+      if (alive && req === requestId) error.set(reason(e));
+    } finally {
+      if (alive && req === requestId) loading.set(false);
+    }
+  }
+
+  effect(() => {
+    filter();
+    clearTimeout(timer);
+    timer = setTimeout(() => void fetchPage(true), 120);
+  });
+
+  cleanup(() => {
+    alive = false;
+    clearTimeout(timer);
+  });
+
+  return (
+    <PanelShell testID="members-panel" title={t("room.members")} close={p.close}>
+      <View style={{ padding: 10, borderBottomWidth: 1, borderBottomColor: c().border }}>
+        <Input
+          testID="members-filter"
+          value={filter()}
+          onChange={(e) => filter.set(e.value)}
+          placeholder={t("room.filterMembers")}
+          accessibilityLabel={t("room.filterMembers")}
+          style={{
+            height: 34,
+            borderWidth: 1,
+            borderColor: c().line,
+            borderRadius: 7,
+            paddingHorizontal: 10,
+            fontSize: 13,
+            color: c().ink,
+            placeholderColor: c().muted,
+            backgroundColor: c().paper,
+          }}
+        />
+      </View>
+      <Scroll style={{ flex: 1 }} contentStyle={{ padding: 10, gap: 6 }}>
+        <If when={error()}>
+          <Text style={{ fontSize: 13, color: c().accent }}>{noticeText(error())}</Text>
+        </If>
+        <Each of={members()} key={(m) => m.id}>
+          {(member) => (
+            <View
+              role="button"
+              testID={"member-" + member().username}
+              onPress={() => p.openUser(member().username)}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 10,
+                padding: 8,
+                borderRadius: 8,
+                cursor: "pointer",
+              }}
+              hoverStyle={{ backgroundColor: c().hover }}
+            >
+              <View>
+                <Avatar name={member().name} src={p.w.avatarOf(member().username)} size={32} square />
+                <View
+                  style={{
+                    position: "absolute",
+                    right: -2,
+                    bottom: -2,
+                    width: 10,
+                    height: 10,
+                    borderRadius: 5,
+                    borderWidth: 2,
+                    borderColor: c().paper,
+                    backgroundColor: presenceColor[member().status],
+                  }}
+                />
+              </View>
+              <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                <Text style={{ fontSize: 14, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
+                  {member().name}
+                </Text>
+                <Text style={{ fontSize: 12, color: c().muted, numberOfLines: 1 }}>
+                  {"@" + member().username + (member().statusText ? " · " + member().statusText : "")}
+                </Text>
+              </View>
+            </View>
+          )}
+        </Each>
+        <If when={!loading() && members().length === 0 && !error()}>
+          <Text style={{ fontSize: 13, color: c().muted, padding: 12 }}>{t("room.noMembers")}</Text>
+        </If>
+        <If when={hasMore() && !loading()}>
+          <Action id="members-more" label={t("room.loadMore")} action={() => void fetchPage(false)} />
+        </If>
+        <If when={loading()}>
+          <Text style={{ fontSize: 12, color: c().muted, padding: 8 }}>{t("room.loading")}</Text>
+        </If>
+      </Scroll>
+    </PanelShell>
+  );
+}
+
+export function PinnedPanel(p: {
+  w: Workspace;
+  room: Room;
+  close: () => void;
+  onJump: (message: Message) => void;
+}) {
+  const list = signal<Message[]>([]);
+  const loading = signal(true);
+  const error = signal<Notice | null>(null);
+  let alive = true;
+
+  async function load() {
+    loading.set(true);
+    error.set(null);
+    try {
+      const items = await p.w.client.pinnedMessages(p.room.id);
+      if (alive) list.set(items);
+    } catch (e) {
+      if (alive) error.set(reason(e));
+    } finally {
+      if (alive) loading.set(false);
+    }
+  }
+
+  void load();
+  cleanup(() => {
+    alive = false;
+  });
+
+  async function unpin(message: Message) {
+    if (await p.w.togglePin({ ...message, pinned: true })) {
+      list.update((items) => items.filter((item) => item.id !== message.id));
+    }
+  }
+
+  return (
+    <PanelShell testID="pinned-panel" title={t("room.pinnedList")} close={p.close}>
+      <Scroll style={{ flex: 1 }} contentStyle={{ padding: 10, gap: 8 }}>
+        <If when={error()}>
+          <Text style={{ fontSize: 13, color: c().accent }}>{noticeText(error())}</Text>
+        </If>
+        <Each of={list()} key={(m) => m.id}>
+          {(m) => (
+            <MessageCard
+              w={p.w}
+              message={m()}
+              testIDPrefix="pinned"
+              onJump={p.onJump}
+              actionLabel={p.w.canPin(m()) ? t("message.unpin") : undefined}
+              actionId={"unpin-" + m().id}
+              onAction={() => void unpin(m())}
+            />
+          )}
+        </Each>
+        <If when={!loading() && list().length === 0 && !error()}>
+          <Text style={{ fontSize: 13, color: c().muted, padding: 12 }}>{t("room.noPinned")}</Text>
+        </If>
+        <If when={loading()}>
+          <Text style={{ fontSize: 12, color: c().muted, padding: 8 }}>{t("room.loading")}</Text>
+        </If>
+      </Scroll>
+    </PanelShell>
+  );
+}
+
+export function StarredPanel(p: {
+  w: Workspace;
+  room: Room;
+  close: () => void;
+  onJump: (message: Message) => void;
+}) {
+  const list = signal<Message[]>([]);
+  const loading = signal(true);
+  const error = signal<Notice | null>(null);
+  let alive = true;
+
+  async function load() {
+    loading.set(true);
+    error.set(null);
+    try {
+      const items = await p.w.client.starredMessages(p.room.id);
+      if (alive) list.set(items);
+    } catch (e) {
+      if (alive) error.set(reason(e));
+    } finally {
+      if (alive) loading.set(false);
+    }
+  }
+
+  void load();
+  cleanup(() => {
+    alive = false;
+  });
+
+  async function unstar(message: Message) {
+    const starred: Message = {
+      ...message,
+      starredIds: [...new Set([...(message.starredIds ?? []), p.w.me.id])],
+    };
+    if (await p.w.toggleStar(starred)) {
+      list.update((items) => items.filter((item) => item.id !== message.id));
+    }
+  }
+
+  return (
+    <PanelShell testID="starred-panel" title={t("room.starredList")} close={p.close}>
+      <Scroll style={{ flex: 1 }} contentStyle={{ padding: 10, gap: 8 }}>
+        <If when={error()}>
+          <Text style={{ fontSize: 13, color: c().accent }}>{noticeText(error())}</Text>
+        </If>
+        <Each of={list()} key={(m) => m.id}>
+          {(m) => (
+            <MessageCard
+              w={p.w}
+              message={m()}
+              testIDPrefix="starred"
+              onJump={p.onJump}
+              actionLabel={t("message.unstar")}
+              actionId={"unstar-" + m().id}
+              onAction={() => void unstar(m())}
+            />
+          )}
+        </Each>
+        <If when={!loading() && list().length === 0 && !error()}>
+          <Text style={{ fontSize: 13, color: c().muted, padding: 12 }}>{t("room.noStarred")}</Text>
+        </If>
+        <If when={loading()}>
+          <Text style={{ fontSize: 12, color: c().muted, padding: 8 }}>{t("room.loading")}</Text>
+        </If>
+      </Scroll>
+    </PanelShell>
+  );
+}
+
+export function ServerSearchPanel(p: {
+  w: Workspace;
+  room: Room;
+  initialQuery: string;
+  close: () => void;
+  onJump: (message: Message) => void;
+}) {
+  const query = signal(p.initialQuery);
+  const results = signal<Message[]>([]);
+  const loading = signal(false);
+  const hasMore = signal(false);
+  const searched = signal(false);
+  const error = signal<Notice | null>(null);
+  let requestId = 0;
+  let alive = true;
+
+  async function run(reset: boolean) {
+    const q = query().trim();
+    if (!q) {
+      results.set([]);
+      hasMore.set(false);
+      searched.set(false);
+      return;
+    }
+    const req = ++requestId;
+    const offset = reset ? 0 : results().length;
+    loading.set(true);
+    error.set(null);
+    try {
+      const res = await p.w.client.searchMessages(p.room.id, q, offset);
+      if (!alive || req !== requestId) return;
+      results.set(reset ? res.messages : [...results(), ...res.messages]);
+      hasMore.set(res.hasMore);
+      searched.set(true);
+    } catch (e) {
+      if (alive && req === requestId) error.set(reason(e));
+    } finally {
+      if (alive && req === requestId) loading.set(false);
+    }
+  }
+
+  if (p.initialQuery.trim()) void run(true);
+  cleanup(() => {
+    alive = false;
+  });
+
+  return (
+    <PanelShell testID="server-search-panel" title={t("room.serverSearch")} close={p.close}>
+      <View
+        style={{
+          padding: 10,
+          flexDirection: "row",
+          gap: 6,
+          alignItems: "center",
+          borderBottomWidth: 1,
+          borderBottomColor: c().border,
+        }}
+      >
+        <Input
+          testID="server-search-input"
+          value={query()}
+          onChange={(e) => query.set(e.value)}
+          onSubmit={() => void run(true)}
+          autoFocus
+          placeholder={t("room.serverSearchHint")}
+          accessibilityLabel={t("room.serverSearch")}
+          style={{
+            flex: 1,
+            height: 34,
+            borderWidth: 1,
+            borderColor: c().line,
+            borderRadius: 7,
+            paddingHorizontal: 10,
+            fontSize: 13,
+            color: c().ink,
+            placeholderColor: c().muted,
+            backgroundColor: c().paper,
+          }}
+        />
+        <Action
+          id="server-search-go"
+          primary
+          label={t("room.searchAction")}
+          disabled={!query().trim() || loading()}
+          action={() => void run(true)}
+        />
+      </View>
+      <Scroll style={{ flex: 1 }} contentStyle={{ padding: 10, gap: 8 }}>
+        <If when={error()}>
+          <Text style={{ fontSize: 13, color: c().accent }}>{noticeText(error())}</Text>
+        </If>
+        <Each of={results()} key={(m) => m.id}>
+          {(m) => <MessageCard w={p.w} message={m()} testIDPrefix="search-hit" onJump={p.onJump} />}
+        </Each>
+        <If when={searched() && !loading() && results().length === 0 && !error()}>
+          <Text style={{ fontSize: 13, color: c().muted, padding: 12 }}>{t("room.noMatches")}</Text>
+        </If>
+        <If when={hasMore() && !loading()}>
+          <Action id="server-search-more" label={t("room.loadMore")} action={() => void run(false)} />
+        </If>
+        <If when={loading()}>
+          <Text style={{ fontSize: 12, color: c().muted, padding: 8 }}>{t("export.searching")}</Text>
+        </If>
+      </Scroll>
+    </PanelShell>
+  );
+}
+
+export function UserCardDialog(p: { w: Workspace; username: string; close: () => void }) {
+  const info = signal<UserProfileInfo | null>(null);
+  const loading = signal(true);
+  const startingDm = signal(false);
+  const error = signal<Notice | null>(null);
+  let alive = true;
+
+  void p.w.client
+    .userInfo(p.username)
+    .then((data) => {
+      if (alive) info.set(data);
+    })
+    .catch((e: unknown) => {
+      if (alive) error.set(reason(e));
+    })
+    .finally(() => {
+      if (alive) loading.set(false);
+    });
+
+  cleanup(() => {
+    alive = false;
+  });
+
+  async function startDm() {
+    if (startingDm()) return;
+    startingDm.set(true);
+    try {
+      await p.w.openDirectWith(p.username);
+      if (alive) p.close();
+    } catch (e) {
+      if (alive) error.set(reason(e));
+    } finally {
+      if (alive) startingDm.set(false);
+    }
+  }
+
+  const isSelf = () => p.username === p.w.me.profile.username;
+
+  return (
+    <Dialog
+      testID="user-card"
+      animation="none"
+      accessibilityLabel={t("userCard.title")}
+      onOpenChange={({ open }) => {
+        if (!open) p.close();
+      }}
+      backdropStyle={{ backgroundColor: "#0b122060" }}
+      style={{
+        margin: "auto",
+        width: Math.min(380, windowSize().width - 36),
+        backgroundColor: c().paper,
+        borderRadius: 12,
+        overflow: "hidden",
+        boxShadow: "0 10px 40px #11182735",
+      }}
+    >
+      <View
+        style={{
+          height: 50,
+          paddingLeft: 16,
+          paddingRight: 10,
+          flexDirection: "row",
+          alignItems: "center",
+          borderBottomWidth: 1,
+          borderBottomColor: c().border,
+        }}
+      >
+        <Text style={{ flex: 1, fontSize: 16, fontWeight: 700, color: c().ink }}>{t("userCard.title")}</Text>
+        <Tool id="user-card-close" label={t("message.cancel")} icon="close" action={p.close} />
+      </View>
+      <View style={{ padding: 18, gap: 12 }}>
+        <If when={loading()}>
+          <Text style={{ fontSize: 13, color: c().muted }}>{t("userCard.loading")}</Text>
+        </If>
+        <If when={error()}>
+          <Text style={{ fontSize: 13, color: c().accent }}>{noticeText(error())}</Text>
+        </If>
+        <If when={info()}>
+          {(u) => (
+            <View style={{ gap: 12 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                <Avatar name={u().name} src={p.w.avatarOf(u().username)} size={54} square />
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Text style={{ fontSize: 16, fontWeight: 700, color: c().ink, numberOfLines: 1 }}>
+                    {u().name}
+                  </Text>
+                  <Text style={{ fontSize: 13, color: c().muted, numberOfLines: 1 }}>
+                    {"@" + u().username + (u().nickname ? " · " + u().nickname : "")}
+                  </Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingTop: 2 }}>
+                    <View
+                      style={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: 4,
+                        backgroundColor: presenceColor[u().status],
+                      }}
+                    />
+                    <Text style={{ fontSize: 12, color: c().text, numberOfLines: 1 }}>
+                      {t(`presence.${u().status}`) + (u().statusText ? " · " + u().statusText : "")}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+              <If when={u().roles.length > 0}>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                  <Each of={u().roles}>
+                    {(role) => (
+                      <View
+                        style={{
+                          paddingHorizontal: 8,
+                          paddingVertical: 3,
+                          borderRadius: 6,
+                          backgroundColor: c().panel,
+                          borderWidth: 1,
+                          borderColor: c().border,
+                        }}
+                      >
+                        <Text style={{ fontSize: 11, fontWeight: 600, color: c().muted }}>{role()}</Text>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </If>
+              <Text style={{ fontSize: 13, color: u().bio ? c().text : c().muted }}>
+                {u().bio || t("userCard.noBio")}
+              </Text>
+              <If when={!isSelf()}>
+                <View style={{ flexDirection: "row", justifyContent: "flex-end", paddingTop: 4 }}>
+                  <Action
+                    id="user-card-dm"
+                    primary
+                    disabled={startingDm()}
+                    label={t("userCard.message")}
+                    action={() => void startDm()}
+                  />
+                </View>
+              </If>
+            </View>
+          )}
+        </If>
+      </View>
+    </Dialog>
+  );
+}
+
+export function ForwardDialog(p: { w: Workspace; message: Message; close: () => void }) {
+  const filter = signal("");
+  const chosen = signal<string[]>([]);
+  const sending = signal(false);
+  const status = signal("");
+  let alive = true;
+  cleanup(() => {
+    alive = false;
+  });
+
+  const targets = computed(() => {
+    const q = filter().trim().toLowerCase();
+    return p.w.rooms().filter((r) => {
+      if (r.encrypted || !canPostInRoom(p.w.me, r)) return false;
+      return !q || r.name.toLowerCase().includes(q);
+    });
+  });
+
+  function toggle(id: string) {
+    chosen.update((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
+  }
+
+  async function submit() {
+    const ids = chosen();
+    if (!ids.length || sending()) return;
+    sending.set(true);
+    status.set("");
+    try {
+      const res = await p.w.forwardMessage(p.message, ids);
+      if (!alive) return;
+      if (res.failed === 0) {
+        status.set(t("forward.done", { count: res.sent }));
+        p.close();
+      } else {
+        status.set(t("forward.partial", { sent: res.sent, failed: res.failed }));
+      }
+    } finally {
+      if (alive) sending.set(false);
+    }
+  }
+
+  return (
+    <Dialog
+      testID="forward-dialog"
+      animation="none"
+      accessibilityLabel={t("forward.title")}
+      onOpenChange={({ open }) => {
+        if (!open) p.close();
+      }}
+      backdropStyle={{ backgroundColor: "#0b122060" }}
+      style={{
+        margin: "auto",
+        width: Math.min(440, windowSize().width - 36),
+        maxHeight: Math.min(500, windowSize().height - 40),
+        backgroundColor: c().paper,
+        borderRadius: 12,
+        overflow: "hidden",
+        boxShadow: "0 10px 40px #11182735",
+      }}
+    >
+      <View
+        style={{
+          height: 50,
+          paddingLeft: 16,
+          paddingRight: 10,
+          flexDirection: "row",
+          alignItems: "center",
+          borderBottomWidth: 1,
+          borderBottomColor: c().border,
+        }}
+      >
+        <Text style={{ flex: 1, fontSize: 16, fontWeight: 700, color: c().ink }}>{t("forward.title")}</Text>
+        <Tool id="forward-close" label={t("message.cancel")} icon="close" action={p.close} />
+      </View>
+      <View style={{ padding: 14, gap: 10 }}>
+        <View
+          style={{
+            padding: 10,
+            borderRadius: 8,
+            borderLeftWidth: 3,
+            borderLeftColor: c().accent,
+            backgroundColor: c().panel,
+          }}
+        >
+          <Text style={{ fontSize: 13, color: c().text, numberOfLines: 2 }}>
+            {p.message.text || p.message.attachment || ""}
+          </Text>
+        </View>
+        <Input
+          testID="forward-filter"
+          value={filter()}
+          onChange={(e) => filter.set(e.value)}
+          placeholder={t("forward.filter")}
+          accessibilityLabel={t("forward.filter")}
+          style={{
+            height: 36,
+            borderWidth: 1,
+            borderColor: c().line,
+            borderRadius: 7,
+            paddingHorizontal: 10,
+            fontSize: 13,
+            color: c().ink,
+            placeholderColor: c().muted,
+          }}
+        />
+        <Scroll style={{ height: 210 }} contentStyle={{ gap: 4 }}>
+          <Each of={targets()} key={(r) => r.id}>
+            {(r) => {
+              const selected = () => chosen().includes(r().id);
+              return (
+                <View
+                  role="checkbox"
+                  testID={"forward-room-" + r().id}
+                  accessibilityState={{ checked: selected() }}
+                  onPress={() => toggle(r().id)}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 10,
+                    paddingHorizontal: 10,
+                    paddingVertical: 8,
+                    borderRadius: 7,
+                    cursor: "pointer",
+                    backgroundColor: selected() ? c().tint : "transparent",
+                  }}
+                  hoverStyle={{ backgroundColor: selected() ? c().tint : c().hover }}
+                >
+                  <View
+                    style={{
+                      width: 16,
+                      height: 16,
+                      borderRadius: 4,
+                      borderWidth: 1,
+                      borderColor: selected() ? c().solid : c().line,
+                      backgroundColor: selected() ? c().solid : c().paper,
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <If when={selected()}>
+                      <Icon name="check" size={12} color="#fff" />
+                    </If>
+                  </View>
+                  <Text style={{ flex: 1, fontSize: 14, color: c().ink, numberOfLines: 1 }}>{r().name}</Text>
+                </View>
+              );
+            }}
+          </Each>
+          <If when={targets().length === 0}>
+            <Text style={{ fontSize: 13, color: c().muted, padding: 10 }}>{t("forward.empty")}</Text>
+          </If>
+        </Scroll>
+        <If when={status()}>
+          <Text style={{ fontSize: 13, color: c().accent }}>{status()}</Text>
+        </If>
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+          <Action label={t("message.cancel")} action={p.close} />
+          <Action
+            id="forward-submit"
+            primary
+            disabled={chosen().length === 0 || sending()}
+            label={t("forward.send")}
+            action={() => void submit()}
+          />
+        </View>
+      </View>
+    </Dialog>
+  );
+}

@@ -1,5 +1,7 @@
 import type { ErrorKey, Notice } from "./language";
-import { maxDownloadBytes, type ExportPermissions, type RoomExport } from "./export";
+import { maxDownloadBytes, type RoomExport } from "./export";
+import type { WorkspacePermissions } from "./permissions";
+import { decodeReactions, type ReactionMap } from "./reactions";
 import {
   imageURL,
   messageFiles,
@@ -27,8 +29,30 @@ export interface Room {
   favorite: boolean;
   unread: number;
   alert?: boolean;
+  lastSeen?: number;
   roles?: string[];
   exportable?: boolean;
+}
+export interface RoomMember {
+  id: string;
+  username: string;
+  name: string;
+  status: Presence;
+  statusText: string;
+}
+export interface UserProfileInfo {
+  id: string;
+  username: string;
+  name: string;
+  nickname: string;
+  status: Presence;
+  statusText: string;
+  bio: string;
+  roles: string[];
+}
+export interface OAuthProvider {
+  name: string;
+  label: string;
 }
 export interface DirectoryRoom {
   id: string;
@@ -66,6 +90,10 @@ export interface Message {
   replies?: string[];
   tcount?: number;
   attachments?: WireAttachment[];
+  reactions?: ReactionMap;
+  pinned?: boolean;
+  pinnedBy?: string;
+  starredIds?: string[];
 }
 interface MessageQuote {
   id: string;
@@ -196,8 +224,22 @@ const displaySettings = {
   autoImageLoad: "Accounts_Default_User_Preferences_autoImageLoad",
   collapseMediaByDefault: "Accounts_Default_User_Preferences_collapseMediaByDefault",
 } as const;
+const messageBoolSettings = [
+  "Message_AllowEditing",
+  "Message_AllowDeleting",
+  "Message_AllowPinning",
+  "Message_AllowStarring",
+] as const;
+const messageNumberSettings = [
+  "Message_AllowEditing_BlockEditInMinutes",
+  "Message_AllowDeleting_BlockDeleteInMinutes",
+] as const;
 export type AccountPolicy = Partial<
-  Record<(typeof accountSettings)[number] | keyof typeof displaySettings, boolean>
+  Record<
+    (typeof accountSettings)[number] | keyof typeof displaySettings | (typeof messageBoolSettings)[number],
+    boolean
+  > &
+    Record<(typeof messageNumberSettings)[number], number>
 >;
 export type VerificationMethod = "password" | "totp" | "email";
 interface Verification {
@@ -233,6 +275,7 @@ interface Subscription extends Partial<ServerRoom> {
   unread?: number;
   alert?: boolean;
   unreadAlert?: string;
+  ls?: Stamp;
 }
 
 export type Badge = number | "dot";
@@ -271,6 +314,7 @@ export function roomIndex(rooms: ServerRoom[], subs: Subscription[]): Room[] {
       favorite: !!sub.f,
       unread: sub.unread && Number.isSafeInteger(sub.unread) && sub.unread > 0 ? sub.unread : 0,
       alert: !!sub.alert && sub.unreadAlert !== "nothing",
+      lastSeen: sub.ls ? timestamp(sub.ls) : undefined,
     });
   }
   return visible;
@@ -298,10 +342,17 @@ interface WireMessage {
   tlm?: Stamp;
   replies?: string[];
   tcount?: number;
+  reactions?: unknown;
+  pinned?: boolean;
+  pinnedBy?: { username?: string };
+  starred?: { _id?: string }[];
 }
 export function decodeMessage(m: WireMessage): Message {
   const images = m.t === "e2e" ? undefined : messageImages(m.file, m.attachments);
   const files = m.t === "e2e" ? undefined : messageFiles(m.file, m.attachments);
+  const starredIds = Array.isArray(m.starred)
+    ? m.starred.map((s) => s?._id).filter((id): id is string => typeof id === "string" && !!id)
+    : undefined;
   return {
     id: m._id,
     rid: m.rid,
@@ -313,11 +364,15 @@ export function decodeMessage(m: WireMessage): Message {
     replies: m.replies,
     tcount: m.tcount,
     attachments: m.t !== "e2e" && Array.isArray(m.attachments) ? m.attachments : undefined,
+    reactions: m.t === "e2e" ? undefined : decodeReactions(m.reactions),
+    pinned: !!m.pinned,
+    pinnedBy: typeof m.pinnedBy?.username === "string" ? m.pinnedBy.username : undefined,
+    starredIds: starredIds?.length ? starredIds : undefined,
     text: m.t === "e2e" ? "" : m.msg || "",
     placeholder:
       m.t === "e2e"
         ? "message.encrypted"
-        : !m.msg && !m.file && !images && !files
+        : !m.msg && !m.file && !images && !files && !(Array.isArray(m.attachments) && m.attachments.length)
           ? "message.system"
           : undefined,
     attachment:
@@ -478,12 +533,16 @@ export class Client {
     if (!body || !response.ok || body.success === false || body.status === "error") {
       const code = body?.errorType || body?.error;
       const method = body?.details?.method;
-      const challenge =
+      let challenge: VerificationMethod | undefined;
+      if (
         path === "v1/users.updateOwnBasicInfo" &&
         (code === "totp-required" || code === "totp-invalid") &&
         (method === "password" || method === "totp" || method === "email")
-          ? method
-          : undefined;
+      ) {
+        challenge = method;
+      } else if (path === "v1/login" && (code === "totp-required" || code === "totp-invalid")) {
+        challenge = method === "email" ? "email" : "totp";
+      }
       throw new RequestError(
         response.status,
         errorKey(response.status, typeof code === "string" ? code : undefined),
@@ -493,17 +552,41 @@ export class Client {
     return body;
   }
 
-  async login(user: string, password: string): Promise<Identity> {
+  async login(user: string, password: string, code?: string): Promise<Identity> {
     const info = await this.request<{ version: string }>("info");
     if (!info.version) throw new RequestError(0, "error.unknownWorkspace");
-    const { data } = await this.request<{ data: { userId: string; authToken: string } }>("v1/login", {
-      user,
-      password,
-    });
+    const payload = code?.trim() ? { user, password, code: code.trim() } : { user, password };
+    const { data } = await this.request<{ data: { userId: string; authToken: string } }>("v1/login", payload);
     if (!data?.authToken || !data.userId) throw new RequestError(0, "error.noToken");
     this.uid = data.userId;
     this.token = data.authToken;
     return this.me();
+  }
+
+  sendLoginEmailCode(emailOrUsername: string) {
+    return this.request("v1/users.2fa.sendEmailCode", { emailOrUsername: emailOrUsername.trim() });
+  }
+
+  async oauthProviders(): Promise<OAuthProvider[]> {
+    const { services } = await this.request<{
+      services?: { name?: string; service?: string; buttonLabelText?: string }[];
+    }>("v1/settings.oauth");
+    if (!Array.isArray(services)) return [];
+    const seen = new Set<string>();
+    const list: OAuthProvider[] = [];
+    for (const item of services) {
+      const name =
+        (typeof item?.service === "string" && item.service) ||
+        (typeof item?.name === "string" && item.name) ||
+        "";
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      const label =
+        (typeof item?.buttonLabelText === "string" && item.buttonLabelText.trim()) ||
+        name.charAt(0).toUpperCase() + name.slice(1);
+      list.push({ name, label });
+    }
+    return list;
   }
 
   async me(): Promise<Identity> {
@@ -542,8 +625,12 @@ export class Client {
   }
 
   async policy(): Promise<AccountPolicy> {
-    const ids = accountSettings.map((key) => "Accounts_" + key);
-    ids.push(...Object.values(displaySettings));
+    const ids: string[] = [
+      ...accountSettings.map((key) => "Accounts_" + key),
+      ...Object.values(displaySettings),
+      ...messageBoolSettings,
+      ...messageNumberSettings,
+    ];
     const { settings } = await this.request<{ settings: { _id: string; value: unknown }[] }>(
       "v1/settings.public?_id=" + ids.join(",") + "&count=" + ids.length,
     );
@@ -556,18 +643,36 @@ export class Client {
       const value = settings.find((setting) => setting._id === displaySettings[key])?.value;
       if (typeof value === "boolean") result[key] = value;
     }
+    for (const key of messageBoolSettings) {
+      const value = settings.find((setting) => setting._id === key)?.value;
+      if (typeof value === "boolean") result[key] = value;
+    }
+    for (const key of messageNumberSettings) {
+      const value = settings.find((setting) => setting._id === key)?.value;
+      if (typeof value === "number" && Number.isFinite(value)) result[key] = value;
+    }
     return result;
   }
 
-  async exportPermissions(): Promise<ExportPermissions> {
+  async workspacePermissions(): Promise<WorkspacePermissions> {
     const { update } = await this.request<{ update: { _id: string; roles: string[] }[] }>(
       "v1/permissions.listAll",
     );
-    const roles = (id: string) => {
-      const roles = update.find((item) => item._id === id)?.roles;
-      return Array.isArray(roles) ? roles : [];
+    const optionalRoles = (id: string) => {
+      const found = update.find((item) => item._id === id);
+      return found && Array.isArray(found.roles) ? found.roles : undefined;
     };
-    return { mail: roles("mail-messages"), pdf: roles("export-messages-as-pdf") };
+    return {
+      mail: optionalRoles("mail-messages") ?? [],
+      pdf: optionalRoles("export-messages-as-pdf") ?? [],
+      edit: optionalRoles("edit-message"),
+      delete: optionalRoles("delete-message"),
+      deleteOwn: optionalRoles("delete-own-message"),
+      forceDelete: optionalRoles("force-delete-message"),
+      bypassTimeLimit: optionalRoles("bypass-time-limit-edit-and-delete"),
+      pin: optionalRoles("pin-message"),
+      postReadonly: optionalRoles("post-readonly"),
+    };
   }
 
   async exportRecipients(term: string) {
@@ -681,6 +786,108 @@ export class Client {
 
   unfollowMessage(mid: string) {
     return this.request("v1/chat.unfollowMessage", { mid });
+  }
+
+  react(messageId: string, emoji: string, shouldReact: boolean) {
+    return this.request("v1/chat.react", { messageId, emoji, shouldReact });
+  }
+
+  pin(messageId: string, pinned: boolean) {
+    return this.request(pinned ? "v1/chat.pinMessage" : "v1/chat.unPinMessage", { messageId });
+  }
+
+  star(messageId: string, starred: boolean) {
+    return this.request(starred ? "v1/chat.starMessage" : "v1/chat.unStarMessage", { messageId });
+  }
+
+  async pinnedMessages(roomId: string): Promise<Message[]> {
+    const params = new URLSearchParams({ roomId, count: "50" });
+    const { messages } = await this.request<{ messages: WireMessage[] }>(
+      "v1/chat.getPinnedMessages?" + params.toString(),
+    );
+    return Array.isArray(messages) ? messages.map(decodeMessage) : [];
+  }
+
+  async starredMessages(roomId: string): Promise<Message[]> {
+    const params = new URLSearchParams({ roomId, count: "50" });
+    const { messages } = await this.request<{ messages: WireMessage[] }>(
+      "v1/chat.getStarredMessages?" + params.toString(),
+    );
+    return Array.isArray(messages) ? messages.map(decodeMessage) : [];
+  }
+
+  async searchMessages(roomId: string, searchText: string, offset = 0, count = 25) {
+    const params = new URLSearchParams({
+      roomId,
+      searchText: searchText.trim(),
+      count: String(count),
+      offset: String(offset),
+    });
+    const res = await this.request<{ messages?: WireMessage[]; total?: number }>(
+      "v1/chat.search?" + params.toString(),
+    );
+    const messages = Array.isArray(res.messages) ? res.messages.map(decodeMessage) : [];
+    const total = typeof res.total === "number" ? res.total : offset + messages.length;
+    return { messages, hasMore: offset + messages.length < total && messages.length >= count };
+  }
+
+  async roomMembers(room: Pick<Room, "id" | "section" | "private">, filter = "", offset = 0, count = 30) {
+    const endpoint =
+      room.section === "direct"
+        ? "v1/im.members"
+        : room.private
+          ? "v1/groups.members"
+          : "v1/channels.members";
+    const params = new URLSearchParams({ roomId: room.id, count: String(count), offset: String(offset) });
+    if (filter.trim()) params.set("filter", filter.trim());
+    const res = await this.request<{
+      members?: { _id: string; username?: string; name?: string; status?: string; statusText?: string }[];
+      total?: number;
+    }>(endpoint + "?" + params.toString());
+    const members: RoomMember[] = Array.isArray(res.members)
+      ? res.members
+          .filter((m) => typeof m?._id === "string" && typeof m?.username === "string" && !!m.username)
+          .map((m) => ({
+            id: m._id,
+            username: m.username!,
+            name: m.name || m.username!,
+            status: presences.find((p) => p === m.status) ?? "offline",
+            statusText: m.statusText ?? "",
+          }))
+      : [];
+    const total = typeof res.total === "number" ? res.total : offset + members.length;
+    return { members, total, hasMore: offset + members.length < total && members.length >= count };
+  }
+
+  async userInfo(username: string): Promise<UserProfileInfo> {
+    const params = new URLSearchParams({ username: username.trim() });
+    const { user } = await this.request<{
+      user?: {
+        _id: string;
+        username?: string;
+        name?: string;
+        nickname?: string;
+        status?: string;
+        statusText?: string;
+        bio?: string;
+        roles?: string[];
+      };
+    }>("v1/users.info?" + params.toString());
+    if (!user?._id || !user.username) throw new RequestError(0, "error.invalidResponse");
+    return {
+      id: user._id,
+      username: user.username,
+      name: user.name || user.username,
+      nickname: user.nickname ?? "",
+      status: presences.find((p) => p === user.status) ?? "offline",
+      statusText: user.statusText ?? "",
+      bio: user.bio ?? "",
+      roles: Array.isArray(user.roles) ? user.roles : [],
+    };
+  }
+
+  markUnread(firstMessageId: string) {
+    return this.request("v1/subscriptions.unread", { firstUnreadMessage: { _id: firstMessageId } });
   }
 
   async exportRoom(data: RoomExport) {
@@ -886,6 +1093,7 @@ interface ChatEvents {
   presence: (status?: Presence, text?: string) => void;
   authenticated: () => void;
   message: (message: Message) => void;
+  deletedMessage?: (id: string) => void;
   threadMessage?: (message: Message) => void;
   notification?: (notification: IncomingNotification) => void;
   avatarUpdated?: (username: string) => void;
@@ -915,6 +1123,7 @@ export class LiveConnection {
   private stopped = false;
   private roomSub = "";
   private activitySub = "";
+  private deleteSub = "";
 
   constructor(
     private base: string,
@@ -932,9 +1141,11 @@ export class LiveConnection {
   select(rid: string) {
     if (this.roomSub) this.write({ msg: "unsub", id: this.roomSub });
     if (this.activitySub) this.write({ msg: "unsub", id: this.activitySub });
+    if (this.deleteSub) this.write({ msg: "unsub", id: this.deleteSub });
     this.rid = rid;
     this.roomSub = "";
     this.activitySub = "";
+    this.deleteSub = "";
     if (!rid || !this.authenticated) return;
     this.roomSub = "room-" + ++this.sequence;
     this.write({ msg: "sub", name: "stream-room-messages", id: this.roomSub, params: [rid, false] });
@@ -944,6 +1155,13 @@ export class LiveConnection {
       name: "stream-notify-room",
       id: this.activitySub,
       params: [rid + "/user-activity", { useCollection: false, args: [] }],
+    });
+    this.deleteSub = "del-" + ++this.sequence;
+    this.write({
+      msg: "sub",
+      name: "stream-notify-room",
+      id: this.deleteSub,
+      params: [rid + "/deleteMessage", false],
     });
   }
 
@@ -1056,6 +1274,16 @@ export class LiveConnection {
     ) {
       this.events.activity(fields.args);
     }
+    if (
+      this.deleteSub &&
+      f.collection === "stream-notify-room" &&
+      fields?.eventName === this.rid + "/deleteMessage"
+    ) {
+      const payload = fields.args?.[0] as { _id?: unknown } | undefined;
+      if (typeof payload?._id === "string" && payload._id) {
+        this.events.deletedMessage?.(payload._id);
+      }
+    }
     if (f.collection === "stream-user-presence" && fields?.eventName === this.uid) {
       const change = decodePresence(fields.args?.[0]);
       if (change) this.events.presence(change.status, change.text);
@@ -1091,6 +1319,7 @@ export class LiveConnection {
     this.authenticated = false;
     this.roomSub = "";
     this.activitySub = "";
+    this.deleteSub = "";
     socket?.close();
   }
 

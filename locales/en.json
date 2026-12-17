@@ -56,7 +56,18 @@
     "user": "Username or email",
     "password": "Password",
     "signingIn": "Connecting…",
-    "signIn": "Sign in"
+    "signIn": "Sign in",
+    "twoFactorTitle": "Two-factor verification",
+    "twoFactorTotp": "Enter the 6-digit code from your authenticator app.",
+    "twoFactorEmail": "A verification code was sent to your email. Enter it to finish signing in.",
+    "twoFactorCode": "Verification code",
+    "verifyLogin": "Verify and sign in",
+    "resendCode": "Resend email code",
+    "codeSent": "Verification code sent. Check your inbox.",
+    "checkSso": "Check SSO options",
+    "ssoNone": "No external SSO providers are enabled on this workspace.",
+    "ssoOpen": "Open workspace sign-in in browser",
+    "ssoHint": "Enabled SSO providers for this workspace (complete in browser or sign in with password):"
   },
   "format": {
     "bold": "Bold",
@@ -115,7 +126,8 @@
     "sending": "Sending…",
     "uploading": "Uploading…",
     "newline": "Shift + Enter for a new line",
-    "send": "Send"
+    "send": "Send",
+    "dropHint": "Drop file to attach"
   },
   "message": {
     "systemAuthor": "System",
@@ -125,10 +137,21 @@
     "edited": "edited",
     "copied": "Copied",
     "copy": "Copy",
+    "copyLink": "Copy link",
     "edit": "Edit",
     "delete": "Delete",
     "confirm": "Delete this message?",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "react": "Add reaction",
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "pinned": "Pinned",
+    "star": "Star",
+    "unstar": "Remove star",
+    "starred": "Starred",
+    "forward": "Forward",
+    "markUnread": "Mark unread from here",
+    "reactedBy": "%{emoji} · %{users}"
   },
   "quote": {
     "action": "Quote",
@@ -210,7 +233,46 @@
     "loading": "Loading messages…",
     "encrypted": "End-to-end encrypted room",
     "noMatches": "No matching messages",
-    "noMessages": "No messages yet"
+    "noMessages": "No messages yet",
+    "members": "Members",
+    "pinnedList": "Pinned messages",
+    "starredList": "Starred messages",
+    "serverSearch": "Server search",
+    "serverSearchHint": "Search full room history on server",
+    "searchAction": "Search",
+    "loadMore": "Load more",
+    "noPinned": "No pinned messages",
+    "noStarred": "No starred messages",
+    "noMembers": "No matching members",
+    "filterMembers": "Search members",
+    "jump": "Jump",
+    "unreadBanner": "%{count} unread messages",
+    "jumpUnread": "Jump to first unread",
+    "markRead": "Mark as read",
+    "unreadDivider": "New messages",
+    "offlineBanner": "Viewing cached offline messages. Changes sync automatically on reconnect."
+  },
+  "forward": {
+    "title": "Forward message",
+    "filter": "Search target rooms",
+    "send": "Forward to selected",
+    "empty": "No writable rooms available",
+    "done": "Forwarded to %{count} room(s)",
+    "partial": "Forwarded to %{sent}, %{failed} failed"
+  },
+  "userCard": {
+    "title": "User profile",
+    "message": "Direct message",
+    "noBio": "No bio",
+    "loading": "Loading profile…"
+  },
+  "idle": {
+    "title": "Auto-away",
+    "off": "Off",
+    "minutes": "%{count} min",
+    "cache": "Offline cache",
+    "clearCache": "Clear offline cache",
+    "cacheCleared": "Offline cache cleared"
   },
   "rooms": {
     "title": "New chat or channel",
@@ -274,7 +336,8 @@
     "unsafeAddress": "Remove credentials, query parameters and fragments from the workspace URL.",
     "generic": "Something went wrong. Try again later.",
     "restricted": "This workspace currently restricts sending messages.",
-    "twoFactor": "This workspace requires two-factor authentication. This version supports password sign-in only.",
+    "twoFactor": "This workspace requires two-factor authentication. Enter your verification code to continue.",
+    "copyFailed": "Could not write to the clipboard.",
     "unauthorized": "Invalid credentials or expired session.",
     "sessionExpired": "A saved workspace session expired. Please sign in again.",
     "forbidden": "Your account does not have permission to do this.",

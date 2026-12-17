@@ -2,6 +2,8 @@ import { cleanup, Scroll, signal, Text, View, windowSize } from "nsh";
 import { Dialog, Input, Radio, RadioGroup } from "nsh/base";
 import { t } from "nsh/i18n";
 import type { AccountPage } from "./AccountMenu";
+import { clearAllCaches } from "./cache";
+import { autoAwayOptions, type setupIdle } from "./idle";
 import { noticeText, type Language } from "./language";
 import { AccountForm } from "./Profile";
 import { palette as c, type Theme } from "./theme";
@@ -15,6 +17,7 @@ interface PreferencesProps {
   selectLanguage: (language: Language) => void;
   tray: ReturnType<typeof setupTray>;
   notifications: ReturnType<typeof setupNotifications>;
+  idle: ReturnType<typeof setupIdle>;
 }
 
 const row = { flexDirection: "row", alignItems: "center", gap: 10 } as const;
@@ -26,6 +29,7 @@ const pages = [
 ] as const;
 
 function Preferences(p: PreferencesProps) {
+  const cleared = signal(false);
   return (
     <Scroll style={{ flex: 1 }} contentStyle={{ padding: 22, gap: 24 }}>
       <View style={{ alignItems: "flex-start", gap: 10 }}>
@@ -92,6 +96,65 @@ function Preferences(p: PreferencesProps) {
               label={t(p.notifications.preview() ? "notifications.previewOn" : "notifications.previewOff")}
               action={() => p.notifications.setPreview(!p.notifications.preview())}
             />
+          </If>
+        </View>
+      </View>
+      <View style={{ alignItems: "flex-start", gap: 10 }}>
+        <Text style={label()}>{t("idle.title")}</Text>
+        <RadioGroup
+          axis="horizontal"
+          accessibilityLabel={t("idle.title")}
+          style={{
+            ...row,
+            padding: 2,
+            gap: 2,
+            borderRadius: 9,
+            backgroundColor: c().title,
+            flexWrap: "wrap",
+          }}
+        >
+          <Each of={autoAwayOptions}>
+            {(option) => (
+              <Radio
+                testID={"idle-" + option()}
+                checked={p.idle.minutes() === option()}
+                onChange={() => p.idle.setMinutes(option())}
+                style={{
+                  height: 32,
+                  paddingHorizontal: windowSize().width < 700 ? 8 : 11,
+                  cursor: "pointer",
+                  borderRadius: 7,
+                  justifyContent: "center",
+                }}
+                checkedStyle={{ backgroundColor: c().paper }}
+                hoverStyle={{ backgroundColor: c().hover }}
+              >
+                <Text
+                  style={{
+                    fontSize: 13,
+                    color: p.idle.minutes() === option() ? c().accent : c().text,
+                    fontWeight: p.idle.minutes() === option() ? 600 : 400,
+                  }}
+                >
+                  {option() === 0 ? t("idle.off") : t("idle.minutes", { count: option() })}
+                </Text>
+              </Radio>
+            )}
+          </Each>
+        </RadioGroup>
+      </View>
+      <View style={{ alignItems: "flex-start", gap: 10 }}>
+        <Text style={label()}>{t("idle.cache")}</Text>
+        <View style={{ ...row, flexWrap: "wrap", gap: 8 }}>
+          <Action
+            id="clear-cache"
+            label={t("idle.clearCache")}
+            action={() => {
+              void clearAllCaches().then(() => cleared.set(true));
+            }}
+          />
+          <If when={cleared()}>
+            <Text style={{ fontSize: 12, color: c().muted }}>{t("idle.cacheCleared")}</Text>
           </If>
         </View>
       </View>
@@ -269,6 +332,7 @@ export function Settings(
             theme={p.theme}
             tray={p.tray}
             notifications={p.notifications}
+            idle={p.idle}
             selectLanguage={p.selectLanguage}
           />
         </If>

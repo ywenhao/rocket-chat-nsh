@@ -14,12 +14,15 @@ import {
 import { t } from "nsh/i18n";
 import { windowState } from "nsh/desktop";
 import { AccountMenu, type AccountPage } from "./src/AccountMenu";
+import { clearWorkspaceCache } from "./src/cache";
+import { setupIdle } from "./src/idle";
 import { Settings } from "./src/Settings";
 import { noticeText, useLanguage, type Notice } from "./src/language";
 import { Chat } from "./src/Chat";
 import { Sidebar, SignIn, TabStrip, Toolbar } from "./src/Navigation";
 import { setupNotifications } from "./src/notifications";
 import { RequestError } from "./src/protocol";
+import type { RoomTool } from "./src/RoomPanels";
 import { RoomDialog } from "./src/Rooms";
 import { loadSessions, persistSessions, type SavedSession } from "./src/sessions";
 import { palette as c, useAppearance } from "./src/theme";
@@ -48,7 +51,7 @@ function App() {
   const signingIn = () => adding() || !current();
   const account = signal(false);
   const creatingRoom = signal(false);
-  const roomTool = signal<"more" | "export" | "threads" | null>(null);
+  const roomTool = signal<RoomTool>(null);
   const page = signal<AccountPage | null>(null);
   function dismiss() {
     if (page()) page.set(null);
@@ -80,8 +83,7 @@ function App() {
     if (compact !== narrow()) showSidebar.set(null);
     compact = narrow();
   });
-  const compactExport = () =>
-    (roomTool() === "export" || roomTool() === "threads") && windowSize().width < 925;
+  const compactExport = () => roomTool() !== null && roomTool() !== "more" && windowSize().width < 925;
   const visible = () => !compactExport() && (showSidebar() ?? !narrow());
   function revealSidebar() {
     if (compactExport()) roomTool.set(null);
@@ -113,9 +115,11 @@ function App() {
     }
     void persistSessions(active, current()?.key);
   }
+  const idle = setupIdle(spaces);
   const hooks: WorkspaceHooks = {
     onNotification: (workspace, item) => void notifications.notify(workspace, item),
     onSessionChange: () => saveState(),
+    onManualStatusChange: (workspace) => idle.noteManualStatus(workspace.key),
   };
 
   function activate(workspace: Workspace | null, persist = true) {
@@ -148,6 +152,7 @@ function App() {
     if (!w) return;
     w.close();
     notifications.clearWorkspace(w.key);
+    void clearWorkspaceCache(w.key);
     retained = retained.filter((item) => item.base + "|" + item.uid !== w.key);
     const remaining = spaces().filter((other) => other !== w);
     spaces.set(remaining);
@@ -268,6 +273,8 @@ function App() {
   return (
     <View
       testID="root"
+      onMouseMove={idle.touch}
+      onMouseUp={idle.touch}
       style={{ width: windowSize().width, height: windowSize().height, backgroundColor: c().paper }}
     >
       <TabStrip
@@ -340,6 +347,7 @@ function App() {
                 selectLanguage={selectLanguage}
                 tray={tray}
                 notifications={notifications}
+                idle={idle}
               />
             </If>
             <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
