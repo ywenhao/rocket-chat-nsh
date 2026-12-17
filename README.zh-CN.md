@@ -1,6 +1,6 @@
 # Rocket Chat NSH
 
-[English](README.md) · [开发进度](PROGRESS.md) · [功能清单](TODO.md) · [桌面端 CI](.github/workflows/ci.yml)
+[English](README.md) · [功能清单与验证记录](TODO.md) · [桌面端 CI](.github/workflows/ci.yml)
 
 这是一个非官方 [Rocket.Chat](https://www.rocket.chat/) 桌面客户端。工作区标签、会话列表、聊天记录和输入框都使用 [Native Shell](https://github.com/longbridge/nsh) 原生控件。客户端用 TypeScript 通过 REST 和 WebSocket（DDP）直连服务器，无需嵌入网页。应用代码只用 TS 和 TSX，没有自编写的 Rust 模块。
 
@@ -13,7 +13,7 @@
 
 ## 开始使用
 
-从源码运行需要 Node.js 24.15 或更高的 24.x 版本、pnpm 12.29.0 和 [NSH 0.9.0](https://github.com/longbridge/nsh/releases/tag/v0.9.0)，在仓库根目录运行以下命令。
+从源码运行需要 Node.js 24.15 或更高的 24.x 版本、pnpm 12.29.0 和 [NSH 0.10.0](https://github.com/longbridge/nsh/releases/tag/v0.10.0)，在仓库根目录运行以下命令。
 
 ```sh
 nsh --version
@@ -42,7 +42,7 @@ nsh run
 
 选中图片后可以先在输入区预览。消息里的图片会按比例预留位置，[加载时](docs/image-loading.png)先显示服务器提供的模糊预览，[加载完成](docs/image-loaded.png)后原位显示清晰图片。点击文件名可收起或展开，加载失败可点击重试。客户端遵循账号和工作区的自动加载、默认折叠偏好。
 
-支持预览当前工作区直接返回的 PNG、JPEG、GIF 和 WebP，每张预览上限 16 MiB。优先请求服务器生成的缩略图。点击已加载图片或其展开按钮可在原生大图弹窗中缩放和另存为；普通文件附件会展示文件卡片，支持同源鉴权下载到本地下载目录（单次写入上限 8 MiB，自动处理文件名和同名冲突）。外站图片、跳转下载和加密消息不会自动加载。
+支持预览当前工作区直接返回的 PNG、JPEG、GIF 和 WebP，每张预览上限 16 MiB。优先请求服务器生成的缩略图。点击已加载图片或其展开按钮可在原生大图弹窗中缩放和另存为；普通文件附件会展示文件卡片，支持同源鉴权下载到本地下载目录（单次写入上限 8 MiB，自动处理文件名与同名冲突，并支持一键打开文件或定位所在文件夹）。外站图片、跳转下载和加密消息不会自动加载。
 
 ## 导出消息
 
@@ -56,7 +56,7 @@ nsh run
 
 **全选已加载消息**只选择当前列表已加载的内容，搜索时可全选匹配结果。切换导出方式会清空选择，关闭面板后保留原来的草稿。邮件提示“请求已提交”表示服务器已受理，实际送达取决于工作区邮件服务。
 
-本地文件以明文保存到 `~/Downloads/Rocket Chat NSH`，中文 Linux 桌面优先使用 `~/下载/Rocket Chat NSH`。保存后可复制完整路径。NSH 0.9 单次写入上限为 8 MiB，超限时请分批下载。当前客户端尚未实现解密，加密会话暂不开放导出。
+本地文件以明文保存到 `~/Downloads/Rocket Chat NSH`，中文 Linux 桌面优先使用 `~/下载/Rocket Chat NSH`。保存后可直接打开文件、在文件夹中显示或复制完整路径。NSH 0.10 单次写入上限为 8 MiB，超限时请分批下载。当前客户端尚未实现解密，加密会话暂不开放导出。
 
 ## 状态和账号
 
@@ -74,7 +74,7 @@ nsh run
 
 点击右上角头像，在**偏好设置 → 主题色**中切换外观。显示器、太阳和月亮依次对应**跟随系统、亮色、暗色**。默认跟随系统。登录页的主题按钮与这里同步，重启后保留选择。
 
-工作区标签栏兼作标题栏。Linux、Windows 和 macOS 共用右上角的最小化、最大化／还原和关闭按钮。拖动标签栏空白处移动窗口，双击执行系统的标题栏双击操作。普通窗口可以拖动四边和四角调整大小。
+工作区标签栏兼作隐藏标题栏（`titleBar.controls: "app"`）。Linux、Windows 和 macOS 共用右上角的最小化、最大化／还原和关闭按钮，同时保留原生窗口阴影、圆角、边缘缩放及 Windows 分屏布局。拖动标签栏空白处移动窗口，双击执行系统的标题栏双击操作。
 
 在主界面按 **Esc** 或点击窗口关闭按钮会隐藏窗口，程序继续运行并保留连接和草稿。打开头像菜单或设置弹窗时，**Esc** 先关闭菜单或弹窗。单击托盘图标或在托盘菜单选择**显示**可恢复窗口。选择托盘菜单的**退出**会结束程序。Linux 桌面需支持 StatusNotifierItem，GNOME 用户可启用 AppIndicator 扩展。
 
@@ -91,7 +91,7 @@ nsh run
 
 ## 数据和兼容性
 
-当前版本以 Rocket.Chat 9.1 协议为目标。工作区登录令牌、上次打开的房间以及按工作区隔离的有界非加密消息缓存在应用私有存储中保存（不保存密码与加密正文；断网重启可离线浏览已同步消息，令牌失效或退出时自动清除本地凭据与缓存）。加密房间禁止发送明文且系统通知不泄露密文。端到端加密解密、音视频通话与企业管理后台尚未完成，详见[开发进度和验证范围](PROGRESS.md)。
+当前版本以 Rocket.Chat 9.1 协议为目标。工作区登录令牌、上次打开的房间以及按工作区隔离的有界非加密消息缓存在应用私有存储中保存（不保存密码与加密正文；断网重启可离线浏览已同步消息，令牌失效或退出时自动清除本地凭据与缓存）。加密房间禁止发送明文且系统通知不泄露密文。端到端加密解密、音视频通话与企业管理后台尚未完成，详见[功能清单与验证记录](TODO.md)。
 
 Linux 下 NSH 预编译开发宿主会加载 GTK 4 和 WebKitGTK 6 运行库。Fedora 对应软件包为 `gtk4`、`webkitgtk6.0` 和 `javascriptcoregtk6.0`。具备 GTK 开发依赖时，NSH 可以为这个纯原生应用构建不链接网页引擎的精简 Linux 运行器。
 
@@ -123,12 +123,12 @@ pnpm build
 
 在相应的桌面系统上执行打包命令。
 
-| 系统    | 命令                                      |
-| ------- | ----------------------------------------- |
-| Linux   | `pnpm package:linux`                      |
-| macOS   | `nsh package --target macos --out dist`   |
-| Windows | `nsh package --target windows --out dist` |
+| 系统    | 命令                                             |
+| ------- | ------------------------------------------------ |
+| Linux   | `pnpm package:linux`                             |
+| macOS   | `nsh package --target macos --sign - --out dist` |
+| Windows | `nsh package --target windows --out dist`        |
 
 [Linux 打包脚本](scripts/package-linux.ts)会在应用目录和压缩包内生成 `rocketchatnsh.desktop`、`rocketchatnsh.png` 和 `rocketchatnsh.metainfo.xml`，保留原有 GTK 应用 ID 和窗口类名。
 
-[桌面端 CI](.github/workflows/ci.yml) 在分支推送和 PR 时通过 [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) 安装固定版本，运行质量检查和三平台无界面测试与构建（不生成安装包）。[发布工作流](.github/workflows/release.yml) 仅在推送 `v*` 标签（如运行 `pnpm release`）时触发，校验版本号一致后在 Linux x64、macOS arm64/x64 和 Windows x64 上打包并核对图标，使用 `git-cliff`（[cliff.toml](cliff.toml)）自动生成发布说明并连同 `SHA256SUMS.txt` 发布到 GitHub Releases。发行包暂未配置代码签名或公证。
+[桌面端 CI](.github/workflows/ci.yml) 在分支推送和 PR 时通过 [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) 安装固定版本，运行质量检查和三平台无界面测试与构建（不生成安装包）。[发布工作流](.github/workflows/release.yml) 仅在推送 `v*` 标签（如运行 `pnpm release`）时触发，校验版本号一致后在 Linux x64、macOS arm64/x64（使用 `--sign -` 临时签名）和 Windows x64 上打包并核对图标，使用 `git-cliff`（[cliff.toml](cliff.toml)）自动生成发布说明并连同 `SHA256SUMS.txt` 发布到 GitHub Releases。发行包暂未配置正式开发者签名或公证。

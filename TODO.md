@@ -1,16 +1,18 @@
-# Rocket Chat NSH 功能清单
+# Rocket Chat NSH 功能清单与验证记录
 
-[使用说明](README.zh-CN.md) · [开发进度与验证记录](PROGRESS.md) · [English README](README.md)
+[使用说明](README.zh-CN.md) · [English README](README.md) · [桌面端 CI](.github/workflows/ci.yml) · [发布工作流](.github/workflows/release.yml)
 
-**每实现并核对一项，就把对应行的 `[ ]` 改为 `[x]`**，在同次提交中补测试或更新验证记录。勾选只覆盖这一行描述的行为。例如，已经可以搜索已加载消息，服务端全文搜索仍单独待办。真实工作区、跨设备和安装包验收另行勾选。
+参考 Rocket.Chat Desktop 4.20.0 的布局与 Rocket.Chat 9.1 的协议，基于 Native Shell（NSH 0.10.0）原生渲染，目标平台为 Linux、macOS 和 Windows，客户端纯 TS/TSX 实现，服务端无需改动。
 
-| 建议顺序   | 从这里开始                                                                                                                                                    |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 优先处理   | [已知问题](#已知问题) · [登录与恢复](#登录与恢复) · [复制编辑和删除](#复制编辑和删除) · [未读与通知](#未读与通知)                                             |
-| 日常聊天   | [会话与成员](#会话与成员) · [阅读与搜索](#阅读与搜索) · [输入与发送](#输入与发送) · [消息协作](#消息协作) · [文件与预览](#文件与预览) · [消息导出](#消息导出) |
-| 账号与桌面 | [账号与偏好](#账号与偏好) · [加密](#加密) · [窗口与托盘](#窗口与托盘) · [链接与证书](#链接与证书) · [启动与存储](#启动与存储)                                 |
-| 按部署需要 | [会议与电话](#会议与电话) · [日历](#日历) · [应用与客服](#应用与客服) · [管理功能](#管理功能)                                                                 |
-| 交付与回归 | [诊断与支持](#诊断与支持) · [更新与分发](#更新与分发) · [平台验收](#平台验收) · [端到端验收](#端到端验收) · [对照范围](#对照范围)                             |
+**每实现并核对一项，就把对应行的 `[ ]` 改为 `[x]`**，在同次提交中补测试或更新下方[已执行的验证](#已执行的验证)。勾选只覆盖这一行描述的行为。例如，已经可以搜索已加载消息，服务端全文搜索仍单独待办。真实工作区、跨设备和安装包验收另行勾选。
+
+| 建议顺序   | 从这里开始                                                                                                                                                                                |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 优先处理   | [已知问题](#已知问题) · [登录与恢复](#登录与恢复) · [复制编辑和删除](#复制编辑和删除) · [未读与通知](#未读与通知)                                                                         |
+| 日常聊天   | [会话与成员](#会话与成员) · [阅读与搜索](#阅读与搜索) · [输入与发送](#输入与发送) · [消息协作](#消息协作) · [文件与预览](#文件与预览) · [消息导出](#消息导出)                             |
+| 账号与桌面 | [账号与偏好](#账号与偏好) · [加密](#加密) · [窗口与托盘](#窗口与托盘) · [链接与证书](#链接与证书) · [启动与存储](#启动与存储)                                                             |
+| 按部署需要 | [会议与电话](#会议与电话) · [日历](#日历) · [应用与客服](#应用与客服) · [管理功能](#管理功能)                                                                                             |
+| 交付与回归 | [诊断与支持](#诊断与支持) · [更新与分发](#更新与分发) · [平台验收](#平台验收) · [端到端验收](#端到端验收) · [已执行的验证](#已执行的验证) · [实现入口](#实现入口) · [对照范围](#对照范围) |
 
 工作区强制单点登录、二次验证或加密时，优先解决对应的登录和读写限制。管理、客服、会议等入口取决于服务端配置、授权和角色。
 
@@ -237,7 +239,7 @@
 
 ### 下载管理
 
-- [x] `FILE-01` 显示普通文件附件卡片，按来源账号同源鉴权下载到下载目录（上限 8 MiB），安全净化文件名、避免同名覆盖并支持取消、重试和复制路径。
+- [x] `FILE-01` 显示普通文件附件卡片，按来源账号同源鉴权下载到下载目录（上限 8 MiB），安全净化文件名、避免同名覆盖并支持取消、重试、打开文件（`openPath`）、在文件夹中显示（`revealPath`）和复制路径。
 - [ ] 下载前支持手动选择自定义保存位置。
 - [ ] 处理外部对象存储和临时签名跳转，跨站请求不携带工作区凭据。
 - [ ] `FILE-02` 跟踪进度、暂停、中断、完成与失败，重启后能识别未完成任务。
@@ -262,7 +264,7 @@
 - [x] `WA-013` 从房间“更多”打开导出面板，勾选、全选已加载消息或搜索结果、清空、重置、取消，关闭保留草稿。
 - [x] 搜索成员、填写其他邮箱和主题，提交所选消息邮件，提示缺失收件人。
 - [x] 按起止日期请求服务端打包 HTML 或 JSON，留空可选全部历史，请求向本人邮箱发送 ZIP 下载链接。
-- [x] 保存本地 JSON 或 A4 PDF。JSON 包含已加载的关联回复，PDF 包含可用预览图及可提取文字，保存后可复制路径。
+- [x] 保存本地 JSON 或 A4 PDF。JSON 包含已加载的关联回复，PDF 包含可用预览图及可提取文字，保存后可直接打开文件、在文件夹中显示或复制路径。
 - [x] 按房间检查 `mail-messages`，PDF 另查全局 `export-messages-as-pdf`，写入前复核成员和权限。加密房间禁用导出。
 - [x] 本地导出超过单次写入上限 8 MiB 时提示文件过大。
 - [ ] 超限时支持分批导出，明确每批范围和未成功保存的内容。
@@ -343,7 +345,7 @@
 
 [主窗口](App.tsx) · [工作区导航](src/Navigation.tsx) · [托盘](src/tray.ts)
 
-- [x] `SHELL-02` 统一自绘标题栏与窗口按钮，支持拖动、双击、八方向缩放、最小化、最大化、还原和退出全屏。
+- [x] `SHELL-02` 使用 NSH 0.10 隐藏标题栏与自绘窗口按钮（`titleBar.controls: "app"`），三平台统一最小化、最大化、还原和关闭样式，同时保留原生窗口阴影、圆角、边缘缩放与 Windows 分屏布局，支持拖动、双击和退出全屏。
 - [x] `STATUS-04` 主界面 Esc 或关闭按钮隐藏窗口并保持运行，单击托盘恢复。菜单提供状态、显示和退出，Esc 优先关闭菜单或弹窗。
 - [x] `STATUS-03` 托盘默认小红点，可选数字、整个图标闪烁或不显示未读。闪烁交替使用原图与透明图，保留点击占位，清零后停止。
 - [ ] 按平台验证断线、离线、未读同时出现时的提示优先级，托盘宿主重启后恢复图标和菜单。
@@ -582,10 +584,10 @@
 
 ### 构建与安装
 
-[构建命令](package.json) · [桌面 CI](.github/workflows/ci.yml) · [Linux 打包](scripts/package-linux.ts) · [图标生成](scripts/icons.ts)
+[构建命令](package.json) · [桌面 CI](.github/workflows/ci.yml) · [发布工作流](.github/workflows/release.yml) · [Linux 打包](scripts/package-linux.ts) · [图标生成](scripts/icons.ts)
 
 - [x] `PACK-01` 固定 pnpm 依赖，启用严格类型检查、Oxlint、Oxfmt、EditorConfig、Git 换行规则和平台图标一致性检查。
-- [x] 使用 `native-shell/setup-nsh` 配置 Linux、Windows 和 macOS 的测试、发行构建、打包、图标校验与归档作业。
+- [x] 拆分 [桌面端 CI](.github/workflows/ci.yml)（分支/PR 日常质量检查与三平台无界面测试/构建）与 [发布工作流](.github/workflows/release.yml)（仅 `v*` 标签触发 Linux x64、macOS arm64/x64 `--sign -` 和 Windows x64 打包、`SHA256SUMS.txt`、`git-cliff` 自动发布说明与 GitHub Release），并提供 `pnpm release`（`bumpp`）一键改版本、提交与打标签。
 - [x] `PACK-05` Linux 压缩包包含 `rocketchatnsh.desktop`、`rocketchatnsh.png` 和 `rocketchatnsh.metainfo.xml`，检查包内入口及图标。
 - [ ] 验证各平台发行运行器的依赖和资源完整性，在无开发环境的机器上独立启动。
 - [ ] `PACK-02` Windows 交互安装、升级、卸载、快捷方式及用户数据保留，验证不同架构。
@@ -597,7 +599,7 @@
 
 ## 平台验收
 
-已有测试和实测记录见[开发进度](PROGRESS.md)。以下保留跨平台或跨版本验收缺口。
+详细测试矩阵与边界见下文[已执行的验证](#已执行的验证)。以下保留跨平台或跨版本验收缺口。
 
 - [x] Linux 本地运行 [应用测试](App.test.tsx)与[活动测试](Activity.test.ts)，验证合成收发、图片、导出、房间活动和异常处理。
 - [x] 在 rootless Podman 部署真实 Rocket.Chat 9.1.0 + MongoDB 8.0 + Mailpit 后端，通过 P0（9 组）与 P1（3 组）全量实时端到端验收：覆盖登录/会话持久化/401清理、多账号 DDP 实时消息/输入提示/删除/通知与头像推送、带 `rc_uid`/`rc_token` Cookie 的他人真实 PNG 头像、状态/资料/头像上传/SHA-256 改密、私聊与频道/口令加入、PNG 大图另存与 PDF 下载、引用回跳/线程/`@`/`#`补全、Mailpit 真实 HTML/ZIP 邮件与 JSON 导出，以及 P1 表情回应、置顶/星标/转发/复制链接、服务端全文搜索、成员列表与用户资料卡、未读跳转/标为未读、粘贴与拖放上传、离线消息缓存和 SSO 服务探测。
@@ -652,6 +654,37 @@
 - [ ] `E2E-26` 修改布局和主题后立即升级，存在未完成下载时核对重启后的最后设置与任务状态。
 - [ ] `E2E-27` 断网后复制故障详情，按站点与级别过滤、导出脱敏日志，联网后可重试恢复。
 - [ ] `E2E-28` 普通关闭继续驻留，显式退出后进程、托盘、连接、媒体和系统注册资源释放，重复退出回调无副作用。
+
+## 已执行的验证
+
+| 条件                      | 结果                                                                                                                                                                                                                       | 边界                                                                                                                                                                                                    |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 开发工具                  | `pnpm run check` 和本地 `actionlint` 校验通过                                                                                                                                                                              | 类型、Oxlint、Oxfmt 和生成图标一致性                                                                                                                                                                    |
+| Linux · NSH 0.10.0        | `nsh check`、`nsh test --release`、`nsh build --release`、`pnpm package:linux` 通过                                                                                                                                        | [应用测试](App.test.tsx)和[活动测试](Activity.test.ts)共 90 项，覆盖 P0 与全部 P1 功能，含 `titleBar.controls: "app"` 与 `openPath`/`revealPath` 入口                                                   |
+| P0 / P1 核心聊天与桌面    | 覆盖会话恢复、系统通知、他人头像、房间增删、附件下载与打开/定位、引用/线程、`@`/`#`补全，以及 P1 表情回应、置顶/星标/转发、服务端搜索、成员与资料卡、未读跳转、粘贴/拖放上传、离线缓存、登录 2FA/SSO 与自动离开            | 90 项自动化测试与 Podman 真实 Rocket.Chat 9.1.0 后端 P0（9 组）+ P1（3 组）实时端到端验收全部通过；Windows/macOS 实机验收待补                                                                           |
+| Podman 真实后端验收       | rootless Podman 部署 Rocket.Chat 9.1.0 + MongoDB 8.0 + Mailpit，P0（9 组）+ P1（3 组）全量实时 E2E 全通过，实测 Mailpit 邮件、下载字节、真实头像、回应/置顶/星标/转发/搜索/成员/未读/粘贴拖放/离线缓存与 DDP 推送          | 实测定位并修复 3 处兼容缺陷：`channels.join` `error-code-required`、`/avatar/` 同源 Cookie、`attachments` 纯附件消息误标系统消息；无界面测试不支持 `OffscreenCanvas` PDF 渲染（PDF 仍以 GTK4 实测为准） |
+| 导出消息                  | 本地模拟服务核对两种邮件请求、拒绝和部分收件人缺失处理。GTK4 实测 JSON 文件、PDF 图片及中英文文字提取、日历和窄窗                                                                                                          | 无真实邮件发送（Podman 另经 Mailpit 验证）。NSH 0.10 单次写入上限 8 MiB，PDF 使用原生画布排版并附可提取文字，图片不可用时保留说明                                                                       |
+| 输入和上传状态            | 验证私聊、群组、频道、排除本人和线程、切房、断线重订阅、慢上传续报、失败清理和 15 秒超时                                                                                                                                   | 本地 REST 与 DDP 模拟服务。Linux 发行包另测工作区姓名设置延迟响应                                                                                                                                       |
+| 图片预览                  | GTK4 窗口验证带鉴权的图片请求、模糊预览、清晰图原位替换、拒绝访问及损坏图片后的手动重试                                                                                                                                    | 使用模拟工作区和合成图片。自动化测试覆盖窄窗口、默认折叠、按需加载和拦截外站请求                                                                                                                        |
+| 隐藏标题栏与自绘窗口按钮  | NSH 0.10.0 对齐 `titleBar: { style: "hidden", height: 41, controls: "app" }`，三平台布局测试覆盖窗口拖动区与最小化/最大化/关闭按钮；此前 Linux 发行包已实测拖动、双击、缩放、关闭隐藏与托盘恢复                            | 三平台模拟布局检查覆盖 1170×780 与 620×475 窄窗及中英文；Windows 和 macOS 仍待实机验证                                                                                                                  |
+| Fedora 45，GTK4 原生窗口  | 检查亮暗主题、窗口伸缩、登录、选房和键盘输入                                                                                                                                                                               | [亮色截图](docs/light.png)与[暗色截图](docs/dark.png)（历史演示截图）                                                                                                                                   |
+| Linux 富文本              | 编辑、引用、链接、列表、代码块、切换房间和失败重试等测试通过，Linux 压缩包实测键盘输入和发送                                                                                                                               | [富文本截图](docs/rich-text.png)，使用模拟服务检查发送内容，输入法组合输入通过无界面模拟                                                                                                                |
+| 中英文切换                | 检查首选语言、非中文回退、手动切换、重启恢复、草稿与登录表单保留、已显示的错误文案和托盘更新                                                                                                                               | [英文亮色](docs/light-en.png)与[英文暗色](docs/dark-en.png)（历史演示截图），另测 620 × 475 窄窗                                                                                                        |
+| 账号与偏好设置            | 模拟请求覆盖资料差异提交、头像预览和重置、三种身份验证、密码策略、工作区权限限制和账号隔离                                                                                                                                 | 另在 Podman 测试工作区验证本地头像上传、昵称/简介变更与 SHA-256 改密                                                                                                                                    |
+| Linux 发行包与托盘        | 隔离 X11/D-Bus 与 KDE Plasma 验证四种状态、Esc 隐藏、单击恢复、退出、四种托盘模式及透明闪烁占位；精简运行器无 WebKitGTK/JavaScriptCore 依赖                                                                                | 回环 REST/WebSocket 与模拟服务验证；未覆盖所有桌面面板，未在 Windows 和 macOS 实测                                                                                                                      |
+| 临时故障与回环同步        | 丢弃发送响应后按原消息号找回记录，断开 WebSocket 后恢复订阅并补回新增消息；双账号收发、草稿隔离、重复推送去重与退出通过                                                                                                    | 单房间小样本，未验证多页缺口                                                                                                                                                                            |
+| GitHub Actions CI/Release | [Desktop CI #49954924495](https://github.com/ywenhao/rocket-chat-nsh/actions/runs/49954924495) 三平台 90 项全通过；[v0.1.1 Release](https://github.com/ywenhao/rocket-chat-nsh/releases/tag/v0.1.1) 四架构产物全部发布通过 | 自动化测试与多架构归档全通过，仍待 Windows 与 macOS 实机验收                                                                                                                                            |
+
+## 实现入口
+
+- [应用和账号切换](App.tsx) · [导航与登录](src/Navigation.tsx) · [聊天和输入区](src/Chat.tsx) · [Rocket.Chat 富文本转换](src/richText.ts)
+- [头像菜单](src/AccountMenu.tsx) · [设置弹窗与偏好](src/Settings.tsx) · [资料、头像和账号安全](src/Profile.tsx)
+- [颜色与外观偏好](src/theme.ts) · [原生控件和图标](src/ui.tsx) · [语言偏好](src/language.ts) · [中文资源](locales/zh-CN.json) · [英文资源](locales/en.json) · [窗口与托盘](src/tray.ts)
+- [REST 与 DDP](src/protocol.ts) · [工作区会话与消息合并](src/workspace.ts) · [登录会话持久化](src/sessions.ts) · [系统通知](src/notifications.ts)
+- [私聊与频道创建加入](src/Rooms.tsx) · [线程侧栏](src/ThreadPanel.tsx) · [房间面板与弹窗](src/RoomPanels.tsx) · [表情回应](src/reactions.ts) · [消息权限](src/permissions.ts) · [离线缓存](src/cache.ts) · [自动离开](src/idle.ts) · [房间活动](src/activity.ts) · [图片与文件解析](src/images.ts) · [图片大图与文件下载](src/ImageAttachment.tsx)
+- [导出面板](src/ExportPanel.tsx) · [权限、JSON 和本地保存](src/export.ts) · [PDF 生成](src/exportPdf.ts) · [官方导出面板](https://github.com/RocketChat/Rocket.Chat/blob/e206626ed35f1f72b23fc00418ae5054187b3340/apps/meteor/client/views/room/contextualBar/ExportMessages/ExportMessages.tsx) · [服务端导出接口](https://github.com/RocketChat/Rocket.Chat/blob/e206626ed35f1f72b23fc00418ae5054187b3340/apps/meteor/server/api/v1/rooms.ts#L1015)
+- 官方 Rocket.Chat 9.1 源码参考包括[活动上报](https://github.com/RocketChat/Rocket.Chat/blob/e206626ed35f1f72b23fc00418ae5054187b3340/apps/meteor/client/lib/UserAction.ts)、[输入框提示](https://github.com/RocketChat/Rocket.Chat/blob/e206626ed35f1f72b23fc00418ae5054187b3340/apps/meteor/client/views/room/composer/ComposerUserActionIndicator/ComposerUserActionIndicator.tsx)、[图片加载](https://github.com/RocketChat/Rocket.Chat/blob/e206626ed35f1f72b23fc00418ae5054187b3340/apps/meteor/client/components/message/content/attachments/structure/AttachmentImage.tsx)和[图片附件生成](https://github.com/RocketChat/Rocket.Chat/blob/e206626ed35f1f72b23fc00418ae5054187b3340/apps/meteor/server/meteor-methods/messages/sendFileMessage.ts)
+- [图标源文件](assets/icon.svg) · [图标生成和校验](scripts/icons.ts) · [Linux 打包脚本](scripts/package-linux.ts) · [开发命令](package.json) · [发布说明配置](cliff.toml)
 
 ## 对照范围
 

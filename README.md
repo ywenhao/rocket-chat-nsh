@@ -1,6 +1,6 @@
 # Rocket Chat NSH
 
-[简体中文](README.zh-CN.md) · [Implementation progress](PROGRESS.md) · [Feature checklist (中文)](TODO.md) · [Desktop CI](.github/workflows/ci.yml)
+[简体中文](README.zh-CN.md) · [Feature checklist & verification (中文)](TODO.md) · [Desktop CI](.github/workflows/ci.yml)
 
 An unofficial desktop client for [Rocket.Chat](https://www.rocket.chat/). It draws the workspace tabs, room list, timeline and composer with [Native Shell](https://github.com/longbridge/nsh) controls. The TypeScript client talks directly to the server over REST and WebSocket (DDP). The app contains no WebView, Electron shell or custom Rust code.
 
@@ -13,7 +13,7 @@ An unofficial desktop client for [Rocket.Chat](https://www.rocket.chat/). It dra
 
 ## Try it
 
-To run from source, install Node.js 24.x (24.15 or later), pnpm 12.29.0 and [NSH 0.9.0](https://github.com/longbridge/nsh/releases/tag/v0.9.0) for Linux, macOS or Windows. Run these commands in the repository root.
+To run from source, install Node.js 24.x (24.15 or later), pnpm 12.29.0 and [NSH 0.10.0](https://github.com/longbridge/nsh/releases/tag/v0.10.0) for Linux, macOS or Windows. Run these commands in the repository root.
 
 ```sh
 nsh --version
@@ -42,7 +42,7 @@ In direct messages, groups and channels, the line below the composer shows who i
 
 Preview a selected image in the composer before sending. In the timeline, the client reserves space using the image dimensions and shows a [blurred preview while loading](docs/image-loading-en.png) when available. The [loaded image](docs/image-loaded-en.png) replaces it in place. Click the filename to collapse or expand the image, or click a failed preview to retry. The client honors account and workspace preferences for automatic loading and collapsed media.
 
-Previews support PNG, JPEG, GIF and WebP served directly by the workspace, up to 16 MiB per preview. The client prefers server-generated thumbnails and skips external images, redirects and encrypted messages. Open a loaded image in the native lightbox to zoom or save it; non-image attachments show a file card with authenticated same-origin download to your Downloads folder (up to 8 MiB per write, with safe filename sanitization and collision handling).
+Previews support PNG, JPEG, GIF and WebP served directly by the workspace, up to 16 MiB per preview. The client prefers server-generated thumbnails and skips external images, redirects and encrypted messages. Open a loaded image in the native lightbox to zoom or save it; non-image attachments show a file card with authenticated same-origin download to your Downloads folder (up to 8 MiB per write, with safe filename sanitization, collision handling, and native Open / Show in folder actions).
 
 ## Export messages
 
@@ -56,7 +56,7 @@ Open **… → Export messages** at the top right of a conversation. The [export
 
 **Select all loaded** covers the messages already in the timeline. During a search it selects the matching messages. Switching methods clears the selection. Close the panel to return to your draft. A successful email request confirms submission. Delivery depends on the workspace mail service.
 
-Downloads are saved unencrypted in `~/Downloads/Rocket Chat NSH` or `~/下载/Rocket Chat NSH` on Chinese Linux desktops. Copy the path from the confirmation. NSH 0.9 limits each write to 8 MiB. Select fewer messages if a file exceeds the limit. Encrypted rooms are excluded until this client supports decryption.
+Downloads are saved unencrypted in `~/Downloads/Rocket Chat NSH` or `~/下载/Rocket Chat NSH` on Chinese Linux desktops. Open the saved file, reveal it in your file manager or copy the path from the confirmation. NSH 0.10 limits each write to 8 MiB. Select fewer messages if a file exceeds the limit. Encrypted rooms are excluded until this client supports decryption.
 
 ## Presence and account
 
@@ -74,7 +74,7 @@ On first launch, the app uses **Simplified Chinese** for any Chinese system lang
 
 Click your avatar and open **Preferences → Theme**. The monitor, sun and moon select **System**, **Light** and **Dark**. System is the default and follows desktop appearance changes. The sign-in screen shares this preference. Your choice is saved between launches.
 
-The workspace tab bar doubles as the title bar. Linux, Windows and macOS share the same minimize, maximize/restore and close buttons at the top right. Drag an empty part of the bar to move the window, or double-click it for the desktop’s title bar action. Drag any edge or corner to resize a window in normal mode.
+The workspace tab bar doubles as the hidden native title bar (`titleBar.controls: "app"`). Linux, Windows and macOS share the same minimize, maximize/restore and close buttons at the top right while keeping native window shadows, rounded corners, edge resizing and Windows Snap Layouts. Drag an empty part of the bar to move the window, or double-click it for the desktop’s title bar action.
 
 In the main view, press **Esc** or close the window to hide it. Connections and drafts stay active. When the account menu or settings dialog is open, **Esc** dismisses it first. Click the tray icon once or choose **Show** from its menu to restore the window. Choose **Quit** from the tray menu to exit. Linux desktops need a StatusNotifierItem host to show the icon. On GNOME, enable AppIndicator support.
 
@@ -91,7 +91,7 @@ Hover over the icon in the first three modes for the full unread total. The sett
 
 ## Data and compatibility
 
-This implementation targets the Rocket.Chat 9.1 API. Workspace session tokens, the last selected room, and a bounded per-workspace cache of non-encrypted messages are stored in app-private storage (passwords and encrypted content are never persisted; offline restarts open cached rooms read-only until reconnected, and expired 401 tokens or **Sign out** clear credentials and cached messages immediately). Encrypted rooms block plaintext sending and desktop notifications never leak ciphertext. E2EE decryption, calls and admin panels are still pending. See [progress and test boundaries](PROGRESS.md).
+This implementation targets the Rocket.Chat 9.1 API. Workspace session tokens, the last selected room, and a bounded per-workspace cache of non-encrypted messages are stored in app-private storage (passwords and encrypted content are never persisted; offline restarts open cached rooms read-only until reconnected, and expired 401 tokens or **Sign out** clear credentials and cached messages immediately). Encrypted rooms block plaintext sending and desktop notifications never leak ciphertext. E2EE decryption, calls and admin panels are still pending. See the [feature checklist and verification log](TODO.md).
 
 On Linux, the stock NSH development host loads GTK 4 and WebKitGTK 6 libraries even for a native-only interface. Fedora provides them as `gtk4`, `webkitgtk6.0` and `javascriptcoregtk6.0`. A trimmed Linux runner built by NSH with GTK development packages can omit the web engine. App code lives in TS and TSX files.
 
@@ -123,12 +123,12 @@ Edit [the SVG icon](assets/icon.svg) and run `pnpm icons`. Commit the source and
 
 Run the matching packaging command on each desktop OS.
 
-| Host    | Command                                   |
-| ------- | ----------------------------------------- |
-| Linux   | `pnpm package:linux`                      |
-| macOS   | `nsh package --target macos --out dist`   |
-| Windows | `nsh package --target windows --out dist` |
+| Host    | Command                                          |
+| ------- | ------------------------------------------------ |
+| Linux   | `pnpm package:linux`                             |
+| macOS   | `nsh package --target macos --sign - --out dist` |
+| Windows | `nsh package --target windows --out dist`        |
 
 The [Linux packaging script](scripts/package-linux.ts) writes `rocketchatnsh.desktop`, `rocketchatnsh.png` and `rocketchatnsh.metainfo.xml` to both the app directory and the archive. It keeps the GTK application ID and window class unchanged.
 
-[Desktop CI](.github/workflows/ci.yml) installs the pinned NSH CLI with [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) and runs quality checks plus headless tests and builds across Linux, macOS (`macos-15-intel`) and Windows on branch pushes and pull requests. [Desktop Release](.github/workflows/release.yml) runs only when a `v*` tag is pushed (for example via `pnpm release`), verifies the tag matches `package.json` and `nsh.json`, packages Linux x64, macOS arm64/x64 and Windows x64 archives, generates `SHA256SUMS.txt` and release notes via `git-cliff` ([cliff.toml](cliff.toml)), and publishes the GitHub Release. Archives have no code signing or notarization yet.
+[Desktop CI](.github/workflows/ci.yml) installs the pinned NSH CLI with [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) and runs quality checks plus headless tests and builds across Linux, macOS (`macos-15-intel`) and Windows on branch pushes and pull requests. [Desktop Release](.github/workflows/release.yml) runs only when a `v*` tag is pushed (for example via `pnpm release`), verifies the tag matches `package.json` and `nsh.json`, packages Linux x64, macOS arm64/x64 (ad-hoc signed with `--sign -`) and Windows x64 archives, generates `SHA256SUMS.txt` and release notes via `git-cliff` ([cliff.toml](cliff.toml)), and publishes the GitHub Release. Archives have no Developer ID notarization or Authenticode signing yet.
