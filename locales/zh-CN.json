@@ -84,7 +84,9 @@
     "noRooms": "暂无会话",
     "settings": "设置",
     "channels": "频道",
-    "teams": "团队"
+    "teams": "团队",
+    "draft": "草稿",
+    "spotlightMatches": "更多匹配结果"
   },
   "login": {
     "back": "返回",
@@ -221,7 +223,8 @@
     "noReceipts": "暂无已读记录。",
     "roomRoles": "Room roles: %{roles}",
     "workspaceRoles": "Workspace roles: %{roles}",
-    "bot": "Bot"
+    "bot": "Bot",
+    "editedDetail": "编辑于 %{time} · %{user}"
   },
   "quote": {
     "action": "引用回复",
@@ -238,7 +241,13 @@
     "replyPlaceholder": "在线程中回复…",
     "alsoSend": "同时发送到当前会话",
     "follow": "关注",
-    "following": "已关注"
+    "following": "已关注",
+    "filter_all": "全部",
+    "filter_following": "已关注",
+    "filter_unread": "未读",
+    "participants": "%{count} 人参与",
+    "repliedToThread": "回复了话题",
+    "searchPlaceholder": "搜索话题…"
   },
   "mention": {
     "all": "通知所有人",
@@ -327,7 +336,17 @@
     "jumpUnread": "跳到首条未读",
     "markRead": "标为已读",
     "unreadDivider": "以下为新消息",
-    "offlineBanner": "当前处于离线缓存模式，重新连接后自动同步。"
+    "offlineBanner": "当前处于离线缓存模式，重新连接后自动同步。",
+    "archive": "归档",
+    "confirmArchive": "确定要归档 %{name} 吗？",
+    "copyLink": "复制房间链接",
+    "encryptedBadge": "端到端加密",
+    "mute": "静音通知",
+    "muted": "已静音",
+    "newMessagesBelow": "%{count} 条新消息",
+    "readonly": "只读房间",
+    "readonlyShort": "只读",
+    "unmute": "取消静音"
   },
   "forward": {
     "title": "转发消息",
@@ -342,7 +361,11 @@
     "noBio": "暂无简介",
     "loading": "正在加载资料…",
     "ignore": "忽略成员",
-    "block": "屏蔽用户"
+    "block": "屏蔽用户",
+    "copyUsername": "复制用户名",
+    "localTime": "当地时间：%{time}",
+    "unblock": "取消拉黑",
+    "unignore": "取消忽略"
   },
   "idle": {
     "title": "自动离开",
@@ -618,7 +641,9 @@
     "search": "搜索讨论…",
     "empty": "此会话暂无讨论。",
     "count": "%{count} 条消息",
-    "backToParent": "返回父会话"
+    "backToParent": "返回父会话",
+    "messagesCount": "%{count} 条消息",
+    "open": "打开讨论"
   },
   "roomSettings": {
     "title": "房间与通知设置",
@@ -633,13 +658,16 @@
     "details": "编辑房间资料",
     "topic": "话题",
     "announcement": "公告",
-    "description": "描述"
+    "description": "描述",
+    "email": "邮件通知",
+    "mobile": "移动端推送"
   },
   "members": {
     "invite": "邀请",
     "inviteHint": "输入用户名邀请…",
     "mute": "禁言",
-    "kick": "移除"
+    "kick": "移除",
+    "unmute": "取消禁言"
   },
   "call": {
     "title": "视频会议",
@@ -787,6 +815,25 @@
     "saveServerPrefs": "同步到服务端",
     "serverPrefsSynced": "已与服务端同步账号偏好。",
     "autoImageLoad": "自动加载图片",
-    "collapseMedia": "默认折叠媒体"
+    "collapseMedia": "默认折叠媒体",
+    "removeMod": "取消版主",
+    "removeOwner": "取消所有者",
+    "roomAnnouncement": "房间公告",
+    "roomEditTitle": "编辑房间"
+  },
+  "date": {
+    "today": "今天",
+    "yesterday": "昨天"
+  },
+  "emoji": {
+    "cat_popular": "常用",
+    "cat_smileys": "表情",
+    "cat_gestures": "手势",
+    "cat_symbols": "符号",
+    "cat_custom": "自定义"
+  },
+  "preview": {
+    "collapse": "收起",
+    "expand": "展开"
   }
 }

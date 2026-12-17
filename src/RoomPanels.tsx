@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
+import { cleanup, Clipboard, computed, effect, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { t } from "nsh/i18n";
 import { panelWidth } from "./ExportPanel";
@@ -15,7 +15,7 @@ import {
   type UserProfileInfo,
 } from "./protocol";
 import { palette as c } from "./theme";
-import { Action, authorName, Avatar, Icon, Tool } from "./ui";
+import { Action, authorName, Avatar, Icon, RoleBadge, Tool } from "./ui";
 import type { Workspace } from "./workspace";
 
 export type RoomTool =
@@ -310,45 +310,72 @@ export function MembersPanel(p: {
                   />
                 </View>
                 <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                  <Text style={{ fontSize: 14, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
-                    {member().name}
-                  </Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <Text style={{ fontSize: 14, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
+                      {member().name}
+                    </Text>
+                    <If when={p.w.roomRolesOf(member().id).length > 0}>
+                      {() => {
+                        const roles = () => p.w.roomRolesOf(member().id);
+                        return (
+                          <RoleBadge
+                            roles={roles()}
+                            label={t("message.roomRoles", { roles: roles().join(", ") })}
+                          />
+                        );
+                      }}
+                    </If>
+                  </View>
                   <Text style={{ fontSize: 12, color: c().muted, numberOfLines: 1 }}>
                     {"@" + member().username + (member().statusText ? " · " + member().statusText : "")}
                   </Text>
                 </View>
               </View>
               <If when={canManage() && member().id !== p.w.me.id}>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                  <Action
-                    id={"member-mod-" + member().username}
-                    disabled={moderating()}
-                    label={t("extra.makeMod")}
-                    action={() =>
-                      void moderate(() => p.w.client.setMemberRole(p.room, member().id, "moderator", true))
-                    }
-                  />
-                  <Action
-                    id={"member-owner-" + member().username}
-                    disabled={moderating()}
-                    label={t("extra.makeOwner")}
-                    action={() =>
-                      void moderate(() => p.w.client.setMemberRole(p.room, member().id, "owner", true))
-                    }
-                  />
-                  <Action
-                    disabled={moderating()}
-                    label={t("members.mute")}
-                    action={() =>
-                      void moderate(() => p.w.client.muteUser(p.room.id, member().username, true))
-                    }
-                  />
-                  <Action
-                    disabled={moderating()}
-                    label={t("members.kick")}
-                    action={() => void moderate(() => p.w.client.kickUser(p.room, member().id))}
-                  />
-                </View>
+                {() => {
+                  const isMod = () => p.w.roomRolesOf(member().id).includes("Moderator");
+                  const isOwner = () => p.w.roomRolesOf(member().id).includes("Owner");
+                  const mutedUser = signal(false);
+                  return (
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                      <Action
+                        id={"member-mod-" + member().username}
+                        disabled={moderating()}
+                        label={t(isMod() ? "extra.removeMod" : "extra.makeMod")}
+                        action={() =>
+                          void moderate(() =>
+                            p.w.client.setMemberRole(p.room, member().id, "moderator", !isMod()),
+                          )
+                        }
+                      />
+                      <Action
+                        id={"member-owner-" + member().username}
+                        disabled={moderating()}
+                        label={t(isOwner() ? "extra.removeOwner" : "extra.makeOwner")}
+                        action={() =>
+                          void moderate(() =>
+                            p.w.client.setMemberRole(p.room, member().id, "owner", !isOwner()),
+                          )
+                        }
+                      />
+                      <Action
+                        disabled={moderating()}
+                        label={t(mutedUser() ? "members.unmute" : "members.mute")}
+                        action={() =>
+                          void moderate(async () => {
+                            await p.w.client.muteUser(p.room.id, member().username, !mutedUser());
+                            mutedUser.update((v) => !v);
+                          })
+                        }
+                      />
+                      <Action
+                        disabled={moderating()}
+                        label={t("members.kick")}
+                        action={() => void moderate(() => p.w.client.kickUser(p.room, member().id))}
+                      />
+                    </View>
+                  );
+                }}
               </If>
             </View>
           )}
@@ -615,6 +642,9 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
   const loading = signal(true);
   const startingDm = signal(false);
   const busyAction = signal(false);
+  const ignored = signal(false);
+  const blocked = signal(false);
+  const copiedUsername = signal(false);
   const error = signal<Notice | null>(null);
   let alive = true;
   useMountDismiss(p.close, 20);
@@ -622,7 +652,14 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
   void p.w.client
     .userInfo(p.username)
     .then((data) => {
-      if (alive) info.set(data);
+      if (!alive) return;
+      info.set(data);
+      p.w.recordPeerPresence({
+        id: data.id,
+        username: data.username,
+        status: data.status,
+        text: data.statusText,
+      });
     })
     .catch((e: unknown) => {
       if (alive) error.set(reason(e));
@@ -741,29 +778,65 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
               <Text style={{ fontSize: 13, color: u().bio ? c().text : c().muted }}>
                 {u().bio || t("userCard.noBio")}
               </Text>
-              <If when={!isSelf()}>
-                <View
-                  style={{
-                    flexDirection: "row",
-                    justifyContent: "flex-end",
-                    gap: 8,
-                    paddingTop: 4,
-                    flexWrap: "wrap",
+              <If when={u().utcOffset !== undefined || u().email}>
+                <View style={{ gap: 4 }}>
+                  <If when={u().utcOffset !== undefined}>
+                    {() => {
+                      const offset = u().utcOffset!;
+                      const localMs = Date.now() + offset * 3_600_000;
+                      const dt = new Date(localMs);
+                      const hh = String(dt.getUTCHours()).padStart(2, "0");
+                      const mm = String(dt.getUTCMinutes()).padStart(2, "0");
+                      const sign = offset >= 0 ? "+" : "";
+                      return (
+                        <Text testID="user-card-localtime" style={{ fontSize: 12, color: c().muted }}>
+                          {t("userCard.localTime", { time: `${hh}:${mm} (UTC${sign}${offset})` })}
+                        </Text>
+                      );
+                    }}
+                  </If>
+                  <If when={u().email}>
+                    <Text style={{ fontSize: 12, color: c().muted }}>{u().email}</Text>
+                  </If>
+                </View>
+              </If>
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "flex-end",
+                  gap: 8,
+                  paddingTop: 4,
+                  flexWrap: "wrap",
+                }}
+              >
+                <Action
+                  id="user-card-copy"
+                  label={copiedUsername() ? t("message.copied") : t("userCard.copyUsername")}
+                  action={() => {
+                    void Clipboard.writeText("@" + u().username).then(() => {
+                      if (!alive) return;
+                      copiedUsername.set(true);
+                      setTimeout(() => {
+                        if (alive) copiedUsername.set(false);
+                      }, 1200);
+                    });
                   }}
-                >
+                />
+                <If when={!isSelf()}>
                   <If when={p.w.room()}>
                     {(room) => (
                       <Action
                         id="user-card-ignore"
                         disabled={busyAction()}
-                        label={t("userCard.ignore")}
+                        label={t(ignored() ? "userCard.unignore" : "userCard.ignore")}
                         action={() => {
                           if (busyAction()) return;
                           busyAction.set(true);
+                          const next = !ignored();
                           void p.w.client
-                            .ignoreUser(room().id, u().id, true)
+                            .ignoreUser(room().id, u().id, next)
                             .then(() => {
-                              if (alive) p.close();
+                              if (alive) ignored.set(next);
                             })
                             .catch((e: unknown) => {
                               if (alive) error.set(reason(e));
@@ -779,15 +852,16 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
                     <Action
                       id="user-card-block"
                       disabled={busyAction()}
-                      label={t("userCard.block")}
+                      label={t(blocked() ? "userCard.unblock" : "userCard.block")}
                       action={() => {
                         const activeRoom = p.w.room();
                         if (!activeRoom || busyAction()) return;
                         busyAction.set(true);
+                        const next = !blocked();
                         void p.w.client
-                          .blockUser(activeRoom.id, u().id, true)
+                          .blockUser(activeRoom.id, u().id, next)
                           .then(() => {
-                            if (alive) p.close();
+                            if (alive) blocked.set(next);
                           })
                           .catch((e: unknown) => {
                             if (alive) error.set(reason(e));
@@ -805,8 +879,8 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
                     label={t("userCard.message")}
                     action={() => void startDm()}
                   />
-                </View>
-              </If>
+                </If>
+              </View>
             </View>
           )}
         </If>

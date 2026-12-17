@@ -26,6 +26,9 @@ export interface WireAttachment {
   author_icon?: string;
   message_link?: string;
   text?: string;
+  color?: string;
+  thumb_url?: string;
+  fields?: { title?: string; value?: string; short?: boolean }[];
 }
 
 export interface AttachmentImage {

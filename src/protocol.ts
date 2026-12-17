@@ -21,6 +21,7 @@ export interface Room {
   name: string;
   slug?: string;
   username?: string;
+  peerId?: string;
   section: Section;
   topic: string;
   announcement: string;
@@ -218,6 +219,27 @@ export interface UserProfileInfo {
   statusText: string;
   bio: string;
   roles: string[];
+  utcOffset?: number;
+  email?: string;
+}
+export interface SpotlightResult {
+  users: { id: string; username: string; name: string; status: Presence; statusText: string }[];
+  rooms: { id: string; name: string; slug: string; private: boolean; topic: string }[];
+}
+export interface MessageUrlPreview {
+  url: string;
+  host: string;
+  title: string;
+  description?: string;
+  image?: string;
+}
+export interface MessageRichAttachment {
+  color?: string;
+  authorName?: string;
+  title?: string;
+  titleLink?: string;
+  text?: string;
+  fields?: { title: string; value: string; short?: boolean }[];
 }
 export interface OAuthProvider {
   name: string;
@@ -257,9 +279,13 @@ export interface Message {
   time: number;
   updated: number;
   edited?: boolean;
+  editedAt?: number;
+  editedBy?: string;
   attachment?: string;
   images?: AttachmentImage[];
   files?: AttachmentFile[];
+  urls?: MessageUrlPreview[];
+  richAttachments?: MessageRichAttachment[];
   username?: string;
   tmid?: string;
   tlm?: number;
@@ -281,6 +307,7 @@ interface MessageQuote {
   id: string;
   author: string;
   text: string;
+  ts?: number;
 }
 
 export function quoteLink(
@@ -309,6 +336,7 @@ export function messageQuotes(message: Pick<Message, "attachments">): MessageQuo
       id,
       author: typeof item.author_name === "string" ? item.author_name : "",
       text: typeof item.text === "string" ? item.text : "",
+      ts: item.ts ? timestamp(item.ts) || undefined : undefined,
     });
   }
   return quotes;
@@ -328,6 +356,22 @@ export function decodePresence(value: unknown) {
   const status = Number.isInteger(code) ? presenceCodes[code] : undefined;
   const text = typeof message === "string" ? message : message === null ? "" : undefined;
   return status || text !== undefined ? { status, text } : undefined;
+}
+
+// stream-notify-logged "user-status" carries [uid, username, numeric/string status, statusText, ...].
+export function decodeLoggedUserStatus(value: unknown) {
+  if (!Array.isArray(value)) return;
+  const [rawId, rawUsername, code, message] = value;
+  const id = typeof rawId === "string" && rawId ? rawId : undefined;
+  const username = typeof rawUsername === "string" && rawUsername ? rawUsername : undefined;
+  if (!id && !username) return;
+  const status = Number.isInteger(code)
+    ? presenceCodes[code as number]
+    : typeof code === "string"
+      ? presences.find((p) => p === code)
+      : undefined;
+  const text = typeof message === "string" ? message : message === null ? "" : undefined;
+  return status || text !== undefined ? { id, username, status, text } : undefined;
 }
 
 export function decodeNotification(value: unknown): IncomingNotification | undefined {
@@ -457,6 +501,7 @@ interface ServerRoom {
   archived?: boolean;
   lm?: Stamp;
   lastMessage?: { msg?: string; t?: string; ts?: Stamp };
+  uids?: string[];
   v?: { token?: string };
 }
 interface Subscription extends Partial<ServerRoom> {
@@ -494,7 +539,7 @@ export function combineBadges(badges: readonly Badge[]): Badge {
   return total || (dot ? "dot" : 0);
 }
 
-export function roomIndex(rooms: ServerRoom[], subs: Subscription[]): Room[] {
+export function roomIndex(rooms: ServerRoom[], subs: Subscription[], myUid?: string): Room[] {
   const index = new Map(rooms.map((room) => [room._id, room]));
   const visible: Room[] = [];
   for (const sub of subs) {
@@ -502,11 +547,19 @@ export function roomIndex(rooms: ServerRoom[], subs: Subscription[]): Room[] {
     if (!room || sub.open === false || room.archived) continue;
     const dm = room.t === "d";
     const peer = dm && sub.name && !sub.name.includes(",") ? sub.name : undefined;
+    const uids = Array.isArray(room.uids)
+      ? room.uids.filter((id): id is string => typeof id === "string" && !!id)
+      : [];
+    const peerId =
+      dm && peer && uids.length > 0 && uids.length <= 2
+        ? ((myUid ? uids.find((id) => id !== myUid) : undefined) ?? uids[0])
+        : undefined;
     visible.push({
       id: sub.rid,
       name: (dm ? sub.fname || sub.name : room.fname || room.name) || sub.name || sub.rid,
       slug: room.name || sub.name,
       username: peer,
+      peerId,
       section: dm ? "direct" : room.teamMain || sub.teamMain ? "teams" : "channels",
       private: room.t === "p",
       roles: Array.isArray(sub.roles) ? sub.roles : [],
@@ -569,10 +622,23 @@ interface WireMessage {
   ts: Stamp;
   _updatedAt?: Stamp;
   editedAt?: Stamp;
+  editedBy?: { username?: string };
   u?: { _id: string; name?: string; username?: string };
   bot?: unknown;
   file?: WireFile;
   attachments?: WireAttachment[];
+  urls?: {
+    url?: string;
+    ignoreParse?: boolean;
+    parsedUrl?: { host?: string };
+    meta?: {
+      ogTitle?: string;
+      pageTitle?: string;
+      ogDescription?: string;
+      description?: string;
+      ogImage?: string;
+    };
+  }[];
   tmid?: string;
   tshow?: boolean;
   tlm?: Stamp;
@@ -587,9 +653,87 @@ interface WireMessage {
   dcount?: number;
   translations?: Record<string, unknown>;
 }
+function safeHttpUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || !raw.trim()) return undefined;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.toString();
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function decodeUrlPreviews(urls: WireMessage["urls"]): MessageUrlPreview[] | undefined {
+  if (!Array.isArray(urls)) return undefined;
+  const out: MessageUrlPreview[] = [];
+  for (const item of urls) {
+    if (!item || item.ignoreParse) continue;
+    const url = safeHttpUrl(item.url);
+    if (!url) continue;
+    const title = (item.meta?.ogTitle || item.meta?.pageTitle || "").trim();
+    const description = (item.meta?.ogDescription || item.meta?.description || "").trim();
+    if (!title && !description) continue;
+    let host = typeof item.parsedUrl?.host === "string" ? item.parsedUrl.host.trim() : "";
+    if (!host) {
+      try {
+        host = new URL(url).host;
+      } catch {
+        host = "";
+      }
+    }
+    out.push({
+      url,
+      host,
+      title: title || host || url,
+      description: description || undefined,
+      image: safeHttpUrl(item.meta?.ogImage),
+    });
+  }
+  return out.length ? out : undefined;
+}
+
+function decodeRichAttachments(
+  attachments: WireAttachment[] | undefined,
+): MessageRichAttachment[] | undefined {
+  if (!Array.isArray(attachments)) return undefined;
+  const out: MessageRichAttachment[] = [];
+  for (const item of attachments) {
+    if (!item || typeof item !== "object") continue;
+    if (item.message_link || item.image_url || item.title_link_download) continue;
+    const title = typeof item.title === "string" ? item.title.trim() : "";
+    const text = typeof item.text === "string" ? item.text.trim() : "";
+    const authorName = typeof item.author_name === "string" ? item.author_name.trim() : "";
+    const fields = Array.isArray(item.fields)
+      ? item.fields
+          .filter(
+            (f): f is { title: string; value: string; short?: boolean } =>
+              typeof f?.title === "string" && typeof f?.value === "string",
+          )
+          .map((f) => ({ title: f.title, value: f.value, short: !!f.short }))
+      : [];
+    if (!title && !text && !fields.length) continue;
+    const color =
+      typeof item.color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(item.color.trim())
+        ? item.color.trim()
+        : undefined;
+    out.push({
+      color,
+      authorName: authorName || undefined,
+      title: title || undefined,
+      titleLink: safeHttpUrl(item.title_link),
+      text: text || undefined,
+      fields: fields.length ? fields : undefined,
+    });
+  }
+  return out.length ? out : undefined;
+}
+
 export function decodeMessage(m: WireMessage): Message {
   const images = m.t === "e2e" ? undefined : messageImages(m.file, m.attachments);
   const files = m.t === "e2e" ? undefined : messageFiles(m.file, m.attachments);
+  const urls = m.t === "e2e" ? undefined : decodeUrlPreviews(m.urls);
+  const richAttachments = m.t === "e2e" ? undefined : decodeRichAttachments(m.attachments);
   const starredIds = Array.isArray(m.starred)
     ? m.starred.map((s) => s?._id).filter((id): id is string => typeof id === "string" && !!id)
     : undefined;
@@ -641,9 +785,14 @@ export function decodeMessage(m: WireMessage): Message {
         : undefined,
     images,
     files,
+    urls,
+    richAttachments,
     time: timestamp(m.ts),
     updated: timestamp(m._updatedAt ?? m.ts),
     edited: !!m.editedAt,
+    editedAt: m.editedAt ? timestamp(m.editedAt) || undefined : undefined,
+    editedBy:
+      typeof m.editedBy?.username === "string" && m.editedBy.username ? m.editedBy.username : undefined,
   };
 }
 
@@ -1060,8 +1209,9 @@ export class Client {
     return Array.isArray(threads) ? threads.map(decodeMessage) : [];
   }
 
-  async threadMessages(tmid: string) {
-    const params = new URLSearchParams({ tmid, count: "50" });
+  async threadMessages(tmid: string, offset = 0, count = 50) {
+    const params = new URLSearchParams({ tmid, count: String(count) });
+    if (offset > 0) params.set("offset", String(offset));
     const { messages } = await this.request<{ messages: WireMessage[] }>(
       "v1/chat.getThreadMessages?" + params.toString(),
     );
@@ -1189,6 +1339,8 @@ export class Client {
         statusText?: string;
         bio?: string;
         roles?: string[];
+        utcOffset?: number;
+        emails?: { address?: string }[];
       };
     }>("v1/users.info?" + params.toString());
     if (!user?._id || !user.username) throw new RequestError(0, "error.invalidResponse");
@@ -1201,11 +1353,70 @@ export class Client {
       statusText: user.statusText ?? "",
       bio: user.bio ?? "",
       roles: Array.isArray(user.roles) ? user.roles : [],
+      utcOffset:
+        typeof user.utcOffset === "number" && Number.isFinite(user.utcOffset) ? user.utcOffset : undefined,
+      email: typeof user.emails?.[0]?.address === "string" ? user.emails[0].address : undefined,
+    };
+  }
+
+  async usersPresence(ids: string[]) {
+    const unique = [...new Set(ids.filter((id) => typeof id === "string" && id.trim()))].slice(0, 100);
+    if (!unique.length) return [];
+    const params = new URLSearchParams({ ids: unique.join(",") });
+    const res = await this.request<{
+      users?: { _id?: string; username?: string; status?: string; statusText?: string }[];
+    }>("v1/users.presence?" + params.toString());
+    if (!Array.isArray(res.users)) return [];
+    return res.users
+      .filter((u) => typeof u?._id === "string" && !!u._id)
+      .map((u) => ({
+        id: u._id!,
+        username: typeof u.username === "string" ? u.username : undefined,
+        status: presences.find((p) => p === u.status) ?? "offline",
+        statusText: typeof u.statusText === "string" ? u.statusText : "",
+      }));
+  }
+
+  async spotlight(query: string): Promise<SpotlightResult> {
+    const q = query.trim();
+    if (!q) return { users: [], rooms: [] };
+    const params = new URLSearchParams({ query: q });
+    const res = await this.request<{
+      users?: { _id?: string; username?: string; name?: string; status?: string; statusText?: string }[];
+      rooms?: { _id?: string; name?: string; fname?: string; t?: string; topic?: string }[];
+    }>("v1/spotlight?" + params.toString());
+    return {
+      users: Array.isArray(res.users)
+        ? res.users
+            .filter((u) => typeof u?._id === "string" && typeof u?.username === "string" && !!u.username)
+            .map((u) => ({
+              id: u._id!,
+              username: u.username!,
+              name: u.name || u.username!,
+              status: presences.find((p) => p === u.status) ?? "offline",
+              statusText: typeof u.statusText === "string" ? u.statusText : "",
+            }))
+        : [],
+      rooms: Array.isArray(res.rooms)
+        ? res.rooms
+            .filter((r) => typeof r?._id === "string" && typeof r?.name === "string" && !!r.name)
+            .map((r) => ({
+              id: r._id!,
+              name: r.fname || r.name!,
+              slug: r.name!,
+              private: r.t === "p",
+              topic: typeof r.topic === "string" ? r.topic : "",
+            }))
+        : [],
     };
   }
 
   markUnread(firstMessageId: string) {
     return this.request("v1/subscriptions.unread", { firstUnreadMessage: { _id: firstMessageId } });
+  }
+
+  markRoomUnread(roomId: string) {
+    return this.request("v1/subscriptions.unread", { roomId });
   }
 
   async exportRoom(data: RoomExport) {
@@ -1351,7 +1562,7 @@ export class Client {
       this.request<{ update: ServerRoom[] }>("v1/rooms.get"),
       this.request<{ update: Subscription[] }>("v1/subscriptions.get"),
     ]);
-    return roomIndex(rooms.update, subs.update);
+    return roomIndex(rooms.update, subs.update, this.uid);
   }
 
   async history(rid: string, previous?: string) {
@@ -1377,7 +1588,7 @@ export class Client {
     };
   }
 
-  async upload(rid: string, file: File, msg: string) {
+  async upload(rid: string, file: File, msg: string, tmid?: string) {
     const body = new FormData();
     body.append("file", file, file.name);
     const room = encodeURIComponent(rid);
@@ -1385,7 +1596,7 @@ export class Client {
     if (!staged.file?._id) throw new RequestError(0, "error.noFileId");
     const result = await this.request<{ message: WireMessage }>(
       "v1/rooms.mediaConfirm/" + room + "/" + encodeURIComponent(staged.file._id),
-      { msg },
+      tmid ? { msg, tmid } : { msg },
     );
     if (result.message?.rid !== rid || !result.message._id)
       throw new RequestError(0, "error.uploadUnconfirmed");
@@ -2339,6 +2550,7 @@ interface ChatEvents {
   notification?: (notification: IncomingNotification) => void;
   avatarUpdated?: (username: string) => void;
   roomAvatarUpdated?: (rid: string) => void;
+  peerPresence?: (change: { id?: string; username?: string; status?: Presence; text?: string }) => void;
   ready: () => void;
   refreshRooms: () => void;
 }
@@ -2535,6 +2747,12 @@ export class LiveConnection {
         id: "avatars",
         params: ["updateAvatar", false],
       });
+      this.write({
+        msg: "sub",
+        name: "stream-notify-logged",
+        id: "user-status",
+        params: ["user-status", false],
+      });
       this.select(this.rid);
     }
     if (!this.authenticated) return;
@@ -2592,6 +2810,10 @@ export class LiveConnection {
       if (typeof payload?.rid === "string" && payload.rid) {
         this.events.roomAvatarUpdated?.(payload.rid);
       }
+    }
+    if (f.collection === "stream-notify-logged" && fields?.eventName === "user-status") {
+      const change = decodeLoggedUserStatus(fields.args?.[0]);
+      if (change) this.events.peerPresence?.(change);
     }
     if (f.collection === "stream-room-messages" && fields?.eventName === this.rid) {
       const message = fields.args?.[0] as WireMessage | undefined;

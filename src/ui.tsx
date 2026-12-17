@@ -26,6 +26,11 @@ const paths = {
   moreVertical:
     "M12 5A1 1 0 1 1 12 7A1 1 0 1 1 12 5M12 11A1 1 0 1 1 12 13A1 1 0 1 1 12 11M12 17A1 1 0 1 1 12 19A1 1 0 1 1 12 17",
   bell: "M18 8A6 6 0 0 0 6 8C6 15 3 17 3 17H21C21 17 18 15 18 8ZM10 21A2 2 0 0 0 14 21",
+  bellOff:
+    "M13.7 21A2 2 0 0 1 10.3 21M18 8A6 6 0 0 0 9.3 2.7M6.3 6.3A6 6 0 0 0 6 8C6 15 3 17 3 17H17M2 2L22 22",
+  arrowDown: "M12 5V19M6 13L12 19L18 13",
+  archive: "M3 4H21V8H3ZM5 8V19Q5 20 6 20H18Q19 20 19 19V8M10 12H14",
+  externalLink: "M14 4H20V10M20 4L10 14M18 13V19Q18 20 17 20H5Q4 20 4 19V7Q4 6 5 6H11",
   flag: "M5 3V21M5 4H18L15 9L18 14H5",
   replyDm: "M9 10L4 15L9 20M20 4V11Q20 15 16 15H4",
   report: "M12 3L22 20H2ZM12 9V13M12 16.5V17",
@@ -109,6 +114,47 @@ export function Icon(p: { name: Glyph; color?: string; size?: number; fill?: boo
         if (overlay) ctx.fill(new Path2D(overlay));
       }}
     />
+  );
+}
+
+export function PresenceDot(p: {
+  status: "online" | "away" | "busy" | "offline";
+  size?: number;
+  label?: string;
+}) {
+  const sz = p.size ?? 9;
+  const offline = p.status === "offline";
+  const color =
+    p.status === "online"
+      ? "#2de0a5"
+      : p.status === "away"
+        ? "#ffd21f"
+        : p.status === "busy"
+          ? "#f5455c"
+          : "#9ea2a8";
+  const dot = (
+    <View
+      testID={"presence-dot-" + p.status}
+      style={{
+        width: sz,
+        height: sz,
+        borderRadius: sz / 2,
+        flexShrink: 0,
+        backgroundColor: offline ? "transparent" : color,
+        borderWidth: offline ? 1.5 : 0,
+        borderColor: color,
+      }}
+    />
+  );
+  return p.label ? (
+    <View
+      tooltip={<Tip text={p.label} placement="top" />}
+      style={{ alignItems: "center", justifyContent: "center" }}
+    >
+      {dot}
+    </View>
+  ) : (
+    dot
   );
 }
 

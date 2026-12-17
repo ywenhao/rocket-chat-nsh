@@ -6,6 +6,7 @@ import {
   effect,
   network,
   openUrl,
+  platform,
   signal,
   Scroll,
   Text,
@@ -48,13 +49,15 @@ import {
 import type { RoomDialogTab } from "./Rooms";
 import { useDismiss } from "./overlay";
 import { palette as c, type Theme } from "./theme";
-import { Action, Avatar, Icon, LanguageSwitch, ThemeSwitch, Tip, Tool, type Glyph } from "./ui";
+import { Action, Avatar, Icon, LanguageSwitch, PresenceDot, ThemeSwitch, Tip, Tool, type Glyph } from "./ui";
 import {
   Client,
   type OAuthProvider,
   type PublicWorkspaceMeta,
   RequestError,
   type Room,
+  type SpotlightResult,
+  quoteLink,
   reason,
   workspaceURL,
 } from "./protocol";
@@ -241,12 +244,13 @@ export function TabStrip(p: {
   );
 }
 
-function Badge(p: { count: number | "dot" }) {
+function Badge(p: { count: number | "dot"; tone?: "danger" | "warning" | "muted" }) {
+  const bg = p.tone === "warning" ? "#f38c39" : p.tone === "muted" ? "rgba(255,255,255,0.22)" : "#d52958";
   return (
     <View
       accessibilityLabel={unreadLabel(p.count)}
       style={{
-        backgroundColor: "#d52958",
+        backgroundColor: bg,
         borderRadius: 10,
         minWidth: p.count === "dot" ? 9 : 19,
         height: p.count === "dot" ? 9 : 18,
@@ -366,6 +370,7 @@ export function Toolbar(p: {
   toggle: () => void;
   onRef: (ref: InputRef) => void;
   open: () => void;
+  onSearchKeyDown?: (e: { key: string }) => void;
   go: (by: number) => void;
   refresh: () => void;
   homeActive?: boolean;
@@ -621,8 +626,9 @@ export function Toolbar(p: {
           ref={p.onRef}
           value={p.query}
           onChange={(e) => p.change(e.value)}
+          onKeyDown={p.onSearchKeyDown}
           testID="search"
-          placeholder={t("nav.search") + "  (Ctrl+K)"}
+          placeholder={`${t("nav.search")}  (${platform.os === "macos" ? "⌘K" : "Ctrl+K"})`}
           accessibilityLabel={t("nav.search")}
           onSubmit={p.open}
           style={{ color: "#fcfcfe", fontSize: 13, height: 29, flex: 1, placeholderColor: c().railMuted }}
@@ -648,6 +654,60 @@ export function Toolbar(p: {
 
 const typedSections = ["teams", "channels", "direct"] as const;
 type SidebarSection = "unread" | "favorites" | "teams" | "channels" | "direct" | "conversations";
+
+export function groupSidebarRooms(rooms: Room[]): { section: SidebarSection; rooms: Room[] }[] {
+  const list = [...rooms];
+  if (sidebarSortBy() === "alphabetical") {
+    list.sort((a, b) => a.name.localeCompare(b.name));
+  } else {
+    list.sort((a, b) => (b.lastMessageTime ?? 0) - (a.lastMessageTime ?? 0));
+  }
+  const out: { section: SidebarSection; rooms: Room[] }[] = [];
+  const claimed = new Set<string>();
+  if (sidebarGroupUnread()) {
+    const unread = list.filter((r) => r.unread > 0 || r.alert);
+    if (unread.length) {
+      out.push({ section: "unread", rooms: unread });
+      for (const r of unread) claimed.add(r.id);
+    }
+  }
+  if (sidebarGroupFavorites()) {
+    const favs = list.filter((r) => !claimed.has(r.id) && r.favorite);
+    if (favs.length) {
+      out.push({ section: "favorites", rooms: favs });
+      for (const r of favs) claimed.add(r.id);
+    }
+  }
+  const remaining = list.filter((r) => !claimed.has(r.id));
+  if (sidebarGroupTypes()) {
+    for (const section of typedSections) {
+      const subset = remaining.filter((r) => r.section === section);
+      if (subset.length) out.push({ section, rooms: subset });
+    }
+  } else if (remaining.length) {
+    out.push({ section: "conversations", rooms: remaining });
+  }
+  return out;
+}
+
+function peerPresenceLabel(status: "online" | "away" | "busy" | "offline", statusText?: string) {
+  const base = t(`presence.${status}`);
+  return statusText?.trim() ? `${base} · ${statusText.trim()}` : base;
+}
+
+function RoomTypeGlyph(p: { workspace: Workspace; room: Room; size?: number; color: string }) {
+  if (p.room.section === "direct" && p.room.username) {
+    const info = () => p.workspace.peerStatusOf(p.room);
+    return (
+      <PresenceDot
+        status={info().status}
+        size={9}
+        label={peerPresenceLabel(info().status, info().statusText)}
+      />
+    );
+  }
+  return <Icon name={roomIcon(p.room)} color={p.color} size={p.size ?? 15} />;
+}
 
 export function HomeView(p: {
   workspace: Workspace;
@@ -745,7 +805,7 @@ export function HomeView(p: {
                     hoverStyle={{ backgroundColor: c().hover }}
                   >
                     <Avatar name={room().name} src={p.workspace.roomAvatarOf(room())} size={30} square />
-                    <Icon name={roomIcon(room())} size={15} color={c().muted} />
+                    <RoomTypeGlyph workspace={p.workspace} room={room()} size={15} color={c().muted} />
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                       <Text style={{ fontSize: 14, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
                         {room().name}
@@ -774,48 +834,49 @@ export function Sidebar(p: {
   workspace: Workspace;
   rooms: Room[];
   query: string;
+  spotlight?: SpotlightResult;
+  highlightedKey?: string;
+  openSpotlightUser?: (username: string) => void;
+  openSpotlightRoom?: (roomId: string) => void;
   choose: (id: string) => void;
   account: () => void;
 }) {
   const folded = signal<string[]>([]);
-  const visibleRooms = computed(() => {
-    const list = [...p.rooms];
-    if (sidebarSortBy() === "alphabetical") {
-      list.sort((a, b) => a.name.localeCompare(b.name));
-    } else {
-      list.sort((a, b) => (b.lastMessageTime ?? 0) - (a.lastMessageTime ?? 0));
-    }
-    return list;
-  });
-  const groups = computed(() => {
-    const list = visibleRooms();
-    const out: { section: SidebarSection; rooms: Room[] }[] = [];
-    const claimed = new Set<string>();
-    if (sidebarGroupUnread()) {
-      const unread = list.filter((r) => r.unread > 0 || r.alert);
-      if (unread.length) {
-        out.push({ section: "unread", rooms: unread });
-        for (const r of unread) claimed.add(r.id);
-      }
-    }
-    if (sidebarGroupFavorites()) {
-      const favs = list.filter((r) => !claimed.has(r.id) && r.favorite);
-      if (favs.length) {
-        out.push({ section: "favorites", rooms: favs });
-        for (const r of favs) claimed.add(r.id);
-      }
-    }
-    const remaining = list.filter((r) => !claimed.has(r.id));
-    if (sidebarGroupTypes()) {
-      for (const section of typedSections) {
-        const subset = remaining.filter((r) => r.section === section);
-        if (subset.length) out.push({ section, rooms: subset });
-      }
-    } else if (remaining.length) {
-      out.push({ section: "conversations", rooms: remaining });
-    }
-    return out;
-  });
+  const groups = computed(() => groupSidebarRooms(p.rooms));
+  function openRoomMenu(r: Room, position?: { x: number; y: number }) {
+    const roomUrl = quoteLink(p.workspace.client.base, r, "").replace(/\?msg=$/, "");
+    const hasUnread = r.unread > 0 || !!r.alert;
+    void Menu.popup(
+      [
+        {
+          label: r.favorite ? t("room.unfavorite") : t("room.favorite"),
+          onSelect: () => void p.workspace.favorite(r.id),
+        },
+        hasUnread
+          ? { label: t("room.markRead"), onSelect: () => void p.workspace.markRoomRead(r) }
+          : { label: t("message.markUnread"), onSelect: () => void p.workspace.markRoomUnread(r) },
+        {
+          label: r.muted ? t("room.unmute") : t("room.mute"),
+          onSelect: () => void p.workspace.toggleRoomMute(r),
+        },
+        {
+          label: t("room.copyLink"),
+          onSelect: () => void Clipboard.writeText(roomUrl),
+        },
+        { type: "separator" },
+        { label: t("rooms.hide"), onSelect: () => void p.workspace.hideRoom(r) },
+        {
+          label: r.section === "direct" ? t("rooms.closeDm") : t("rooms.leave"),
+          destructive: true,
+          onSelect: () => void p.workspace.leaveRoom(r),
+        },
+      ],
+      position,
+    ).catch(() => {});
+  }
+  const spotlightUsers = () => p.spotlight?.users ?? [];
+  const spotlightRooms = () => p.spotlight?.rooms ?? [];
+  const hasSpotlight = () => !!p.query.trim() && (spotlightUsers().length > 0 || spotlightRooms().length > 0);
   return (
     <View
       testID="sidebar"
@@ -859,31 +920,23 @@ export function Sidebar(p: {
                   <Each of={group().rooms} key={(r) => r.id}>
                     {(room) => {
                       const active = () => p.workspace.selected() === room().id;
+                      const hovered = signal(false);
+                      const highlighted = () => !!p.query.trim() && p.highlightedKey === "room:" + room().id;
+                      const badgeTone = (): "danger" | "warning" | "muted" =>
+                        (room().userMentions ?? 0) > 0
+                          ? "danger"
+                          : (room().groupMentions ?? 0) > 0
+                            ? "warning"
+                            : room().muted
+                              ? "muted"
+                              : "danger";
                       return (
                         <View
                           role="button"
                           onPress={() => p.choose(room().id)}
-                          onContextMenu={(e) => {
-                            const r = room();
-                            void Menu.popup(
-                              [
-                                {
-                                  label: r.favorite ? t("room.unfavorite") : t("room.favorite"),
-                                  onSelect: () => {
-                                    p.choose(r.id);
-                                    void p.workspace.favorite();
-                                  },
-                                },
-                                { label: t("rooms.hide"), onSelect: () => void p.workspace.hideRoom(r) },
-                                {
-                                  label: r.section === "direct" ? t("rooms.closeDm") : t("rooms.leave"),
-                                  destructive: true,
-                                  onSelect: () => void p.workspace.leaveRoom(r),
-                                },
-                              ],
-                              e.pagePosition,
-                            ).catch(() => {});
-                          }}
+                          onMouseEnter={() => hovered.set(true)}
+                          onMouseLeave={() => hovered.set(false)}
+                          onContextMenu={(e) => openRoomMenu(room(), e.pagePosition)}
                           testID={"room-" + room().id}
                           accessibilityState={{ selected: active() }}
                           style={{
@@ -899,8 +952,12 @@ export function Sidebar(p: {
                             gap: 7,
                             paddingHorizontal: 12,
                             borderLeftWidth: 3,
-                            borderLeftColor: active() ? "#ff5477" : "transparent",
-                            backgroundColor: active() ? c().railActive : "transparent",
+                            borderLeftColor: active() ? "#ff5477" : highlighted() ? "#6ea8fe" : "transparent",
+                            backgroundColor: active()
+                              ? c().railActive
+                              : highlighted()
+                                ? c().railHover
+                                : "transparent",
                             cursor: "pointer",
                             ...colorTransition(120),
                           }}
@@ -920,14 +977,25 @@ export function Sidebar(p: {
                               square
                             />
                           </If>
-                          <Icon name={roomIcon(room())} color={c().railMuted} size={15} />
+                          <RoomTypeGlyph
+                            workspace={p.workspace}
+                            room={room()}
+                            size={15}
+                            color={c().railMuted}
+                          />
                           <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
                             <Text
                               style={{
                                 fontSize: sidebarViewMode() === "condensed" ? 13 : 14,
                                 numberOfLines: 1,
-                                color: active() || room().unread || room().alert ? "#fff" : c().railText,
-                                fontWeight: active() || room().unread || room().alert ? 600 : 400,
+                                color:
+                                  active() || (!room().muted && (room().unread || room().alert))
+                                    ? "#fff"
+                                    : room().muted
+                                      ? c().railMuted
+                                      : c().railText,
+                                fontWeight:
+                                  active() || (!room().muted && (room().unread || room().alert)) ? 600 : 400,
                               }}
                             >
                               {room().name}
@@ -953,6 +1021,24 @@ export function Sidebar(p: {
                               </Text>
                             </If>
                           </View>
+                          <If when={p.workspace.hasDraft(room().id)}>
+                            <View
+                              testID={"room-draft-" + room().id}
+                              tooltip={<Tip text={t("nav.draft")} placement="top" />}
+                              style={{ alignItems: "center", justifyContent: "center" }}
+                            >
+                              <Icon name="edit" size={12} color={c().railMuted} />
+                            </View>
+                          </If>
+                          <If when={!!room().muted}>
+                            <View
+                              testID={"room-muted-" + room().id}
+                              tooltip={<Tip text={t("room.muted")} placement="top" />}
+                              style={{ alignItems: "center", justifyContent: "center" }}
+                            >
+                              <Icon name="bellOff" size={13} color={c().railMuted} />
+                            </View>
+                          </If>
                           <If when={(room().userMentions ?? 0) > 0}>
                             <View
                               style={{
@@ -967,8 +1053,28 @@ export function Sidebar(p: {
                               <Text style={{ fontSize: 10, fontWeight: 700, color: "#fff" }}>@</Text>
                             </View>
                           </If>
-                          <If when={room().unread > 0 || room().alert}>
-                            <Badge count={room().unread || "dot"} />
+                          <If when={(room().unread > 0 || room().alert) && !hovered()}>
+                            <Badge count={room().unread || "dot"} tone={badgeTone()} />
+                          </If>
+                          <If when={hovered()}>
+                            <View
+                              role="button"
+                              testID={"room-menu-" + room().id}
+                              accessibilityLabel={t("message.more")}
+                              tooltip={<Tip text={t("message.more")} placement="top" />}
+                              onPress={() => openRoomMenu(room())}
+                              style={{
+                                width: 22,
+                                height: 22,
+                                borderRadius: 5,
+                                alignItems: "center",
+                                justifyContent: "center",
+                                cursor: "pointer",
+                              }}
+                              hoverStyle={{ backgroundColor: "rgba(255,255,255,0.12)" }}
+                            >
+                              <Icon name="moreVertical" size={14} color={c().railText} />
+                            </View>
                           </If>
                         </View>
                       );
@@ -979,7 +1085,88 @@ export function Sidebar(p: {
             );
           }}
         </Each>
-        <If when={!groups().length}>
+        <If when={hasSpotlight()}>
+          <View testID="spotlight-section" style={{ paddingTop: 8 }}>
+            <Text
+              style={{
+                fontSize: 11,
+                fontWeight: 700,
+                color: c().railMuted,
+                paddingHorizontal: 16,
+                paddingVertical: 6,
+              }}
+            >
+              {t("nav.spotlightMatches")}
+            </Text>
+            <Each of={spotlightUsers()} key={(u) => "su-" + u.id}>
+              {(u) => {
+                const highlighted = () => p.highlightedKey === "user:" + u().username;
+                return (
+                  <View
+                    role="button"
+                    testID={"spotlight-user-" + u().username}
+                    onPress={() => p.openSpotlightUser?.(u().username)}
+                    style={{
+                      flexDirection: "row",
+                      minHeight: 36,
+                      alignItems: "center",
+                      gap: 8,
+                      paddingHorizontal: 14,
+                      borderLeftWidth: 3,
+                      borderLeftColor: highlighted() ? "#6ea8fe" : "transparent",
+                      backgroundColor: highlighted() ? c().railHover : "transparent",
+                      cursor: "pointer",
+                    }}
+                    hoverStyle={{ backgroundColor: c().railHover }}
+                  >
+                    <PresenceDot status={u().status} size={9} />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={{ fontSize: 13, color: c().railText, numberOfLines: 1 }}>{u().name}</Text>
+                      <Text style={{ fontSize: 11, color: c().railMuted, numberOfLines: 1 }}>
+                        {"@" + u().username}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              }}
+            </Each>
+            <Each of={spotlightRooms()} key={(r) => "sr-" + r.id}>
+              {(r) => {
+                const highlighted = () => p.highlightedKey === "sroom:" + r().id;
+                return (
+                  <View
+                    role="button"
+                    testID={"spotlight-room-" + r().id}
+                    onPress={() => p.openSpotlightRoom?.(r().id)}
+                    style={{
+                      flexDirection: "row",
+                      minHeight: 36,
+                      alignItems: "center",
+                      gap: 8,
+                      paddingHorizontal: 14,
+                      borderLeftWidth: 3,
+                      borderLeftColor: highlighted() ? "#6ea8fe" : "transparent",
+                      backgroundColor: highlighted() ? c().railHover : "transparent",
+                      cursor: "pointer",
+                    }}
+                    hoverStyle={{ backgroundColor: c().railHover }}
+                  >
+                    <Icon name={r().private ? "hashLock" : "hash"} size={14} color={c().railMuted} />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={{ fontSize: 13, color: c().railText, numberOfLines: 1 }}>{r().name}</Text>
+                      <If when={r().topic}>
+                        <Text style={{ fontSize: 11, color: c().railMuted, numberOfLines: 1 }}>
+                          {r().topic}
+                        </Text>
+                      </If>
+                    </View>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
+        </If>
+        <If when={!groups().length && !hasSpotlight()}>
           <Text style={{ padding: 18, color: c().railMuted, fontSize: 13 }}>
             {p.query ? t("nav.noMatches") : t("nav.noRooms")}
           </Text>

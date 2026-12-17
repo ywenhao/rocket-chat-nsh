@@ -30,7 +30,7 @@ import {
 } from "./protocol";
 import { webLink } from "./richText";
 import { palette as c } from "./theme";
-import { Action, Icon, Tool } from "./ui";
+import { Action, Avatar, Icon, Tool } from "./ui";
 import type { Workspace } from "./workspace";
 
 const row = { flexDirection: "row", alignItems: "center", gap: 8 } as const;
@@ -399,7 +399,11 @@ export function RoomFilesPanel(p: { w: Workspace; room: Room; close: () => void 
                 {file().name}
               </Text>
               <Text style={{ fontSize: 11, color: c().muted }}>
-                {[formatBytes(file().size), file().username ? "@" + file().username : ""]
+                {[
+                  formatBytes(file().size),
+                  file().username ? "@" + file().username : "",
+                  file().uploadedAt ? new Date(file().uploadedAt).toLocaleString() : "",
+                ]
                   .filter(Boolean)
                   .join(" · ")}
               </Text>
@@ -514,7 +518,22 @@ export function MentionsPanel(p: {
               }}
             >
               <View style={row}>
-                <Text style={{ flex: 1, fontSize: 13, fontWeight: 600, color: c().ink }}>{m().author}</Text>
+                <Avatar
+                  name={m().author}
+                  src={m().uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(m().username)}
+                  size={24}
+                  square
+                />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
+                    {m().author}
+                  </Text>
+                  <If when={m().time}>
+                    <Text style={{ fontSize: 11, color: c().muted }}>
+                      {new Date(m().time).toLocaleString()}
+                    </Text>
+                  </If>
+                </View>
                 <Action label={t("room.jump")} action={() => p.jump(m().id)} />
               </View>
               <Text style={{ fontSize: 13, color: c().text, numberOfLines: 3 }}>{m().text}</Text>
@@ -690,6 +709,8 @@ export function RoomSettingsPanel(p: { w: Workspace; room: Room; close: () => vo
   const encrypted = signal(p.room.encrypted);
   const muted = signal(!!p.room.muted);
   const desktopMode = signal(p.room.desktopNotifications || "default");
+  const mobileMode = signal(p.room.mobilePushNotifications || "default");
+  const emailMode = signal(p.room.emailNotifications || "default");
   const autoTranslate = signal(!!p.room.autoTranslate);
   const autoTranslateLang = signal(p.room.autoTranslateLanguage || "en");
   const invite = signal<InviteItem | null>(null);
@@ -721,6 +742,8 @@ export function RoomSettingsPanel(p: { w: Workspace; room: Room; close: () => vo
       encrypted.set(r.encrypted);
       muted.set(!!r.muted);
       desktopMode.set(r.desktopNotifications || "default");
+      mobileMode.set(r.mobilePushNotifications || "default");
+      emailMode.set(r.emailNotifications || "default");
       autoTranslate.set(!!r.autoTranslate);
       autoTranslateLang.set(r.autoTranslateLanguage || "en");
       invite.set(null);
@@ -833,8 +856,8 @@ export function RoomSettingsPanel(p: { w: Workspace; room: Room; close: () => vo
       await p.w.saveRoomNotification(p.room, {
         muted: muted(),
         desktopNotifications: desktopMode(),
-        mobilePushNotifications: p.room.mobilePushNotifications || "default",
-        emailNotifications: p.room.emailNotifications || "default",
+        mobilePushNotifications: mobileMode(),
+        emailNotifications: emailMode(),
       });
       if (alive) saved.set(true);
     } catch (e) {
@@ -916,6 +939,30 @@ export function RoomSettingsPanel(p: { w: Workspace; room: Room; close: () => vo
                   primary={desktopMode() === mode()}
                   label={modeLabel(mode())}
                   action={() => desktopMode.set(mode())}
+                />
+              )}
+            </Each>
+          </View>
+          <Text style={{ fontSize: 12, color: c().muted }}>{t("roomSettings.mobile")}</Text>
+          <View style={{ ...row, flexWrap: "wrap" }}>
+            <Each of={modes}>
+              {(mode) => (
+                <Action
+                  primary={mobileMode() === mode()}
+                  label={modeLabel(mode())}
+                  action={() => mobileMode.set(mode())}
+                />
+              )}
+            </Each>
+          </View>
+          <Text style={{ fontSize: 12, color: c().muted }}>{t("roomSettings.email")}</Text>
+          <View style={{ ...row, flexWrap: "wrap" }}>
+            <Each of={modes}>
+              {(mode) => (
+                <Action
+                  primary={emailMode() === mode()}
+                  label={modeLabel(mode())}
+                  action={() => emailMode.set(mode())}
                 />
               )}
             </Each>
@@ -1580,14 +1627,23 @@ export function TeamChannelsPanel(p: {
   close: () => void;
 }) {
   const items = signal<{ id: string; name: string; private: boolean; topic: string }[]>([]);
+  const filter = signal("");
   const loading = signal(false);
   const mutating = signal(false);
+  const confirmLeave = signal(false);
   const error = signal<Notice | null>(null);
   const addRoomId = signal("");
   let alive = true;
   cleanup(() => {
     alive = false;
   });
+
+  const filteredItems = () => {
+    const q = filter().trim().toLowerCase();
+    return q
+      ? items().filter((r) => r.name.toLowerCase().includes(q) || r.topic.toLowerCase().includes(q))
+      : items();
+  };
 
   async function load() {
     if (!p.room.teamId) return;
@@ -1642,11 +1698,18 @@ export function TeamChannelsPanel(p: {
         <Tool id="team-channels-close" icon="close" label={t("message.cancel")} action={p.close} />
       </View>
       <Scroll style={{ flex: 1 }} contentStyle={{ padding: 14, gap: 10 }}>
+        <Input
+          testID="team-channels-search"
+          value={filter()}
+          onChange={({ value }) => filter.set(value)}
+          placeholder={t("nav.search")}
+          style={field()}
+        />
         <If when={p.w.canEditRoom(p.room) && joinableCandidates().length > 0}>
           <View style={{ gap: 6, padding: 10, borderRadius: 8, backgroundColor: c().panel }}>
             <Text style={{ fontSize: 12, fontWeight: 600, color: c().ink }}>{t("extra.teamAddChannel")}</Text>
             <View style={{ ...row, flexWrap: "wrap" }}>
-              <Each of={joinableCandidates().slice(0, 6)} key={(r) => r.id}>
+              <Each of={joinableCandidates().slice(0, 24)} key={(r) => r.id}>
                 {(cand) => (
                   <Action
                     id={"team-add-" + cand().id}
@@ -1683,10 +1746,10 @@ export function TeamChannelsPanel(p: {
         <If when={loading() && !items().length}>
           <Text style={{ fontSize: 13, color: c().muted }}>{t("room.loading")}</Text>
         </If>
-        <If when={!loading() && !items().length && !error()}>
+        <If when={!loading() && !filteredItems().length && !error()}>
           <Text style={{ fontSize: 13, color: c().muted }}>{t("extra.teamEmpty")}</Text>
         </If>
-        <Each of={items()} key={(r) => r.id}>
+        <Each of={filteredItems()} key={(r) => r.id}>
           {(r) => (
             <View
               testID={"team-room-" + r().id}
@@ -1731,28 +1794,52 @@ export function TeamChannelsPanel(p: {
           )}
         </Each>
         <If when={p.room.teamId}>
-          <Action
-            id="team-leave"
-            disabled={mutating()}
-            label={t("extra.teamLeave")}
-            action={() => {
-              if (!p.room.teamId || mutating()) return;
-              mutating.set(true);
-              error.set(null);
-              void p.w.client
-                .leaveTeam(p.room.teamId)
-                .then(() => p.w.refreshRooms())
-                .then(() => {
-                  if (alive) p.close();
-                })
-                .catch((e: unknown) => {
-                  if (alive) error.set(reason(e));
-                })
-                .finally(() => {
-                  if (alive) mutating.set(false);
-                });
-            }}
-          />
+          <If
+            when={confirmLeave()}
+            else={
+              <Action
+                id="team-leave"
+                disabled={mutating()}
+                label={t("extra.teamLeave")}
+                action={() => confirmLeave.set(true)}
+              />
+            }
+          >
+            <View
+              style={{ ...row, flexWrap: "wrap", padding: 10, borderRadius: 8, backgroundColor: c().tint }}
+            >
+              <Text style={{ flex: 1, fontSize: 12, color: c().ink }}>
+                {t("rooms.confirmLeave", { name: p.room.name })}
+              </Text>
+              <Action label={t("message.cancel")} action={() => confirmLeave.set(false)} />
+              <Action
+                id="team-leave-confirm"
+                primary
+                disabled={mutating()}
+                label={t("extra.teamLeave")}
+                action={() => {
+                  if (!p.room.teamId || mutating()) return;
+                  mutating.set(true);
+                  error.set(null);
+                  void p.w.client
+                    .leaveTeam(p.room.teamId)
+                    .then(() => p.w.refreshRooms())
+                    .then(() => {
+                      if (alive) p.close();
+                    })
+                    .catch((e: unknown) => {
+                      if (alive) {
+                        error.set(reason(e));
+                        confirmLeave.set(false);
+                      }
+                    })
+                    .finally(() => {
+                      if (alive) mutating.set(false);
+                    });
+                }}
+              />
+            </View>
+          </If>
         </If>
       </Scroll>
     </View>

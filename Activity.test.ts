@@ -15,11 +15,13 @@ import {
   type WorkspacePermissions,
 } from "./src/permissions";
 import {
+  decodeLoggedUserStatus,
   decodeMessage,
   decodeNotification,
   LiveConnection,
   messageQuotes,
   quoteLink,
+  roomIndex,
   stripLeadingQuote,
   type Identity,
   type IncomingNotification,
@@ -1319,4 +1321,82 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
   const cached = buildWorkspaceCache([], null, undefined, "智云视界");
   const restored = parseWorkspaceCache(serializeWorkspaceCache(cached));
   expect(restored?.siteName).toBe("智云视界");
+
+  // Live peer presence decoding, DM peerId extraction, URL previews, rich attachments & edited metadata
+  expect(decodeLoggedUserStatus(["u-alice", "alice", 1, "In a call"])).toEqual({
+    id: "u-alice",
+    username: "alice",
+    status: "online",
+    text: "In a call",
+  });
+  expect(decodeLoggedUserStatus(["u-bob", "bob", 3, null])).toEqual({
+    id: "u-bob",
+    username: "bob",
+    status: "busy",
+    text: "",
+  });
+  const dmRooms = roomIndex(
+    [{ _id: "dm-1", t: "d", uids: ["me-id", "u-alice"] }],
+    [{ rid: "dm-1", t: "d", name: "alice", fname: "Alice" }],
+    "me-id",
+  );
+  expect(dmRooms[0]?.peerId).toBe("u-alice");
+
+  const richMsg = decodeMessage({
+    _id: "m-rich",
+    rid: "r1",
+    msg: "Check https://example.org",
+    ts: 1000,
+    editedAt: 2000,
+    editedBy: { username: "alice" },
+    u: { _id: "u1", username: "alice", name: "Alice" },
+    urls: [
+      {
+        url: "https://example.org/docs",
+        parsedUrl: { host: "example.org" },
+        meta: { ogTitle: "Example Docs", ogDescription: "Reference guide" },
+      },
+      {
+        url: "javascript:alert(1)",
+        meta: { ogTitle: "Unsafe" },
+      },
+      {
+        url: "https://ignored.example.org",
+        ignoreParse: true,
+        meta: { ogTitle: "Ignored" },
+      },
+    ],
+    attachments: [
+      {
+        color: "#00aa88",
+        author_name: "CI Bot",
+        title: "Build #42 Passed",
+        title_link: "https://ci.example.org/42",
+        text: "All checks green",
+        fields: [{ title: "Branch", value: "main", short: true }],
+      },
+    ],
+  });
+  expect(richMsg.edited).toBe(true);
+  expect(richMsg.editedAt).toBe(2000);
+  expect(richMsg.editedBy).toBe("alice");
+  expect(richMsg.urls).toEqual([
+    {
+      url: "https://example.org/docs",
+      host: "example.org",
+      title: "Example Docs",
+      description: "Reference guide",
+      image: undefined,
+    },
+  ]);
+  expect(richMsg.richAttachments).toEqual([
+    {
+      color: "#00aa88",
+      authorName: "CI Bot",
+      title: "Build #42 Passed",
+      titleLink: "https://ci.example.org/42",
+      text: "All checks green",
+      fields: [{ title: "Branch", value: "main", short: true }],
+    },
+  ]);
 });

@@ -112,12 +112,16 @@ export class Workspace {
   readonly activeThread = signal<Message | null>(null);
   readonly threadItems = signal<Message[]>([]);
   readonly threadLoading = signal(false);
+  readonly threadHasMore = signal(false);
   readonly threadSending = signal(false);
   readonly threadList = signal<Message[]>([]);
   readonly threadListLoading = signal(false);
   readonly unreadMark = signal<{ count: number; since: number } | null>(null);
   readonly cachedOffline = signal(false);
   readonly permissions = signal<WorkspacePermissions>();
+  readonly peerPresence = signal<Record<string, { status: Presence; statusText?: string }>>({});
+  private readonly peerPresenceFetched = new Set<string>();
+  readonly draftRoomIds = signal<Set<string>>(new Set());
   readonly roomRoles = signal<Record<string, string[]>>({});
   private readonly roomRolesCache = new Map<string, Record<string, string[]>>();
   private readonly roomRolesLoaded = new Set<string>();
@@ -204,6 +208,7 @@ export class Workspace {
 
   private scheduleDraftSave() {
     if (this.disposed) return;
+    this.syncDraftRoomIds();
     clearTimeout(this.draftTimer);
     this.draftTimer = setTimeout(() => {
       if (this.disposed) return;
@@ -745,11 +750,13 @@ export class Workspace {
     if (!offlineCache) void workspace.refreshPermissions();
     if (!offlineCache && me.avatarETag) void workspace.loadAvatar(me, workspace.profileRequest);
     workspace.rooms.set(rooms);
+    if (!offlineCache) void workspace.loadPeerPresence(rooms);
     const [restoredDrafts, restoredQueue] = await Promise.all([
       loadWorkspaceDrafts(workspace.key).catch(() => ({ rooms: {}, threads: {} })),
       loadQueuedMessages(workspace.key).catch(() => []),
     ]);
     for (const [rid, doc] of Object.entries(restoredDrafts.rooms)) workspace.drafts.set(rid, doc);
+    workspace.syncDraftRoomIds();
     for (const [tmid, entry] of Object.entries(restoredDrafts.threads))
       workspace.threadDrafts.set(tmid, entry);
     workspace.outbox.set(restoredQueue);
@@ -820,7 +827,17 @@ export class Workspace {
         workspace.scheduleCacheSave();
       },
       threadMessage: (m) => {
-        if (workspace.room()?.encrypted || workspace.removed.has(m.id)) return;
+        if (workspace.removed.has(m.id)) return;
+        const room = workspace.room();
+        if (room?.encrypted) {
+          if (!workspace.e2e.hasRoomKey(room.id)) return;
+          void workspace.decryptBatch(room.id, [m]).then((list) => {
+            if (!workspace.disposed && workspace.selected() === room.id && list[0]) {
+              workspace.receiveThreadReply(list[0]);
+            }
+          });
+          return;
+        }
         workspace.receiveThreadReply(m);
       },
       notification: (item) => {
@@ -832,6 +849,7 @@ export class Workspace {
         clearTimeout(workspace.refreshTimer);
         workspace.refreshTimer = setTimeout(() => void workspace.refreshRooms(), 300);
       },
+      peerPresence: (change) => workspace.recordPeerPresence(change),
       ready: () => void workspace.load(),
       refreshRooms: () => {
         clearTimeout(workspace.refreshTimer);
@@ -904,6 +922,77 @@ export class Workspace {
     return combineBadges(this.rooms().map((r) => r.unread || (r.alert ? "dot" : 0)));
   }
 
+  hasDraft(rid: string) {
+    return rid !== this.selected() && this.draftRoomIds().has(rid);
+  }
+
+  private syncDraftRoomIds() {
+    const next = new Set<string>();
+    for (const [rid, doc] of this.drafts) {
+      if (messageSource(doc).trim()) next.add(rid);
+    }
+    this.draftRoomIds.set(next);
+  }
+
+  recordPeerPresence(change: { id?: string; username?: string; status?: Presence; text?: string }) {
+    if (this.disposed) return;
+    if (!change.id && !change.username) return;
+    this.peerPresence.update((prev) => {
+      const existing =
+        (change.username ? prev[change.username] : undefined) ??
+        (change.id ? prev["id:" + change.id] : undefined);
+      const entry = {
+        status: change.status ?? existing?.status ?? "offline",
+        statusText: change.text !== undefined ? change.text : existing?.statusText,
+      };
+      const next = { ...prev };
+      if (change.username) next[change.username] = entry;
+      if (change.id) next["id:" + change.id] = entry;
+      return next;
+    });
+  }
+
+  peerStatusOf(room: Pick<Room, "username" | "peerId">): { status: Presence; statusText?: string } {
+    if (room.username && room.username === this.me.profile.username) {
+      return { status: this.presence(), statusText: this.statusText() };
+    }
+    const map = this.peerPresence();
+    if (room.username && map[room.username]) return map[room.username];
+    if (room.peerId && map["id:" + room.peerId]) return map["id:" + room.peerId];
+    return { status: "offline" };
+  }
+
+  peerPresenceByUsername(username: string): { status: Presence; statusText?: string } | undefined {
+    if (!username) return undefined;
+    if (username === this.me.profile.username) {
+      return { status: this.presence(), statusText: this.statusText() };
+    }
+    return this.peerPresence()[username];
+  }
+
+  private async loadPeerPresence(rooms: Room[]) {
+    if (this.disposed || this.cachedOffline()) return;
+    const missing = [
+      ...new Set(
+        rooms
+          .filter((r) => r.section === "direct" && r.peerId && r.peerId !== this.me.id)
+          .map((r) => r.peerId!)
+          .filter((id) => !this.peerPresenceFetched.has(id)),
+      ),
+    ];
+    if (!missing.length) return;
+    for (const id of missing) this.peerPresenceFetched.add(id);
+    try {
+      const users = await this.client.usersPresence(missing);
+      if (this.disposed) return;
+      for (const u of users) {
+        this.recordPeerPresence({ id: u.id, username: u.username, status: u.status, text: u.statusText });
+      }
+    } catch {
+      for (const id of missing) this.peerPresenceFetched.delete(id);
+    }
+  }
+
   async markRead() {
     const room = this.room();
     if (
@@ -961,6 +1050,7 @@ export class Workspace {
     const draft = this.draft();
     if (draft) this.drafts.set(old, draft);
     else this.drafts.delete(old);
+    this.syncDraftRoomIds();
     const quote = this.quoting();
     if (quote) this.quotes.set(old, quote);
     else this.quotes.delete(old);
@@ -1037,6 +1127,7 @@ export class Workspace {
       if (request !== this.roomRequest || this.disposed) return;
       const previous = this.room();
       this.rooms.set(rooms);
+      void this.loadPeerPresence(rooms);
       const current = this.room();
       if (!current) {
         this.select(rooms[0]?.id || "");
@@ -1161,6 +1252,7 @@ export class Workspace {
 
   private purgeRoomLocalState(rid: string) {
     this.drafts.delete(rid);
+    this.syncDraftRoomIds();
     this.quotes.delete(rid);
     for (const [tmid, entry] of this.threadDrafts) {
       if (entry.rid === rid) this.threadDrafts.delete(tmid);
@@ -1436,14 +1528,70 @@ export class Workspace {
     await this.load();
   }
 
-  async favorite() {
-    const room = this.room();
+  async favorite(roomId?: string) {
+    const room = roomId ? this.rooms().find((r) => r.id === roomId) : this.room();
     if (!room || this.disposed) return;
     try {
       await this.client.favorite(room.id, !room.favorite);
       if (!this.disposed) this.patchRoom(room.id, { favorite: !room.favorite });
     } catch (e) {
       if (!this.disposed) this.error.set(reason(e));
+    }
+  }
+
+  async markRoomRead(room: Room) {
+    if (this.disposed || this.cachedOffline()) return;
+    try {
+      await this.client.read(room.id);
+      if (!this.disposed)
+        this.patchRoom(room.id, { unread: 0, alert: false, userMentions: 0, groupMentions: 0 });
+    } catch (e) {
+      if (!this.disposed) this.error.set(reason(e));
+    }
+  }
+
+  async markRoomUnread(room: Room) {
+    if (this.disposed || this.cachedOffline()) return;
+    try {
+      await this.client.markRoomUnread(room.id);
+      if (!this.disposed) this.patchRoom(room.id, { alert: true });
+    } catch (e) {
+      if (!this.disposed) this.error.set(reason(e));
+    }
+  }
+
+  async toggleRoomMute(room: Room) {
+    if (this.disposed || this.cachedOffline()) return;
+    const nextMuted = !room.muted;
+    try {
+      await this.client.saveRoomNotification(room.id, {
+        disableNotifications: nextMuted ? "1" : "0",
+        desktopNotifications: room.desktopNotifications || "default",
+        mobilePushNotifications: room.mobilePushNotifications || "default",
+        emailNotifications: room.emailNotifications || "default",
+      });
+      if (!this.disposed) this.patchRoom(room.id, { muted: nextMuted });
+    } catch (e) {
+      if (!this.disposed) this.error.set(reason(e));
+    }
+  }
+
+  async archiveRoom(room: Room, archive: boolean) {
+    if (this.disposed) return false;
+    try {
+      await this.client.archiveRoom(room, archive);
+      if (this.disposed) return false;
+      if (archive) {
+        this.purgeRoomLocalState(room.id);
+        const remaining = this.rooms().filter((r) => r.id !== room.id);
+        this.rooms.set(remaining);
+        if (this.selected() === room.id) this.select(remaining[0]?.id || "");
+      }
+      void this.refreshRooms();
+      return true;
+    } catch (e) {
+      if (!this.disposed) this.error.set(reason(e, room.name));
+      return false;
     }
   }
 
@@ -1570,17 +1718,44 @@ export class Workspace {
 
   async openThread(root: Message) {
     const room = this.room();
-    if (!room || this.disposed || room.encrypted || root.rid !== room.id) return;
+    if (!room || this.disposed || (room.encrypted && !this.roomE2EReady(room)) || root.rid !== room.id)
+      return;
     const request = ++this.threadRequest;
     batch(() => {
       this.activeThread.set(root);
       this.threadItems.set([]);
+      this.threadHasMore.set(false);
       this.threadLoading.set(true);
     });
     try {
-      const messages = await this.client.threadMessages(root.id);
+      const raw = await this.client.threadMessages(root.id, 0, 50);
+      const messages = room.encrypted ? await this.decryptBatch(room.id, raw) : raw;
       if (!this.disposed && request === this.threadRequest && this.activeThread()?.id === root.id) {
         this.threadItems.set(mergeMessages([], messages, room.id));
+        this.threadHasMore.set(raw.length >= 50);
+      }
+    } catch (e) {
+      if (!this.disposed && request === this.threadRequest && this.activeThread()?.id === root.id) {
+        this.error.set(reason(e, room.name));
+      }
+    } finally {
+      if (!this.disposed && request === this.threadRequest) this.threadLoading.set(false);
+    }
+  }
+
+  async loadMoreThreadMessages() {
+    const room = this.room();
+    const root = this.activeThread();
+    if (!room || !root || this.disposed || this.threadLoading() || !this.threadHasMore()) return;
+    const request = ++this.threadRequest;
+    const offset = this.threadItems().length;
+    this.threadLoading.set(true);
+    try {
+      const raw = await this.client.threadMessages(root.id, offset, 50);
+      const messages = room.encrypted ? await this.decryptBatch(room.id, raw) : raw;
+      if (!this.disposed && request === this.threadRequest && this.activeThread()?.id === root.id) {
+        this.threadItems.set(mergeMessages(this.threadItems(), messages, room.id));
+        this.threadHasMore.set(raw.length >= 50);
       }
     } catch (e) {
       if (!this.disposed && request === this.threadRequest && this.activeThread()?.id === root.id) {
@@ -1597,6 +1772,7 @@ export class Workspace {
     batch(() => {
       this.activeThread.set(null);
       this.threadItems.set([]);
+      this.threadHasMore.set(false);
       this.threadLoading.set(false);
       this.threadSending.set(false);
     });
@@ -1608,7 +1784,7 @@ export class Workspace {
     if (
       this.disposed ||
       !room ||
-      room.encrypted ||
+      (room.encrypted && !this.roomE2EReady(room)) ||
       !text ||
       this.pendingThreads.has(root.id) ||
       !this.canPost()
@@ -1622,7 +1798,15 @@ export class Workspace {
     this.threadSending.set(true);
     this.error.set(null);
     try {
-      const message = await this.client.send(rid, id, text, { tmid, tshow: alsoSend });
+      let message: Message;
+      if (room.encrypted) {
+        const encrypted = await this.e2e.encryptForRoom(rid, text);
+        if (!encrypted) return false;
+        const sent = await this.client.sendEncrypted(rid, id, encrypted, { tmid, tshow: alsoSend });
+        message = { ...sent, text, placeholder: undefined, decrypted: true };
+      } else {
+        message = await this.client.send(rid, id, text, { tmid, tshow: alsoSend });
+      }
       this.threadDrafts.delete(tmid);
       this.scheduleDraftSave();
       if (this.disposed || this.selected() !== rid) return false;
@@ -1658,9 +1842,64 @@ export class Workspace {
     }
   }
 
+  async uploadThreadFile(root: Message, file: File, description = "") {
+    const room = this.room();
+    if (this.disposed || !room || room.encrypted || !this.canPost() || this.pendingThreads.has(root.id))
+      return false;
+    const rid = room.id;
+    const tmid = root.id;
+    this.pendingThreads.add(tmid);
+    this.threadSending.set(true);
+    this.error.set(null);
+    try {
+      const message = await this.client.upload(rid, file, description.trim(), tmid);
+      if (this.disposed || this.selected() !== rid) return false;
+      if (this.activeThread()?.id === tmid) {
+        this.threadItems.set(mergeMessages(this.threadItems(), [message], rid));
+      }
+      const nextCount = Math.max((root.tcount ?? 0) + 1, this.threadItems().length);
+      const nextUsers = [...new Set([...(root.replies ?? []), this.me.id])];
+      const updatedRoot: Message = {
+        ...root,
+        tcount: nextCount,
+        tlm: message.time,
+        replies: nextUsers,
+        updated: Math.max(root.updated, message.time),
+      };
+      this.receive([updatedRoot]);
+      if (this.activeThread()?.id === tmid) this.activeThread.set(updatedRoot);
+      return true;
+    } catch (e) {
+      if (!this.disposed) this.error.set(reason(e, room.name));
+      return false;
+    } finally {
+      this.pendingThreads.delete(tmid);
+      if (!this.disposed) {
+        this.threadSending.set(
+          this.activeThread() ? this.pendingThreads.has(this.activeThread()!.id) : false,
+        );
+      }
+    }
+  }
+
+  async editThreadMessage(message: Message, raw: string) {
+    const text = raw.trim();
+    if (!text || !this.canEdit(message)) return false;
+    try {
+      const updated = await this.client.edit(message.rid, message.id, text);
+      if (this.disposed || this.selected() !== message.rid) return false;
+      this.patchMessageLocal(updated);
+      return true;
+    } catch (e) {
+      if (!this.disposed) this.error.set(reason(e));
+      return false;
+    }
+  }
+
   private patchMessageLocal(updated: Message) {
     if (updated.rid !== this.selected()) return;
     this.items.update((list) => list.map((m) => (m.id === updated.id ? updated : m)));
+    this.threadItems.update((list) => list.map((m) => (m.id === updated.id ? updated : m)));
     if (this.activeThread()?.id === updated.id) this.activeThread.set(updated);
     this.scheduleCacheSave();
   }
@@ -1959,6 +2198,7 @@ export class Workspace {
       const match = /^\/([a-z0-9_-]+)(?:\s+([\s\S]*))?$/i.exec(text)!;
       const cmd = match[1].toLowerCase();
       const params = (match[2] ?? "").trim();
+      if (!this.commandsLoaded) await this.loadCommands();
       const known = this.commands();
       if (known.some((c) => c.command.toLowerCase() === cmd)) {
         this.pending.add(rid);

@@ -4258,3 +4258,151 @@ test("renders custom team/channel room icons, full Unicode emoji reactions, inli
   await app.press("id:sidebar-hide-avatars");
   await app.keyboard.press("Escape");
 });
+
+test("supports live DM presence, Spotlight search, URL/rich/discussion cards, thread filters and user local time", async () => {
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "rooms.get"]: {
+        body: {
+          update: [
+            {
+              _id: "one",
+              t: "c",
+              name: "Lobby",
+              topic: "Wiki https://wiki.example.org",
+              announcement: "Notice https://share.example.org",
+            },
+            { _id: "dm-alice", t: "d", name: "alice", uids: [user._id, "u-alice"] },
+            { _id: "disc-1", t: "p", name: "api-talk", prid: "one" },
+          ],
+        },
+      },
+      [v1 + "subscriptions.get"]: {
+        body: {
+          update: [
+            { rid: "one", name: "Lobby", unread: 0 },
+            { rid: "dm-alice", t: "d", name: "alice", fname: "Alice", unread: 0 },
+            { rid: "disc-1", t: "p", name: "api-talk", prid: "one", unread: 0 },
+          ],
+        },
+      },
+      [v1 + "users.presence?*"]: {
+        body: {
+          users: [{ _id: "u-alice", username: "alice", status: "online", statusText: "Reviewing PRs" }],
+        },
+      },
+      [v1 + "spotlight?*"]: {
+        body: {
+          users: [{ _id: "u-zoe", username: "zoe", name: "Zoe Lin", status: "away", statusText: "Lunch" }],
+          rooms: [{ _id: "ch-ops", name: "ops", fname: "Ops", t: "c", topic: "Infra" }],
+        },
+      },
+      [v1 + "rooms.history?*"]: {
+        body: {
+          messages: [
+            {
+              _id: "m-card",
+              rid: "one",
+              msg: "Docs https://docs.example.org",
+              ts: Date.now(),
+              u: { _id: "u-alice", username: "alice", name: "Alice" },
+              drid: "disc-1",
+              dcount: 3,
+              urls: [
+                {
+                  url: "https://docs.example.org",
+                  parsedUrl: { host: "docs.example.org" },
+                  meta: { ogTitle: "Rocket.Chat Docs", ogDescription: "API Reference" },
+                },
+              ],
+              attachments: [
+                {
+                  color: "#2de0a5",
+                  title: "Deploy succeeded",
+                  text: "Release v0.3.3 live",
+                },
+              ],
+            },
+            {
+              _id: "m-tshow",
+              rid: "one",
+              tmid: "m-card",
+              tshow: true,
+              msg: "Also broadcast to channel",
+              ts: Date.now() + 1000,
+              u: { _id: "u-alice", username: "alice", name: "Alice" },
+            },
+          ],
+        },
+      },
+      [v1 + "chat.getThreadsList?*"]: {
+        body: {
+          threads: [
+            {
+              _id: "m-card",
+              rid: "one",
+              msg: "Docs https://docs.example.org",
+              ts: Date.now(),
+              tcount: 2,
+              tlm: Date.now() + 1000,
+              replies: [user._id],
+              u: { _id: "u-alice", username: "alice", name: "Alice" },
+            },
+          ],
+        },
+      },
+      [v1 + "users.info?*"]: {
+        body: {
+          user: {
+            _id: "u-alice",
+            username: "alice",
+            name: "Alice",
+            status: "online",
+            statusText: "Reviewing PRs",
+            bio: "Staff Engineer",
+            roles: ["user"],
+            utcOffset: 8,
+            emails: [{ address: "alice@example.org" }],
+          },
+        },
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("id:url-preview-m-card");
+
+  // Date divider pill, OpenGraph URL preview, rich bot attachment, discussion card, and tshow thread context
+  expect(app.shows("id:date-divider")).toBe(true);
+  expect(app.texts()).toContain("Rocket.Chat Docs");
+  expect(app.shows("id:rich-attachment-m-card")).toBe(true);
+  expect(app.texts()).toContain("Deploy succeeded");
+  expect(app.shows("id:discussion-card-m-card")).toBe(true);
+  expect(app.shows("id:thread-context-m-tshow")).toBe(true);
+
+  // Live DM peer presence dot & custom status text in sidebar + DM header
+  await app.waitFor("id:presence-dot-online");
+  await app.press("id:room-dm-alice");
+  await app.waitFor("text:Reviewing PRs");
+  await app.press("id:info");
+  await app.waitFor("id:room-user-card");
+  await app.press("id:room-user-card");
+  await app.waitFor("id:user-card-localtime");
+  expect(app.texts()).toContain("alice@example.org");
+  expect(app.shows("id:user-card-copy")).toBe(true);
+  await app.press("id:user-card-close");
+
+  // Spotlight remote search shows unmatched users & channels
+  await app.type("id:search", "zo");
+  await app.waitFor("id:spotlight-user-zoe");
+  expect(app.shows("id:spotlight-room-ch-ops")).toBe(true);
+  await app.clear("id:search");
+
+  // Thread panel filter tabs & search
+  await app.press("id:room-one");
+  await app.press("id:room-threads");
+  await app.waitFor("id:threads-filter-following");
+  await app.press("id:threads-filter-following");
+  await app.waitFor("id:thread-item-m-card");
+  await app.press("id:thread-close");
+});

@@ -37,10 +37,10 @@ import { Settings } from "./src/Settings";
 import { noticeText, useLanguage, type Notice } from "./src/language";
 import { logEvent, sanitizeLogText } from "./src/logger";
 import { Chat } from "./src/Chat";
-import { HomeView, Sidebar, SignIn, TabStrip, Toolbar } from "./src/Navigation";
+import { groupSidebarRooms, HomeView, Sidebar, SignIn, TabStrip, Toolbar } from "./src/Navigation";
 import { setupNotifications } from "./src/notifications";
 import { dismissTopOverlay, hasOpenDialog } from "./src/overlay";
-import { RequestError } from "./src/protocol";
+import { RequestError, type SpotlightResult } from "./src/protocol";
 import { clearQueuedMessages } from "./src/queue";
 import { UserCardDialog, type RoomTool } from "./src/RoomPanels";
 import { RoomDialog, type RoomDialogTab } from "./src/Rooms";
@@ -144,12 +144,124 @@ function App() {
     showSidebar.set(true);
   }
   let search: InputRef | undefined;
+  const searchIndex = signal(0);
+  const spotlight = signal<SpotlightResult>({ users: [], rooms: [] });
+  let spotlightTimer: number | undefined;
+  let spotlightRequest = 0;
   const rooms = computed(() => {
     const active = current();
     if (!active) return [];
     const q = query().trim().toLowerCase().replace(/^[@#]/, "");
-    return active.rooms().filter((r) => r.name.toLowerCase().includes(q));
+    if (!q) return active.rooms();
+    return active
+      .rooms()
+      .filter(
+        (r) =>
+          r.name.toLowerCase().includes(q) ||
+          (r.username?.toLowerCase().includes(q) ?? false) ||
+          (r.slug?.toLowerCase().includes(q) ?? false),
+      );
   });
+  const orderedRooms = computed(() => groupSidebarRooms(rooms()).flatMap((g) => g.rooms));
+  const searchTargets = computed(() => {
+    const out: { key: string; kind: "room" | "user" | "sroom"; value: string }[] = orderedRooms().map(
+      (r) => ({
+        key: "room:" + r.id,
+        kind: "room",
+        value: r.id,
+      }),
+    );
+    if (query().trim()) {
+      for (const u of spotlight().users) {
+        out.push({ key: "user:" + u.username, kind: "user", value: u.username });
+      }
+      for (const r of spotlight().rooms) {
+        out.push({ key: "sroom:" + r.id, kind: "sroom", value: r.id });
+      }
+    }
+    return out;
+  });
+  const highlightedSearchKey = computed(() => {
+    const list = searchTargets();
+    if (!list.length) return "";
+    const idx = Math.max(0, Math.min(searchIndex(), list.length - 1));
+    return list[idx]?.key ?? "";
+  });
+  effect(() => {
+    const q = query().trim();
+    const active = current();
+    searchIndex.set(0);
+    clearTimeout(spotlightTimer);
+    if (!active || q.length < 2 || active.cachedOffline()) {
+      spotlight.set({ users: [], rooms: [] });
+      return;
+    }
+    const req = ++spotlightRequest;
+    spotlightTimer = setTimeout(() => {
+      void active.client
+        .spotlight(q)
+        .then((res) => {
+          if (!mounted || req !== spotlightRequest || current() !== active) return;
+          const existingIds = new Set(active.rooms().map((r) => r.id));
+          const existingPeers = new Set(
+            active
+              .rooms()
+              .filter((r) => r.section === "direct" && r.username)
+              .map((r) => r.username!.toLowerCase()),
+          );
+          spotlight.set({
+            users: res.users.filter(
+              (u) =>
+                u.username.toLowerCase() !== active.me.profile.username.toLowerCase() &&
+                !existingPeers.has(u.username.toLowerCase()),
+            ),
+            rooms: res.rooms.filter((r) => !existingIds.has(r.id)),
+          });
+        })
+        .catch(() => {
+          if (mounted && req === spotlightRequest) spotlight.set({ users: [], rooms: [] });
+        });
+    }, 220);
+  });
+  cleanup(() => clearTimeout(spotlightTimer));
+  function openSpotlightUser(username: string) {
+    const active = current();
+    if (!active) return;
+    query.set("");
+    spotlight.set({ users: [], rooms: [] });
+    void active.createDirect([username]).then((id) => {
+      if (id) choose(id);
+    });
+  }
+  function openSpotlightRoom(roomId: string) {
+    const active = current();
+    if (!active) return;
+    query.set("");
+    spotlight.set({ users: [], rooms: [] });
+    void active.joinChannel(roomId).then((id) => {
+      if (id) choose(id);
+    });
+  }
+  function submitSearch() {
+    const list = searchTargets();
+    const idx = Math.max(0, Math.min(searchIndex(), list.length - 1));
+    const target = list[idx];
+    if (!target) return;
+    if (target.kind === "room") choose(target.value);
+    else if (target.kind === "user") openSpotlightUser(target.value);
+    else openSpotlightRoom(target.value);
+  }
+  function handleSearchKeyDown(e: { key: string }) {
+    const total = searchTargets().length;
+    if (e.key === "ArrowDown" && total > 0) {
+      searchIndex.update((i) => (i + 1) % total);
+    } else if (e.key === "ArrowUp" && total > 0) {
+      searchIndex.update((i) => (i - 1 + total) % total);
+    } else if (e.key === "Escape" && query()) {
+      query.set("");
+      spotlight.set({ users: [], rooms: [] });
+    }
+  }
 
   let retained: SavedSession[] = [];
   let mounted = true;
@@ -520,7 +632,8 @@ function App() {
                 query.set(value);
                 if (value) revealSidebar();
               }}
-              open={() => choose(rooms()[0]?.id)}
+              open={submitSearch}
+              onSearchKeyDown={handleSearchKeyDown}
               onRef={(ref) => {
                 search = ref;
               }}
@@ -593,6 +706,10 @@ function App() {
                   workspace={active()}
                   rooms={rooms()}
                   query={query()}
+                  spotlight={spotlight()}
+                  highlightedKey={highlightedSearchKey()}
+                  openSpotlightUser={openSpotlightUser}
+                  openSpotlightRoom={openSpotlightRoom}
                   choose={choose}
                   account={() => account.update((v) => !v)}
                 />

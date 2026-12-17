@@ -84,7 +84,9 @@
     "noRooms": "No rooms",
     "settings": "Settings",
     "channels": "Channels",
-    "teams": "Teams"
+    "teams": "Teams",
+    "draft": "Draft",
+    "spotlightMatches": "More matches"
   },
   "login": {
     "back": "Back",
@@ -221,7 +223,8 @@
     "noReceipts": "No read receipts yet.",
     "roomRoles": "Room roles: %{roles}",
     "workspaceRoles": "Workspace roles: %{roles}",
-    "bot": "Bot"
+    "bot": "Bot",
+    "editedDetail": "Edited %{time} by %{user}"
   },
   "quote": {
     "action": "Quote",
@@ -238,7 +241,13 @@
     "replyPlaceholder": "Reply in thread…",
     "alsoSend": "Also send to channel",
     "follow": "Follow",
-    "following": "Following"
+    "following": "Following",
+    "filter_all": "All",
+    "filter_following": "Following",
+    "filter_unread": "Unread",
+    "participants": "%{count} participants",
+    "repliedToThread": "Replied to a thread",
+    "searchPlaceholder": "Search threads…"
   },
   "mention": {
     "all": "Notify everyone in this room",
@@ -327,7 +336,17 @@
     "jumpUnread": "Jump to first unread",
     "markRead": "Mark as read",
     "unreadDivider": "New messages",
-    "offlineBanner": "Viewing cached offline messages. Changes sync automatically on reconnect."
+    "offlineBanner": "Viewing cached offline messages. Changes sync automatically on reconnect.",
+    "archive": "Archive",
+    "confirmArchive": "Archive %{name}?",
+    "copyLink": "Copy room link",
+    "encryptedBadge": "End-to-end encrypted",
+    "mute": "Mute notifications",
+    "muted": "Muted",
+    "newMessagesBelow": "%{count} new messages",
+    "readonly": "Read-only room",
+    "readonlyShort": "Read-only",
+    "unmute": "Unmute notifications"
   },
   "forward": {
     "title": "Forward message",
@@ -342,7 +361,11 @@
     "noBio": "No bio",
     "loading": "Loading profile…",
     "ignore": "Ignore user",
-    "block": "Block user"
+    "block": "Block user",
+    "copyUsername": "Copy username",
+    "localTime": "Local time: %{time}",
+    "unblock": "Unblock",
+    "unignore": "Unignore"
   },
   "idle": {
     "title": "Auto-away",
@@ -618,7 +641,9 @@
     "search": "Search discussions…",
     "empty": "No discussions yet.",
     "count": "%{count} messages",
-    "backToParent": "Back to parent room"
+    "backToParent": "Back to parent room",
+    "messagesCount": "%{count} messages",
+    "open": "Open discussion"
   },
   "roomSettings": {
     "title": "Room & Notification Settings",
@@ -633,13 +658,16 @@
     "details": "Room details",
     "topic": "Topic",
     "announcement": "Announcement",
-    "description": "Description"
+    "description": "Description",
+    "email": "Email notifications",
+    "mobile": "Mobile push"
   },
   "members": {
     "invite": "Invite",
     "inviteHint": "Invite by username…",
     "mute": "Mute",
-    "kick": "Remove"
+    "kick": "Remove",
+    "unmute": "Unmute"
   },
   "call": {
     "title": "Video Conference",
@@ -787,6 +815,25 @@
     "saveServerPrefs": "Save to server",
     "serverPrefsSynced": "Synced account preferences with server.",
     "autoImageLoad": "Auto-load images",
-    "collapseMedia": "Collapse media by default"
+    "collapseMedia": "Collapse media by default",
+    "removeMod": "Remove mod",
+    "removeOwner": "Remove owner",
+    "roomAnnouncement": "Room announcement",
+    "roomEditTitle": "Edit room"
+  },
+  "date": {
+    "today": "Today",
+    "yesterday": "Yesterday"
+  },
+  "emoji": {
+    "cat_popular": "Popular",
+    "cat_smileys": "Smileys",
+    "cat_gestures": "Gestures",
+    "cat_symbols": "Symbols",
+    "cat_custom": "Custom"
+  },
+  "preview": {
+    "collapse": "Collapse",
+    "expand": "Expand"
   }
 }

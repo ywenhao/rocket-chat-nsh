@@ -1,15 +1,40 @@
-import { cleanup, effect, openUrl, Scroll, signal, Text, View } from "nsh";
-import { Input, TextView, type TextViewCustomNode } from "nsh/base";
+import {
+  cleanup,
+  Clipboard,
+  computed,
+  effect,
+  Image,
+  openUrl,
+  Picker,
+  Scroll,
+  signal,
+  Text,
+  View,
+  windowSize,
+  type ScrollRef,
+} from "nsh";
+import { Input, Popover, TextView, type TextViewCustomNode } from "nsh/base";
 import { t } from "nsh/i18n";
 import { panelWidth } from "./ExportPanel";
-import { colorTransition, panelMotion, TypingDots } from "./motion";
+import { FileAttachment, ImageAttachment } from "./ImageAttachment";
+import { imageURL, maxAttachmentBytes } from "./images";
+import { colorTransition, panelMotion, pressTransition, TypingDots } from "./motion";
+import { copyableMessageText } from "./permissions";
+import { customEmojiUrl, quickReactions, reactionGlyph, reactionList } from "./reactions";
 import { displayMessage, webLink } from "./richText";
-import type { Room } from "./protocol";
+import type { Message, Room } from "./protocol";
 import { palette as c } from "./theme";
-import { Action, authorName, Avatar, Icon, MentionBadge, Tool } from "./ui";
+import { Action, authorName, Avatar, Icon, MentionBadge, Tip, Tool } from "./ui";
 import type { Workspace } from "./workspace";
 
-function ThreadBody(p: { text: string; w: Workspace }) {
+const quickEmojis = ["😀", "😄", "😅", "👍", "👏", "🙏", "🎉", "🔥", "❤️", "✨", "🚀", "👀"];
+
+function formatShortTime(ts?: number) {
+  if (!ts) return "";
+  return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function ThreadBody(p: { text: string; w: Workspace; openUser?: (username: string) => void }) {
   async function open(url: string) {
     const safe = webLink(url);
     if (!safe) return;
@@ -20,12 +45,28 @@ function ThreadBody(p: { text: string; w: Workspace }) {
     if (node.name !== "mention") return <Text style={{ color: c().text }}>{node.text ?? ""}</Text>;
     const kind = node.attributes?.kind === "channel" ? "channel" : "user";
     const value = node.attributes?.value ?? "";
+    const press =
+      kind === "user" && value !== "all" && value !== "here" && p.openUser
+        ? () => p.openUser!(value)
+        : kind === "channel"
+          ? () => {
+              const target = p.w
+                .rooms()
+                .find(
+                  (r) =>
+                    r.slug?.toLowerCase() === value.toLowerCase() ||
+                    r.name.toLowerCase() === value.toLowerCase(),
+                );
+              if (target) p.w.select(target.id);
+            }
+          : undefined;
     return (
       <MentionBadge
         kind={kind}
         value={value}
         selfUsername={p.w.me.profile.username}
         displayName={kind === "user" ? p.w.displayNameOf(value) : undefined}
+        onPress={press}
       />
     );
   }
@@ -47,18 +88,334 @@ function ThreadBody(p: { text: string; w: Workspace }) {
   );
 }
 
+function ThreadMessageAttachments(p: { w: Workspace; message: Message }) {
+  const images = computed(() => {
+    const base = p.w.client.base;
+    return p.message.images ? p.message.images.filter((image) => imageURL(base, image.url)) : [];
+  });
+  const files = computed(() => {
+    const base = p.w.client.base;
+    return p.message.files ? p.message.files.filter((file) => imageURL(base, file.url)) : [];
+  });
+  return (
+    <>
+      <Each of={images()} key={(img) => img.url}>
+        {(img) => <ImageAttachment w={p.w} image={img()} />}
+      </Each>
+      <Each of={files()} key={(file) => file.url}>
+        {(file) => <FileAttachment w={p.w} file={file()} />}
+      </Each>
+    </>
+  );
+}
+
+function ThreadReplyRow(p: {
+  w: Workspace;
+  room: Room;
+  reply: Message;
+  openUser?: (username: string) => void;
+  onEdit: (m: Message) => void;
+}) {
+  const hovered = signal(false);
+  const reacting = signal(false);
+  const confirmingDelete = signal(false);
+  const copied = signal(false);
+  let copyTimer: number | undefined;
+  let alive = true;
+  cleanup(() => {
+    alive = false;
+    clearTimeout(copyTimer);
+  });
+  const reactions = computed(() => reactionList(p.reply.reactions, p.w.me.profile.username));
+  const canReact = () => !p.room.encrypted && !p.reply.placeholder && !p.reply.systemType;
+  const author = () => authorName(p.reply, p.w.me);
+
+  async function copyReply() {
+    const text = copyableMessageText(p.reply, p.reply.text || p.reply.attachment || "");
+    if (!text) return;
+    await Clipboard.writeText(text).catch(() => {});
+    if (!alive) return;
+    copied.set(true);
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => {
+      if (alive) copied.set(false);
+    }, 1000);
+  }
+
+  return (
+    <View
+      testID={"thread-reply-" + p.reply.id}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
+      style={{
+        flexDirection: "row",
+        gap: 8,
+        alignItems: "flex-start",
+        paddingHorizontal: 6,
+        paddingVertical: 5,
+        borderRadius: 7,
+      }}
+      hoverStyle={{ backgroundColor: c().panel }}
+    >
+      <View
+        role={p.reply.username ? "button" : undefined}
+        onPress={p.reply.username && p.openUser ? () => p.openUser!(p.reply.username!) : undefined}
+        style={{ cursor: p.reply.username && p.openUser ? "pointer" : "default" }}
+      >
+        <Avatar
+          name={author()}
+          src={p.reply.uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(p.reply.username)}
+          size={28}
+          square
+        />
+      </View>
+      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
+          <View
+            role={p.reply.username ? "button" : undefined}
+            onPress={p.reply.username && p.openUser ? () => p.openUser!(p.reply.username!) : undefined}
+            style={{ cursor: p.reply.username && p.openUser ? "pointer" : "default" }}
+          >
+            <Text style={{ fontSize: 13, fontWeight: 700, color: c().ink }}>{author()}</Text>
+          </View>
+          <If when={p.reply.time}>
+            <Text
+              style={{ fontSize: 11, color: c().muted }}
+              tooltip={<Tip text={new Date(p.reply.time).toLocaleString()} />}
+            >
+              {formatShortTime(p.reply.time) + (p.reply.edited ? " · " + t("message.edited") : "")}
+            </Text>
+          </If>
+        </View>
+        <If when={p.reply.text || (!p.reply.images?.length && !p.reply.files?.length)}>
+          <ThreadBody
+            text={p.reply.text || p.reply.attachment || t("message.system")}
+            w={p.w}
+            openUser={p.openUser}
+          />
+        </If>
+        <ThreadMessageAttachments w={p.w} message={p.reply} />
+        <If when={reactions().length > 0}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4, paddingTop: 2 }}>
+            <Each of={reactions()} key={(r) => r.emoji}>
+              {(r) => {
+                const customUrl = () =>
+                  r().glyph === r().emoji
+                    ? customEmojiUrl(p.w.client.base, r().emoji, p.w.customEmojis())
+                    : undefined;
+                return (
+                  <View
+                    role="button"
+                    tooltip={<Tip text={r().emoji} />}
+                    onPress={() => void p.w.react(p.reply, r().emoji)}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 3,
+                      height: 22,
+                      paddingHorizontal: 6,
+                      borderRadius: 6,
+                      borderWidth: 1,
+                      borderColor: r().reacted ? c().accent : c().border,
+                      backgroundColor: r().reacted ? c().tint : c().paper,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <If
+                      when={customUrl()}
+                      else={<Text style={{ fontSize: 13, color: c().ink }}>{r().glyph}</Text>}
+                    >
+                      {(src) => <Image src={src()} style={{ width: 14, height: 14 }} />}
+                    </If>
+                    <Text style={{ fontSize: 11, color: r().reacted ? c().accent : c().text }}>
+                      {String(r().count)}
+                    </Text>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
+        </If>
+        <If when={confirmingDelete()}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingTop: 2 }}>
+            <Action label={t("message.cancel")} action={() => confirmingDelete.set(false)} />
+            <Action
+              id={"thread-confirm-del-" + p.reply.id}
+              primary
+              label={t("message.delete")}
+              action={() => {
+                confirmingDelete.set(false);
+                void p.w.remove(p.reply);
+              }}
+            />
+          </View>
+        </If>
+      </View>
+      <If when={hovered() || reacting() || copied()}>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 2,
+            borderWidth: 1,
+            borderColor: c().border,
+            borderRadius: 6,
+            backgroundColor: c().paper,
+            padding: 1,
+          }}
+        >
+          <If when={copied()}>
+            <Text style={{ fontSize: 11, color: c().muted, paddingHorizontal: 4 }}>
+              {t("message.copied")}
+            </Text>
+          </If>
+          <If when={canReact()}>
+            <Popover
+              open={reacting()}
+              onOpenChange={({ open }) => reacting.set(open)}
+              placement="bottom"
+              align="end"
+              offset={4}
+              popupStyle={{
+                backgroundColor: c().paper,
+                borderRadius: 8,
+                borderWidth: 1,
+                borderColor: c().border,
+                padding: 4,
+              }}
+              trigger={
+                <View
+                  role="button"
+                  tooltip={<Tip text={t("message.react")} />}
+                  style={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: 5,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    cursor: "pointer",
+                  }}
+                  hoverStyle={{ backgroundColor: c().hover }}
+                >
+                  <Icon name="smilePlus" size={14} color={c().text} />
+                </View>
+              }
+            >
+              <View style={{ flexDirection: "row", gap: 2 }}>
+                <Each of={quickReactions}>
+                  {(emoji) => (
+                    <View
+                      role="button"
+                      onPress={() => {
+                        reacting.set(false);
+                        void p.w.react(p.reply, emoji());
+                      }}
+                      style={{ padding: 4, borderRadius: 5, cursor: "pointer" }}
+                      hoverStyle={{ backgroundColor: c().hover }}
+                    >
+                      <Text style={{ fontSize: 16 }}>{reactionGlyph(emoji())}</Text>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </Popover>
+          </If>
+          <View
+            role="button"
+            tooltip={<Tip text={t("message.copy")} />}
+            onPress={() => void copyReply()}
+            style={{
+              width: 24,
+              height: 24,
+              borderRadius: 5,
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: "pointer",
+            }}
+            hoverStyle={{ backgroundColor: c().hover }}
+          >
+            <Icon name="copy" size={14} color={c().text} />
+          </View>
+          <If when={p.w.canEdit(p.reply)}>
+            <View
+              role="button"
+              testID={"thread-edit-" + p.reply.id}
+              tooltip={<Tip text={t("message.edit")} />}
+              onPress={() => p.onEdit(p.reply)}
+              style={{
+                width: 24,
+                height: 24,
+                borderRadius: 5,
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+              }}
+              hoverStyle={{ backgroundColor: c().hover }}
+            >
+              <Icon name="edit" size={14} color={c().text} />
+            </View>
+          </If>
+          <If when={p.w.canDelete(p.reply)}>
+            <View
+              role="button"
+              testID={"thread-del-" + p.reply.id}
+              tooltip={<Tip text={t("message.delete")} />}
+              onPress={() => confirmingDelete.set(true)}
+              style={{
+                width: 24,
+                height: 24,
+                borderRadius: 5,
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+              }}
+              hoverStyle={{ backgroundColor: c().hover }}
+            >
+              <Icon name="trash" size={14} color={c().accent} />
+            </View>
+          </If>
+        </View>
+      </If>
+    </View>
+  );
+}
+
 export function ThreadPanel(p: {
   w: Workspace;
   room: Room;
   close: () => void;
   onJumpRoot?: (id: string) => void;
+  openUser?: (username: string) => void;
 }) {
   const draft = signal("");
   const alsoSend = signal(false);
   const followBusy = signal(false);
+  const expanded = signal(false);
+  const listFilter = signal<"all" | "following" | "unread">("all");
+  const listSearch = signal("");
+  const emojiOpen = signal(false);
+  const editingReply = signal<Message | null>(null);
+  let threadScroll: ScrollRef | undefined;
+  let lastReplyCount = 0;
   let alive = true;
   let currentThreadId = "";
-  const locked = () => !p.w.canPost() || p.room.encrypted || p.w.threadSending();
+  const locked = () => !p.w.canPost() || (p.room.encrypted && !p.w.roomKeyReady()) || p.w.threadSending();
+
+  const filteredThreads = computed(() => {
+    const q = listSearch().trim().toLowerCase();
+    const filter = listFilter();
+    const lastSeen = p.room.lastSeen ?? 0;
+    return p.w.threadList().filter((item) => {
+      if (filter === "following" && !(item.replies ?? []).includes(p.w.me.id)) return false;
+      if (filter === "unread" && (!item.tlm || item.tlm <= lastSeen)) return false;
+      if (!q) return true;
+      return (
+        item.text.toLowerCase().includes(q) ||
+        authorName(item, p.w.me).toLowerCase().includes(q) ||
+        (item.attachment?.toLowerCase().includes(q) ?? false)
+      );
+    });
+  });
 
   effect(() => {
     const root = p.w.activeThread();
@@ -66,8 +423,20 @@ export function ThreadPanel(p: {
     if (nextId !== currentThreadId) {
       if (currentThreadId) p.w.publishThreadTyping(currentThreadId, false);
       currentThreadId = nextId;
+      editingReply.set(null);
       draft.set(root ? p.w.threadDraft(root.id) : "");
       alsoSend.set(false);
+      lastReplyCount = 0;
+    }
+  });
+
+  effect(() => {
+    const count = p.w.threadItems().length;
+    if (count > lastReplyCount) {
+      lastReplyCount = count;
+      queueMicrotask(() => threadScroll?.scrollToEnd?.({ animated: true }));
+    } else {
+      lastReplyCount = count;
     }
   });
 
@@ -79,6 +448,14 @@ export function ThreadPanel(p: {
   async function send() {
     const root = p.w.activeThread();
     if (!root || locked() || !draft().trim()) return;
+    const editing = editingReply();
+    if (editing) {
+      if ((await p.w.editThreadMessage(editing, draft())) && alive) {
+        editingReply.set(null);
+        draft.set("");
+      }
+      return;
+    }
     p.w.publishThreadTyping(root.id, false);
     if (
       (await p.w.sendThreadReply(root, draft(), alsoSend())) &&
@@ -90,6 +467,22 @@ export function ThreadPanel(p: {
     }
   }
 
+  async function attachFile() {
+    const root = p.w.activeThread();
+    if (!root || locked() || p.room.encrypted) return;
+    const picked = await Picker.pickFiles({ multiple: false, maxSize: maxAttachmentBytes }).catch(() => []);
+    const file = picked[0]?.file;
+    if (!file || !alive || p.w.activeThread()?.id !== root.id) return;
+    const caption = draft().trim();
+    if ((await p.w.uploadThreadFile(root, file, caption)) && alive && caption) {
+      draft.set("");
+    }
+  }
+
+  const width = () =>
+    expanded()
+      ? Math.min(Math.round(panelWidth() * 1.45), Math.max(360, windowSize().width - 120))
+      : panelWidth();
   const enter = panelMotion();
   return (
     <View
@@ -99,7 +492,7 @@ export function ThreadPanel(p: {
         top: 0,
         right: 0,
         bottom: 0,
-        width: panelWidth(),
+        width: width(),
         borderLeftWidth: 1,
         borderLeftColor: c().border,
         backgroundColor: c().paper,
@@ -154,78 +547,168 @@ export function ThreadPanel(p: {
             );
           }}
         </If>
+        <Tool
+          id="thread-expand"
+          label={t(expanded() ? "preview.collapse" : "preview.expand")}
+          icon={expanded() ? "restore" : "maximize"}
+          action={() => expanded.update((v) => !v)}
+        />
         <Tool id="thread-close" label={t("message.cancel")} icon="close" action={p.close} />
       </View>
 
       <If
         when={p.w.activeThread()}
         else={
-          <Scroll style={{ flex: 1 }} contentStyle={{ padding: 12, gap: 10 }}>
-            <If when={p.w.threadListLoading()}>
-              <Text style={{ color: c().muted, fontSize: 13 }}>{t("room.loading")}</Text>
-            </If>
-            <If when={!p.w.threadListLoading() && !p.w.threadList().length}>
-              <Text style={{ color: c().muted, fontSize: 13 }}>{t("thread.empty")}</Text>
-            </If>
-            <Each of={p.w.threadList()} key={(item) => item.id}>
-              {(item) => (
-                <View
-                  role="button"
-                  testID={"thread-item-" + item().id}
-                  onPress={() => void p.w.openThread(item())}
-                  style={{
-                    padding: 10,
-                    gap: 4,
-                    borderWidth: 1,
-                    borderColor: c().border,
-                    borderRadius: 8,
-                    backgroundColor: c().panel,
-                    cursor: "pointer",
-                  }}
-                  hoverStyle={{ backgroundColor: c().hover }}
-                >
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                    <Avatar
-                      name={authorName(item(), p.w.me)}
-                      src={item().uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(item().username)}
-                      size={22}
-                      square
-                    />
-                    <Text
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        fontSize: 13,
-                        fontWeight: 600,
-                        color: c().ink,
-                        numberOfLines: 1,
-                      }}
-                    >
-                      {authorName(item(), p.w.me)}
-                    </Text>
-                    <Text style={{ fontSize: 11, color: c().accent, fontWeight: 600 }}>
-                      {t("export.replies", { count: item().tcount ?? 0 })}
-                    </Text>
-                  </View>
-                  <Text style={{ fontSize: 13, color: c().text, numberOfLines: 2 }}>
-                    {item().text || item().attachment || t("message.system")}
-                  </Text>
-                </View>
-              )}
-            </Each>
-            <If when={p.w.threadListHasMore() && !p.w.threadListLoading()}>
-              <Action
-                id="threads-more"
-                label={t("room.loadMore")}
-                action={() => void p.w.loadThreadsList(true)}
+          <View style={{ flex: 1, minHeight: 0 }}>
+            <View
+              style={{
+                padding: 10,
+                gap: 8,
+                borderBottomWidth: 1,
+                borderBottomColor: c().border,
+              }}
+            >
+              <Input
+                testID="threads-search"
+                value={listSearch()}
+                onChange={(e) => listSearch.set(e.value)}
+                placeholder={t("thread.searchPlaceholder")}
+                style={{
+                  height: 32,
+                  borderWidth: 1,
+                  borderColor: c().line,
+                  borderRadius: 6,
+                  paddingHorizontal: 9,
+                  fontSize: 12,
+                  color: c().ink,
+                  placeholderColor: c().muted,
+                  backgroundColor: c().panel,
+                }}
               />
-            </If>
-          </Scroll>
+              <View style={{ flexDirection: "row", gap: 6 }}>
+                <Each of={["all", "following", "unread"] as const}>
+                  {(tab) => (
+                    <View
+                      role="button"
+                      testID={"threads-filter-" + tab()}
+                      onPress={() => listFilter.set(tab())}
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 4,
+                        borderRadius: 6,
+                        cursor: "pointer",
+                        backgroundColor: listFilter() === tab() ? c().tint : c().panel,
+                      }}
+                      hoverStyle={{ backgroundColor: c().hover }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: listFilter() === tab() ? 700 : 500,
+                          color: listFilter() === tab() ? c().accent : c().muted,
+                        }}
+                      >
+                        {t(`thread.filter_${tab()}`)}
+                      </Text>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </View>
+            <Scroll style={{ flex: 1 }} contentStyle={{ padding: 12, gap: 10 }}>
+              <If when={p.w.threadListLoading()}>
+                <Text style={{ color: c().muted, fontSize: 13 }}>{t("room.loading")}</Text>
+              </If>
+              <If when={!p.w.threadListLoading() && !filteredThreads().length}>
+                <Text style={{ color: c().muted, fontSize: 13 }}>{t("thread.empty")}</Text>
+              </If>
+              <Each of={filteredThreads()} key={(item) => item.id}>
+                {(item) => {
+                  const following = () => (item().replies ?? []).includes(p.w.me.id);
+                  return (
+                    <View
+                      role="button"
+                      testID={"thread-item-" + item().id}
+                      onPress={() => void p.w.openThread(item())}
+                      style={{
+                        padding: 10,
+                        gap: 4,
+                        borderWidth: 1,
+                        borderColor: c().border,
+                        borderRadius: 8,
+                        backgroundColor: c().panel,
+                        cursor: "pointer",
+                      }}
+                      hoverStyle={{ backgroundColor: c().hover }}
+                    >
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                        <Avatar
+                          name={authorName(item(), p.w.me)}
+                          src={item().uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(item().username)}
+                          size={22}
+                          square
+                        />
+                        <Text
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            fontSize: 13,
+                            fontWeight: 600,
+                            color: c().ink,
+                            numberOfLines: 1,
+                          }}
+                        >
+                          {authorName(item(), p.w.me)}
+                        </Text>
+                        <If when={item().tlm}>
+                          {(tlm) => (
+                            <Text style={{ fontSize: 11, color: c().muted }}>{formatShortTime(tlm())}</Text>
+                          )}
+                        </If>
+                        <Text style={{ fontSize: 11, color: c().accent, fontWeight: 600 }}>
+                          {t("export.replies", { count: item().tcount ?? 0 })}
+                        </Text>
+                        <View
+                          role="button"
+                          tooltip={<Tip text={following() ? t("message.unfollow") : t("message.follow")} />}
+                          onPress={() => void p.w.toggleFollowThread(item())}
+                          style={{ padding: 2, borderRadius: 4, cursor: "pointer" }}
+                        >
+                          <Icon
+                            name={following() ? "bell" : "bellOff"}
+                            size={13}
+                            color={following() ? c().accent : c().muted}
+                          />
+                        </View>
+                      </View>
+                      <Text style={{ fontSize: 13, color: c().text, numberOfLines: 2 }}>
+                        {item().text || item().attachment || t("message.system")}
+                      </Text>
+                    </View>
+                  );
+                }}
+              </Each>
+              <If when={p.w.threadListHasMore() && !p.w.threadListLoading()}>
+                <Action
+                  id="threads-more"
+                  label={t("room.loadMore")}
+                  action={() => void p.w.loadThreadsList(true)}
+                />
+              </If>
+            </Scroll>
+          </View>
         }
       >
         {(root) => (
           <View style={{ flex: 1, minHeight: 0 }}>
-            <Scroll smoothWheel style={{ flex: 1 }} contentStyle={{ padding: 12, gap: 12 }}>
+            <Scroll
+              ref={(ref) => {
+                threadScroll = ref;
+              }}
+              smoothWheel
+              style={{ flex: 1 }}
+              contentStyle={{ padding: 12, gap: 10 }}
+            >
               <View
                 style={{
                   padding: 10,
@@ -237,24 +720,31 @@ export function ThreadPanel(p: {
                 }}
               >
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <Avatar
-                    name={authorName(root(), p.w.me)}
-                    src={root().uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(root().username)}
-                    size={26}
-                    square
-                  />
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      fontWeight: 700,
-                      color: c().ink,
-                      flex: 1,
-                      minWidth: 0,
-                      numberOfLines: 1,
-                    }}
+                  <View
+                    role={root().username ? "button" : undefined}
+                    onPress={root().username && p.openUser ? () => p.openUser!(root().username!) : undefined}
+                    style={{ cursor: root().username && p.openUser ? "pointer" : "default" }}
                   >
-                    {authorName(root(), p.w.me)}
-                  </Text>
+                    <Avatar
+                      name={authorName(root(), p.w.me)}
+                      src={root().uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(root().username)}
+                      size={26}
+                      square
+                    />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={{ fontSize: 13, fontWeight: 700, color: c().ink, numberOfLines: 1 }}>
+                      {authorName(root(), p.w.me)}
+                    </Text>
+                    <If when={root().time}>
+                      <Text
+                        style={{ fontSize: 11, color: c().muted }}
+                        tooltip={<Tip text={new Date(root().time).toLocaleString()} />}
+                      >
+                        {formatShortTime(root().time)}
+                      </Text>
+                    </If>
+                  </View>
                   <If when={p.onJumpRoot}>
                     {(jump) => (
                       <Action
@@ -265,7 +755,12 @@ export function ThreadPanel(p: {
                     )}
                   </If>
                 </View>
-                <ThreadBody text={root().text || root().attachment || t("message.system")} w={p.w} />
+                <ThreadBody
+                  text={root().text || root().attachment || t("message.system")}
+                  w={p.w}
+                  openUser={p.openUser}
+                />
+                <ThreadMessageAttachments w={p.w} message={root()} />
               </View>
               <If when={p.w.threadLoading()}>
                 <Text style={{ color: c().muted, fontSize: 12 }}>{t("room.loading")}</Text>
@@ -275,25 +770,27 @@ export function ThreadPanel(p: {
               </If>
               <Each of={p.w.threadItems()} key={(reply) => reply.id}>
                 {(reply) => (
-                  <View
-                    testID={"thread-reply-" + reply().id}
-                    style={{ flexDirection: "row", gap: 8, alignItems: "flex-start" }}
-                  >
-                    <Avatar
-                      name={authorName(reply(), p.w.me)}
-                      src={reply().uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(reply().username)}
-                      size={28}
-                      square
-                    />
-                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>
-                        {authorName(reply(), p.w.me)}
-                      </Text>
-                      <ThreadBody text={reply().text || reply().attachment || t("message.system")} w={p.w} />
-                    </View>
-                  </View>
+                  <ThreadReplyRow
+                    w={p.w}
+                    room={p.room}
+                    reply={reply()}
+                    openUser={p.openUser}
+                    onEdit={(m) => {
+                      editingReply.set(m);
+                      draft.set(m.text);
+                    }}
+                  />
                 )}
               </Each>
+              <If when={p.w.threadHasMore() && !p.w.threadLoading()}>
+                <View style={{ alignItems: "center" }}>
+                  <Action
+                    id="thread-load-more"
+                    label={t("room.loadMore")}
+                    action={() => void p.w.loadMoreThreadMessages()}
+                  />
+                </View>
+              </If>
             </Scroll>
             <View
               style={{
@@ -304,6 +801,20 @@ export function ThreadPanel(p: {
                 backgroundColor: c().panel,
               }}
             >
+              <If when={editingReply()}>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                  <Text style={{ fontSize: 11, fontWeight: 600, color: c().accent }}>
+                    {t("composer.editing")}
+                  </Text>
+                  <Action
+                    label={t("message.cancel")}
+                    action={() => {
+                      editingReply.set(null);
+                      draft.set(p.w.threadDraft(root().id));
+                    }}
+                  />
+                </View>
+              </If>
               <If when={p.w.threadTyping().length > 0}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                   <TypingDots color={c().accent} />
@@ -314,14 +825,79 @@ export function ThreadPanel(p: {
                   </Text>
                 </View>
               </If>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <Popover
+                  open={emojiOpen()}
+                  onOpenChange={({ open }) => emojiOpen.set(open)}
+                  placement="top"
+                  align="start"
+                  offset={6}
+                  popupStyle={{
+                    backgroundColor: c().paper,
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderColor: c().border,
+                    padding: 6,
+                    width: 240,
+                  }}
+                  trigger={
+                    <View
+                      role="button"
+                      testID="thread-emoji"
+                      tooltip={<Tip text={t("composer.emoji")} />}
+                      style={{
+                        width: 30,
+                        height: 30,
+                        borderRadius: 6,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        cursor: "pointer",
+                        ...pressTransition(),
+                      }}
+                      hoverStyle={{ backgroundColor: c().hover }}
+                    >
+                      <Icon name="smile" size={16} color={c().muted} />
+                    </View>
+                  }
+                >
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 2 }}>
+                    <Each of={quickEmojis}>
+                      {(emoji) => (
+                        <View
+                          role="button"
+                          onPress={() => {
+                            const next = draft() + emoji();
+                            draft.set(next);
+                            if (!editingReply()) p.w.setThreadDraft(root().id, next);
+                            emojiOpen.set(false);
+                          }}
+                          style={{ padding: 4, borderRadius: 5, cursor: "pointer" }}
+                          hoverStyle={{ backgroundColor: c().hover }}
+                        >
+                          <Text style={{ fontSize: 18 }}>{emoji()}</Text>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </Popover>
+                <If when={!p.room.encrypted}>
+                  <Tool
+                    id="thread-attach"
+                    label={t("composer.attach")}
+                    icon="clip"
+                    disabled={locked()}
+                    action={() => void attachFile()}
+                  />
+                </If>
                 <Input
                   testID="thread-composer"
                   value={draft()}
                   onChange={(e) => {
                     draft.set(e.value);
-                    p.w.setThreadDraft(root().id, e.value);
-                    p.w.publishThreadTyping(root().id, Boolean(e.value.trim()));
+                    if (!editingReply()) {
+                      p.w.setThreadDraft(root().id, e.value);
+                      p.w.publishThreadTyping(root().id, Boolean(e.value.trim()));
+                    }
                   }}
                   onSubmit={() => void send()}
                   readonly={locked()}
@@ -351,32 +927,34 @@ export function ThreadPanel(p: {
                   action={() => void send()}
                 />
               </View>
-              <View
-                role="checkbox"
-                testID="thread-also-send"
-                accessibilityState={{ checked: alsoSend() }}
-                onPress={() => alsoSend.update((v) => !v)}
-                style={{ flexDirection: "row", alignItems: "center", gap: 6, cursor: "pointer" }}
-              >
+              <If when={!editingReply()}>
                 <View
-                  style={{
-                    width: 16,
-                    height: 16,
-                    borderRadius: 4,
-                    borderWidth: 1,
-                    borderColor: alsoSend() ? c().solid : c().line,
-                    backgroundColor: alsoSend() ? c().solid : c().paper,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    ...colorTransition(120),
-                  }}
+                  role="checkbox"
+                  testID="thread-also-send"
+                  accessibilityState={{ checked: alsoSend() }}
+                  onPress={() => alsoSend.update((v) => !v)}
+                  style={{ flexDirection: "row", alignItems: "center", gap: 6, cursor: "pointer" }}
                 >
-                  <If when={alsoSend()}>
-                    <Icon name="check" size={12} color="#ffffff" />
-                  </If>
+                  <View
+                    style={{
+                      width: 16,
+                      height: 16,
+                      borderRadius: 4,
+                      borderWidth: 1,
+                      borderColor: alsoSend() ? c().solid : c().line,
+                      backgroundColor: alsoSend() ? c().solid : c().paper,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      ...colorTransition(120),
+                    }}
+                  >
+                    <If when={alsoSend()}>
+                      <Icon name="check" size={12} color="#ffffff" />
+                    </If>
+                  </View>
+                  <Text style={{ fontSize: 12, color: c().muted }}>{t("thread.alsoSend")}</Text>
                 </View>
-                <Text style={{ fontSize: 12, color: c().muted }}>{t("thread.alsoSend")}</Text>
-              </View>
+              </If>
             </View>
           </View>
         )}
