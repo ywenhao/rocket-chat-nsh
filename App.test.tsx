@@ -470,6 +470,7 @@ test("image loading reserves space, sends private headers and allows a manual re
 test("collapsed or manual images wait for consent and stop loading on room changes", async () => {
   const app = await desktop({
     locale: "en",
+    clock: {},
     network: {
       ...routes,
       [v1 + "me"]: { body: { ...user, settings: { preferences: { autoImageLoad: false } } } },
@@ -777,11 +778,12 @@ test("tray settings default to a dot, save immediately and keep in-app counts an
 
 test("hidden workspaces do not mark pending messages read until the window is restored", async () => {
   const app = await desktop({
+    clock: {},
     network: {
       ...routes,
       [v1 + "subscriptions.get"]: { body: { update: [{ rid: "one", unread: 7 }] } },
       [v1 + "rooms.history?*"]: {
-        delay: 350,
+        delay: 1000,
         body: { messages: [{ _id: "new", rid: "one", msg: "While away", ts: 123, u: user }] },
       },
       ["POST " + v1 + "subscriptions.read"]: { body: { success: true } },
@@ -791,7 +793,7 @@ test("hidden workspaces do not mark pending messages read until the window is re
   await login(app);
   await app.waitFor("id:room-one");
   await app.window("main").pressClose();
-  await app.wait(440);
+  await app.wait(1100);
   expect(receipts()).toHaveLength(0);
   expect(app.quit()).toBe(false);
   await app.reopen();
@@ -1148,6 +1150,7 @@ test("the link tool can insert and update a URL at the cursor", async () => {
 test("formatting survives a failed send and cannot be sent twice while pending", async () => {
   let attempts = 0;
   const app = await desktop({
+    clock: {},
     network: {
       ...routes,
       ["POST " + v1 + "chat.sendMessage"]: (request) => {
@@ -1155,7 +1158,7 @@ test("formatting survives a failed send and cannot be sent twice while pending",
         attempts++;
         expect(message.msg).toBe("*Try again*");
         if (attempts === 1) return { status: 403, body: { success: false } };
-        return { delay: 230, body: { message: { ...message, ts: 900, u: user } } };
+        return { delay: 1000, body: { message: { ...message, ts: 900, u: user } } };
       },
     },
   });
@@ -1519,11 +1522,12 @@ test("avatar preview waits for confirmation, validates links and reloads images 
 
 test("an open settings dialog pauses automatic read receipts until dismissal", async () => {
   const app = await desktop({
+    clock: {},
     network: {
       ...routes,
       [v1 + "subscriptions.get"]: { body: { update: [{ rid: "one", unread: 7 }] } },
       [v1 + "rooms.history?*"]: {
-        delay: 420,
+        delay: 1000,
         body: { messages: [{ _id: "new", rid: "one", msg: "Later", ts: 123, u: user }] },
       },
       ["POST " + v1 + "subscriptions.read"]: { body: { success: true } },
@@ -1532,8 +1536,9 @@ test("an open settings dialog pauses automatic read receipts until dismissal", a
   await login(app);
   await app.waitFor("id:room-one");
   await preferences(app);
-  await app.wait(450);
+  await app.wait(1100);
   const read = () => app.requests().filter((r) => r.url.endsWith("subscriptions.read"));
+  expect(app.texts()).toContain("Later");
   expect(read()).toHaveLength(0);
   await app.press("id:settings-close");
   await app.waitUntil(() => read().length === 1);
@@ -1542,6 +1547,7 @@ test("an open settings dialog pauses automatic read receipts until dismissal", a
 test("a delayed response cannot move another account's presence or keep its password form open", async () => {
   let logins = 0;
   const app = await desktop({
+    clock: {},
     network: {
       ...routes,
       ["POST " + v1 + "login"]: () => {
@@ -1549,7 +1555,7 @@ test("a delayed response cannot move another account's presence or keep its pass
         return { body: { data: { userId: "u" + logins, authToken: "fixture" + logins } } };
       },
       [v1 + "me"]: () => ({ body: { _id: "u" + logins, username: "user" + logins, status: "online" } }),
-      ["POST " + v1 + "users.setStatus"]: { delay: 220, body: { success: true } },
+      ["POST " + v1 + "users.setStatus"]: { delay: 1000, body: { success: true } },
     },
   });
   await login(app);
@@ -1564,7 +1570,7 @@ test("a delayed response cannot move another account's presence or keep its pass
   await app.press("id:account");
   await app.press("id:status-away");
   await app.press("id:tab-user1");
-  await app.wait(240);
+  await app.wait(1100);
   await app.press("id:account");
   expect(app.accessibility("id:status-online")?.checked).toBe("true");
   await app.press("id:profile");
@@ -1955,10 +1961,11 @@ test("restores saved workspace sessions across restarts, preserves offline sessi
 
   // Restart restores workspace and last selected room without calling login or flashing SignIn.
   const restored = await desktop({
+    clock: {},
     storage: saved,
     network: {
       ...routes,
-      [v1 + "me"]: { delay: 200, body: user },
+      [v1 + "me"]: { delay: 500, body: user },
       [v1 + "rooms.get"]: {
         body: {
           update: [
