@@ -47,7 +47,14 @@ export function emailAddresses(value: string) {
 }
 
 export function selectable(message: Message, rid: string) {
-  return message.rid === rid && !message.placeholder && !!message.id;
+  return (
+    message.rid === rid &&
+    !message.placeholder &&
+    !message.decrypted &&
+    !message.encryptedRaw &&
+    message.systemType !== "e2e" &&
+    !!message.id
+  );
 }
 
 function iso(time: number | undefined) {
@@ -130,6 +137,8 @@ async function downloadDirectory() {
   return downloads;
 }
 
+const pendingAttachmentPaths = new Set<string>();
+
 export async function saveDownload(format: "json" | "pdf", data: string | Uint8Array, signal: AbortSignal) {
   if ((typeof data === "string" ? Buffer.byteLength(data) : data.byteLength) > maxDownloadBytes) {
     throw new RequestError(0, "error.exportSize");
@@ -156,10 +165,16 @@ export async function saveAttachment(name: string, data: Uint8Array, signal: Abo
     const candidate =
       attempt === 0 ? clean : `${stem}-${attempt < 10 ? attempt : crypto.randomUUID().slice(0, 6)}${ext}`;
     const path = dir + "/" + candidate;
-    if (await exists(path).catch(() => false)) continue;
-    signal.throwIfAborted();
-    await writeFile(path, data);
-    return path;
+    if (pendingAttachmentPaths.has(path)) continue;
+    pendingAttachmentPaths.add(path);
+    try {
+      if (await exists(path)) continue;
+      signal.throwIfAborted();
+      await writeFile(path, data);
+      return path;
+    } finally {
+      pendingAttachmentPaths.delete(path);
+    }
   }
   throw new RequestError(0, "error.exportSave");
 }

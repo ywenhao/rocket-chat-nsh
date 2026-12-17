@@ -1,4 +1,5 @@
 import type { ErrorKey, Notice } from "./language";
+import type { EncryptedContent } from "./e2e";
 import { maxDownloadBytes, type RoomExport } from "./export";
 import type { WorkspacePermissions } from "./permissions";
 import { decodeReactions, type ReactionMap } from "./reactions";
@@ -23,15 +24,182 @@ export interface Room {
   section: Section;
   topic: string;
   announcement: string;
+  description?: string;
   private: boolean;
   encrypted: boolean;
   readonly: boolean;
+  archived?: boolean;
   favorite: boolean;
   unread: number;
+  userMentions?: number;
+  groupMentions?: number;
   alert?: boolean;
+  muted?: boolean;
+  desktopNotifications?: string;
+  mobilePushNotifications?: string;
+  emailNotifications?: string;
   lastSeen?: number;
+  lastMessageText?: string;
+  lastMessageTime?: number;
+  autoTranslate?: boolean;
+  autoTranslateLanguage?: string;
   roles?: string[];
   exportable?: boolean;
+  teamId?: string;
+  teamMain?: boolean;
+  prid?: string;
+  e2eKeyId?: string;
+  e2eKey?: string;
+  suggestedE2EKey?: string;
+  oldRoomKeys?: { E2EKey?: string; e2eKeyId?: string }[];
+  livechat?: boolean;
+  visitorToken?: string;
+}
+export interface RoomFileItem {
+  id: string;
+  name: string;
+  type: string;
+  typeGroup: string;
+  size: number;
+  url: string;
+  uploadedAt: number;
+  username?: string;
+  description?: string;
+}
+export interface DiscussionItem {
+  id: string;
+  name: string;
+  prid: string;
+  msgs: number;
+  lastMessageTime: number;
+}
+export interface SlashCommandItem {
+  command: string;
+  params?: string;
+  description?: string;
+}
+export interface CustomEmojiItem {
+  name: string;
+  aliases: string[];
+  extension: string;
+}
+export interface CustomStatusItem {
+  id: string;
+  name: string;
+  statusType: Presence;
+}
+export interface SessionDevice {
+  id: string;
+  deviceName: string;
+  osName: string;
+  ip: string;
+  loginAt: number;
+  current: boolean;
+}
+export interface PersonalAccessToken {
+  name: string;
+  lastTokenPart: string;
+  createdAt: number;
+  bypassTwoFactor: boolean;
+}
+export interface ReadReceiptItem {
+  id: string;
+  userId: string;
+  username: string;
+  name: string;
+  ts: number;
+}
+export interface VideoConferenceItem {
+  id: string;
+  rid: string;
+  status: number;
+  providerName: string;
+  url?: string;
+  createdAt: number;
+}
+export interface DirectoryItem {
+  id: string;
+  name: string;
+  username?: string;
+  topic?: string;
+  usersCount?: number;
+  private?: boolean;
+  type: "users" | "channels" | "teams";
+}
+export interface PublicWorkspaceMeta {
+  siteName: string;
+  registrationForm: string;
+  terms: string;
+  privacy: string;
+  legal: string;
+  e2eEnabled: boolean;
+  readReceiptsEnabled: boolean;
+  videoConfEnabled: boolean;
+  livechatEnabled: boolean;
+  autoTranslateEnabled: boolean;
+}
+export interface InviteItem {
+  id: string;
+  rid: string;
+  url: string;
+  uses: number;
+  maxUses: number;
+  days: number;
+  expires: number;
+}
+export interface ModerationReportItem {
+  userId: string;
+  username: string;
+  name: string;
+  count: number;
+  lastMessage: string;
+}
+export interface ServerUserPreferences {
+  autoImageLoad: boolean;
+  collapseMediaByDefault: boolean;
+  desktopNotifications: string;
+  emailNotificationMode: string;
+  enableAutoAway: boolean;
+  idleTimeLimit: number;
+}
+export interface CannedResponseItem {
+  id: string;
+  shortcut: string;
+  text: string;
+}
+export interface LivechatInquiry {
+  id: string;
+  rid: string;
+  name: string;
+  message: string;
+  ts: number;
+}
+export interface AdminStatsSummary {
+  version: string;
+  totalUsers: number;
+  onlineUsers: number;
+  totalRooms: number;
+  totalMessages: number;
+}
+export interface AdminUserItem {
+  id: string;
+  username: string;
+  name: string;
+  active: boolean;
+  roles: string[];
+}
+export interface AdminRoomItem {
+  id: string;
+  name: string;
+  t: string;
+  usersCount: number;
+  msgs: number;
+  archived: boolean;
+}
+export interface AdminSettingItem {
+  id: string;
+  type: string;
+  value: string;
 }
 export interface RoomMember {
   id: string;
@@ -94,6 +262,12 @@ export interface Message {
   pinned?: boolean;
   pinnedBy?: string;
   starredIds?: string[];
+  encryptedRaw?: string | EncryptedContent;
+  decrypted?: boolean;
+  drid?: string;
+  dcount?: number;
+  systemType?: string;
+  translations?: Record<string, string>;
 }
 interface MessageQuote {
   id: string;
@@ -262,10 +436,17 @@ interface ServerRoom {
   fname?: string;
   topic?: string;
   announcement?: string;
+  description?: string;
+  teamId?: string;
   teamMain?: boolean;
+  prid?: string;
   encrypted?: boolean;
+  e2eKeyId?: string;
   ro?: boolean;
   archived?: boolean;
+  lm?: Stamp;
+  lastMessage?: { msg?: string; t?: string; ts?: Stamp };
+  v?: { token?: string };
 }
 interface Subscription extends Partial<ServerRoom> {
   rid: string;
@@ -273,8 +454,20 @@ interface Subscription extends Partial<ServerRoom> {
   open?: boolean;
   f?: boolean;
   unread?: number;
+  userMentions?: number;
+  groupMentions?: number;
   alert?: boolean;
   unreadAlert?: string;
+  disableNotifications?: boolean;
+  desktopNotifications?: string;
+  mobilePushNotifications?: string;
+  emailNotifications?: string;
+  autoTranslate?: boolean;
+  autoTranslateLanguage?: string;
+  E2EKey?: string;
+  E2ESuggestedKey?: string;
+  suggestedE2EKey?: string;
+  oldRoomKeys?: { E2EKey?: string; e2eKeyId?: string }[];
   ls?: Stamp;
 }
 
@@ -309,12 +502,42 @@ export function roomIndex(rooms: ServerRoom[], subs: Subscription[]): Room[] {
       exportable: ["c", "p", "d"].includes(room.t),
       encrypted: !!(room.encrypted || sub.encrypted),
       readonly: !!room.ro,
+      archived: !!room.archived,
       topic: room.topic || "",
       announcement: room.announcement || "",
+      description: room.description || "",
       favorite: !!sub.f,
       unread: sub.unread && Number.isSafeInteger(sub.unread) && sub.unread > 0 ? sub.unread : 0,
+      userMentions: typeof sub.userMentions === "number" && sub.userMentions > 0 ? sub.userMentions : 0,
+      groupMentions: typeof sub.groupMentions === "number" && sub.groupMentions > 0 ? sub.groupMentions : 0,
       alert: !!sub.alert && sub.unreadAlert !== "nothing",
+      muted: !!sub.disableNotifications,
+      desktopNotifications: sub.desktopNotifications || "default",
+      mobilePushNotifications: sub.mobilePushNotifications || "default",
+      emailNotifications: sub.emailNotifications || "default",
       lastSeen: sub.ls ? timestamp(sub.ls) : undefined,
+      lastMessageText: room.lastMessage?.t === "e2e" ? undefined : room.lastMessage?.msg || undefined,
+      lastMessageTime: room.lm
+        ? timestamp(room.lm)
+        : room.lastMessage?.ts
+          ? timestamp(room.lastMessage.ts)
+          : undefined,
+      autoTranslate: !!sub.autoTranslate,
+      autoTranslateLanguage: sub.autoTranslateLanguage || undefined,
+      teamId: room.teamId || sub.teamId,
+      teamMain: !!(room.teamMain || sub.teamMain),
+      prid: room.prid || sub.prid,
+      e2eKeyId: room.e2eKeyId,
+      e2eKey: typeof sub.E2EKey === "string" ? sub.E2EKey : undefined,
+      suggestedE2EKey:
+        typeof sub.E2ESuggestedKey === "string"
+          ? sub.E2ESuggestedKey
+          : typeof sub.suggestedE2EKey === "string"
+            ? sub.suggestedE2EKey
+            : undefined,
+      oldRoomKeys: Array.isArray(sub.oldRoomKeys) ? sub.oldRoomKeys : undefined,
+      livechat: room.t === "l",
+      visitorToken: room.v?.token,
     });
   }
   return visible;
@@ -346,6 +569,10 @@ interface WireMessage {
   pinned?: boolean;
   pinnedBy?: { username?: string };
   starred?: { _id?: string }[];
+  content?: EncryptedContent;
+  drid?: string;
+  dcount?: number;
+  translations?: Record<string, unknown>;
 }
 export function decodeMessage(m: WireMessage): Message {
   const images = m.t === "e2e" ? undefined : messageImages(m.file, m.attachments);
@@ -353,6 +580,20 @@ export function decodeMessage(m: WireMessage): Message {
   const starredIds = Array.isArray(m.starred)
     ? m.starred.map((s) => s?._id).filter((id): id is string => typeof id === "string" && !!id)
     : undefined;
+  const translations: Record<string, string> | undefined =
+    m.t !== "e2e" && m.translations && typeof m.translations === "object"
+      ? Object.fromEntries(
+          Object.entries(m.translations).filter(([, v]) => typeof v === "string") as [string, string][],
+        )
+      : undefined;
+  const encryptedRaw =
+    m.t === "e2e"
+      ? m.content && typeof m.content === "object" && typeof m.content.ciphertext === "string"
+        ? m.content
+        : typeof m.msg === "string" && m.msg
+          ? m.msg
+          : undefined
+      : undefined;
   return {
     id: m._id,
     rid: m.rid,
@@ -368,6 +609,11 @@ export function decodeMessage(m: WireMessage): Message {
     pinned: !!m.pinned,
     pinnedBy: typeof m.pinnedBy?.username === "string" ? m.pinnedBy.username : undefined,
     starredIds: starredIds?.length ? starredIds : undefined,
+    encryptedRaw,
+    drid: typeof m.drid === "string" ? m.drid : undefined,
+    dcount: typeof m.dcount === "number" ? m.dcount : undefined,
+    systemType: typeof m.t === "string" && m.t ? m.t : undefined,
+    translations: translations && Object.keys(translations).length ? translations : undefined,
     text: m.t === "e2e" ? "" : m.msg || "",
     placeholder:
       m.t === "e2e"
@@ -393,7 +639,15 @@ export function mergeMessages(current: Message[], incoming: Message[], rid: stri
   for (const m of incoming) {
     if (m.rid !== rid || !m.id) continue;
     const prior = byID.get(m.id);
-    if (!prior || m.updated > prior.updated) byID.set(m.id, m);
+    if (!prior) {
+      byID.set(m.id, m);
+      continue;
+    }
+    const incomingEncryptedStub = m.placeholder === "message.encrypted" && !m.decrypted;
+    if (prior.decrypted && incomingEncryptedStub && m.updated <= prior.updated) continue;
+    if (m.updated > prior.updated || (m.updated === prior.updated && (m.decrypted || !prior.decrypted))) {
+      byID.set(m.id, m);
+    }
   }
   return [...byID.values()].sort((a, b) => a.time - b.time);
 }
@@ -501,11 +755,25 @@ export class Client {
     };
   }
 
-  private async request<T>(path: string, data?: object, verification?: Verification): Promise<T> {
+  dispose() {
+    this.abort.abort();
+  }
+
+  private async request<T>(
+    path: string,
+    data?: object,
+    verification?: Verification,
+    methodOverride?: "GET" | "POST" | "DELETE",
+  ): Promise<T> {
     const headers = this.authHeaders();
     if (verification) {
       headers["X-2FA-Method"] = verification.method;
-      headers["X-2FA-Code"] = verification.code;
+      if (verification.method === "password") {
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verification.code));
+        headers["X-2FA-Code"] = Buffer.from(digest).toString("hex");
+      } else {
+        headers["X-2FA-Code"] = verification.code;
+      }
     }
     const upload = data instanceof FormData;
     if (data && !upload) headers["Content-Type"] = "application/json";
@@ -515,7 +783,7 @@ export class Client {
       response = await fetch(this.base + "/api/" + path, {
         headers,
         redirect: "error",
-        method: data ? "POST" : "GET",
+        method: methodOverride ?? (data ? "POST" : "GET"),
         body: upload ? data : data ? JSON.stringify(data) : undefined,
         signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(upload ? 90000 : 15000)]),
       });
@@ -534,14 +802,12 @@ export class Client {
       const code = body?.errorType || body?.error;
       const method = body?.details?.method;
       let challenge: VerificationMethod | undefined;
-      if (
-        path === "v1/users.updateOwnBasicInfo" &&
-        (code === "totp-required" || code === "totp-invalid") &&
-        (method === "password" || method === "totp" || method === "email")
-      ) {
-        challenge = method;
-      } else if (path === "v1/login" && (code === "totp-required" || code === "totp-invalid")) {
-        challenge = method === "email" ? "email" : "totp";
+      if (code === "totp-required" || code === "totp-invalid") {
+        if (method === "password" || method === "totp" || method === "email") {
+          challenge = method;
+        } else if (path === "v1/login") {
+          challenge = "totp";
+        }
       }
       throw new RequestError(
         response.status,
@@ -746,7 +1012,12 @@ export class Client {
     return channel?._id || roomId;
   }
 
-  async leaveRoom(room: Pick<Room, "id" | "section" | "private">) {
+  async leaveRoom(room: Pick<Room, "id" | "section" | "private" | "livechat" | "teamMain" | "teamId">) {
+    if (room.livechat) throw new RequestError(400, "error.forbidden");
+    if (room.teamMain && room.teamId) {
+      await this.leaveTeam(room.teamId);
+      return;
+    }
     const endpoint =
       room.section === "direct" ? "v1/im.close" : room.private ? "v1/groups.leave" : "v1/channels.leave";
     await this.request(endpoint, { roomId: room.id });
@@ -764,8 +1035,8 @@ export class Client {
       .map((r) => ({ id: r._id, name: r.name!, label: r.fname || r.name!, private: r.t === "p" }));
   }
 
-  async threadsList(rid: string) {
-    const params = new URLSearchParams({ rid, count: "50" });
+  async threadsList(rid: string, count = 50, offset = 0) {
+    const params = new URLSearchParams({ rid, count: String(count), offset: String(offset) });
     const { threads } = await this.request<{ threads: WireMessage[] }>(
       "v1/chat.getThreadsList?" + params.toString(),
     );
@@ -831,7 +1102,13 @@ export class Client {
     return { messages, hasMore: offset + messages.length < total && messages.length >= count };
   }
 
-  async roomMembers(room: Pick<Room, "id" | "section" | "private">, filter = "", offset = 0, count = 30) {
+  async roomMembers(
+    room: Pick<Room, "id" | "section" | "private" | "livechat">,
+    filter = "",
+    offset = 0,
+    count = 30,
+  ) {
+    if (room.livechat) return { members: [], total: 0, hasMore: false };
     const endpoint =
       room.section === "direct"
         ? "v1/im.members"
@@ -944,8 +1221,11 @@ export class Client {
       redirect: "error",
       signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(15000)]),
     });
-    if (!response.ok || Number(response.headers.get("content-length")) > maxAvatarSize) return "";
-    return avatarData(await response.blob());
+    if (!response.ok || Number(response.headers.get("content-length")) > maxAvatarSize) {
+      await response.body?.cancel();
+      return "";
+    }
+    return readImage(response, maxAvatarSize).catch(() => "");
   }
 
   avatar(me: Identity) {
@@ -1072,6 +1352,886 @@ export class Client {
     return this.request("v1/subscriptions.read", { rid });
   }
 
+  async serverInfo(): Promise<{ version: string; minimumDesktop?: string }> {
+    const info = await this.request<{
+      version?: string;
+      minimumClientVersions?: { desktop?: string };
+    }>("info");
+    return {
+      version: typeof info.version === "string" ? info.version : "",
+      minimumDesktop:
+        typeof info.minimumClientVersions?.desktop === "string"
+          ? info.minimumClientVersions.desktop
+          : undefined,
+    };
+  }
+
+  async publicSettings(): Promise<PublicWorkspaceMeta> {
+    const ids = [
+      "Site_Name",
+      "Accounts_RegistrationForm",
+      "Layout_Terms_of_Service",
+      "Layout_Privacy_Policy",
+      "Layout_Legal_Notice",
+      "E2E_Enable",
+      "Message_Read_Receipt_Enabled",
+      "VideoConf_Default_Provider",
+      "Livechat_enabled",
+      "AutoTranslate_Enabled",
+    ];
+    const params = new URLSearchParams({ _id: ids.join(","), count: String(ids.length) });
+    const res = await this.request<{ settings?: { _id: string; value?: unknown }[] }>(
+      "v1/settings.public?" + params.toString(),
+    );
+    const map = new Map<string, unknown>();
+    for (const s of res.settings ?? []) {
+      if (typeof s?._id === "string") map.set(s._id, s.value);
+    }
+    return {
+      siteName: typeof map.get("Site_Name") === "string" ? (map.get("Site_Name") as string) : "",
+      registrationForm:
+        typeof map.get("Accounts_RegistrationForm") === "string"
+          ? (map.get("Accounts_RegistrationForm") as string)
+          : "Disabled",
+      terms:
+        typeof map.get("Layout_Terms_of_Service") === "string"
+          ? (map.get("Layout_Terms_of_Service") as string)
+          : "",
+      privacy:
+        typeof map.get("Layout_Privacy_Policy") === "string"
+          ? (map.get("Layout_Privacy_Policy") as string)
+          : "",
+      legal:
+        typeof map.get("Layout_Legal_Notice") === "string" ? (map.get("Layout_Legal_Notice") as string) : "",
+      e2eEnabled: map.get("E2E_Enable") === true,
+      readReceiptsEnabled: map.get("Message_Read_Receipt_Enabled") === true,
+      videoConfEnabled: Boolean(map.get("VideoConf_Default_Provider")),
+      livechatEnabled: map.get("Livechat_enabled") === true,
+      autoTranslateEnabled: map.get("AutoTranslate_Enabled") === true,
+    };
+  }
+
+  registerUser(data: { name: string; username: string; email: string; pass: string }) {
+    return this.request("v1/users.register", data);
+  }
+
+  forgotPassword(email: string) {
+    return this.request("v1/users.forgotPassword", { email: email.trim() });
+  }
+
+  async saveRoomSettings(
+    rid: string,
+    settings: {
+      roomName?: string;
+      roomTopic?: string;
+      roomAnnouncement?: string;
+      roomDescription?: string;
+      readOnly?: boolean;
+      encrypted?: boolean;
+    },
+  ) {
+    await this.request("v1/rooms.saveRoomSettings", { rid, ...settings });
+  }
+
+  async archiveRoom(room: Pick<Room, "id" | "private" | "livechat">, archive: boolean) {
+    if (room.livechat) throw new RequestError(400, "error.forbidden");
+    const base = room.private ? "v1/groups." : "v1/channels.";
+    await this.request(base + (archive ? "archive" : "unarchive"), { roomId: room.id });
+  }
+
+  deleteRoom(room: Pick<Room, "id" | "private" | "livechat">) {
+    if (room.livechat) return Promise.reject(new RequestError(400, "error.forbidden"));
+    return this.request(room.private ? "v1/groups.delete" : "v1/channels.delete", { roomId: room.id });
+  }
+
+  cleanRoomHistory(
+    roomId: string,
+    opts: { latest: string; oldest: string; excludePinned?: boolean; filesOnly?: boolean },
+  ) {
+    return this.request("v1/rooms.cleanHistory", {
+      roomId,
+      latest: opts.latest,
+      oldest: opts.oldest,
+      inclusive: true,
+      excludePinned: !!opts.excludePinned,
+      filesOnly: !!opts.filesOnly,
+    });
+  }
+
+  async findOrCreateInvite(rid: string, days = 1, maxUses = 0): Promise<InviteItem> {
+    const res = await this.request<{
+      _id?: string;
+      rid?: string;
+      url?: string;
+      uses?: number;
+      maxUses?: number;
+      days?: number;
+      expires?: Stamp;
+    }>("v1/findOrCreateInvite", { rid, days, maxUses });
+    return {
+      id: res._id || "",
+      rid: res.rid || rid,
+      url: res.url || (res._id ? `${this.base}/invite/${res._id}` : ""),
+      uses: res.uses || 0,
+      maxUses: res.maxUses || maxUses,
+      days: res.days || days,
+      expires: res.expires ? timestamp(res.expires) : 0,
+    };
+  }
+
+  async previewPublicChannel(roomId: string, count = 15): Promise<Message[]> {
+    const params = new URLSearchParams({ roomId, count: String(count) });
+    const res = await this.request<{ messages?: WireMessage[] }>("v1/channels.history?" + params.toString());
+    return Array.isArray(res.messages) ? res.messages.map(decodeMessage).reverse() : [];
+  }
+
+  addRoomsToTeam(teamId: string, rooms: string[]) {
+    return this.request("v1/teams.addRooms", { teamId, rooms });
+  }
+
+  removeRoomFromTeam(teamId: string, roomId: string) {
+    return this.request("v1/teams.removeRoom", { teamId, roomId });
+  }
+
+  leaveTeam(teamId: string, rooms?: string[]) {
+    return this.request("v1/teams.leave", { teamId, ...(rooms?.length ? { rooms } : {}) });
+  }
+
+  saveAutoTranslate(
+    roomId: string,
+    field: "autoTranslate" | "autoTranslateLanguage",
+    value: boolean | string,
+  ) {
+    const typedValue =
+      field === "autoTranslate"
+        ? typeof value === "boolean"
+          ? value
+          : value !== "0" && value !== "false" && value !== ""
+        : String(value);
+    return this.request("v1/autotranslate.saveSettings", { roomId, field, value: typedValue });
+  }
+
+  async translateMessage(messageId: string, targetLanguage?: string): Promise<Message | null> {
+    const res = await this.request<{ message?: WireMessage }>("v1/autotranslate.translateMessage", {
+      messageId,
+      ...(targetLanguage ? { targetLanguage } : {}),
+    });
+    return res.message?._id ? decodeMessage(res.message) : null;
+  }
+
+  async getUserPreferences(): Promise<ServerUserPreferences> {
+    const res = await this.request<{ preferences?: Record<string, unknown> }>("v1/users.getPreferences");
+    const p = res.preferences ?? {};
+    return {
+      autoImageLoad: p.autoImageLoad !== false,
+      collapseMediaByDefault: p.collapseMediaByDefault === true,
+      desktopNotifications: typeof p.desktopNotifications === "string" ? p.desktopNotifications : "all",
+      emailNotificationMode:
+        typeof p.emailNotificationMode === "string" ? p.emailNotificationMode : "mentions",
+      enableAutoAway: p.enableAutoAway !== false,
+      idleTimeLimit: typeof p.idleTimeLimit === "number" ? p.idleTimeLimit : 300,
+    };
+  }
+
+  setUserPreferences(data: Partial<ServerUserPreferences>) {
+    return this.request("v1/users.setPreferences", { userId: this.uid, data });
+  }
+
+  returnInquiryToQueue(roomId: string, departmentId?: string) {
+    return this.request("v1/livechat/inquiries.returnAsInquiry", {
+      roomId,
+      ...(departmentId ? { departmentId } : {}),
+    });
+  }
+
+  async forwardLivechatRoom(roomId: string, usernameOrId: string) {
+    let userId = usernameOrId.trim();
+    if (!userId) throw new RequestError(400, "error.invalidResponse");
+    try {
+      const info = await this.userInfo(userId);
+      if (info.id) userId = info.id;
+    } catch {
+      // Allow passing a raw agent _id when username lookup does not match.
+    }
+    return this.request("v1/livechat/room.forward", { roomId, userId, clientAction: true });
+  }
+
+  async cannedResponses(text = ""): Promise<CannedResponseItem[]> {
+    const params = new URLSearchParams({ count: "25" });
+    if (text.trim()) params.set("text", text.trim());
+    const res = await this.request<{
+      cannedResponses?: { _id: string; shortcut?: string; text?: string }[];
+    }>("v1/canned-responses?" + params.toString());
+    return Array.isArray(res.cannedResponses)
+      ? res.cannedResponses.map((c) => ({
+          id: c._id,
+          shortcut: c.shortcut || "",
+          text: c.text || "",
+        }))
+      : [];
+  }
+
+  async listInvites(): Promise<InviteItem[]> {
+    const res =
+      await this.request<
+        { _id: string; rid?: string; uses?: number; maxUses?: number; days?: number; expires?: Stamp }[]
+      >("v1/listInvites");
+    return Array.isArray(res)
+      ? res.map((i) => ({
+          id: i._id,
+          rid: i.rid || "",
+          url: `${this.base}/invite/${i._id}`,
+          uses: i.uses || 0,
+          maxUses: i.maxUses || 0,
+          days: i.days || 0,
+          expires: i.expires ? timestamp(i.expires) : 0,
+        }))
+      : [];
+  }
+
+  removeInvite(id: string) {
+    return this.request("v1/removeInvite/" + encodeURIComponent(id), undefined, undefined, "DELETE");
+  }
+
+  async moderationReports(): Promise<ModerationReportItem[]> {
+    const res = await this.request<{
+      reports?: {
+        userId?: string;
+        username?: string;
+        name?: string;
+        count?: number;
+        message?: string;
+      }[];
+    }>("v1/moderation.reportsByUsers?count=25");
+    return Array.isArray(res.reports)
+      ? res.reports
+          .filter((r) => typeof r.userId === "string" && r.userId)
+          .map((r) => ({
+            userId: r.userId!,
+            username: r.username || "",
+            name: r.name || r.username || r.userId!,
+            count: r.count || 0,
+            lastMessage: r.message || "",
+          }))
+      : [];
+  }
+
+  dismissModerationReports(userId: string) {
+    return this.request("v1/moderation.dismissReports", { userId });
+  }
+
+  saveRoomNotification(
+    roomId: string,
+    notifications: {
+      disableNotifications?: "0" | "1";
+      desktopNotifications?: string;
+      mobilePushNotifications?: string;
+      emailNotifications?: string;
+    },
+  ) {
+    return this.request("v1/rooms.saveNotification", { roomId, notifications });
+  }
+
+  hideRoom(room: Pick<Room, "id" | "section" | "private" | "livechat">) {
+    if (room.livechat) return Promise.reject(new RequestError(400, "error.forbidden"));
+    const endpoint =
+      room.section === "direct" ? "v1/im.close" : room.private ? "v1/groups.close" : "v1/channels.close";
+    return this.request(endpoint, { roomId: room.id });
+  }
+
+  inviteUser(room: Pick<Room, "id" | "private" | "livechat">, userId: string) {
+    if (room.livechat) return Promise.reject(new RequestError(400, "error.forbidden"));
+    return this.request(room.private ? "v1/groups.invite" : "v1/channels.invite", {
+      roomId: room.id,
+      userId,
+    });
+  }
+
+  kickUser(room: Pick<Room, "id" | "private" | "livechat">, userId: string) {
+    if (room.livechat) return Promise.reject(new RequestError(400, "error.forbidden"));
+    return this.request(room.private ? "v1/groups.kick" : "v1/channels.kick", { roomId: room.id, userId });
+  }
+
+  muteUser(roomId: string, username: string, mute: boolean) {
+    return this.request(mute ? "v1/rooms.muteUser" : "v1/rooms.unmuteUser", { roomId, username });
+  }
+
+  setMemberRole(
+    room: Pick<Room, "id" | "private" | "livechat">,
+    userId: string,
+    role: "moderator" | "owner",
+    add: boolean,
+  ) {
+    if (room.livechat) return Promise.reject(new RequestError(400, "error.forbidden"));
+    const prefix = room.private ? "v1/groups." : "v1/channels.";
+    const action = (add ? "add" : "remove") + (role === "owner" ? "Owner" : "Moderator");
+    return this.request(prefix + action, { roomId: room.id, userId });
+  }
+
+  blockUser(rid: string, blocked: string, block: boolean) {
+    return this.request("v1/im.blockUser", { roomId: rid, blocked, block });
+  }
+
+  ignoreUser(rid: string, userId: string, ignore: boolean) {
+    const params = new URLSearchParams({ rid, userId, ignore: String(ignore) });
+    return this.request("v1/chat.ignoreUser?" + params.toString());
+  }
+
+  async roomFiles(
+    room: Pick<Room, "id" | "section" | "private" | "livechat">,
+    query = "",
+    typeGroup = "",
+    offset = 0,
+    count = 25,
+  ): Promise<{ files: RoomFileItem[]; hasMore: boolean }> {
+    if (room.livechat) return { files: [], hasMore: false };
+    const endpoint =
+      room.section === "direct" ? "v1/im.files" : room.private ? "v1/groups.files" : "v1/channels.files";
+    const params = new URLSearchParams({ roomId: room.id, count: String(count), offset: String(offset) });
+    if (query.trim()) params.set("name", query.trim());
+    if (typeGroup && typeGroup !== "all") params.set("typeGroup", typeGroup);
+    const res = await this.request<{
+      files?: {
+        _id: string;
+        name?: string;
+        type?: string;
+        typeGroup?: string;
+        size?: number;
+        url?: string;
+        uploadedAt?: Stamp;
+        user?: { username?: string };
+        description?: string;
+      }[];
+      total?: number;
+    }>(endpoint + "?" + params.toString());
+    const files: RoomFileItem[] = Array.isArray(res.files)
+      ? res.files
+          .filter((f) => typeof f?._id === "string")
+          .map((f) => {
+            const safeName = f.name || "file";
+            const canonical = `/file-upload/${encodeURIComponent(f._id)}/${encodeURIComponent(safeName)}`;
+            const safeUrl = f.url && imageURL(this.base, f.url) ? f.url : canonical;
+            return {
+              id: f._id,
+              name: safeName,
+              type: f.type || "",
+              typeGroup: f.typeGroup || "other",
+              size: typeof f.size === "number" ? f.size : 0,
+              url: safeUrl,
+              uploadedAt: f.uploadedAt ? timestamp(f.uploadedAt) : 0,
+              username: f.user?.username,
+              description: f.description,
+            };
+          })
+      : [];
+    const total = typeof res.total === "number" ? res.total : offset + files.length;
+    return { files, hasMore: offset + files.length < total && files.length >= count };
+  }
+
+  async mentionedMessages(roomId: string, offset = 0, count = 25) {
+    const params = new URLSearchParams({ roomId, count: String(count), offset: String(offset) });
+    const res = await this.request<{ messages?: WireMessage[]; total?: number }>(
+      "v1/chat.getMentionedMessages?" + params.toString(),
+    );
+    const messages = Array.isArray(res.messages) ? res.messages.map(decodeMessage) : [];
+    const total = typeof res.total === "number" ? res.total : offset + messages.length;
+    return { messages, hasMore: offset + messages.length < total && messages.length >= count };
+  }
+
+  async directory(type: "users" | "channels" | "teams", text = "", offset = 0, count = 25) {
+    const params = new URLSearchParams({ type, count: String(count), offset: String(offset) });
+    if (text.trim()) params.set("text", text.trim());
+    if (type === "users") params.set("workspace", "local");
+    const res = await this.request<{
+      result?: {
+        _id: string;
+        name?: string;
+        fname?: string;
+        username?: string;
+        topic?: string;
+        usersCount?: number;
+        t?: string;
+      }[];
+      total?: number;
+    }>("v1/directory?" + params.toString());
+    const items: DirectoryItem[] = Array.isArray(res.result)
+      ? res.result
+          .filter((r) => typeof r?._id === "string")
+          .map((r) => ({
+            id: r._id,
+            name: r.fname || r.name || r.username || r._id,
+            username: r.username,
+            topic: r.topic || "",
+            usersCount: typeof r.usersCount === "number" ? r.usersCount : undefined,
+            private: r.t === "p",
+            type,
+          }))
+      : [];
+    const total = typeof res.total === "number" ? res.total : offset + items.length;
+    return { items, hasMore: offset + items.length < total && items.length >= count };
+  }
+
+  async getMessage(msgId: string): Promise<Message | null> {
+    const res = await this.request<{ message?: WireMessage }>(
+      "v1/chat.getMessage?msgId=" + encodeURIComponent(msgId),
+    );
+    return res.message?._id ? decodeMessage(res.message) : null;
+  }
+
+  async historyAround(rid: string, aroundId: string) {
+    const params = new URLSearchParams({ roomId: rid, count: "50", aroundId });
+    const res = await this.request<{ messages?: WireMessage[] }>("v1/rooms.history?" + params.toString());
+    return Array.isArray(res.messages)
+      ? res.messages.filter((m) => !m.tmid || m.tshow).map(decodeMessage)
+      : [];
+  }
+
+  async historyAtDate(room: Pick<Room, "id" | "section" | "private" | "livechat">, timeMs: number) {
+    const latest = new Date(timeMs + 86_400_000).toISOString();
+    const endpoint = room.livechat
+      ? "v1/rooms.history"
+      : room.section === "direct"
+        ? "v1/im.history"
+        : room.private
+          ? "v1/groups.history"
+          : "v1/channels.history";
+    const params = new URLSearchParams({ roomId: room.id, count: "50" });
+    if (!room.livechat) params.set("latest", latest);
+    const res = await this.request<{ messages?: WireMessage[] }>(endpoint + "?" + params.toString());
+    return Array.isArray(res.messages)
+      ? res.messages.filter((m) => !m.tmid || m.tshow).map(decodeMessage)
+      : [];
+  }
+
+  async createDiscussion(prid: string, name: string, pmid?: string, reply?: string) {
+    const res = await this.request<{ discussion?: { _id?: string } }>("v1/rooms.createDiscussion", {
+      prid,
+      t_name: name.trim(),
+      ...(pmid ? { pmid } : {}),
+      ...(reply?.trim() ? { reply: reply.trim() } : {}),
+    });
+    return res.discussion?._id ?? "";
+  }
+
+  async roomDiscussions(
+    roomId: string,
+    text = "",
+    offset = 0,
+    count = 25,
+  ): Promise<{ items: DiscussionItem[]; hasMore: boolean }> {
+    const params = new URLSearchParams({ roomId, count: String(count), offset: String(offset) });
+    if (text.trim()) params.set("text", text.trim());
+    const res = await this.request<{
+      discussions?: {
+        _id: string;
+        fname?: string;
+        name?: string;
+        prid?: string;
+        msgs?: number;
+        lm?: Stamp;
+      }[];
+      total?: number;
+    }>("v1/rooms.getDiscussions?" + params.toString());
+    const items: DiscussionItem[] = Array.isArray(res.discussions)
+      ? res.discussions
+          .filter((d) => typeof d?._id === "string")
+          .map((d) => ({
+            id: d._id,
+            name: d.fname || d.name || d._id,
+            prid: d.prid || roomId,
+            msgs: typeof d.msgs === "number" ? d.msgs : 0,
+            lastMessageTime: d.lm ? timestamp(d.lm) : 0,
+          }))
+      : [];
+    const total = typeof res.total === "number" ? res.total : offset + items.length;
+    return { items, hasMore: offset + items.length < total && items.length >= count };
+  }
+
+  async createTeam(name: string, isPrivate: boolean, members: string[] = []) {
+    const res = await this.request<{ team?: { _id?: string; roomId?: string } }>("v1/teams.create", {
+      name: name.trim(),
+      type: isPrivate ? 1 : 0,
+      ...(members.length ? { members } : {}),
+    });
+    return res.team?.roomId || "";
+  }
+
+  async teamRooms(teamId: string, filter = "") {
+    const params = new URLSearchParams({ teamId, count: "50" });
+    if (filter.trim()) params.set("filter", filter.trim());
+    const res = await this.request<{
+      rooms?: { _id: string; name?: string; fname?: string; t?: string; topic?: string }[];
+    }>("v1/teams.listRooms?" + params.toString());
+    return Array.isArray(res.rooms)
+      ? res.rooms.map((r) => ({
+          id: r._id,
+          name: r.fname || r.name || r._id,
+          private: r.t === "p",
+          topic: r.topic || "",
+        }))
+      : [];
+  }
+
+  reportMessage(messageId: string, description: string) {
+    return this.request("v1/chat.reportMessage", { messageId, description: description.trim() });
+  }
+
+  async readReceipts(messageId: string): Promise<ReadReceiptItem[]> {
+    const res = await this.request<{
+      receipts?: { _id?: string; userId?: string; ts?: Stamp; user?: { username?: string; name?: string } }[];
+    }>("v1/chat.getMessageReadReceipts?messageId=" + encodeURIComponent(messageId));
+    return Array.isArray(res.receipts)
+      ? res.receipts.map((r, i) => ({
+          id: r._id || String(i),
+          userId: r.userId || "",
+          username: r.user?.username || "",
+          name: r.user?.name || r.user?.username || "",
+          ts: r.ts ? timestamp(r.ts) : 0,
+        }))
+      : [];
+  }
+
+  async commandsList(): Promise<SlashCommandItem[]> {
+    const res = await this.request<{
+      commands?: { command?: string; params?: string; description?: string }[];
+    }>("v1/commands.list?count=100");
+    return Array.isArray(res.commands)
+      ? res.commands
+          .filter((c) => typeof c?.command === "string" && c.command)
+          .map((c) => ({ command: c.command!, params: c.params, description: c.description }))
+      : [];
+  }
+
+  runCommand(command: string, roomId: string, params = "", tmid?: string) {
+    return this.request("v1/commands.run", {
+      command: command.replace(/^\//, ""),
+      roomId,
+      params,
+      ...(tmid ? { tmid } : {}),
+    });
+  }
+
+  async customEmojis(): Promise<CustomEmojiItem[]> {
+    const res = await this.request<{
+      emojis?: { update?: { name?: string; aliases?: string[]; extension?: string }[] };
+    }>("v1/emoji-custom.list");
+    const list = res.emojis?.update;
+    return Array.isArray(list)
+      ? list
+          .filter((e) => typeof e?.name === "string" && e.name)
+          .map((e) => ({
+            name: e.name!,
+            aliases: Array.isArray(e.aliases) ? e.aliases : [],
+            extension: e.extension || "png",
+          }))
+      : [];
+  }
+
+  async customStatuses(): Promise<CustomStatusItem[]> {
+    const res = await this.request<{
+      statuses?: { _id?: string; name?: string; statusType?: string }[];
+    }>("v1/custom-user-status.list?count=50");
+    return Array.isArray(res.statuses)
+      ? res.statuses
+          .filter((s) => typeof s?.name === "string" && s.name)
+          .map((s) => ({
+            id: s._id || s.name!,
+            name: s.name!,
+            statusType: presences.find((p) => p === s.statusType) ?? "online",
+          }))
+      : [];
+  }
+
+  // E2EE REST endpoints
+  async fetchE2EKeys(): Promise<{ publicKey: string; privateKey: string } | null> {
+    const res = await this.request<{ public_key?: string; private_key?: string }>("v1/e2e.fetchMyKeys");
+    if (
+      typeof res.public_key === "string" &&
+      res.public_key &&
+      typeof res.private_key === "string" &&
+      res.private_key
+    ) {
+      return { publicKey: res.public_key, privateKey: res.private_key };
+    }
+    return null;
+  }
+
+  setE2EKeys(public_key: string, private_key: string) {
+    return this.request("v1/e2e.setUserPublicAndPrivateKeys", { public_key, private_key });
+  }
+
+  resetOwnE2EKey(verification?: Verification) {
+    return this.request("v1/users.resetE2EKey", {}, verification);
+  }
+
+  setRoomKeyID(rid: string, keyID: string) {
+    return this.request("v1/e2e.setRoomKeyID", { rid, keyID });
+  }
+
+  updateGroupKey(rid: string, uid: string, key: string) {
+    return this.request("v1/e2e.updateGroupKey", { rid, uid, key });
+  }
+
+  acceptSuggestedGroupKey(rid: string) {
+    return this.request("v1/e2e.acceptSuggestedGroupKey", { rid });
+  }
+
+  async getUsersOfRoomWithoutKey(rid: string): Promise<{ id: string; publicKey: string }[]> {
+    const res = await this.request<{ users?: { _id?: string; e2e?: { public_key?: string } }[] }>(
+      "v1/e2e.getUsersOfRoomWithoutKey?rid=" + encodeURIComponent(rid),
+    );
+    return Array.isArray(res.users)
+      ? res.users
+          .filter((u) => typeof u?._id === "string" && typeof u?.e2e?.public_key === "string")
+          .map((u) => ({ id: u._id!, publicKey: u.e2e!.public_key! }))
+      : [];
+  }
+
+  provideUsersSuggestedGroupKeys(usersSuggestedGroupKeys: Record<string, { _id: string; key: string }[]>) {
+    return this.request("v1/e2e.provideUsersSuggestedGroupKeys", { usersSuggestedGroupKeys });
+  }
+
+  async sendEncrypted(
+    rid: string,
+    id: string,
+    content: EncryptedContent,
+    thread?: { tmid: string; tshow?: boolean },
+  ) {
+    const payload = {
+      _id: id,
+      rid,
+      t: "e2e",
+      content,
+      ...(thread ? { tmid: thread.tmid, ...(thread.tshow ? { tshow: true } : {}) } : {}),
+    };
+    const result = await this.request<{ message: WireMessage }>("v1/chat.sendMessage", { message: payload });
+    if (result.message?._id !== id || result.message.rid !== rid) {
+      throw new RequestError(0, "error.mismatch");
+    }
+    return decodeMessage(result.message);
+  }
+
+  // Account Security: Sessions, PATs, Email 2FA
+  async listSessions(offset = 0, count = 25): Promise<SessionDevice[]> {
+    const res = await this.request<{
+      sessions?: {
+        sessionId?: string;
+        _id?: string;
+        ip?: string;
+        current?: boolean;
+        loginAt?: Stamp;
+        device?: { name?: string; os?: { name?: string } };
+      }[];
+    }>(`v1/sessions/list?count=${count}&offset=${offset}`);
+    return Array.isArray(res.sessions)
+      ? res.sessions.map((s, idx) => ({
+          id: s.sessionId || s._id || String(idx),
+          deviceName: s.device?.name || "Desktop",
+          osName: s.device?.os?.name || "",
+          ip: s.ip || "",
+          loginAt: s.loginAt ? timestamp(s.loginAt) : 0,
+          current: Boolean(s.current),
+        }))
+      : [];
+  }
+
+  logoutSession(sessionId: string) {
+    return this.request("v1/sessions/logout.me", { sessionId });
+  }
+
+  async listPATs(): Promise<PersonalAccessToken[]> {
+    const res = await this.request<{
+      tokens?: { name?: string; lastTokenPart?: string; createdAt?: Stamp; bypassTwoFactor?: boolean }[];
+    }>("v1/users.getPersonalAccessTokens");
+    return Array.isArray(res.tokens)
+      ? res.tokens
+          .filter((tk) => typeof tk?.name === "string")
+          .map((tk) => ({
+            name: tk.name!,
+            lastTokenPart: tk.lastTokenPart || "",
+            createdAt: tk.createdAt ? timestamp(tk.createdAt) : 0,
+            bypassTwoFactor: !!tk.bypassTwoFactor,
+          }))
+      : [];
+  }
+
+  async generatePAT(
+    tokenName: string,
+    bypassTwoFactor = false,
+    verification?: Verification,
+  ): Promise<string> {
+    const res = await this.request<{ token?: string }>(
+      "v1/users.generatePersonalAccessToken",
+      { tokenName: tokenName.trim(), bypassTwoFactor },
+      verification,
+    );
+    return res.token || "";
+  }
+
+  removePAT(tokenName: string, verification?: Verification) {
+    return this.request("v1/users.removePersonalAccessToken", { tokenName }, verification);
+  }
+
+  toggleEmail2FA(enable: boolean) {
+    return this.request(enable ? "v1/users.2fa.enableEmail" : "v1/users.2fa.disableEmail", {});
+  }
+
+  // Video Conferences
+  async listVideoConferences(roomId: string): Promise<VideoConferenceItem[]> {
+    const res = await this.request<{
+      data?: {
+        _id: string;
+        rid?: string;
+        status?: number;
+        providerName?: string;
+        url?: string;
+        createdAt?: Stamp;
+      }[];
+    }>("v1/video-conference.list?roomId=" + encodeURIComponent(roomId) + "&count=20");
+    return Array.isArray(res.data)
+      ? res.data.map((item) => ({
+          id: item._id,
+          rid: item.rid || roomId,
+          status: typeof item.status === "number" ? item.status : 0,
+          providerName: item.providerName || "Video",
+          url: item.url,
+          createdAt: item.createdAt ? timestamp(item.createdAt) : 0,
+        }))
+      : [];
+  }
+
+  async startVideoConference(roomId: string): Promise<{ callId: string; url?: string }> {
+    const res = await this.request<{ data?: { callId?: string; url?: string } }>(
+      "v1/video-conference.start",
+      {
+        roomId,
+      },
+    );
+    return { callId: res.data?.callId || "", url: res.data?.url };
+  }
+
+  async joinVideoConference(callId: string): Promise<string> {
+    const res = await this.request<{ url?: string }>("v1/video-conference.join", { callId });
+    return res.url || "";
+  }
+
+  // Omnichannel Livechat Agent
+  setLivechatAgentStatus(status: "available" | "not-available") {
+    return this.request("v1/livechat/agent.status", { status });
+  }
+
+  async queuedInquiries(): Promise<LivechatInquiry[]> {
+    const res = await this.request<{
+      inquiries?: { _id: string; rid?: string; name?: string; message?: string; ts?: Stamp }[];
+    }>("v1/livechat/inquiries.queuedForUser?count=25");
+    return Array.isArray(res.inquiries)
+      ? res.inquiries.map((q) => ({
+          id: q._id,
+          rid: q.rid || "",
+          name: q.name || "Visitor",
+          message: q.message || "",
+          ts: q.ts ? timestamp(q.ts) : 0,
+        }))
+      : [];
+  }
+
+  takeInquiry(inquiryId: string) {
+    return this.request("v1/livechat/inquiries.take", { inquiryId });
+  }
+
+  closeLivechatRoom(rid: string, comment = "") {
+    return this.request("v1/livechat/room.closeByUser", { rid, ...(comment ? { comment } : {}) });
+  }
+
+  // Admin Overview (role-gated)
+  async adminStats(): Promise<AdminStatsSummary> {
+    const res = await this.request<{
+      version?: string;
+      totalUsers?: number;
+      onlineUsers?: number;
+      totalRooms?: number;
+      totalMessages?: number;
+    }>("v1/statistics?refresh=false");
+    return {
+      version: res.version || "",
+      totalUsers: res.totalUsers || 0,
+      onlineUsers: res.onlineUsers || 0,
+      totalRooms: res.totalRooms || 0,
+      totalMessages: res.totalMessages || 0,
+    };
+  }
+
+  async adminUsers(query = "", offset = 0, count = 25): Promise<AdminUserItem[]> {
+    const q = query.trim().toLowerCase();
+    const params = new URLSearchParams({
+      count: String(q ? Math.max(count, 100) : count),
+      offset: String(offset),
+    });
+    const res = await this.request<{
+      users?: { _id: string; username?: string; name?: string; active?: boolean; roles?: string[] }[];
+    }>("v1/users.list?" + params.toString());
+    const mapped = Array.isArray(res.users)
+      ? res.users.map((u) => ({
+          id: u._id,
+          username: u.username || "",
+          name: u.name || u.username || "",
+          active: u.active !== false,
+          roles: Array.isArray(u.roles) ? u.roles : [],
+        }))
+      : [];
+    if (!q) return mapped;
+    return mapped.filter((u) => u.username.toLowerCase().includes(q) || u.name.toLowerCase().includes(q));
+  }
+
+  adminSetUserActive(userId: string, activeStatus: boolean) {
+    return this.request("v1/users.setActiveStatus", { userId, activeStatus });
+  }
+
+  async adminRooms(filter = "", offset = 0, count = 25): Promise<AdminRoomItem[]> {
+    const params = new URLSearchParams({ count: String(count), offset: String(offset) });
+    if (filter.trim()) params.set("filter", filter.trim());
+    const res = await this.request<{
+      rooms?: {
+        _id: string;
+        name?: string;
+        fname?: string;
+        t?: string;
+        usersCount?: number;
+        msgs?: number;
+        archived?: boolean;
+      }[];
+    }>("v1/rooms.adminRooms?" + params.toString());
+    return Array.isArray(res.rooms)
+      ? res.rooms.map((r) => ({
+          id: r._id,
+          name: r.fname || r.name || r._id,
+          t: r.t || "c",
+          usersCount: r.usersCount || 0,
+          msgs: r.msgs || 0,
+          archived: !!r.archived,
+        }))
+      : [];
+  }
+
+  async adminSettings(filter = "", offset = 0, count = 30): Promise<AdminSettingItem[]> {
+    const q = filter.trim().toLowerCase();
+    const params = new URLSearchParams({
+      count: String(q ? Math.max(count, 200) : count),
+      offset: String(offset),
+    });
+    const res = await this.request<{ settings?: { _id: string; type?: string; value?: unknown }[] }>(
+      "v1/settings?" + params.toString(),
+    );
+    const mapped = Array.isArray(res.settings)
+      ? res.settings.map((s) => ({
+          id: s._id,
+          type: s.type || "",
+          value: typeof s.value === "string" ? s.value : JSON.stringify(s.value ?? ""),
+        }))
+      : [];
+    return q ? mapped.filter((s) => s.id.toLowerCase().includes(q)) : mapped;
+  }
+
   subscribe(events: ChatEvents) {
     return new LiveConnection(this.base, this.uid, this.token, events);
   }
@@ -1090,6 +2250,7 @@ export type Status = "connecting" | "connected" | "reconnecting" | "limited" | "
 interface ChatEvents {
   status: (status: Status) => void;
   activity: (args: unknown) => void;
+  threadActivity?: (tmid: string, args: unknown) => void;
   presence: (status?: Presence, text?: string) => void;
   authenticated: () => void;
   message: (message: Message) => void;
@@ -1165,13 +2326,13 @@ export class LiveConnection {
     });
   }
 
-  publishActivity(rid: string, name: string, actions: string[]) {
+  publishActivity(rid: string, name: string, actions: string[], tmid?: string) {
     if (!this.authenticated || !rid || !name) return;
     this.write({
       msg: "method",
       method: "stream-notify-room",
       id: "action-" + ++this.sequence,
-      params: [rid + "/user-activity", name, actions, {}],
+      params: [rid + "/user-activity", name, actions, tmid ? { tmid } : {}],
     });
   }
 
@@ -1217,12 +2378,42 @@ export class LiveConnection {
     };
   }
 
+  private isAuthExpiredError(err: unknown): boolean {
+    if (!err || typeof err !== "object") return true;
+    const obj = err as { error?: unknown; reason?: unknown; message?: unknown };
+    const code = obj.error;
+    if (code === 429 || code === "too-many-requests" || (typeof code === "number" && code >= 500)) {
+      return false;
+    }
+    if (code === 403 || code === 401 || code === "not-authorized" || code === "error-invalid-user") {
+      return true;
+    }
+    const reason = typeof obj.reason === "string" ? obj.reason : "";
+    const message = typeof obj.message === "string" ? obj.message : "";
+    const text = `${reason} ${message}`.toLowerCase();
+    if (/too many|rate limit|temporar|timeout|try again|unavailable/.test(text)) return false;
+    return true;
+  }
+
   private receive(f: Frame) {
     if (f.msg === "ping") this.write({ msg: "pong", id: f.id });
     if (f.msg === "connected")
       this.write({ msg: "method", method: "login", id: "login", params: [{ resume: this.token }] });
     if (f.msg === "result" && f.id === "login") {
-      if (f.error || f.result?.id !== this.uid) {
+      if (f.error) {
+        if (this.isAuthExpiredError(f.error)) {
+          this.stop();
+          this.events.status("expired");
+        } else {
+          this.disconnect();
+          if (!this.stopped) {
+            this.timer = setTimeout(() => this.connect(), Math.min(30000, 1200 * 2 ** this.attempt++));
+            this.events.status("reconnecting");
+          }
+        }
+        return;
+      }
+      if (f.result?.id !== this.uid) {
         this.stop();
         this.events.status("expired");
         return;
@@ -1244,6 +2435,12 @@ export class LiveConnection {
         name: "stream-notify-user",
         id: "subs",
         params: [this.uid + "/subscriptions-changed", false],
+      });
+      this.write({
+        msg: "sub",
+        name: "stream-notify-user",
+        id: "rooms",
+        params: [this.uid + "/rooms-changed", false],
       });
       this.write({
         msg: "sub",
@@ -1272,7 +2469,14 @@ export class LiveConnection {
       f.collection === "stream-notify-room" &&
       fields?.eventName === this.rid + "/user-activity"
     ) {
-      this.events.activity(fields.args);
+      const meta = Array.isArray(fields.args)
+        ? (fields.args[2] as { tmid?: unknown } | undefined)
+        : undefined;
+      if (typeof meta?.tmid === "string" && meta.tmid) {
+        this.events.threadActivity?.(meta.tmid, fields.args);
+      } else {
+        this.events.activity(fields.args);
+      }
     }
     if (
       this.deleteSub &&
@@ -1288,7 +2492,11 @@ export class LiveConnection {
       const change = decodePresence(fields.args?.[0]);
       if (change) this.events.presence(change.status, change.text);
     }
-    if (f.collection === "stream-notify-user" && fields?.eventName === this.uid + "/subscriptions-changed") {
+    if (
+      f.collection === "stream-notify-user" &&
+      (fields?.eventName === this.uid + "/subscriptions-changed" ||
+        fields?.eventName === this.uid + "/rooms-changed")
+    ) {
       this.events.refreshRooms();
     }
     if (f.collection === "stream-notify-user" && fields?.eventName === this.uid + "/notification") {
@@ -1320,7 +2528,21 @@ export class LiveConnection {
     this.roomSub = "";
     this.activitySub = "";
     this.deleteSub = "";
-    socket?.close();
+    if (socket) {
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.onclose = null;
+      socket.onerror = null;
+      socket.close();
+    }
+  }
+
+  reconnect() {
+    clearTimeout(this.timer);
+    this.disconnect();
+    this.stopped = false;
+    this.attempt = 0;
+    this.connect();
   }
 
   stop() {

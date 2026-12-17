@@ -10,6 +10,13 @@ import { emailAddresses, exportAccess, exportJSON, validDates } from "./src/expo
 import { imageURL, maxAttachmentBytes, readImage } from "./src/images";
 import { trayFrame, trayModes } from "./src/tray";
 import {
+  encryptE2EContent,
+  encryptPrivateKeyJwk,
+  generateRoomSessionKey,
+  generateUserKeyPair,
+  wrapRoomKeyForPublicKey,
+} from "./src/e2e";
+import {
   combineBadges,
   decodeMessage,
   decodePresence,
@@ -2941,4 +2948,997 @@ test("persists auto-away preference, clears offline cache and enforces edit/dele
   await app.press("id:clear-cache");
   await app.waitFor(`text:${zh.idle.cacheCleared}`);
   expect(app.storage()["rocket-chat-nsh.idle.v1"]).toBe("10");
+});
+
+test("unlocks E2EE rooms, decrypts real rc.v2.aes-sha2 messages, encrypts sends and wipes keys on lock", async () => {
+  const passphrase = "amber-cedar-falcon-maple-quartz-river";
+  const pair = await generateUserKeyPair();
+  const publicKey = JSON.stringify(pair.publicJwk);
+  const privateKey = JSON.stringify(await encryptPrivateKeyJwk(user._id, pair.privateJwk, passphrase));
+  const roomSession = await generateRoomSessionKey();
+  const wrappedRoomKey = await wrapRoomKeyForPublicKey(publicKey, roomSession.keyId, roomSession.jwkString);
+  const cipherMsg = await encryptE2EContent(roomSession.key, roomSession.keyId, "Top secret UI message");
+  const sentPayloads: Record<string, unknown>[] = [];
+
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "rooms.get"]: {
+        body: {
+          update: [
+            { _id: "one", t: "c", name: "Lobby" },
+            { _id: "two", t: "p", name: "Vault", encrypted: true, e2eKeyId: roomSession.keyId },
+          ],
+        },
+      },
+      [v1 + "subscriptions.get"]: {
+        body: {
+          update: [
+            { rid: "one", roles: ["owner"] },
+            { rid: "two", roles: ["owner"], E2EKey: wrappedRoomKey },
+          ],
+        },
+      },
+      [v1 + "rooms.history?*"]: (req) => {
+        const rid = new URL(req.url).searchParams.get("roomId");
+        if (rid === "two") {
+          return {
+            body: {
+              messages: [
+                { _id: "sec1", rid: "two", t: "e2e", msg: "", content: cipherMsg, ts: 200, u: user },
+              ],
+            },
+          };
+        }
+        return { body: { messages: [{ _id: "a", rid: "one", msg: "Welcome", ts: 100, u: user }] } };
+      },
+      [v1 + "e2e.fetchMyKeys"]: { body: { public_key: publicKey, private_key: privateKey } },
+      ["POST " + v1 + "chat.sendMessage"]: (req) => {
+        const { message } = JSON.parse(req.body!);
+        sentPayloads.push(message);
+        return { body: { message: { ...message, ts: 300, u: user } } };
+      },
+    },
+  });
+  await login(app);
+  await app.press("id:room-two");
+  await app.waitFor("id:e2e-open-dialog");
+  expect(app.texts().some((s) => s.includes("Top secret UI message"))).toBe(false);
+
+  // Unlock E2EE via passphrase dialog -> existing message decrypts in place
+  await app.press("id:e2e-open-dialog");
+  await app.waitFor("id:e2e-dialog");
+  await app.type("id:e2e-passphrase", passphrase);
+  await app.press("id:e2e-submit");
+  await app.waitUntil(() => !app.shows("id:e2e-dialog"));
+  await app.waitFor("text:Top secret UI message");
+
+  // Sending in encrypted room posts rc.v2.aes-sha2 ciphertext without plaintext leakage
+  await app.type("id:composer", "Encrypted reply 42");
+  await app.press("id:send");
+  await app.waitUntil(() => sentPayloads.length === 1);
+  expect(sentPayloads[0].t).toBe("e2e");
+  expect((sentPayloads[0].content as { algorithm?: string }).algorithm).toBe("rc.v2.aes-sha2");
+  expect(JSON.stringify(sentPayloads[0])).not.toContain("Encrypted reply 42");
+  await app.waitFor("text:Encrypted reply 42");
+
+  // Locking E2EE in Security tab wipes memory keys and restores locked banner
+  await app.press("id:account");
+  await app.press("id:profile");
+  await app.waitFor("id:settings");
+  await app.press("id:settings-security");
+  await app.waitFor("id:security-e2e-lock");
+  await app.press("id:security-e2e-lock");
+  await app.press("id:settings-close");
+  await app.waitFor("id:e2e-open-dialog");
+});
+
+test("routes known deep links directly and prompts confirmation for unknown hosts", async () => {
+  const app = await signedIn();
+  await app.waitFor("text:Welcome");
+
+  // Known workspace deep link switches room immediately
+  await app.openWithUrl("rocketchat://room?host=chat.example.org/tenant&rid=two");
+  await app.waitUntil(() => app.shows("id:e2e-open-dialog") || app.texts().includes("Secret"));
+
+  // Unknown host deep link requires explicit confirmation before opening Sign-In
+  await app.openWithUrl("rocketchat://room?host=team.example.net&rid=r99");
+  await app.waitFor("id:deeplink-confirm");
+  await app.press("id:deeplink-allow");
+  await app.waitFor("id:server");
+  expect(app.value("id:server")).toBe("https://team.example.net");
+});
+
+test("supports room files, mentions, discussions, video conference, room settings and hide room", async () => {
+  const notifCalls: Record<string, unknown>[] = [];
+  const roomSaveCalls: Record<string, unknown>[] = [];
+  const hiddenRooms: string[] = [];
+  const roomsList: Record<string, unknown>[] = [
+    { _id: "one", t: "c", name: "Lobby", topic: "Old topic" },
+    { _id: "two", t: "c", name: "Backup" },
+  ];
+  const subsList: Record<string, unknown>[] = [
+    { rid: "one", roles: ["owner"] },
+    { rid: "two", roles: ["owner"] },
+  ];
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "rooms.get"]: () => ({ body: { update: roomsList } }),
+      [v1 + "subscriptions.get"]: () => ({ body: { update: subsList } }),
+      [v1 + "channels.files?*"]: {
+        body: {
+          files: [
+            {
+              _id: "f1",
+              name: "arch.pdf",
+              type: "application/pdf",
+              size: 4096,
+              url: "/file-upload/f1/arch.pdf",
+            },
+          ],
+          total: 1,
+        },
+      },
+      [v1 + "chat.getMentionedMessages?*"]: {
+        body: { messages: [{ _id: "a", rid: "one", msg: "Ping @sample", ts: 100, u: user }], total: 1 },
+      },
+      [v1 + "rooms.getDiscussions?*"]: {
+        body: { discussions: [{ _id: "disc0", fname: "Existing topic", msgs: 3 }], total: 1 },
+      },
+      ["POST " + v1 + "rooms.createDiscussion"]: () => {
+        const disc = { _id: "disc1", prid: "one", t: "p", name: "disc1", fname: "API Design" };
+        roomsList.push(disc);
+        subsList.push({ rid: "disc1", roles: ["owner"] });
+        return { body: { discussion: disc } };
+      },
+      [v1 + "video-conference.list?*"]: { body: { data: [] } },
+      ["POST " + v1 + "video-conference.start"]: { body: { data: { callId: "call-1" } } },
+      ["POST " + v1 + "video-conference.join"]: { body: { url: "https://meet.example.org/call-1" } },
+      ["POST " + v1 + "rooms.saveNotification"]: (req) => {
+        notifCalls.push(JSON.parse(req.body!));
+        return { body: { success: true } };
+      },
+      ["POST " + v1 + "rooms.saveRoomSettings"]: (req) => {
+        roomSaveCalls.push(JSON.parse(req.body!));
+        return { body: { success: true } };
+      },
+      ["POST " + v1 + "channels.close"]: (req) => {
+        hiddenRooms.push(JSON.parse(req.body!).roomId);
+        return { body: { success: true } };
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+
+  // Files panel
+  await app.press("id:info");
+  await app.press("id:room-files");
+  await app.waitFor("id:files-panel");
+  await app.waitFor("text:arch.pdf");
+  await app.press("id:files-close");
+
+  // Mentions panel
+  await app.press("id:info");
+  await app.press("id:room-mentions");
+  await app.waitFor("id:mentions-panel");
+  await app.waitFor("text:Ping @sample");
+  await app.press("id:mentions-close");
+
+  // Video Conference panel
+  await app.press("id:info");
+  await app.press("id:room-videoconf");
+  await app.waitFor("id:videoconf-panel");
+  await app.press("id:call-start");
+  await app.waitFor("id:call-open-browser");
+  await app.press("id:call-close");
+
+  // Room Settings & Notifications
+  await app.press("id:info");
+  await app.press("id:room-settings");
+  await app.waitFor("id:room-settings-panel");
+  await app.press("id:room-mute-toggle");
+  await app.press("id:room-notif-save");
+  await app.waitUntil(() => notifCalls.length === 1);
+  await app.clear("id:room-edit-topic");
+  await app.type("id:room-edit-topic", "Sprint 12");
+  await app.press("id:room-edit-save");
+  await app.waitUntil(() => roomSaveCalls.length === 1);
+  expect(roomSaveCalls[0]).toMatchObject({ rid: "one", roomTopic: "Sprint 12" });
+  await app.press("id:room-settings-close");
+
+  // Discussions panel -> create discussion -> switch back to parent room
+  await app.press("id:info");
+  await app.press("id:room-discussions");
+  await app.waitFor("id:discussions-panel");
+  await app.waitFor("text:Existing topic");
+  await app.type("id:discussion-name", "API Design");
+  await app.press("id:discussion-create");
+  await app.waitFor("id:discussion-parent-bar");
+  await app.press("id:discussion-back-parent");
+  await app.waitUntil(() => !app.shows("id:discussion-parent-bar"));
+
+  // Hide room
+  await app.press("id:info");
+  await app.press("id:room-hide");
+  await app.waitUntil(() => hiddenRooms.includes("one"));
+});
+
+test("supports directory, create team, unread filter, slash commands and custom emojis", async () => {
+  const teamPayloads: Record<string, unknown>[] = [];
+  const commandRuns: Record<string, unknown>[] = [];
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "rooms.get"]: {
+        body: {
+          update: [
+            { _id: "one", t: "c", name: "Lobby" },
+            { _id: "two", t: "c", name: "Quiet" },
+          ],
+        },
+      },
+      [v1 + "subscriptions.get"]: {
+        body: {
+          update: [
+            { rid: "one", unread: 2, alert: true },
+            { rid: "two", unread: 0, alert: false },
+          ],
+        },
+      },
+      [v1 + "directory?*"]: (req) => {
+        const type = new URL(req.url).searchParams.get("type") ?? "channels";
+        if (type === "users") {
+          return { body: { result: [{ _id: "u2", username: "alice", name: "Alice" }], total: 1 } };
+        }
+        if (type === "teams") {
+          return { body: { result: [{ _id: "t1", name: "Core", roomId: "rt1" }], total: 1 } };
+        }
+        return { body: { result: [{ _id: "c9", name: "design", topic: "UI specs" }], total: 1 } };
+      },
+      ["POST " + v1 + "teams.create"]: (req) => {
+        teamPayloads.push(JSON.parse(req.body!));
+        return { body: { team: { _id: "team-1", roomId: "team-room-1" } } };
+      },
+      [v1 + "commands.list?*"]: {
+        body: { commands: [{ command: "topic", description: "Set room topic", params: "[topic]" }] },
+      },
+      ["POST " + v1 + "commands.run"]: (req) => {
+        commandRuns.push(JSON.parse(req.body!));
+        return { body: { success: true } };
+      },
+      [v1 + "emoji-custom.list"]: {
+        body: {
+          emojis: { update: [{ _id: "e1", name: "rocket_nsh", aliases: ["rnsh"], extension: "png" }] },
+        },
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Welcome");
+
+  // Unread-only sidebar filter hides read room "two"
+  expect(app.shows("id:room-two")).toBe(true);
+  await app.press("id:filter-unread");
+  expect(app.shows("id:room-two")).toBe(false);
+  await app.press("id:filter-unread");
+  expect(app.shows("id:room-two")).toBe(true);
+
+  // Directory dialog browses channels, users, teams
+  await app.press("id:directory");
+  await app.waitFor("id:directory-dialog");
+  await app.waitFor("text:design");
+  await app.press("id:dir-tab-users");
+  await app.waitFor("text:Alice");
+  await app.press("id:dir-tab-teams");
+  await app.waitFor("text:Core");
+  await app.press("id:dir-close");
+
+  // Create Team tab inside room modal
+  await app.press("id:new-room");
+  await app.waitFor("id:room-dialog");
+  await app.press("id:room-tab-team");
+  await app.type("id:team-name", "Platform");
+  await app.press("id:team-private");
+  await app.press("id:create-team");
+  await app.waitUntil(() => teamPayloads.length === 1);
+  expect(teamPayloads[0]).toMatchObject({ name: "Platform", type: 1 });
+
+  // Slash command autocomplete + execution via commands.run
+  await app.type("id:composer", "/top");
+  await app.waitFor("id:suggestion-topic");
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => !app.shows("id:composer-suggestions"));
+  await app.type("id:composer", "New sprint");
+  await app.press("id:send");
+  await app.waitUntil(() => commandRuns.length === 1);
+  expect(commandRuns[0]).toMatchObject({ command: "topic", roomId: "one", params: "New sprint" });
+
+  // Custom emoji picker search & insert
+  await app.press("id:emoji");
+  await app.waitFor("id:emoji-search");
+  await app.type("id:emoji-search", "rocket_nsh");
+  await app.waitFor("text::rocket_nsh:");
+  await app.press("text::rocket_nsh:");
+  expect(app.value("id:composer")).toContain(":rocket_nsh:");
+});
+
+test("opens markdown document viewer, downloads manager, diagnostics and update checker", async () => {
+  const docPath = "/file-upload/md1/notes.md";
+  const docUrl = "https://chat.example.org/tenant" + docPath;
+  const app = await desktop({
+    network: {
+      ...routes,
+      "https://chat.example.org/tenant/api/info": {
+        body: { version: "9.1.0", minimumClientVersions: { desktop: "4.0.0" } },
+      },
+      [v1 + "rooms.history?*"]: {
+        body: {
+          messages: [
+            {
+              _id: "md-msg",
+              rid: "one",
+              ts: 100,
+              u: user,
+              file: { _id: "md1", name: "notes.md", type: "text/markdown", size: 64 },
+              attachments: [{ type: "file", title: "notes.md", title_link: docPath }],
+            },
+          ],
+        },
+      },
+      [docUrl]: {
+        headers: { "content-type": "text/markdown" },
+        body: "# Release Plan\n\n- Native viewer works",
+      },
+      "https://api.github.com/repos/ywenhao/rocket-chat-nsh/releases?*": {
+        body: [
+          {
+            tag_name: "v9.9.9",
+            html_url: "https://github.com/ywenhao/rocket-chat-nsh/releases/tag/v9.9.9",
+            body: "## Highlights\n- Faster sync",
+            draft: false,
+            prerelease: false,
+          },
+        ],
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("id:file-preview-doc");
+
+  // Markdown Document Viewer opens natively and toggles raw source
+  await app.press("id:file-preview-doc");
+  await app.waitFor("id:document-viewer");
+  await app.press("id:doc-toggle-source");
+  await app.waitFor("id:doc-raw");
+  expect(app.texts().some((s) => s.includes("# Release Plan"))).toBe(true);
+  await app.press("id:doc-close");
+
+  // Preferences search, density, font scale, Downloads & Diagnostics dialogs
+  await preferences(app);
+  await app.press("id:density-compact");
+  await app.press("id:font-scale-1_1");
+  await app.type("id:settings-search", "诊断");
+  await app.waitFor("id:settings-diagnostics");
+  await app.press("id:settings-downloads");
+  await app.waitFor("id:downloads-dialog");
+  await app.press("id:downloads-close");
+
+  await preferences(app);
+  await app.press("id:settings-diagnostics");
+  await app.waitFor("id:diagnostics-dialog");
+  await app.press("id:diag-tab-server");
+  await app.waitFor("text:chat.example.org");
+  await app.press("id:diag-tab-about");
+  await app.press("id:update-check");
+  await app.waitFor("id:update-download");
+  expect(app.texts().some((s) => s.includes("9.9.9"))).toBe(true);
+  await app.press("id:update-skip");
+  await app.waitUntil(() => !app.shows("id:update-download"));
+  await app.press("id:diag-close");
+});
+
+test("supports sign-in register/forgot/legal docs, security sessions/PATs/email2FA and admin console", async () => {
+  const registered: Record<string, unknown>[] = [];
+  const forgotEmails: string[] = [];
+  let enabledEmail2fa = false;
+  const adminMe = { ...user, roles: ["user", "admin", "livechat-agent"] };
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "settings.public?*"]: {
+        body: {
+          settings: [{ _id: "Layout_Terms_of_Service", value: "Workspace Terms of Service Content" }],
+        },
+      },
+      ["POST " + v1 + "users.register"]: (req) => {
+        registered.push(JSON.parse(req.body!));
+        return { body: { success: true } };
+      },
+      ["POST " + v1 + "users.forgotPassword"]: (req) => {
+        forgotEmails.push(JSON.parse(req.body!).email);
+        return { body: { success: true } };
+      },
+      [v1 + "me"]: { body: adminMe },
+      [v1 + "sessions/list?*"]: {
+        body: {
+          sessions: [{ _id: "s1", sessionId: "s1", device: { name: "Linux Desktop" }, ip: "127.0.0.1" }],
+        },
+      },
+      [v1 + "users.getPersonalAccessTokens"]: {
+        body: { tokens: [{ name: "ci-bot", createdAt: "2026-12-17T00:00:00Z", lastTokenPart: "abcd" }] },
+      },
+      ["POST " + v1 + "users.generatePersonalAccessToken"]: {
+        body: { token: "pat_generated_secret_1234" },
+      },
+      ["POST " + v1 + "users.2fa.enableEmail"]: () => {
+        enabledEmail2fa = true;
+        return { body: { success: true } };
+      },
+      [v1 + "statistics?*"]: {
+        body: { version: "9.1.0", totalUsers: 12, onlineUsers: 4, totalRooms: 8, totalMessages: 320 },
+      },
+      [v1 + "livechat/inquiries.queuedForUser?*"]: {
+        body: { inquiries: [{ _id: "inq1", rid: "lr1", name: "Visitor One", status: "queued" }] },
+      },
+    },
+  });
+
+  // Sign-In: check server metadata -> legal doc, forgot password, and register
+  await app.type("id:server", "https://chat.example.org/tenant/");
+  await app.press("id:check-sso");
+  await app.waitFor("id:legal-terms");
+  await app.press("id:legal-terms");
+  await app.waitFor("id:legal-dialog");
+  await app.waitFor("text:Workspace Terms of Service Content");
+  await app.keyboard.press("Escape");
+
+  await app.press("id:open-forgot");
+  await app.type("id:forgot-email", "user@example.org");
+  await app.press("id:forgot-submit");
+  await app.waitUntil(() => forgotEmails.includes("user@example.org"));
+
+  await app.press("id:open-register");
+  await app.type("id:register-name", "New User");
+  await app.type("id:register-email", "new@example.org");
+  await app.type("id:username", "newuser");
+  await app.type("id:password", "StrongPass123!");
+  await app.press("id:register-submit");
+  await app.waitUntil(() => registered.length === 1);
+  expect(registered[0]).toMatchObject({ username: "newuser", email: "new@example.org" });
+
+  // Sign in as admin + livechat-agent -> Security sessions, PATs, Email 2FA
+  await app.clear("id:username");
+  await app.clear("id:password");
+  await app.type("id:username", "sample");
+  await app.type("id:password", "test-only");
+  await app.press("id:connect");
+  await app.waitFor("text:Welcome");
+
+  await app.press("id:account");
+  await app.press("id:profile");
+  await app.waitFor("id:settings");
+  await app.press("id:settings-security");
+  await app.press("id:security-email2fa-on");
+  await app.waitUntil(() => enabledEmail2fa);
+  await app.press("id:security-load-sessions");
+  await app.waitUntil(() => app.texts().some((s) => s.includes("Linux Desktop")));
+  await app.press("id:security-load-pats");
+  await app.waitUntil(() => app.texts().some((s) => s.includes("ci-bot")));
+  await app.type("id:pat-name-input", "release-token");
+  await app.press("id:pat-create");
+  await app.waitUntil(() => app.texts().some((s) => s.includes("pat_generated_secret_1234")));
+
+  // Admin & Omnichannel console is visible for admin/livechat-agent
+  await app.press("id:settings-preferences");
+  await app.waitFor("id:settings-admin");
+  await app.press("id:settings-admin");
+  await app.waitFor("id:admin-dialog");
+  await app.waitFor("text:Rocket.Chat 9.1.0");
+  await app.press("id:admin-tab-omnichannel");
+  await app.waitFor("text:Visitor One");
+  await app.press("id:admin-close");
+});
+
+test("queues failed outgoing sends for lossless retry and supports report, read receipts and reply-in-DM", async () => {
+  let sendAttempts = 0;
+  const sentIds: string[] = [];
+  const reports: Record<string, unknown>[] = [];
+  const createdDms: string[] = [];
+  const bob = { _id: "u-bob", username: "bob", name: "Bob" };
+
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: {
+        body: {
+          messages: [{ _id: "m1", rid: "one", msg: "Hello from Bob", ts: 100, u: bob }],
+        },
+      },
+      ["POST " + v1 + "chat.sendMessage"]: (req) => {
+        sendAttempts++;
+        const { message } = JSON.parse(req.body!);
+        sentIds.push(message._id);
+        if (sendAttempts === 1) return { error: "network" };
+        return { body: { message: { ...message, ts: 200, u: user } } };
+      },
+      ["POST " + v1 + "chat.reportMessage"]: (req) => {
+        reports.push(JSON.parse(req.body!));
+        return { body: { success: true } };
+      },
+      [v1 + "chat.getMessageReadReceipts?*"]: {
+        body: { receipts: [{ _id: "r1", ts: 150, user: { _id: "u-bob", username: "bob", name: "Bob" } }] },
+      },
+      ["POST " + v1 + "im.create"]: (req) => {
+        createdDms.push(JSON.parse(req.body!).username);
+        return { body: { room: { _id: "dm-bob", rid: "dm-bob" } } };
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Hello from Bob");
+
+  // Network failure queues outgoing message -> Retry uses exact same client _id without duplicating
+  await app.type("id:composer", "Retry me reliably");
+  await app.press("id:send");
+  await app.waitFor("id:outbox-banner");
+  expect(sentIds).toHaveLength(1);
+  await app.press("id:queue-retry-" + sentIds[0]);
+  await app.waitUntil(() => !app.shows("id:outbox-banner"));
+  expect(sentIds).toEqual([sentIds[0], sentIds[0]]);
+  await app.waitFor("text:Retry me reliably");
+
+  // Report message
+  await app.hover("id:message-m1");
+  await app.press("id:report-msg");
+  await app.waitFor("id:report-dialog");
+  await app.type("id:report-reason", "Spam content");
+  await app.press("id:report-submit");
+  await app.waitUntil(() => reports.length === 1);
+  expect(reports[0]).toEqual({ messageId: "m1", description: "Spam content" });
+
+  // Read receipts dialog
+  await app.hover("id:message-m1");
+  await app.press("id:read-receipts");
+  await app.waitFor("id:receipts-dialog");
+  await app.waitFor("text:Bob");
+  await app.press("id:receipts-close");
+
+  // Reply in DM opens DM with Bob
+  await app.hover("id:message-m1");
+  await app.press("id:reply-dm");
+  await app.waitUntil(() => createdDms.includes("bob"));
+});
+
+test("dismisses stacked overlays LIFO on Escape and blocks unsafe E2EE uploads and slash commands", async () => {
+  const { generateUserKeyPair, encryptPrivateKeyJwk, generateRoomSessionKey, wrapRoomKeyForPublicKey } =
+    await import("./src/e2e");
+  const pair = await generateUserKeyPair();
+  const passphrase = "ALPHA-BRAVO-CHARL-DELTA-ECHO2-FOXTR";
+  const storedPriv = await encryptPrivateKeyJwk(user._id, pair.privateJwk, passphrase);
+  const roomKey = await generateRoomSessionKey();
+  const wrappedRoomKey = await wrapRoomKeyForPublicKey(
+    JSON.stringify(pair.publicJwk),
+    roomKey.keyId,
+    roomKey.jwkString,
+  );
+  let uploadCalls = 0;
+  let slashCalls = 0;
+
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "e2e.fetchMyKeys"]: {
+        body: {
+          public_key: JSON.stringify(pair.publicJwk),
+          private_key: JSON.stringify(storedPriv),
+        },
+      },
+      [v1 + "subscriptions.get"]: {
+        body: {
+          update: [
+            {
+              _id: "s-enc",
+              rid: "enc1",
+              t: "p",
+              name: "vault",
+              E2EKey: wrappedRoomKey,
+              unread: 0,
+            },
+          ],
+        },
+      },
+      [v1 + "rooms.get"]: {
+        body: {
+          update: [{ _id: "enc1", t: "p", name: "vault", encrypted: true, e2eKeyId: roomKey.keyId }],
+        },
+      },
+      [v1 + "groups.history?*"]: { body: { messages: [] } },
+      ["POST " + v1 + "rooms.media/*"]: () => {
+        uploadCalls++;
+        return { body: { file: { _id: "f1" } } };
+      },
+      ["POST " + v1 + "commands.run"]: () => {
+        slashCalls++;
+        return { body: { success: true } };
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("id:e2e-open-dialog");
+
+  // Unlock E2EE room via Settings -> Security -> E2E dialog, and verify Escape closes E2E dialog BEFORE Settings
+  await preferences(app);
+  await app.press("id:settings-security");
+  await app.press("id:security-e2e-unlock");
+  await app.waitFor("id:e2e-dialog");
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("id:e2e-dialog"));
+  expect(app.shows("id:settings")).toBe(true);
+  expect(app.window("main").state()?.visible).toBe(true);
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("id:settings"));
+  expect(app.window("main").state()?.visible).toBe(true);
+
+  // Unlock from banner and verify E2EE room blocks attachments, clipboard image paste and slash commands
+  await app.press("id:e2e-open-dialog");
+  await app.waitFor("id:e2e-dialog");
+  await app.type("id:e2e-passphrase", passphrase);
+  await app.press("id:e2e-submit");
+  await app.waitUntil(() => !app.shows("id:e2e-dialog"));
+
+  expect(app.enabled("id:attach")).toBe(false);
+  const dropDir = `${homedir()}/Downloads/Rocket Chat NSH`;
+  await mkdir(dropDir, { recursive: true });
+  const tmpFile = `${dropDir}/.rc-nsh-e2e-${Date.now()}.png`;
+  await writeFile(tmpFile, Buffer.from(png, "base64"));
+  try {
+    await app.paste("id:composer", { files: [tmpFile] });
+    expect(app.shows("id:clear-attachment")).toBe(false);
+    expect(uploadCalls).toBe(0);
+  } finally {
+    await unlink(tmpFile).catch(() => {});
+  }
+  await app.type("id:composer", "/shrug");
+  await app.press("id:send");
+  expect(slashCalls).toBe(0);
+
+  // Escape closes inline Find bar without hiding main window
+  await app.press("id:find");
+  await app.waitFor("id:find-input");
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("id:find-input"));
+  expect(app.window("main").state()?.visible).toBe(true);
+});
+
+test("supports room invite links, 2-step history prune, room delete, auto-translate and team channels", async () => {
+  let inviteCalls = 0;
+  let cleanCalls: Record<string, unknown>[] = [];
+  let deletedRids: string[] = [];
+  let autoTranslateCalls: Record<string, unknown>[] = [];
+  let translateCalls = 0;
+  let teamRooms = [
+    { _id: "ch-a", name: "alpha", t: "c", isDefault: true },
+    { _id: "ch-b", name: "beta", t: "p", isDefault: false },
+  ];
+
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "subscriptions.get"]: {
+        body: {
+          update: [{ _id: "s1", rid: "one", t: "c", name: "design", unread: 0, roles: ["owner"] }],
+        },
+      },
+      [v1 + "rooms.get"]: {
+        body: {
+          update: [{ _id: "one", t: "c", name: "design", teamId: "team-1", teamMain: true }],
+        },
+      },
+      [v1 + "rooms.history?*"]: {
+        body: {
+          messages: [
+            {
+              _id: "m-hi",
+              rid: "one",
+              msg: "Bonjour",
+              ts: 100,
+              u: { _id: "u2", username: "bob", name: "Bob" },
+            },
+          ],
+        },
+      },
+      ["POST " + v1 + "findOrCreateInvite"]: () => {
+        inviteCalls++;
+        return { body: { _id: "inv1", url: "https://chat.example.org/invite/inv1" } };
+      },
+      ["POST " + v1 + "autotranslate.saveSettings"]: (req) => {
+        autoTranslateCalls.push(JSON.parse(req.body!));
+        return { body: { success: true } };
+      },
+      ["POST " + v1 + "autotranslate.translateMessage"]: () => {
+        translateCalls++;
+        return {
+          body: {
+            message: {
+              _id: "m-hi",
+              rid: "one",
+              msg: "Bonjour",
+              translations: { en: "Hello" },
+              ts: 100,
+              u: { _id: "u2", username: "bob", name: "Bob" },
+            },
+          },
+        };
+      },
+      ["POST " + v1 + "rooms.cleanHistory"]: (req) => {
+        cleanCalls.push(JSON.parse(req.body!));
+        return { body: { success: true } };
+      },
+      ["POST " + v1 + "channels.delete"]: (req) => {
+        deletedRids.push(JSON.parse(req.body!).roomId);
+        return { body: { success: true } };
+      },
+      [v1 + "teams.listRooms?*"]: () => ({ body: { rooms: teamRooms } }),
+      ["POST " + v1 + "teams.removeRoom"]: (req) => {
+        const rid = JSON.parse(req.body!).roomId;
+        teamRooms = teamRooms.filter((r) => r._id !== rid);
+        return { body: { success: true } };
+      },
+    },
+  });
+  await login(app);
+  await app.waitFor("text:Bonjour");
+
+  // Translate a single message inline
+  await app.hover("id:message-m-hi");
+  await app.press("id:translate-msg");
+  await app.waitUntil(() => translateCalls === 1);
+  await app.waitFor("text:Hello");
+
+  // Open Team Channels panel and inspect rooms
+  await app.press("id:info");
+  await app.press("id:room-team-channels");
+  await app.waitFor("id:team-channels-panel");
+  await app.waitFor("id:team-room-ch-a");
+  await app.waitFor("id:team-room-ch-b");
+  await app.press("id:team-channels-close");
+
+  // Room Settings: invite link + boolean autoTranslate + invalid date guard + 2-step prune + room delete
+  await app.press("id:info");
+  await app.press("id:room-settings");
+  await app.waitFor("id:room-invite-create");
+  await app.press("id:room-invite-create");
+  await app.waitUntil(() => inviteCalls === 1);
+  await app.waitFor("id:room-invite-url");
+  expect(app.texts().some((s) => s.includes("https://chat.example.org/invite/inv1"))).toBe(true);
+
+  await app.press("id:room-autotranslate-toggle");
+  await app.clear("id:room-autotranslate-lang");
+  await app.type("id:room-autotranslate-lang", "fr");
+  await app.press("id:room-autotranslate-save");
+  await app.waitUntil(() => autoTranslateCalls.length === 2);
+  expect(autoTranslateCalls[0]).toMatchObject({ roomId: "one", field: "autoTranslate", value: true });
+  expect(autoTranslateCalls[1]).toMatchObject({ roomId: "one", field: "autoTranslateLanguage", value: "fr" });
+
+  // Invalid date range must NOT arm confirmation or call cleanHistory
+  await app.type("id:room-prune-oldest", "2025-12-31");
+  await app.type("id:room-prune-latest", "2025-01-01");
+  await app.press("id:room-prune-submit");
+  expect(app.shows("id:room-prune-confirm")).toBe(false);
+  expect(cleanCalls).toHaveLength(0);
+
+  // Valid range requires explicit 2-step confirmation
+  await app.clear("id:room-prune-oldest");
+  await app.type("id:room-prune-oldest", "2025-01-01");
+  await app.clear("id:room-prune-latest");
+  await app.type("id:room-prune-latest", "2025-12-31");
+  await app.press("id:room-prune-submit");
+  await app.waitFor("id:room-prune-confirm");
+  expect(cleanCalls).toHaveLength(0);
+  await app.press("id:room-prune-confirm");
+  await app.waitUntil(() => cleanCalls.length === 1);
+  await app.waitFor("id:room-prune-done");
+
+  // Permanent room deletion with confirmation
+  await app.press("id:room-delete");
+  await app.waitFor("id:room-delete-confirm");
+  await app.press("id:room-delete-confirm");
+  await app.waitUntil(() => deletedRids.includes("one"));
+});
+
+test("supports Find Prev/Next, Jump-to-Date, Back-to-Latest, timestamp inserter, channel preview and offline sign-in", async () => {
+  const historyUrls: string[] = [];
+  let joinedPublic = false;
+
+  const app = await desktop({
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: {
+        body: {
+          messages: [
+            { _id: "m1", rid: "one", msg: "needle one", ts: 100, u: user },
+            { _id: "m2", rid: "one", msg: "other text", ts: 200, u: user },
+            { _id: "m3", rid: "one", msg: "needle two", ts: 300, u: user },
+          ],
+        },
+      },
+      [v1 + "channels.history?*"]: (req) => {
+        historyUrls.push(req.url);
+        if (req.url.includes("roomId=pub-1")) {
+          return {
+            body: {
+              messages: [{ _id: "pm1", rid: "pub-1", msg: "Preview message here", ts: 500, u: user }],
+            },
+          };
+        }
+        return {
+          body: {
+            messages: [{ _id: "old-1", rid: "one", msg: "Historic archive message", ts: 50, u: user }],
+          },
+        };
+      },
+      [v1 + "directory?*"]: {
+        body: {
+          result: [{ _id: "pub-1", name: "announcements", t: "c", topic: "News" }],
+        },
+      },
+      ["POST " + v1 + "channels.join"]: () => {
+        joinedPublic = true;
+        return { body: { channel: { _id: "pub-1", name: "announcements", t: "c" } } };
+      },
+    },
+  });
+
+  // Offline sign-in notice appears when network is down
+  await app.setNetworkState({ kind: "none" });
+  await app.waitFor("id:offline-login-banner");
+  await app.setNetworkState({ kind: "wifi" });
+  await app.waitUntil(() => !app.shows("id:offline-login-banner"));
+
+  await login(app);
+  await app.waitFor("text:needle one");
+
+  // Find Prev/Next navigation
+  await app.press("id:find");
+  await app.type("id:find-input", "needle");
+  await app.waitFor("id:find-cursor");
+  expect(app.texts().some((s) => s.includes("1/2"))).toBe(true);
+  await app.press("id:find-next");
+  expect(app.texts().some((s) => s.includes("2/2"))).toBe(true);
+  await app.press("id:find-prev");
+  expect(app.texts().some((s) => s.includes("1/2"))).toBe(true);
+
+  // Jump-to-Date + Back-to-Latest
+  await app.type("id:find-date", "2024-06-15");
+  await app.submit("id:find-date");
+  await app.waitFor("id:jump-latest");
+  expect(historyUrls.some((u) => u.includes("latest=2024-06-16"))).toBe(true);
+  await app.press("id:jump-latest");
+  await app.waitUntil(() => !app.shows("id:jump-latest"));
+
+  // Timestamp inserter
+  await app.press("id:insert-timestamp");
+  await app.waitFor("id:timestamp-picker");
+  await app.press("id:ts-insert-utc");
+  await app.waitUntil(() => !app.shows("id:timestamp-picker"));
+  expect(app.value("id:composer")).toContain("UTC");
+
+  // Public channel preview before joining
+  await app.press("id:new-room");
+  await app.press("id:room-tab-browse");
+  await app.waitFor("id:preview-pub-1");
+  await app.press("id:preview-pub-1");
+  await app.waitFor("id:channel-preview-box");
+  await app.waitUntil(() => app.texts().some((s) => s.includes("Preview message here")));
+  expect(joinedPublic).toBe(false);
+  await app.press("id:preview-join-now");
+  await app.waitUntil(() => joinedPublic);
+});
+
+test("supports Admin invites/moderation/omnichannel, server prefs refresh and narrow-window layout without clipping", async () => {
+  const returned: Record<string, unknown>[] = [];
+  const closed: Record<string, unknown>[] = [];
+  const savedPrefs: Record<string, unknown>[] = [];
+  let meCalls = 0;
+
+  const app = await desktop({
+    width: 620,
+    height: 475,
+    network: {
+      ...routes,
+      [v1 + "me"]: () => {
+        meCalls++;
+        return {
+          body: {
+            ...user,
+            roles: ["admin", "livechat-agent"],
+            settings: { preferences: { autoImageLoad: true, collapseMediaByDefault: false } },
+          },
+        };
+      },
+      [v1 + "subscriptions.get"]: {
+        body: {
+          update: [{ _id: "s-lc", rid: "lc-1", t: "l", name: "Visitor", unread: 0 }],
+        },
+      },
+      [v1 + "rooms.get"]: {
+        body: {
+          update: [{ _id: "lc-1", t: "l", name: "Visitor" }],
+        },
+      },
+      [v1 + "rooms.history?*"]: { body: { messages: [] } },
+      [v1 + "statistics"]: { body: { version: "9.1.0", totalUsers: 5, totalRooms: 3, totalMessages: 42 } },
+      [v1 + "listInvites"]: {
+        body: [{ _id: "inv-a", rid: "one", uses: 1, maxUses: 10 }],
+      },
+      [v1 + "moderation.reportsByUsers?*"]: {
+        body: {
+          reports: [{ userId: "u9", username: "spammer", name: "Spammer", count: 2, message: "Bad msg" }],
+        },
+      },
+      [v1 + "livechat/inquiries.queuedForUser?*"]: {
+        body: { inquiries: [{ _id: "inq-1", rid: "lc-1", name: "Visitor One", message: "Help please" }] },
+      },
+      ["POST " + v1 + "livechat/inquiries.returnAsInquiry"]: (req) => {
+        returned.push(JSON.parse(req.body!));
+        return { body: { success: true } };
+      },
+      ["POST " + v1 + "livechat/room.closeByUser"]: (req) => {
+        closed.push(JSON.parse(req.body!));
+        return { body: { success: true } };
+      },
+      [v1 + "users.getPreferences"]: {
+        body: { preferences: { autoImageLoad: true, collapseMediaByDefault: false } },
+      },
+      ["POST " + v1 + "users.setPreferences"]: (req) => {
+        savedPrefs.push(JSON.parse(req.body!));
+        return { body: { success: true } };
+      },
+    },
+  });
+  await login(app);
+
+  // Server preferences sync triggers users.setPreferences AND refreshes profile (v1/me)
+  await preferences(app);
+  const meBefore = meCalls;
+  await app.press("id:server-prefs-load");
+  await app.waitFor("id:server-prefs-save");
+  await app.press("id:server-pref-collapse");
+  await app.press("id:server-prefs-save");
+  await app.waitUntil(() => savedPrefs.length === 1 && meCalls > meBefore);
+  expect(savedPrefs[0]).toMatchObject({ data: { collapseMediaByDefault: true } });
+
+  // Open Admin Console at narrow 620x475 and check zero tab clipping + Invites/Moderation/Omnichannel endpoints
+  await app.press("id:settings-admin");
+  await app.waitFor("id:admin-dialog");
+  for (const tabId of [
+    "id:admin-tab-overview",
+    "id:admin-tab-users",
+    "id:admin-tab-rooms",
+    "id:admin-tab-settings",
+    "id:admin-tab-invites",
+    "id:admin-tab-moderation",
+    "id:admin-tab-omnichannel",
+  ]) {
+    const box = app.layout(tabId);
+    expect(box).toBeTruthy();
+    expect(box!.clipped).toBe(false);
+  }
+  await app.press("id:admin-tab-invites");
+  await app.waitUntil(() => app.texts().some((s) => s.includes("inv-a")));
+  await app.press("id:admin-tab-moderation");
+  await app.waitUntil(() => app.texts().some((s) => s.includes("@spammer")));
+  await app.press("id:admin-tab-omnichannel");
+  await app.waitFor("id:return-inquiry-inq-1");
+  await app.press("id:return-inquiry-inq-1");
+  await app.waitUntil(() => returned.length === 1);
+  expect(returned[0]).toEqual({ roomId: "lc-1" });
+
+  await app.type("id:livechat-close-comment", "Resolved");
+  await app.press("id:livechat-close-go");
+  await app.waitUntil(() => closed.length === 1);
+  expect(closed[0]).toMatchObject({ rid: "lc-1", comment: "Resolved" });
+  await app.press("id:admin-close");
 });

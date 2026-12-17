@@ -10,6 +10,8 @@
   },
   "store": { "linux": { "homepage": "https://github.com/ywenhao/rocket-chat-nsh" } },
   "appearance": "system",
+  "singleInstance": true,
+  "schemes": ["rocketchat"],
   "application": { "quitMode": "explicit" },
   "window": {
     "titleBar": {
@@ -41,6 +43,7 @@
     },
     "picker": true,
     "clipboard": true,
-    "notifications": true
+    "notifications": true,
+    "audio": true
   }
 }

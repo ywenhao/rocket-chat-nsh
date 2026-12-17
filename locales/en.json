@@ -46,7 +46,10 @@
     "next": "Next room",
     "noMatches": "No matching rooms",
     "noRooms": "No rooms",
-    "settings": "Settings"
+    "settings": "Settings",
+    "channels": "Channels",
+    "teams": "Teams",
+    "unreadOnly": "Unread only"
   },
   "login": {
     "back": "Back",
@@ -67,7 +70,15 @@
     "checkSso": "Check SSO options",
     "ssoNone": "No external SSO providers are enabled on this workspace.",
     "ssoOpen": "Open workspace sign-in in browser",
-    "ssoHint": "Enabled SSO providers for this workspace (complete in browser or sign in with password):"
+    "ssoHint": "Enabled SSO providers for this workspace (complete in browser or sign in with password):",
+    "register": "Create account",
+    "forgotPassword": "Forgot password",
+    "sendReset": "Send reset email",
+    "registered": "Account registered. Sign in with your new credentials.",
+    "resetSent": "Password reset email sent. Check your inbox.",
+    "terms": "Terms of Service",
+    "privacy": "Privacy Policy",
+    "legal": "Legal Notice"
   },
   "format": {
     "bold": "Bold",
@@ -129,7 +140,10 @@
     "uploading": "Uploading…",
     "newline": "Shift + Enter for a new line",
     "send": "Send",
-    "dropHint": "Drop file to attach"
+    "dropHint": "Drop file to attach",
+    "fileCaption": "Caption (optional)",
+    "searchEmoji": "Search custom emoji…",
+    "recentEmoji": "Recent"
   },
   "message": {
     "systemAuthor": "System",
@@ -153,7 +167,13 @@
     "starred": "Starred",
     "forward": "Forward",
     "markUnread": "Mark unread from here",
-    "reactedBy": "%{emoji} · %{users}"
+    "reactedBy": "%{emoji} · %{users}",
+    "replyDm": "Reply in direct message",
+    "report": "Report message",
+    "reportReason": "Reason for reporting",
+    "reportSubmit": "Submit report",
+    "readReceipts": "Read receipts",
+    "noReceipts": "No read receipts yet."
   },
   "quote": {
     "action": "Quote",
@@ -259,14 +279,15 @@
     "filter": "Search target rooms",
     "send": "Forward to selected",
     "empty": "No writable rooms available",
-    "done": "Forwarded to %{count} room(s)",
     "partial": "Forwarded to %{sent}, %{failed} failed"
   },
   "userCard": {
     "title": "User profile",
     "message": "Direct message",
     "noBio": "No bio",
-    "loading": "Loading profile…"
+    "loading": "Loading profile…",
+    "ignore": "Ignore user",
+    "block": "Block user"
   },
   "idle": {
     "title": "Auto-away",
@@ -298,7 +319,12 @@
     "leave": "Leave channel",
     "closeDm": "Hide direct message",
     "confirmLeave": "Leave %{name}?",
-    "confirmCloseDm": "Hide direct message with %{name}?"
+    "confirmCloseDm": "Hide direct message with %{name}?",
+    "tabTeam": "New team",
+    "teamName": "Team name",
+    "teamHint": "Enter team name",
+    "createTeam": "Create team",
+    "hide": "Hide room"
   },
   "tray": {
     "show": "Show",
@@ -371,7 +397,8 @@
     "channelName": "Enter a valid channel name.",
     "channelDuplicate": "A channel with that name already exists.",
     "lastOwner": "You are the last owner of this room and cannot leave.",
-    "joinCode": "Enter a valid join code to join this channel."
+    "joinCode": "Enter a valid join code to join this channel.",
+    "e2eNoKeys": "No E2EE keys found on this server."
   },
   "account": {
     "section": "Account",
@@ -417,5 +444,294 @@
     "custom": "Custom status",
     "placeholder": "For example, in a meeting",
     "clear": "Clear"
+  },
+  "profile": {
+    "title": "Profile",
+    "save": "Save",
+    "saved": "Saved",
+    "startDm": "Message"
+  },
+  "menu": {
+    "app": "App",
+    "about": "About & Updates",
+    "downloads": "Downloads",
+    "diagnostics": "Diagnostics & Logs",
+    "edit": "Edit",
+    "workspaces": "Workspaces",
+    "window": "Window"
+  },
+  "workspace": {
+    "copyUrl": "Copy workspace URL",
+    "reconnect": "Reconnect",
+    "moveLeft": "Move tab left",
+    "moveRight": "Move tab right",
+    "remove": "Remove workspace"
+  },
+  "prefs": {
+    "search": "Filter settings…",
+    "density": "Message density",
+    "comfortable": "Comfortable",
+    "compact": "Compact",
+    "fontScale": "Text scale",
+    "launchLoginOn": "Launch at login: On",
+    "launchLoginOff": "Launch at login: Off",
+    "resetWindow": "Reset window bounds"
+  },
+  "downloads": {
+    "title": "Downloads",
+    "search": "Filter by file or workspace…",
+    "clear": "Clear history",
+    "confirmClear": "Confirm clear",
+    "empty": "No downloads yet.",
+    "statusAll": "All",
+    "statusDownloading": "Downloading",
+    "statusCompleted": "Completed",
+    "statusFailed": "Failed",
+    "statusCancelled": "Cancelled",
+    "statusInterrupted": "Interrupted"
+  },
+  "diagnostics": {
+    "title": "Diagnostics, Logs & About",
+    "logs": "Logs",
+    "servers": "Workspaces",
+    "about": "About & Updates",
+    "searchLogs": "Filter logs…",
+    "copyLogs": "Copy sanitized logs",
+    "exportLogs": "Export logs",
+    "noLogs": "No log entries recorded.",
+    "noWorkspaces": "No active workspaces connected.",
+    "serverVersion": "Server version: %{version} (%{status})",
+    "connectionState": "Connection: %{state}",
+    "appVersion": "Version %{version}",
+    "unknown": "Unknown",
+    "compatSupported": "Supported",
+    "compatOutdated": "Client older than server minimum",
+    "compatUnknown": "Not checked"
+  },
+  "update": {
+    "channel": "Update channel",
+    "stable": "Stable",
+    "prerelease": "Pre-release",
+    "check": "Check for updates",
+    "checking": "Checking…",
+    "upToDate": "Up to date (%{version})",
+    "available": "Update available: v%{version}",
+    "skipped": "Version v%{version} skipped",
+    "openRelease": "Open release page",
+    "skip": "Skip version"
+  },
+  "doc": {
+    "preview": "Preview",
+    "rendered": "Preview",
+    "source": "Source"
+  },
+  "deeplink": {
+    "title": "Open external workspace link",
+    "prompt": "Do you want to open and connect to %{host}?",
+    "confirm": "Continue"
+  },
+  "media": {
+    "play": "Play",
+    "pause": "Pause",
+    "loadVideo": "Load video"
+  },
+  "directory": {
+    "title": "Directory",
+    "users": "Users",
+    "search": "Search channels, users or teams…",
+    "empty": "No matching results."
+  },
+  "files": {
+    "title": "Files",
+    "search": "Search by filename…",
+    "empty": "No files in this room.",
+    "typeImage": "Images",
+    "typeAudio": "Audio",
+    "typeVideo": "Video",
+    "typeDoc": "Documents"
+  },
+  "mentions": {
+    "title": "Mentions",
+    "empty": "No mentions in this room."
+  },
+  "discussions": {
+    "title": "Discussions",
+    "start": "Start discussion",
+    "name": "Discussion name",
+    "message": "Initial message (optional)",
+    "create": "Create discussion",
+    "search": "Search discussions…",
+    "empty": "No discussions yet.",
+    "count": "%{count} messages",
+    "backToParent": "Back to parent room"
+  },
+  "roomSettings": {
+    "title": "Room & Notification Settings",
+    "notifications": "Notifications",
+    "mute": "Mute room",
+    "unmute": "Unmute room",
+    "desktop": "Desktop notifications",
+    "modeDefault": "Default",
+    "modeAll": "All messages",
+    "modeMentions": "Mentions",
+    "modeNothing": "Nothing",
+    "details": "Room details",
+    "topic": "Topic",
+    "announcement": "Announcement",
+    "description": "Description"
+  },
+  "members": {
+    "invite": "Invite",
+    "inviteHint": "Invite by username…",
+    "mute": "Mute",
+    "kick": "Remove"
+  },
+  "call": {
+    "title": "Video Conference",
+    "start": "Start call",
+    "join": "Join",
+    "empty": "No conferences yet.",
+    "confirmExternal": "Open external conference link in your system browser:",
+    "openBrowser": "Open in browser"
+  },
+  "e2e": {
+    "title": "End-to-End Encryption (E2EE)",
+    "setupTitle": "Set up E2EE keys",
+    "unlockTitle": "Unlock E2EE",
+    "setupHint": "Save this recovery passphrase safely. You will need it to unlock encrypted rooms on other devices:",
+    "unlockHint": "Enter your E2EE passphrase to unlock encrypted messages in memory on this device:",
+    "passphrase": "Enter E2EE passphrase",
+    "initialize": "Generate & enable keys",
+    "unlock": "Unlock encrypted rooms",
+    "lock": "Lock keys",
+    "reset": "Reset keys",
+    "resetDone": "Reset personal E2EE keys on server.",
+    "status": "Status: %{state}"
+  },
+  "security": {
+    "twoFactor": "Two-factor authentication",
+    "enableEmail2fa": "Enable email 2FA",
+    "disableEmail2fa": "Disable email 2FA",
+    "email2faEnabled": "Email 2FA enabled.",
+    "email2faDisabled": "Email 2FA disabled.",
+    "devices": "Active devices & sessions",
+    "loadDevices": "Load devices",
+    "currentDevice": "Current",
+    "revoke": "Revoke",
+    "pats": "Personal Access Tokens",
+    "loadPats": "Load tokens",
+    "patName": "Token name",
+    "createPat": "Create token"
+  },
+  "queue": {
+    "title": "Pending outgoing messages",
+    "retry": "Retry"
+  },
+  "admin": {
+    "title": "Admin & Omnichannel",
+    "overview": "Overview",
+    "settings": "Settings",
+    "omnichannel": "Omnichannel",
+    "invites": "Invites",
+    "moderation": "Moderation",
+    "statsSummary": "Users %{users} (%{online} online) · Rooms %{rooms} · Messages %{messages}",
+    "activate": "Activate",
+    "deactivate": "Deactivate",
+    "archive": "Archive",
+    "unarchive": "Unarchive",
+    "agentAvailable": "Set available",
+    "agentUnavailable": "Set unavailable",
+    "noInquiries": "No queued inquiries.",
+    "takeInquiry": "Take inquiry",
+    "returnQueue": "Return to queue",
+    "forwardChat": "Forward chat",
+    "forwardUser": "Target agent username",
+    "closeChat": "Close chat",
+    "closeComment": "Closing comment (optional)",
+    "cannedResponses": "Canned responses",
+    "noInvites": "No active invite links.",
+    "revokeInvite": "Revoke",
+    "noReports": "No pending moderation reports.",
+    "dismissReports": "Dismiss"
+  },
+  "system": {
+    "joined": "%{user} joined the room",
+    "left": "%{user} left the room",
+    "removed": "%{user} removed %{target}",
+    "added": "%{user} added %{target}",
+    "renamed": "%{user} renamed the room to %{value}",
+    "topic": "%{user} set topic: %{value}",
+    "announcement": "%{user} set announcement: %{value}",
+    "description": "%{user} updated description: %{value}",
+    "privacy": "%{user} changed room type to %{value}",
+    "roleAdded": "%{user} granted a room role to %{target}",
+    "roleRemoved": "%{user} removed a room role from %{target}",
+    "pinned": "%{user} pinned a message",
+    "discussion": "%{user} started discussion: %{value}",
+    "teamJoined": "%{user} joined the team",
+    "teamLeft": "%{user} left the team",
+    "teamAdded": "%{user} added %{target} to the team",
+    "teamRemoved": "%{user} removed %{target} from the team",
+    "deleted": "This message was deleted",
+    "muted": "%{user} muted %{target}",
+    "unmuted": "%{user} unmuted %{target}",
+    "e2eEnabled": "%{user} enabled end-to-end encryption",
+    "e2eDisabled": "%{user} disabled end-to-end encryption",
+    "videoConf": "%{user} started a video conference",
+    "livechatClosed": "Conversation closed",
+    "livechatHold": "Conversation placed on hold",
+    "livechatResumed": "Conversation resumed"
+  },
+  "extra": {
+    "offlineNotice": "Your device is offline. Entered fields are preserved and workspaces will reconnect automatically.",
+    "copyDiag": "Copy diagnostics",
+    "crashTitle": "Something went wrong rendering this view",
+    "crashRetry": "Reload view",
+    "saveAs": "Save as…",
+    "copyImage": "Copy image",
+    "imageCopied": "Image copied",
+    "prevImage": "Previous image",
+    "nextImage": "Next image",
+    "makeMod": "Make moderator",
+    "makeOwner": "Make owner",
+    "inviteLink": "Room invite link",
+    "generateInvite": "Create invite link",
+    "inviteMeta": "Valid %{days} days · max %{max} uses",
+    "pruneTitle": "Prune message history",
+    "pruneOldest": "From date (YYYY-MM-DD)",
+    "pruneLatest": "To date (YYYY-MM-DD)",
+    "pruneExcludePinned": "Exclude pinned",
+    "pruneFilesOnly": "Files only",
+    "pruneSubmit": "Prune history",
+    "pruneConfirm": "Confirm permanent prune",
+    "pruneDone": "History prune request completed.",
+    "deleteRoom": "Delete room permanently",
+    "deleteRoomConfirm": "Confirm permanent delete",
+    "teamChannels": "Team channels",
+    "teamAddChannel": "Add existing room",
+    "teamRemoveChannel": "Remove from team",
+    "teamLeave": "Leave team",
+    "teamEmpty": "No channels in this team yet.",
+    "previewRoom": "Preview",
+    "previewEmpty": "No previewable messages in this channel.",
+    "findPrev": "Previous match",
+    "findNext": "Next match",
+    "jumpDate": "Jump to date (YYYY-MM-DD)",
+    "jumpLatest": "Back to latest",
+    "jumpRoot": "Jump to root message",
+    "timestamp": "Insert timestamp",
+    "insertNow": "Insert local time",
+    "insertUtc": "Insert UTC time",
+    "translate": "Translate",
+    "showOriginal": "Show original",
+    "autoTranslate": "Auto-translate room",
+    "autoTranslateLang": "Target language (e.g. en / zh)",
+    "sidebarExtended": "Show message snippet & time in sidebar",
+    "serverPrefs": "Server account preferences",
+    "loadServerPrefs": "Load from server",
+    "saveServerPrefs": "Save to server",
+    "serverPrefsSynced": "Synced account preferences with server.",
+    "autoImageLoad": "Auto-load images",
+    "collapseMedia": "Collapse media by default"
   }
 }

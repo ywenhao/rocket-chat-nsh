@@ -23,8 +23,17 @@ function withinTimeLimit(messageTime: number, minutes: number | undefined, now: 
   return now - messageTime <= minutes * 60_000;
 }
 
-export function canPostInRoom(me: Identity, room: Room | undefined, perms?: WorkspacePermissions) {
-  if (!room || room.encrypted) return false;
+function isSystemMessage(message: Message): boolean {
+  return Boolean(message.systemType && message.systemType !== "e2e");
+}
+
+export function canPostInRoom(
+  me: Identity,
+  room: Room | undefined,
+  perms?: WorkspacePermissions,
+  e2eReady = false,
+) {
+  if (!room || (room.encrypted && !e2eReady)) return false;
   if (!room.readonly) return true;
   return hasRoomRole(me, room, perms?.postReadonly);
 }
@@ -37,7 +46,14 @@ export function canEditMessage(
   perms?: WorkspacePermissions,
   now = Date.now(),
 ) {
-  if (!room || room.encrypted || message.placeholder || message.attachment !== undefined) return false;
+  if (
+    !room ||
+    room.encrypted ||
+    message.placeholder ||
+    isSystemMessage(message) ||
+    message.attachment !== undefined
+  )
+    return false;
   if (policy.Message_AllowEditing === false) return false;
   if (!canPostInRoom(me, room, perms)) return false;
   const mine = message.uid === me.id;
@@ -56,12 +72,13 @@ export function canDeleteMessage(
   policy: AccountPolicy,
   perms?: WorkspacePermissions,
   now = Date.now(),
+  e2eReady = false,
 ) {
-  if (!room || room.encrypted) return false;
+  if (!room || (room.encrypted && !e2eReady) || isSystemMessage(message)) return false;
   const force = hasRoomRole(me, room, perms?.forceDelete);
   if (force) return true;
   if (policy.Message_AllowDeleting === false) return false;
-  if (!canPostInRoom(me, room, perms)) return false;
+  if (!canPostInRoom(me, room, perms, e2eReady)) return false;
   const mine = message.uid === me.id;
   const canDeleteAny = hasRoomRole(me, room, perms?.delete);
   const canDeleteOwn = perms?.deleteOwn !== undefined ? hasRoomRole(me, room, perms.deleteOwn) : true;
@@ -78,14 +95,20 @@ export function canPinMessage(
   message: Message,
   policy: AccountPolicy,
   perms?: WorkspacePermissions,
+  e2eReady = false,
 ) {
-  if (!room || room.encrypted || message.placeholder) return false;
+  if (!room || (room.encrypted && !e2eReady) || message.placeholder || isSystemMessage(message)) return false;
   if (policy.Message_AllowPinning === false) return false;
   return hasRoomRole(me, room, perms?.pin);
 }
 
-export function canStarMessage(room: Room | undefined, message: Message, policy: AccountPolicy) {
-  if (!room || room.encrypted || message.placeholder) return false;
+export function canStarMessage(
+  room: Room | undefined,
+  message: Message,
+  policy: AccountPolicy,
+  e2eReady = false,
+) {
+  if (!room || (room.encrypted && !e2eReady) || message.placeholder || isSystemMessage(message)) return false;
   return policy.Message_AllowStarring !== false;
 }
 

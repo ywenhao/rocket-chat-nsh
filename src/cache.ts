@@ -45,11 +45,15 @@ function sanitizeRoom(raw: unknown): Room | null {
   };
 }
 
+function isEncryptedMessage(m: Partial<Message>): boolean {
+  return m.placeholder === "message.encrypted" || !!m.decrypted || !!m.encryptedRaw || m.systemType === "e2e";
+}
+
 function sanitizeMessage(raw: unknown, rid: string): Message | null {
   if (!raw || typeof raw !== "object") return null;
   const m = raw as Partial<Message>;
   if (typeof m.id !== "string" || !m.id || m.rid !== rid) return null;
-  if (m.placeholder === "message.encrypted") return null;
+  if (isEncryptedMessage(m)) return null;
   return {
     id: m.id,
     rid,
@@ -124,32 +128,39 @@ export function buildWorkspaceCache(
   existing: WorkspaceCache | null,
   activeRoom?: { id: string; encrypted: boolean; messages: Message[] },
 ): WorkspaceCache {
-  const encrypted = new Set(rooms.filter((r) => r.encrypted).map((r) => r.id));
-  const validRoomIds = new Set(rooms.map((r) => r.id));
+  const safeRooms = rooms.map((r) => sanitizeRoom(r)).filter((r): r is Room => r !== null);
+  const encrypted = new Set(safeRooms.filter((r) => r.encrypted).map((r) => r.id));
+  const validRoomIds = new Set(safeRooms.map((r) => r.id));
   const messages: Record<string, Message[]> = {};
   const order: string[] = [];
 
   if (existing) {
     for (const rid of existing.roomOrder) {
       if (!validRoomIds.has(rid) || encrypted.has(rid)) continue;
-      const list = existing.messages[rid];
+      const list = existing.messages[rid]?.filter((m) => m.rid === rid && !isEncryptedMessage(m));
       if (list?.length) {
         messages[rid] = list.slice(-MAX_MESSAGES_PER_ROOM);
         order.push(rid);
       }
     }
   }
-  if (activeRoom && validRoomIds.has(activeRoom.id) && !activeRoom.encrypted) {
+  if (
+    activeRoom &&
+    validRoomIds.has(activeRoom.id) &&
+    !activeRoom.encrypted &&
+    !encrypted.has(activeRoom.id)
+  ) {
     const clean = activeRoom.messages
-      .filter((m) => m.rid === activeRoom.id && m.placeholder !== "message.encrypted")
+      .filter((m) => m.rid === activeRoom.id && !isEncryptedMessage(m))
       .slice(-MAX_MESSAGES_PER_ROOM);
+    const idx = order.indexOf(activeRoom.id);
     if (clean.length) {
       messages[activeRoom.id] = clean;
-      const idx = order.indexOf(activeRoom.id);
       if (idx >= 0) order.splice(idx, 1);
       order.push(activeRoom.id);
     } else {
       delete messages[activeRoom.id];
+      if (idx >= 0) order.splice(idx, 1);
     }
   }
   while (order.length > MAX_ROOMS_CACHED) {
@@ -159,7 +170,7 @@ export function buildWorkspaceCache(
   return {
     version: 1,
     savedAt: Date.now(),
-    rooms,
+    rooms: safeRooms,
     roomOrder: order,
     messages,
   };
@@ -191,34 +202,60 @@ async function readIndex(): Promise<string[]> {
   }
 }
 
+let cacheQueue: Promise<void> = Promise.resolve();
+const workspaceEpochs = new Map<string, number>();
+
+function enqueueCacheOp(fn: () => Promise<void>): Promise<void> {
+  const run = cacheQueue.then(fn, fn);
+  cacheQueue = run.catch(() => {});
+  return run;
+}
+
 export async function loadWorkspaceCache(workspaceKey: string): Promise<WorkspaceCache | null> {
   const raw = await Storage.getItem(cacheKey(workspaceKey)).catch(() => null);
   return parseWorkspaceCache(raw);
 }
 
 export async function saveWorkspaceCache(workspaceKey: string, cache: WorkspaceCache): Promise<void> {
+  const epoch = workspaceEpochs.get(workspaceKey) ?? 0;
   const encoded = serializeWorkspaceCache(cache);
-  try {
-    await Storage.setItem(cacheKey(workspaceKey), encoded);
-    const index = await readIndex();
-    if (!index.includes(workspaceKey)) {
-      await Storage.setItem(INDEX_KEY, JSON.stringify([...index, workspaceKey])).catch(() => {});
+  return enqueueCacheOp(async () => {
+    if ((workspaceEpochs.get(workspaceKey) ?? 0) !== epoch) return;
+    try {
+      await Storage.setItem(cacheKey(workspaceKey), encoded);
+      const index = await readIndex();
+      if (!index.includes(workspaceKey)) {
+        await Storage.setItem(INDEX_KEY, JSON.stringify([...index, workspaceKey])).catch(() => {});
+      }
+    } catch {
+      // Quota or storage error: keep the app running without crashing.
     }
-  } catch {
-    // Quota or storage error: keep the app running without crashing.
-  }
+  });
 }
 
 export async function clearWorkspaceCache(workspaceKey: string): Promise<void> {
-  await Storage.removeItem(cacheKey(workspaceKey)).catch(() => {});
-  const index = await readIndex();
-  if (index.includes(workspaceKey)) {
-    await Storage.setItem(INDEX_KEY, JSON.stringify(index.filter((k) => k !== workspaceKey))).catch(() => {});
-  }
+  workspaceEpochs.set(workspaceKey, (workspaceEpochs.get(workspaceKey) ?? 0) + 1);
+  return enqueueCacheOp(async () => {
+    await Storage.removeItem(cacheKey(workspaceKey)).catch(() => {});
+    const index = await readIndex();
+    if (index.includes(workspaceKey)) {
+      await Storage.setItem(INDEX_KEY, JSON.stringify(index.filter((k) => k !== workspaceKey))).catch(
+        () => {},
+      );
+    }
+  });
 }
 
 export async function clearAllCaches(): Promise<void> {
-  const index = await readIndex();
-  await Promise.all(index.map((key) => Storage.removeItem(cacheKey(key)).catch(() => {})));
-  await Storage.removeItem(INDEX_KEY).catch(() => {});
+  for (const key of workspaceEpochs.keys()) {
+    workspaceEpochs.set(key, (workspaceEpochs.get(key) ?? 0) + 1);
+  }
+  return enqueueCacheOp(async () => {
+    const index = await readIndex();
+    for (const key of index) {
+      workspaceEpochs.set(key, (workspaceEpochs.get(key) ?? 0) + 1);
+    }
+    await Promise.all(index.map((key) => Storage.removeItem(cacheKey(key)).catch(() => {})));
+    await Storage.removeItem(INDEX_KEY).catch(() => {});
+  });
 }

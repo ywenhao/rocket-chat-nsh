@@ -10,7 +10,7 @@ export interface IdleWorkspace {
   readonly key: string;
   presence(): Presence;
   canSetStatus(status: Presence): boolean;
-  changeStatus(change: { status: Presence }): Promise<boolean>;
+  changeStatus(change: { status: Presence }, automatic?: boolean): Promise<boolean>;
 }
 
 export function parseAutoAwayMinutes(raw: string | null): AutoAwayMinutes {
@@ -24,6 +24,7 @@ export class IdleTracker {
   private lastActivity: number;
   private readonly autoAway = new Set<string>();
   private minutes: AutoAwayMinutes;
+  private checking = false;
 
   constructor(
     private readonly spaces: () => readonly IdleWorkspace[],
@@ -63,16 +64,31 @@ export class IdleTracker {
   }
 
   async check() {
+    if (this.checking) return;
     const limit = this.minutes;
     if (limit <= 0) return;
     if (this.now() - this.lastActivity < limit * 60_000) return;
-    for (const w of this.spaces()) {
-      if (this.autoAway.has(w.key)) continue;
-      // Only transition workspaces currently "online". Preserve manual away, busy, offline.
-      if (w.presence() !== "online" || !w.canSetStatus("away")) continue;
-      this.autoAway.add(w.key);
-      const ok = await w.changeStatus({ status: "away" }).catch(() => false);
-      if (!ok) this.autoAway.delete(w.key);
+    this.checking = true;
+    try {
+      for (const w of this.spaces()) {
+        if (this.now() - this.lastActivity < this.minutes * 60_000 || this.minutes <= 0) break;
+        if (this.autoAway.has(w.key)) continue;
+        // Only transition workspaces currently "online". Preserve manual away, busy, offline.
+        if (w.presence() !== "online" || !w.canSetStatus("away")) continue;
+        this.autoAway.add(w.key);
+        const ok = await w.changeStatus({ status: "away" }, true).catch(() => false);
+        if (!ok) {
+          this.autoAway.delete(w.key);
+          continue;
+        }
+        // If user became active while the away request was in flight, restore immediately.
+        if (this.minutes <= 0 || this.now() - this.lastActivity < this.minutes * 60_000) {
+          await this.restoreAll();
+          break;
+        }
+      }
+    } finally {
+      this.checking = false;
     }
   }
 
@@ -84,7 +100,7 @@ export class IdleTracker {
     for (const key of keys) {
       const w = byKey.get(key);
       if (!w || w.presence() !== "away" || !w.canSetStatus("online")) continue;
-      await w.changeStatus({ status: "online" }).catch(() => false);
+      await w.changeStatus({ status: "online" }, true).catch(() => false);
     }
   }
 }
@@ -93,10 +109,11 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
   const minutes = signal<AutoAwayMinutes>(5);
   const tracker = new IdleTracker(() => spaces(), 5);
   let alive = true;
+  let picked = false;
 
   void Storage.getItem(STORAGE_KEY)
     .then((raw) => {
-      if (!alive || raw === null) return;
+      if (!alive || picked || raw === null) return;
       const saved = parseAutoAwayMinutes(raw);
       minutes.set(saved);
       tracker.setMinutes(saved);
@@ -113,6 +130,7 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
   });
 
   function setMinutes(next: AutoAwayMinutes) {
+    picked = true;
     minutes.set(next);
     tracker.setMinutes(next);
     void Storage.setItem(STORAGE_KEY, String(next)).catch(() => {});
@@ -122,6 +140,10 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
     minutes,
     setMinutes,
     touch: () => tracker.touch(),
+    onWake: () => {
+      tracker.touch();
+      void tracker.check();
+    },
     noteManualStatus: (key: string) => tracker.noteManualStatus(key),
   };
 }

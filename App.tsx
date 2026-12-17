@@ -1,27 +1,48 @@
 import {
   batch,
   cleanup,
+  Clipboard,
   computed,
   effect,
+  ErrorBoundary,
   keymap,
   mount,
+  network,
   signal,
   Text,
+  UrlScheme,
   View,
+  wakeCount,
   windowSize,
   type InputRef,
 } from "nsh";
+import { Application, isAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { AccountMenu, type AccountPage } from "./src/AccountMenu";
 import { clearWorkspaceCache } from "./src/cache";
+import { extractDeepLinkFromArgs, parseDeepLink, type DeepLinkTarget } from "./src/deeplink";
+import {
+  initDesktopPreferences,
+  requestWindowAttention,
+  setupApplicationMenu,
+  setupWindowPlacement,
+} from "./src/desktop";
+import { DeepLinkConfirmDialog, DiagnosticsDialog, DownloadsDialog } from "./src/DesktopDialogs";
+import { hydrateDownloads } from "./src/downloads";
+import { clearWorkspaceDrafts } from "./src/drafts";
+import { AdminConsoleDialog, DirectoryDialog } from "./src/EnterprisePanels";
 import { setupIdle } from "./src/idle";
+import { animateLayout } from "./src/motion";
 import { Settings } from "./src/Settings";
 import { noticeText, useLanguage, type Notice } from "./src/language";
+import { logEvent, sanitizeLogText } from "./src/logger";
 import { Chat } from "./src/Chat";
 import { Sidebar, SignIn, TabStrip, Toolbar } from "./src/Navigation";
 import { setupNotifications } from "./src/notifications";
+import { dismissTopOverlay, hasOpenDialog } from "./src/overlay";
 import { RequestError } from "./src/protocol";
-import type { RoomTool } from "./src/RoomPanels";
+import { clearQueuedMessages } from "./src/queue";
+import { UserCardDialog, type RoomTool } from "./src/RoomPanels";
 import { RoomDialog } from "./src/Rooms";
 import { loadSessions, persistSessions, type SavedSession } from "./src/sessions";
 import { palette as c, useAppearance } from "./src/theme";
@@ -32,21 +53,53 @@ import { Workspace, type WorkspaceHooks } from "./src/workspace";
 function App() {
   const selectLanguage = useLanguage();
   const theme = useAppearance();
+  initDesktopPreferences();
+  setupWindowPlacement();
+  hydrateDownloads();
   const spaces = signal<Workspace[]>([]);
   const current = signal<Workspace | null>(null);
   const adding = signal(false);
+  const loginInitial = signal("");
   const signingIn = () => adding() || !current();
   const account = signal(false);
   const creatingRoom = signal(false);
+  const showDownloads = signal(false);
+  const showDiagnostics = signal(false);
+  const diagnosticsTab = signal<"logs" | "server" | "about">("logs");
+  const showDirectory = signal(false);
+  const showAdmin = signal(false);
+  const dirProfile = signal<string | null>(null);
+  const pendingDeepLink = signal<DeepLinkTarget | null>(null);
   const roomTool = signal<RoomTool>(null);
   const page = signal<AccountPage | null>(null);
+  const modalOpen = () =>
+    hasOpenDialog() ||
+    !!(
+      page() ||
+      creatingRoom() ||
+      showDirectory() ||
+      showAdmin() ||
+      showDownloads() ||
+      showDiagnostics() ||
+      dirProfile() ||
+      pendingDeepLink()
+    );
   function dismiss() {
-    if (page()) page.set(null);
+    if (dismissTopOverlay()) return true;
+    if (pendingDeepLink()) pendingDeepLink.set(null);
+    else if (showDiagnostics()) showDiagnostics.set(false);
+    else if (showDownloads()) showDownloads.set(false);
+    else if (dirProfile()) dirProfile.set(null);
+    else if (showAdmin()) showAdmin.set(false);
+    else if (showDirectory()) showDirectory.set(false);
+    else if (page()) page.set(null);
     else if (creatingRoom()) creatingRoom.set(false);
     else if (account()) account.set(false);
     else if (roomTool()) roomTool.set(null);
-    else if (adding() && current()) adding.set(false);
-    else return false;
+    else if (adding() && current()) {
+      loginInitial.set("");
+      adding.set(false);
+    } else return false;
     return true;
   }
   function navigate(next: AccountPage) {
@@ -104,7 +157,10 @@ function App() {
   }
   const idle = setupIdle(spaces);
   const hooks: WorkspaceHooks = {
-    onNotification: (workspace, item) => void notifications.notify(workspace, item),
+    onNotification: (workspace, item) => {
+      requestWindowAttention();
+      void notifications.notify(workspace, item);
+    },
     onSessionChange: () => saveState(),
     onManualStatusChange: (workspace) => idle.noteManualStatus(workspace.key),
   };
@@ -113,6 +169,9 @@ function App() {
     batch(() => {
       roomTool.set(null);
       creatingRoom.set(false);
+      showDirectory.set(false);
+      dirProfile.set(null);
+      showAdmin.set(false);
       current.set(workspace);
       adding.set(false);
       account.set(false);
@@ -134,18 +193,55 @@ function App() {
     activate(workspace);
     void notifications.ensurePermission();
   }
-  function logout() {
-    const w = current();
-    if (!w) return;
+  function removeWorkspace(w: Workspace) {
     w.close();
     notifications.clearWorkspace(w.key);
     void clearWorkspaceCache(w.key);
+    clearWorkspaceDrafts(w.key);
+    clearQueuedMessages(w.key);
     retained = retained.filter((item) => item.base + "|" + item.uid !== w.key);
     const remaining = spaces().filter((other) => other !== w);
     spaces.set(remaining);
-    activate(remaining[0] ?? null, false);
+    if (current() === w) activate(remaining[0] ?? null, false);
     saveState();
     void w.client.logout().catch(() => warning.set({ key: "error.logout" }));
+  }
+  function logout() {
+    const w = current();
+    if (w) removeWorkspace(w);
+  }
+  function moveWorkspace(w: Workspace, delta: -1 | 1) {
+    const list = spaces().slice();
+    const idx = list.indexOf(w);
+    const next = idx + delta;
+    if (idx < 0 || next < 0 || next >= list.length) return;
+    animateLayout();
+    [list[idx], list[next]] = [list[next], list[idx]];
+    spaces.set(list);
+    saveState();
+  }
+  function handleDeepLink(target: DeepLinkTarget, confirmed = false) {
+    logEvent("info", "deeplink", `Received deep link for ${target.base}`);
+    tray.show();
+    const matched = spaces().find((w) => w.client.base === target.base);
+    if (matched) {
+      activate(matched);
+      if (target.rid && matched.rooms().some((r) => r.id === target.rid)) {
+        choose(target.rid);
+      } else if (target.roomPath) {
+        const slug = target.roomPath.split("/").pop()?.toLowerCase() ?? "";
+        const byName = matched
+          .rooms()
+          .find((r) => r.slug?.toLowerCase() === slug || r.name.toLowerCase() === slug);
+        if (byName) choose(byName.id);
+      }
+      return;
+    }
+    if (!confirmed) {
+      pendingDeepLink.set(target);
+      return;
+    }
+    openLogin(target.base);
   }
   function choose(id?: string) {
     const active = current();
@@ -163,12 +259,18 @@ function App() {
     const index = list.findIndex((r) => r.id === active.selected());
     choose(list[(index + by + list.length) % list.length]?.id);
   }
-  function openLogin() {
-    roomTool.set(null);
-    creatingRoom.set(false);
-    account.set(false);
-    page.set(null);
-    adding.set(true);
+  function openLogin(initial = "") {
+    batch(() => {
+      roomTool.set(null);
+      creatingRoom.set(false);
+      showDirectory.set(false);
+      dirProfile.set(null);
+      showAdmin.set(false);
+      account.set(false);
+      page.set(null);
+      loginInitial.set(initial);
+      adding.set(true);
+    });
   }
   const tray = setupTray(spaces, current, dismiss);
   const notifications = setupNotifications({
@@ -240,12 +342,85 @@ function App() {
   });
   cleanup(
     keymap.bind("mod+k", () => {
-      if (signingIn() || page()) return;
+      if (signingIn() || modalOpen()) return;
       revealSidebar();
       search?.focus();
     }),
   );
+  setupApplicationMenu({
+    workspaces: () =>
+      spaces().map((w) => ({
+        key: w.key,
+        name: w.name,
+        active: !signingIn() && current() === w,
+        select: () => activate(w),
+      })),
+    addWorkspace: () => openLogin(),
+    openPreferences: () => {
+      if (current() && !signingIn()) navigate("preferences");
+    },
+    openDownloads: () => showDownloads.set(true),
+    openDiagnostics: () => {
+      diagnosticsTab.set("logs");
+      showDiagnostics.set(true);
+    },
+    openAbout: () => {
+      diagnosticsTab.set("about");
+      showDiagnostics.set(true);
+    },
+    openDirectory: () => {
+      if (current() && !signingIn()) showDirectory.set(true);
+    },
+    canOpenDirectory: () => !!current() && !signingIn(),
+    quit: () => Application.quit(),
+  });
+  const stopUrlScheme = UrlScheme.on("open", ({ url }) => {
+    const target = parseDeepLink(url);
+    if (target) handleDeepLink(target);
+  });
+  const stopSecondInstance = isAvailable
+    ? Application.on("secondInstance", ({ args }) => {
+        tray.show();
+        const target = extractDeepLinkFromArgs(args);
+        if (target) handleDeepLink(target);
+      })
+    : () => {};
+
+  // Stagger-reconnect all workspaces & flush pending outbox when network returns or system wakes
+  let wasOffline = false;
+  let lastWake = wakeCount();
+  const reconnectTimers: number[] = [];
+  const staggerReconnect = (reasonTag: string) => {
+    while (reconnectTimers.length) clearTimeout(reconnectTimers.pop());
+    const list = spaces();
+    list.forEach((w, idx) => {
+      const timer = setTimeout(() => {
+        if (!mounted) return;
+        logEvent("info", "network", `Staggered reconnect (${reasonTag})`, w.name);
+        w.reconnect();
+      }, idx * 250);
+      reconnectTimers.push(timer);
+    });
+  };
+  effect(() => {
+    const state = network();
+    const offline = state.kind === "none";
+    if (wasOffline && !offline) staggerReconnect("network-online");
+    wasOffline = offline;
+  });
+  effect(() => {
+    const wakes = wakeCount();
+    if (wakes > lastWake) {
+      lastWake = wakes;
+      idle.onWake();
+      staggerReconnect("system-wake");
+    }
+  });
+
   cleanup(() => {
+    while (reconnectTimers.length) clearTimeout(reconnectTimers.pop());
+    stopUrlScheme();
+    stopSecondInstance();
     mounted = false;
     for (const w of spaces()) w.close();
   });
@@ -269,7 +444,16 @@ function App() {
         current={current()}
         activate={(w) => activate(w)}
         adding={signingIn()}
-        add={() => (adding() ? adding.set(false) : openLogin())}
+        add={() => {
+          if (adding()) {
+            loginInitial.set("");
+            adding.set(false);
+          } else {
+            openLogin();
+          }
+        }}
+        move={moveWorkspace}
+        remove={removeWorkspace}
       />
       <If when={signingIn()}>
         <If when={warning()}>
@@ -290,16 +474,30 @@ function App() {
         <SignIn
           theme={theme}
           selectLanguage={selectLanguage}
-          initial=""
-          cancel={current() ? () => adding.set(false) : undefined}
-          connected={add}
+          initial={loginInitial()}
+          cancel={
+            current()
+              ? () => {
+                  loginInitial.set("");
+                  adding.set(false);
+                }
+              : undefined
+          }
+          connected={(w) => {
+            loginInitial.set("");
+            add(w);
+          }}
         />
       </If>
       <If when={signingIn() ? null : current()}>
         {(active) => (
           <View style={{ flex: 1, minHeight: 0 }}>
             <Toolbar
-              toggle={() => (visible() ? showSidebar.set(false) : revealSidebar())}
+              toggle={() => {
+                animateLayout();
+                if (visible()) showSidebar.set(false);
+                else revealSidebar();
+              }}
               query={query()}
               change={(value) => {
                 query.set(value);
@@ -312,6 +510,7 @@ function App() {
               go={go}
               refresh={() => void active().refresh()}
               createRoom={() => creatingRoom.set(true)}
+              openDirectory={() => showDirectory.set(true)}
             >
               <AccountMenu
                 w={active()}
@@ -329,13 +528,39 @@ function App() {
                 w={active()}
                 page={page()!}
                 navigate={navigate}
-                close={dismiss}
+                close={() => page.set(null)}
                 theme={theme}
                 selectLanguage={selectLanguage}
                 tray={tray}
                 notifications={notifications}
                 idle={idle}
+                openDownloads={() => {
+                  page.set(null);
+                  showDownloads.set(true);
+                }}
+                openDiagnostics={() => {
+                  page.set(null);
+                  diagnosticsTab.set("logs");
+                  showDiagnostics.set(true);
+                }}
+                openAdmin={() => {
+                  page.set(null);
+                  showAdmin.set(true);
+                }}
               />
+            </If>
+            <If when={showDirectory()}>
+              <DirectoryDialog
+                w={active()}
+                onProfile={(u) => dirProfile.set(u)}
+                close={() => showDirectory.set(false)}
+              />
+            </If>
+            <If when={dirProfile()}>
+              {(u) => <UserCardDialog w={active()} username={u()} close={() => dirProfile.set(null)} />}
+            </If>
+            <If when={showAdmin()}>
+              <AdminConsoleDialog w={active()} close={() => showAdmin.set(false)} />
             </If>
             <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
               <If when={visible()}>
@@ -363,6 +588,16 @@ function App() {
                     >
                       {alertText()}
                     </Text>
+                    <Action
+                      id="alert-copy-diag"
+                      label={t("extra.copyDiag")}
+                      action={() => {
+                        const diag = sanitizeLogText(
+                          `[${new Date().toISOString()}] workspace=${active().name} server=${active().serverVersion() || "unknown"} status=${active().status()} error=${alertText()}`,
+                        );
+                        void Clipboard.writeText(diag);
+                      }}
+                    />
                     <Tool icon="close" label={t("nav.closeAlert")} action={dismissAlert} />
                   </View>
                 </If>
@@ -374,7 +609,13 @@ function App() {
                 </If>
                 <Each of={active().room() ? [active().room()!] : []} key={(r) => active().key + "/" + r.id}>
                   {(room) => (
-                    <Chat w={active()} room={room()} tool={roomTool} hide={tray.escape} blocked={!!page()} />
+                    <Chat
+                      w={active()}
+                      room={room()}
+                      tool={roomTool}
+                      hide={tray.escape}
+                      blocked={modalOpen()}
+                    />
                   )}
                 </Each>
               </View>
@@ -382,7 +623,67 @@ function App() {
           </View>
         )}
       </If>
+      <If when={showDownloads()}>
+        <DownloadsDialog close={() => showDownloads.set(false)} />
+      </If>
+      <If when={showDiagnostics()}>
+        <DiagnosticsDialog
+          workspaces={spaces()}
+          initialTab={diagnosticsTab()}
+          close={() => showDiagnostics.set(false)}
+        />
+      </If>
+      <If when={pendingDeepLink()}>
+        {(target) => (
+          <DeepLinkConfirmDialog
+            target={target()}
+            confirm={() => {
+              const tTarget = target();
+              pendingDeepLink.set(null);
+              handleDeepLink(tTarget, true);
+            }}
+            cancel={() => pendingDeepLink.set(null)}
+          />
+        )}
+      </If>
     </View>
   );
 }
-mount(App);
+function RootApp() {
+  return (
+    <ErrorBoundary
+      fallback={(err, reset) => {
+        const msg = sanitizeLogText(err instanceof Error ? err.message : String(err));
+        logEvent("error", "app", `Unhandled render error: ${msg}`);
+        return (
+          <View
+            testID="crash-fallback"
+            style={{
+              width: windowSize().width,
+              height: windowSize().height,
+              backgroundColor: c().paper,
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 24,
+              gap: 12,
+            }}
+          >
+            <Text style={{ fontSize: 16, fontWeight: 700, color: c().ink }}>{t("extra.crashTitle")}</Text>
+            <Text style={{ fontSize: 12, color: c().muted }}>{msg}</Text>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <Action
+                id="crash-copy"
+                label={t("extra.copyDiag")}
+                action={() => void Clipboard.writeText(msg)}
+              />
+              <Action id="crash-retry" primary label={t("extra.crashRetry")} action={reset} />
+            </View>
+          </View>
+        );
+      }}
+    >
+      <App />
+    </ErrorBoundary>
+  );
+}
+mount(RootApp);

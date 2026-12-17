@@ -1,13 +1,16 @@
-import { batch, cleanup, computed, Picker, Scroll, signal, Text, View } from "nsh";
+import { batch, cleanup, Clipboard, computed, Picker, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { t } from "nsh/i18n";
+import { E2EDialog } from "./EnterprisePanels";
 import { noticeText, type ErrorKey, type Notice } from "./language";
 import {
   avatarData,
   maxAvatarSize,
   reason,
   RequestError,
+  type PersonalAccessToken,
   type Profile,
+  type SessionDevice,
   type VerificationMethod,
 } from "./protocol";
 import { palette as c } from "./theme";
@@ -321,6 +324,65 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
       multiline={key === "bio"}
     />
   );
+  const showE2E = signal(false);
+  const sessions = signal<SessionDevice[] | null>(null);
+  const pats = signal<PersonalAccessToken[] | null>(null);
+  const patName = signal("");
+  const generatedPat = signal("");
+  const secNotice = signal<Notice | null>(null);
+  const secInfo = signal("");
+  const secBusy = signal(false);
+  cleanup(() => {
+    generatedPat.set("");
+  });
+
+  async function loadSessions(force = false) {
+    if (!force && secBusy()) return;
+    secBusy.set(true);
+    secNotice.set(null);
+    try {
+      const list = await w.client.listSessions();
+      if (active) sessions.set(list);
+    } catch (e) {
+      if (active) secNotice.set(reason(e));
+    } finally {
+      if (active) secBusy.set(false);
+    }
+  }
+
+  async function loadPats(force = false) {
+    if (!force && secBusy()) return;
+    secBusy.set(true);
+    secNotice.set(null);
+    try {
+      const list = await w.client.listPATs();
+      if (active) pats.set(list);
+    } catch (e) {
+      if (active) secNotice.set(reason(e));
+    } finally {
+      if (active) secBusy.set(false);
+    }
+  }
+
+  async function createPat() {
+    if (!patName().trim() || secBusy()) return;
+    secBusy.set(true);
+    secNotice.set(null);
+    generatedPat.set("");
+    try {
+      const token = await w.client.generatePAT(patName());
+      if (active) {
+        generatedPat.set(token);
+        patName.set("");
+        await loadPats(true);
+      }
+    } catch (e) {
+      if (active) secNotice.set(reason(e));
+    } finally {
+      if (active) secBusy.set(false);
+    }
+  }
+
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
       <Scroll style={{ flex: 1 }} contentStyle={{ padding: 22, gap: 16 }}>
@@ -370,6 +432,247 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
               submit={save}
             />
           </View>
+          <View style={{ height: 1, backgroundColor: c().border, marginVertical: 4 }} />
+          <View style={{ gap: 8 }}>
+            <Text style={{ color: c().ink, fontWeight: 600, fontSize: 13 }}>{t("e2e.title")}</Text>
+            <View style={{ ...row, flexWrap: "wrap" }}>
+              <Text style={hint()}>{t("e2e.status", { state: w.e2e.state() })}</Text>
+              <If when={!w.e2e.isReady()}>
+                <Action
+                  id="security-e2e-unlock"
+                  primary
+                  label={t(w.e2e.state() === "uninitialized" ? "e2e.initialize" : "e2e.unlock")}
+                  action={() => {
+                    void w.syncE2EState().then(() => {
+                      if (active) showE2E.set(true);
+                    });
+                  }}
+                />
+              </If>
+              <If when={w.e2e.isReady()}>
+                <Action id="security-e2e-lock" label={t("e2e.lock")} action={() => w.lockE2E()} />
+              </If>
+              <Action
+                id="security-e2e-reset"
+                label={t("e2e.reset")}
+                disabled={secBusy()}
+                action={() => {
+                  if (secBusy()) return;
+                  secBusy.set(true);
+                  secNotice.set(null);
+                  void w
+                    .resetE2E()
+                    .then(() => {
+                      if (active) secInfo.set(t("e2e.resetDone"));
+                    })
+                    .catch((e: unknown) => {
+                      if (active) secNotice.set(reason(e));
+                    })
+                    .finally(() => {
+                      if (active) secBusy.set(false);
+                    });
+                }}
+              />
+            </View>
+          </View>
+          <View style={{ gap: 8 }}>
+            <Text style={{ color: c().ink, fontWeight: 600, fontSize: 13 }}>{t("security.twoFactor")}</Text>
+            <View style={{ ...row, flexWrap: "wrap" }}>
+              <Action
+                id="security-email2fa-on"
+                label={t("security.enableEmail2fa")}
+                disabled={secBusy()}
+                action={() => {
+                  if (secBusy()) return;
+                  secBusy.set(true);
+                  secNotice.set(null);
+                  void w.client
+                    .toggleEmail2FA(true)
+                    .then(() => {
+                      if (active) secInfo.set(t("security.email2faEnabled"));
+                    })
+                    .catch((e: unknown) => {
+                      if (active) secNotice.set(reason(e));
+                    })
+                    .finally(() => {
+                      if (active) secBusy.set(false);
+                    });
+                }}
+              />
+              <Action
+                id="security-email2fa-off"
+                label={t("security.disableEmail2fa")}
+                disabled={secBusy()}
+                action={() => {
+                  if (secBusy()) return;
+                  secBusy.set(true);
+                  secNotice.set(null);
+                  void w.client
+                    .toggleEmail2FA(false)
+                    .then(() => {
+                      if (active) secInfo.set(t("security.email2faDisabled"));
+                    })
+                    .catch((e: unknown) => {
+                      if (active) secNotice.set(reason(e));
+                    })
+                    .finally(() => {
+                      if (active) secBusy.set(false);
+                    });
+                }}
+              />
+            </View>
+          </View>
+          <View style={{ gap: 8 }}>
+            <View style={row}>
+              <Text style={{ color: c().ink, fontWeight: 600, fontSize: 13, flex: 1 }}>
+                {t("security.devices")}
+              </Text>
+              <Action
+                id="security-load-sessions"
+                label={t("security.loadDevices")}
+                disabled={secBusy()}
+                action={() => void loadSessions()}
+              />
+            </View>
+            <If when={sessions()}>
+              {(list) => (
+                <View style={{ gap: 6 }}>
+                  <Each of={list()} key={(s) => s.id}>
+                    {(dev) => (
+                      <View
+                        style={{
+                          ...row,
+                          padding: 8,
+                          borderRadius: 6,
+                          backgroundColor: c().panel,
+                        }}
+                      >
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>
+                            {dev().deviceName} {dev().osName ? `(${dev().osName})` : ""}
+                            {dev().current ? ` · ${t("security.currentDevice")}` : ""}
+                          </Text>
+                          <Text style={{ fontSize: 11, color: c().muted }}>{dev().ip}</Text>
+                        </View>
+                        <If when={!dev().current}>
+                          <Action
+                            disabled={secBusy()}
+                            label={t("security.revoke")}
+                            action={() => {
+                              if (secBusy()) return;
+                              secBusy.set(true);
+                              secNotice.set(null);
+                              void w.client
+                                .logoutSession(dev().id)
+                                .then(() => (active ? loadSessions(true) : undefined))
+                                .catch((e: unknown) => {
+                                  if (active) secNotice.set(reason(e));
+                                })
+                                .finally(() => {
+                                  if (active) secBusy.set(false);
+                                });
+                            }}
+                          />
+                        </If>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              )}
+            </If>
+          </View>
+          <View style={{ gap: 8 }}>
+            <View style={row}>
+              <Text style={{ color: c().ink, fontWeight: 600, fontSize: 13, flex: 1 }}>
+                {t("security.pats")}
+              </Text>
+              <Action
+                id="security-load-pats"
+                label={t("security.loadPats")}
+                disabled={secBusy()}
+                action={() => void loadPats()}
+              />
+            </View>
+            <View style={row}>
+              <Input
+                testID="pat-name-input"
+                accessibilityLabel={t("security.patName")}
+                placeholder={t("security.patName")}
+                value={patName()}
+                onChange={(e) => patName.set(e.value)}
+                onSubmit={() => void createPat()}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  height: 34,
+                  borderWidth: 1,
+                  borderColor: c().line,
+                  borderRadius: 7,
+                  paddingHorizontal: 10,
+                  fontSize: 13,
+                  color: c().ink,
+                  placeholderColor: c().muted,
+                }}
+              />
+              <Action
+                id="pat-create"
+                primary
+                disabled={!patName().trim() || secBusy()}
+                label={t("security.createPat")}
+                action={() => void createPat()}
+              />
+            </View>
+            <If when={generatedPat()}>
+              <View selectable style={{ ...row, padding: 8, borderRadius: 6, backgroundColor: c().info }}>
+                <Text style={{ flex: 1, fontSize: 12, color: c().infoText, numberOfLines: 2 }}>
+                  {generatedPat()}
+                </Text>
+                <Action label={t("message.copy")} action={() => void Clipboard.writeText(generatedPat())} />
+              </View>
+            </If>
+            <If when={pats()}>
+              {(list) => (
+                <View style={{ gap: 6 }}>
+                  <Each of={list()} key={(tk) => tk.name}>
+                    {(tk) => (
+                      <View style={{ ...row, padding: 8, borderRadius: 6, backgroundColor: c().panel }}>
+                        <Text style={{ flex: 1, fontSize: 13, color: c().ink }}>
+                          {tk().name} {tk().lastTokenPart ? `(…${tk().lastTokenPart})` : ""}
+                        </Text>
+                        <Action
+                          disabled={secBusy()}
+                          label={t("security.revoke")}
+                          action={() => {
+                            if (secBusy()) return;
+                            secBusy.set(true);
+                            secNotice.set(null);
+                            void w.client
+                              .removePAT(tk().name)
+                              .then(() => (active ? loadPats(true) : undefined))
+                              .catch((e: unknown) => {
+                                if (active) secNotice.set(reason(e));
+                              })
+                              .finally(() => {
+                                if (active) secBusy.set(false);
+                              });
+                          }}
+                        />
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              )}
+            </If>
+          </View>
+          <If when={secInfo()}>
+            <Text style={{ fontSize: 12, color: c().infoText }}>{secInfo()}</Text>
+          </If>
+          <If when={secNotice()}>
+            <Text style={{ fontSize: 12, color: c().accent }}>{noticeText(secNotice())}</Text>
+          </If>
+          <If when={showE2E()}>
+            <E2EDialog w={w} close={() => showE2E.set(false)} />
+          </If>
         </If>
         <If when={method()}>
           <Text style={hint()}>{t("account.verifyInfo")}</Text>

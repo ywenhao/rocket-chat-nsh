@@ -29,6 +29,41 @@ import {
 } from "./src/protocol";
 import { decodeReactions, reactionGlyph, reactionList, toggleReactionMap } from "./src/reactions";
 import { parseSessions } from "./src/sessions";
+import { extractDeepLinkFromArgs, parseDeepLink } from "./src/deeplink";
+import {
+  beginDownload,
+  cancelDownload,
+  canRetryDownload,
+  clearDownloadHistory,
+  downloadItems,
+  failDownload,
+  filterDownloads,
+  finishDownload,
+  retryDownload,
+} from "./src/downloads";
+import {
+  decryptE2EContent,
+  decryptPrivateKeyJwk,
+  encryptE2EContent,
+  encryptPrivateKeyJwk,
+  generateRecoveryPassphrase,
+  generateRoomSessionKey,
+  generateUserKeyPair,
+  unwrapRoomKey,
+  WorkspaceE2E,
+  wrapRoomKeyForPublicKey,
+} from "./src/e2e";
+import { clearLogs, filterLogs, formatLogsText, logEntries, logEvent, sanitizeLogText } from "./src/logger";
+import {
+  isAudioAttachment,
+  isMarkdownFile,
+  isPreviewableDocument,
+  isVideoAttachment,
+} from "./src/MediaAttachment";
+import { selectable } from "./src/export";
+import { displayMessage } from "./src/richText";
+import { formatSystemMessage } from "./src/systemMessages";
+import { compareSemver, evaluateServerCompatibility } from "./src/updater";
 
 test("subscribes after DDP login, isolates room events and sends only activity snapshots", () => {
   const frames: { msg: string; id: string; name?: string; method?: string; params?: unknown[] }[] = [];
@@ -675,4 +710,500 @@ test("routes real-time DDP deleteMessage frames to deletedMessage listener", () 
     live?.stop();
     Reflect.set(globalThis, "WebSocket", original);
   }
+});
+
+test("performs Rocket.Chat 9.1 E2EE v2 and v1 key wrapping, message encryption and lock wipe", async () => {
+  const passphrase = generateRecoveryPassphrase();
+  const groups = passphrase.split("-");
+  expect(groups).toHaveLength(6);
+  expect(groups.every((g) => /^[A-HJ-NP-Z2-9]{5}$/.test(g))).toBe(true);
+
+  // RSA-2048 key pair + standard Rocket.Chat EJSON $binary private key wrap/unwrap
+  const pair = await generateUserKeyPair();
+  const stored = await encryptPrivateKeyJwk("u1", pair.privateJwk, passphrase);
+  expect(typeof stored.$binary).toBe("string");
+  expect(stored.$binary.length).toBeGreaterThan(64);
+  const unwrapped = await decryptPrivateKeyJwk("u1", JSON.stringify(stored), passphrase);
+  expect(unwrapped.n).toBe(pair.privateJwk.n);
+
+  // Wrong passphrase fails decryption
+  let wrongFailed = false;
+  try {
+    await decryptPrivateKeyJwk("u1", JSON.stringify(stored), "wrong-passphrase");
+  } catch {
+    wrongFailed = true;
+  }
+  expect(wrongFailed).toBe(true);
+
+  // Legacy NSH v2 PBKDF2-SHA256 / AES-256-GCM unwrap compatibility + PBKDF2 DoS rejection
+  const enc = new TextEncoder();
+  const v2Salt = "v2:u1:abcdef0123456789";
+  const v2Base = await crypto.subtle.importKey("raw", enc.encode(passphrase), "PBKDF2", false, [
+    "deriveBits",
+  ]);
+  const v2Bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt: enc.encode(v2Salt), iterations: 100_000, hash: "SHA-256" },
+    v2Base,
+    256,
+  );
+  const v2Key = await crypto.subtle.importKey("raw", v2Bits, { name: "AES-GCM", length: 256 }, false, [
+    "encrypt",
+  ]);
+  const v2Iv = crypto.getRandomValues(new Uint8Array(12));
+  const v2Cipher = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: v2Iv },
+    v2Key,
+    enc.encode(JSON.stringify(pair.privateJwk)),
+  );
+  const legacyV2 = JSON.stringify({
+    ciphertext: Buffer.from(v2Cipher).toString("base64"),
+    iv: Buffer.from(v2Iv).toString("base64"),
+    salt: v2Salt,
+    iterations: 100_000,
+  });
+  const unwrappedV2 = await decryptPrivateKeyJwk("u1", legacyV2, passphrase);
+  expect(unwrappedV2.n).toBe(pair.privateJwk.n);
+
+  let dosRejected = false;
+  try {
+    await decryptPrivateKeyJwk(
+      "u1",
+      JSON.stringify({
+        ciphertext: Buffer.from(v2Cipher).toString("base64"),
+        iv: Buffer.from(v2Iv).toString("base64"),
+        salt: v2Salt,
+        iterations: 10_000_000,
+      }),
+      passphrase,
+    );
+  } catch {
+    dosRejected = true;
+  }
+  expect(dosRejected).toBe(true);
+
+  // Explicit $binary PBKDF2(uid, 1000) + AES-256-CBC interop check
+  const baseKey = await crypto.subtle.importKey("raw", enc.encode(passphrase), "PBKDF2", false, [
+    "deriveBits",
+  ]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt: enc.encode("u1"), iterations: 1000, hash: "SHA-256" },
+    baseKey,
+    256,
+  );
+  const v1Key = await crypto.subtle.importKey("raw", bits, { name: "AES-CBC", length: 256 }, false, [
+    "encrypt",
+  ]);
+  const v1Iv = crypto.getRandomValues(new Uint8Array(16));
+  const v1Cipher = await crypto.subtle.encrypt(
+    { name: "AES-CBC", iv: v1Iv },
+    v1Key,
+    enc.encode(JSON.stringify(pair.privateJwk)),
+  );
+  const v1Combined = new Uint8Array(16 + v1Cipher.byteLength);
+  v1Combined.set(v1Iv, 0);
+  v1Combined.set(new Uint8Array(v1Cipher), 16);
+  const storedV1 = JSON.stringify({ $binary: Buffer.from(v1Combined).toString("base64") });
+  const unwrappedV1 = await decryptPrivateKeyJwk("u1", storedV1, passphrase);
+  expect(unwrappedV1.n).toBe(pair.privateJwk.n);
+
+  // Room AES-128-CBC session key wrapping (PrefixedBase64) + rc.v2.aes-sha2 & rc.v1.aes-sha2 messages
+  const room = await generateRoomSessionKey();
+  expect(room.keyId).toHaveLength(12);
+  const wrapped = await wrapRoomKeyForPublicKey(JSON.stringify(pair.publicJwk), room.keyId, room.jwkString);
+  expect(wrapped.length).toBe(12 + 344);
+  const restored = await unwrapRoomKey(pair.privateKey, wrapped);
+  expect(restored.keyId).toBe(room.keyId);
+
+  const encrypted = await encryptE2EContent(restored.key, restored.keyId, "Top secret 中文 🔐");
+  expect(encrypted.algorithm).toBe("rc.v2.aes-sha2");
+  expect(encrypted.kid).toBe(room.keyId);
+  expect(encrypted.ciphertext).not.toContain("Top secret");
+
+  const keyMap = new Map([[restored.keyId, restored.key]]);
+  expect(await decryptE2EContent(keyMap, undefined, encrypted)).toBe("Top secret 中文 🔐");
+
+  // rc.v1.aes-sha2 legacy string payload decrypts with the same key
+  const msgIv = crypto.getRandomValues(new Uint8Array(16));
+  const msgCipher = await crypto.subtle.encrypt(
+    { name: "AES-CBC", iv: msgIv },
+    restored.key,
+    enc.encode(JSON.stringify({ msg: "Legacy v1 secret" })),
+  );
+  const msgCombined = new Uint8Array(16 + msgCipher.byteLength);
+  msgCombined.set(msgIv, 0);
+  msgCombined.set(new Uint8Array(msgCipher), 16);
+  const v1Payload = room.keyId + Buffer.from(msgCombined).toString("base64");
+  expect(await decryptE2EContent(keyMap, undefined, v1Payload)).toBe("Legacy v1 secret");
+
+  // WorkspaceE2E lifecycle: unlock -> import room key -> encrypt/decrypt -> lock wipes memory
+  const mgr = new WorkspaceE2E("chat.example.org");
+  expect(mgr.isReady()).toBe(false);
+  await mgr.unlockWithKeys("u1", JSON.stringify(pair.publicJwk), JSON.stringify(stored), passphrase);
+  expect(mgr.isReady()).toBe(true);
+  expect(await mgr.importRoomKey("secret-room", wrapped)).toBe(true);
+  const cipher = await mgr.encryptForRoom("secret-room", "Hello E2EE");
+  expect(cipher?.algorithm).toBe("rc.v2.aes-sha2");
+  expect(await mgr.decryptForRoom("secret-room", cipher!)).toBe("Hello E2EE");
+  mgr.lock();
+  expect(mgr.isReady()).toBe(false);
+  expect(mgr.hasRoomKey("secret-room")).toBe(false);
+  expect(await mgr.decryptForRoom("secret-room", cipher!)).toBe(null);
+});
+
+test("parses rocketchat:// and go.rocket.chat deep links and rejects unsafe targets", () => {
+  expect(
+    parseDeepLink("rocketchat://room?host=chat.example.org/tenant&rid=r1&path=channel/general&msg=m9"),
+  ).toEqual({
+    kind: "room",
+    action: "room",
+    base: "https://chat.example.org/tenant",
+    rid: "r1",
+    roomPath: "channel/general",
+    msgId: "m9",
+    rawUrl: "rocketchat://room?host=chat.example.org/tenant&rid=r1&path=channel/general&msg=m9",
+  });
+  expect(parseDeepLink("https://go.rocket.chat/auth?host=https://chat.example.org")).toEqual({
+    kind: "auth",
+    action: "auth",
+    base: "https://chat.example.org",
+    rawUrl: "https://go.rocket.chat/auth?host=https://chat.example.org",
+  });
+  expect(parseDeepLink("rocketchat://room?host=http://insecure.example.org&rid=r1")).toBe(null);
+  expect(parseDeepLink("rocketchat://room?host=https://user:pass@chat.example.org&rid=r1")).toBe(null);
+  expect(parseDeepLink("https://evil.example.org/room?host=chat.example.org")).toBe(null);
+  expect(parseDeepLink("rocketchat://unknown?host=chat.example.org")).toBe(null);
+
+  expect(
+    extractDeepLinkFromArgs([
+      "/usr/bin/app",
+      "--flag",
+      "rocketchat://room?host=http://localhost:3000&rid=r2",
+    ]),
+  ).toEqual({
+    kind: "room",
+    action: "room",
+    base: "http://localhost:3000",
+    rid: "r2",
+    rawUrl: "rocketchat://room?host=http://localhost:3000&rid=r2",
+  });
+
+  // Strict deep link hardening: case-insensitive scheme, reject empty room, reject go.rocket.chat port/creds, preserve conference callId
+  expect(parseDeepLink("ROCKETCHAT://conference?host=chat.example.org&callId=call-42")).toEqual({
+    kind: "room",
+    action: "conference",
+    base: "https://chat.example.org",
+    callId: "call-42",
+    rawUrl: "ROCKETCHAT://conference?host=chat.example.org&callId=call-42",
+  });
+  expect(parseDeepLink("rocketchat://room?host=chat.example.org")).toBe(null);
+  expect(parseDeepLink("https://go.rocket.chat:8443/auth?host=chat.example.org")).toBe(null);
+  expect(parseDeepLink("https://user:pass@go.rocket.chat/auth?host=chat.example.org")).toBe(null);
+});
+
+test("sanitizes secrets in diagnostic logs, deduplicates repeats and filters cleanly", () => {
+  clearLogs();
+  const dirty =
+    'X-Auth-Token: tok_abc123 {"password":"p@ss","authToken":"secret"} https://alice:pw@chat.example.org/?rc_token=xyz';
+  const clean = sanitizeLogText(dirty);
+  expect(clean).not.toContain("tok_abc123");
+  expect(clean).not.toContain("p@ss");
+  expect(clean).not.toContain("secret");
+  expect(clean).not.toContain("alice:pw");
+  expect(clean).not.toContain("xyz");
+  expect(clean).toContain("[REDACTED]");
+
+  logEvent("warn", "network", "Reconnect failed", "chat.example.org");
+  logEvent("warn", "network", "Reconnect failed", "chat.example.org");
+  logEvent("error", "e2e", "Decrypt failed", "chat.example.org");
+  expect(logEntries()).toHaveLength(2);
+  expect(logEntries()[0].count).toBe(2);
+
+  expect(filterLogs(logEntries(), { level: "error" })).toHaveLength(1);
+  expect(filterLogs(logEntries(), { category: "network", query: "reconnect" })).toHaveLength(1);
+  const formatted = formatLogsText(logEntries());
+  expect(formatted).toContain("[WARN] [network] [chat.example.org] Reconnect failed (×2)");
+  expect(formatted).toContain("[ERROR] [e2e] [chat.example.org] Decrypt failed");
+  clearLogs();
+});
+
+test("compares semver versions strictly and evaluates Rocket.Chat server compatibility", () => {
+  expect(compareSemver("0.3.0", "0.2.0")).toBeGreaterThan(0);
+  expect(compareSemver("v1.0.0", "1.0.0-beta.1")).toBeGreaterThan(0);
+  expect(compareSemver("1.0.0-beta.2", "1.0.0-beta.10")).toBeLessThan(0);
+  expect(compareSemver("0.2.0", "0.2.0")).toBe(0);
+
+  expect(evaluateServerCompatibility("")).toEqual({ status: "unknown", serverVersion: "" });
+  expect(evaluateServerCompatibility("9.1.0", "4.0.0", "4.20.0")).toEqual({
+    status: "supported",
+    serverVersion: "9.1.0",
+    minimumDesktop: "4.0.0",
+  });
+  expect(evaluateServerCompatibility("9.1.0", "5.0.0", "4.20.0")).toEqual({
+    status: "clientOutdated",
+    serverVersion: "9.1.0",
+    minimumDesktop: "5.0.0",
+  });
+});
+
+test("tracks downloads lifecycle and detects audio, video and previewable document attachments", () => {
+  clearDownloadHistory();
+  let cancelled = false;
+  let retried = false;
+  const id1 = beginDownload({
+    name: "report.pdf",
+    workspace: "chat.example.org",
+    size: 1024,
+    mime: "application/pdf",
+    cancel: () => {
+      cancelled = true;
+    },
+    retry: () => {
+      retried = true;
+    },
+  });
+  expect(downloadItems()[0].status).toBe("downloading");
+  cancelDownload(id1);
+  expect(cancelled).toBe(true);
+  failDownload(id1, "Cancelled", true);
+  expect(downloadItems()[0].status).toBe("cancelled");
+  expect(canRetryDownload(id1)).toBe(true);
+  retryDownload(id1);
+  expect(retried).toBe(true);
+
+  const id2 = beginDownload({ name: "notes.md", workspace: "chat.example.org" });
+  finishDownload(id2, "/tmp/notes.md", 512);
+  expect(filterDownloads(downloadItems(), { status: "completed", query: "notes" })).toHaveLength(1);
+  clearDownloadHistory();
+  expect(downloadItems()).toHaveLength(0);
+
+  expect(isAudioAttachment({ title: "voice.mp3", type: "audio/mpeg" })).toBe(true);
+  expect(isAudioAttachment({ title: "clip.mp4", type: "video/mp4" })).toBe(false);
+  expect(isVideoAttachment({ title: "clip.mp4", type: "video/mp4" })).toBe(true);
+  expect(isPreviewableDocument({ title: "README.md", type: "text/markdown" })).toBe(true);
+  expect(isPreviewableDocument({ title: "config.json", type: "application/json" })).toBe(true);
+  expect(isPreviewableDocument({ title: "archive.zip", type: "application/zip" })).toBe(false);
+  expect(isMarkdownFile("README.md")).toBe(true);
+  expect(isMarkdownFile("plain.txt", "text/plain")).toBe(false);
+});
+
+test("formats Rocket.Chat system messages across types and preserves wrapped inline code marks", () => {
+  setLocale("en");
+  expect(formatSystemMessage({ systemType: "uj", author: "Alice", text: "" })).toContain("Alice");
+  expect(formatSystemMessage({ systemType: "ru", author: "Alice", text: "bob" })).toContain("bob");
+  expect(formatSystemMessage({ systemType: "room_e2e_enabled", author: "Alice", text: "" })).toContain(
+    "Alice",
+  );
+  expect(formatSystemMessage({ systemType: "rm", author: "Alice", text: "" })).toBeTruthy();
+  expect(formatSystemMessage({ systemType: "e2e", author: "Alice", text: "secret" })).toBe(null);
+  expect(formatSystemMessage({ systemType: "unknown_custom", author: "Alice", text: "" })).toBe(null);
+  setLocale("zh-CN");
+  expect(formatSystemMessage({ systemType: "uj", author: "林", text: "" })).toContain("林");
+  setLocale("en");
+
+  // Inline code inside bold/strike preserves both marks when rendered to display blocks
+  const doc = displayMessage("*`flag`* ~`old()`~");
+  const para = doc.blocks[0];
+  expect(para?.type).toBe("paragraph");
+  if (para?.type === "paragraph") {
+    const boldNode = para.content.find((n) => n.type === "strong");
+    expect(boldNode).toEqual({
+      type: "strong",
+      content: [{ type: "code", code: "flag" }],
+    });
+    const strikeNode = para.content.find((n) => n.type === "strikethrough");
+    expect(strikeNode).toEqual({
+      type: "strikethrough",
+      content: [{ type: "code", code: "old()" }],
+    });
+  }
+});
+
+test("hardens log redaction, filenames, semver, E2EE confidentiality, idle automatic flag and two-phase keys", async () => {
+  // Log sanitization for Authorization, Cookie/Set-Cookie, escaped JSON values, E2EKey, wss:// creds
+  const sensitive = [
+    "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secret",
+    "Cookie: rc_uid=u1; rc_token=tok_secret",
+    "Set-Cookie: sid=sess_999; HttpOnly",
+    '{"private_key":"line1\\"secret\\"line2","E2EKey":"wrapped_key_abc","E2ESuggestedKey":"sugg_xyz"}',
+    "wss://alice:s3cr3t@chat.example.org/websocket",
+  ].join(" ");
+  const sanitized = sanitizeLogText(sensitive);
+  for (const leaked of [
+    "eyJhbGciOiJIUzI1NiJ9",
+    "tok_secret",
+    "sess_999",
+    "line1",
+    "wrapped_key_abc",
+    "sugg_xyz",
+    "alice:s3cr3t",
+  ]) {
+    expect(sanitized).not.toContain(leaked);
+  }
+
+  // safeFileName BiDi override, Windows reserved name, trailing dots/spaces, long extension preservation
+  expect(safeFileName("invoice\u202egnp.exe")).not.toContain("\u202e");
+  expect(safeFileName("CON.txt")).toBe("_CON.txt");
+  expect(safeFileName("nul")).toBe("_nul");
+  expect(safeFileName("report.pdf. . ")).toBe("report.pdf");
+  const longName = "a".repeat(150) + ".tar.gz";
+  const safeLong = safeFileName(longName);
+  expect(safeLong.length).toBeLessThanOrEqual(120);
+  expect(safeLong.endsWith(".gz")).toBe(true);
+
+  // SemVer 2.0: +build ignored, multi-hyphen prerelease, numeric < alpha prerelease
+  expect(compareSemver("1.2.3+build.1", "1.2.3+build.99")).toBe(0);
+  expect(compareSemver("1.0.0-1", "1.0.0-alpha")).toBeLessThan(0);
+  expect(compareSemver("1.0.0-alpha-1.2", "1.0.0-alpha-1.10")).toBeLessThan(0);
+
+  // Cache & Export never leak decrypted E2EE messages or room e2eKey / suggestedE2EKey
+  const encryptedRoom: Room = {
+    id: "r-enc",
+    name: "secret",
+    section: "channels",
+    topic: "",
+    announcement: "",
+    private: true,
+    encrypted: true,
+    readonly: false,
+    favorite: false,
+    unread: 0,
+    exportable: true,
+    e2eKeyId: "kid123456789",
+    e2eKey: "kid123456789BASE64WRAPPED",
+    suggestedE2EKey: "kid123456789SUGGESTED",
+  };
+  const plainRoom: Room = {
+    id: "r-plain",
+    name: "general",
+    section: "channels",
+    topic: "",
+    announcement: "",
+    private: false,
+    encrypted: false,
+    readonly: false,
+    favorite: false,
+    unread: 0,
+    exportable: true,
+  };
+  const decryptedMsg: Message = {
+    id: "m-dec",
+    rid: "r-plain",
+    uid: "u1",
+    author: "Alice",
+    text: "Decrypted secret text",
+    time: 100,
+    updated: 100,
+    decrypted: true,
+    systemType: "e2e",
+  };
+  const plainMsg: Message = {
+    id: "m-ok",
+    rid: "r-plain",
+    uid: "u1",
+    author: "Alice",
+    text: "Public hello",
+    time: 200,
+    updated: 200,
+  };
+  const built = buildWorkspaceCache([encryptedRoom, plainRoom], null, {
+    id: "r-plain",
+    encrypted: false,
+    messages: [decryptedMsg, plainMsg],
+  });
+  const json = serializeWorkspaceCache(built);
+  expect(json).not.toContain("Decrypted secret text");
+  expect(json).not.toContain("BASE64WRAPPED");
+  expect(json).not.toContain("SUGGESTED");
+  expect(built.messages["r-plain"]).toHaveLength(1);
+  expect(built.messages["r-plain"][0].id).toBe("m-ok");
+  expect(selectable(decryptedMsg, "r-plain")).toBe(false);
+  expect(selectable(plainMsg, "r-plain")).toBe(true);
+
+  // Permissions block system messages from edit/delete/pin/star and respect e2eReady
+  const perms: WorkspacePermissions = {
+    mail: ["admin"],
+    pdf: ["admin"],
+    edit: ["admin"],
+    delete: ["admin"],
+    deleteOwn: ["user"],
+    forceDelete: ["admin"],
+    bypassTimeLimit: ["admin"],
+    pin: ["admin"],
+    postReadonly: ["admin"],
+  };
+  const policy = {
+    Message_AllowEditing: true,
+    Message_AllowEditing_BlockEditInMinutes: 0,
+    Message_AllowDeleting: true,
+    Message_AllowDeleting_BlockDeleteInMinutes: 0,
+    Message_AllowPinning: true,
+    Message_AllowStarring: true,
+  };
+  const me: Identity = {
+    id: "u1",
+    name: "Alice",
+    presence: "online",
+    statusText: "",
+    roles: ["admin"],
+    profile: { name: "Alice", username: "alice", nickname: "", email: "", bio: "" },
+  };
+  const sysMsg: Message = {
+    id: "s1",
+    rid: "r-plain",
+    uid: "u1",
+    author: "Alice",
+    text: "",
+    time: 100,
+    updated: 100,
+    systemType: "uj",
+  };
+  expect(canEditMessage(me, plainRoom, sysMsg, policy, perms, 200)).toBe(false);
+  expect(canDeleteMessage(me, plainRoom, sysMsg, policy, perms, 200)).toBe(false);
+  expect(canPinMessage(me, plainRoom, sysMsg, policy, perms)).toBe(false);
+  expect(canStarMessage(plainRoom, sysMsg, policy)).toBe(false);
+  expect(canPostInRoom(me, encryptedRoom, perms, false)).toBe(false);
+  expect(canPostInRoom(me, encryptedRoom, perms, true)).toBe(true);
+
+  // IdleTracker passes automatic=true to changeStatus on both away transition and restore
+  const calls: { status: Presence; automatic?: boolean }[] = [];
+  let currentPresence: Presence = "online";
+  const ws: IdleWorkspace = {
+    key: "w1",
+    presence: () => currentPresence,
+    canSetStatus: () => true,
+    changeStatus: async ({ status }, automatic) => {
+      calls.push({ status, automatic });
+      currentPresence = status;
+      return true;
+    },
+  };
+  let now = 1_000;
+  const tracker = new IdleTracker(
+    () => [ws],
+    5,
+    () => now,
+  );
+  tracker.touch();
+  now += 6 * 60_000;
+  await tracker.check();
+  expect(calls).toEqual([{ status: "away", automatic: true }]);
+  tracker.touch();
+  await tracker.restoreAll();
+  expect(calls).toEqual([
+    { status: "away", automatic: true },
+    { status: "online", automatic: true },
+  ]);
+
+  // WorkspaceE2E two-phase commit: prepareNewKeys / prepareRoomKey do not mutate state until commit()
+  const mgr = new WorkspaceE2E("chat.example.org");
+  const prepared = await mgr.prepareNewKeys("u1", "ALPHA-BRAVO-CHARL-DELTA-ECHO2-FOXTR");
+  expect(mgr.isReady()).toBe(false);
+  prepared.commit();
+  expect(mgr.isReady()).toBe(true);
+  const preparedRoom = await mgr.prepareRoomKey("room-2p");
+  expect(preparedRoom).not.toBe(null);
+  expect(mgr.hasRoomKey("room-2p")).toBe(false);
+  preparedRoom!.commit();
+  expect(mgr.hasRoomKey("room-2p", preparedRoom!.keyId)).toBe(true);
+  expect(mgr.hasRoomKey("room-2p", "rotated-key-id")).toBe(false);
 });

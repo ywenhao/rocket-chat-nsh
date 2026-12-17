@@ -1,6 +1,7 @@
 import { Canvas, Image, locale, Path2D, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { languages, type Language } from "./language";
+import { colorTransition, pressTransition } from "./motion";
 import { modes, palette as c, type Theme } from "./theme";
 
 const paths = {
@@ -17,13 +18,14 @@ const paths = {
   left: "M15 5L8 12L15 19",
   right: "M9 5L16 12L9 19",
   down: "M5 9L12 16L19 9",
+  up: "M5 15L12 8L19 15",
+  translate: "M4 5H14M9 3V5M6 5Q7 11 13 14M12 5Q10 11 5 14M13 19L17 10L21 19M14.5 16H19.5",
   menu: "M3 6H21M3 12H21M3 18H21",
   more: "M5 11A1 1 0 1 1 5 13A1 1 0 1 1 5 11M12 11A1 1 0 1 1 12 13A1 1 0 1 1 12 11M19 11A1 1 0 1 1 19 13A1 1 0 1 1 19 11",
   mail: "M4 4H20Q22 4 22 6V18Q22 20 20 20H4Q2 20 2 18V6Q2 4 4 4ZM3 6L12 13L21 6",
   check: "M5 12L10 17L20 6",
   calendar: "M5 5H19Q21 5 21 7V19Q21 21 19 21H5Q3 21 3 19V7Q3 5 5 5ZM7 3V7M17 3V7M3 10H21",
   download: "M12 3V15M7 10L12 15L17 10M4 15V20H20V15",
-  home: "M2 11L12 2L22 11M5 9V21H19V9M10 21V14H14V21",
   refresh: "M21 5V11H15M20.5 10A8.5 8.5 0 1 0 20 16",
   hash: "M10 3L6 21M18 3L14 21M4 8H21M3 16H20",
   lock: "M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7V10M12 14V17",
@@ -105,14 +107,16 @@ export function Tool(p: {
       style={{
         width: 32,
         height: 32,
+        flexShrink: 0,
         borderRadius: 7,
         alignItems: "center",
         justifyContent: "center",
         cursor: "pointer",
         backgroundColor: p.active ? (p.rail ? c().railActive : c().tint) : "transparent",
+        ...pressTransition(),
       }}
       hoverStyle={{ backgroundColor: p.rail ? c().railHover : c().hover }}
-      activeStyle={{ opacity: 0.7 }}
+      activeStyle={{ opacity: 0.78, scale: 0.94 }}
       disabledStyle={{ opacity: 0.35 }}
     >
       <Icon
@@ -185,6 +189,7 @@ export function LanguageSwitch(p: { select: (language: Language) => void; rail?:
                 cursor: "pointer",
                 borderRadius: 7,
                 backgroundColor: active() ? (p.rail ? c().railActive : c().paper) : "transparent",
+                ...colorTransition(140),
               }}
               hoverStyle={{ backgroundColor: p.rail ? c().railHover : c().hover }}
             >
@@ -255,9 +260,15 @@ export function Avatar(p: { name: string; src?: string; size?: number; square?: 
   );
 }
 
+export function authorName(message: { uid?: string; author?: string }, me: { id: string; name: string }) {
+  return message.uid === me.id ? me.name : message.author || t("message.systemAuthor");
+}
+
 export function Action(p: {
   id?: string;
   label: string;
+  accessibilityLabel?: string;
+  tooltip?: string;
   primary?: boolean;
   disabled?: boolean;
   action: () => void;
@@ -266,18 +277,23 @@ export function Action(p: {
     <View
       role="button"
       testID={p.id}
+      accessibilityLabel={p.accessibilityLabel}
+      tooltip={p.tooltip}
       disabled={p.disabled}
       onPress={() => p.action()}
       style={{
         paddingHorizontal: 14,
         height: 35,
+        flexShrink: 0,
         borderRadius: 8,
         cursor: "pointer",
         alignItems: "center",
         justifyContent: "center",
         backgroundColor: p.primary ? c().solid : c().panel,
+        ...pressTransition(),
       }}
-      hoverStyle={{ opacity: 0.84 }}
+      hoverStyle={{ opacity: 0.88 }}
+      activeStyle={{ opacity: 0.78, scale: 0.97 }}
       disabledStyle={{ opacity: 0.45 }}
     >
       <Text style={{ fontSize: 14, fontWeight: 600, color: p.primary ? "#fff" : c().text }}>{p.label}</Text>

@@ -3,6 +3,8 @@ import { Dialog, Input } from "nsh/base";
 import { t } from "nsh/i18n";
 import { panelWidth } from "./ExportPanel";
 import { noticeText, type Notice } from "./language";
+import { dialogMotion, panelMotion } from "./motion";
+import { useMountDismiss } from "./overlay";
 import { canPostInRoom } from "./permissions";
 import {
   reason,
@@ -13,10 +15,24 @@ import {
   type UserProfileInfo,
 } from "./protocol";
 import { palette as c } from "./theme";
-import { Action, Avatar, Icon, Tool } from "./ui";
+import { Action, authorName, Avatar, Icon, Tool } from "./ui";
 import type { Workspace } from "./workspace";
 
-export type RoomTool = "more" | "export" | "threads" | "members" | "pinned" | "starred" | "search" | null;
+export type RoomTool =
+  | "more"
+  | "export"
+  | "threads"
+  | "members"
+  | "pinned"
+  | "starred"
+  | "search"
+  | "files"
+  | "mentions"
+  | "discussions"
+  | "videoconf"
+  | "settings"
+  | "teamChannels"
+  | null;
 
 const presenceColor: Record<Presence, string> = {
   online: "#2de0a5",
@@ -31,6 +47,7 @@ function PanelShell(p: {
   close: () => void;
   children: JSX.Element | JSX.Element[];
 }) {
+  const enter = panelMotion();
   return (
     <View
       testID={p.testID}
@@ -43,6 +60,7 @@ function PanelShell(p: {
         backgroundColor: c().paper,
         borderLeftWidth: 1,
         borderLeftColor: c().border,
+        ...enter.style,
       }}
     >
       <View
@@ -76,11 +94,10 @@ function MessageCard(p: {
   actionId?: string;
   onAction?: () => void;
 }) {
-  const m = p.message;
-  const author = m.uid === p.w.me.id ? p.w.me.name : m.author || t("message.systemAuthor");
+  const author = () => authorName(p.message, p.w.me);
   return (
     <View
-      testID={p.testIDPrefix + "-" + m.id}
+      testID={p.testIDPrefix + "-" + p.message.id}
       style={{
         padding: 10,
         gap: 6,
@@ -92,20 +109,26 @@ function MessageCard(p: {
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Avatar
-          name={author}
-          src={m.uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(m.username)}
+          name={author()}
+          src={p.message.uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(p.message.username)}
           size={24}
           square
         />
-        <Text style={{ flex: 1, fontSize: 13, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
-          {author}
+        <Text
+          style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 600, color: c().ink, numberOfLines: 1 }}
+        >
+          {author()}
         </Text>
       </View>
       <Text style={{ fontSize: 13, color: c().text, numberOfLines: 4 }}>
-        {m.placeholder ? t(m.placeholder) : m.text || m.attachment || ""}
+        {p.message.placeholder ? t(p.message.placeholder) : p.message.text || p.message.attachment || ""}
       </Text>
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 6 }}>
-        <Action id={p.testIDPrefix + "-jump-" + m.id} label={t("room.jump")} action={() => p.onJump(m)} />
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 6, flexWrap: "wrap" }}>
+        <Action
+          id={p.testIDPrefix + "-jump-" + p.message.id}
+          label={t("room.jump")}
+          action={() => p.onJump(p.message)}
+        />
         <If when={p.actionLabel && p.onAction}>
           <Action id={p.actionId} label={p.actionLabel!} action={() => p.onAction!()} />
         </If>
@@ -121,13 +144,50 @@ export function MembersPanel(p: {
   openUser: (username: string) => void;
 }) {
   const filter = signal("");
+  const inviteQuery = signal("");
+  const inviting = signal(false);
   const members = signal<RoomMember[]>([]);
-  const loading = signal(false);
+  const loading = signal(true);
+  const moderating = signal(false);
   const hasMore = signal(false);
   const error = signal<Notice | null>(null);
+  const canManage = () => p.w.canEditRoom(p.room);
   let requestId = 0;
   let timer: number | undefined;
   let alive = true;
+
+  async function inviteByUsername() {
+    const target = inviteQuery().trim().replace(/^@/, "");
+    if (!target || inviting() || !canManage()) return;
+    inviting.set(true);
+    error.set(null);
+    try {
+      const info = await p.w.client.userInfo(target);
+      await p.w.client.inviteUser(p.room, info.id);
+      if (alive) {
+        inviteQuery.set("");
+        void fetchPage(true);
+      }
+    } catch (e) {
+      if (alive) error.set(reason(e));
+    } finally {
+      if (alive) inviting.set(false);
+    }
+  }
+
+  async function moderate(action: () => Promise<unknown>) {
+    if (moderating()) return;
+    moderating.set(true);
+    error.set(null);
+    try {
+      await action();
+      if (alive) void fetchPage(true);
+    } catch (e) {
+      if (alive) error.set(reason(e));
+    } finally {
+      if (alive) moderating.set(false);
+    }
+  }
 
   async function fetchPage(reset: boolean) {
     const req = ++requestId;
@@ -146,10 +206,13 @@ export function MembersPanel(p: {
     }
   }
 
+  let initialLoad = true;
   effect(() => {
     filter();
     clearTimeout(timer);
-    timer = setTimeout(() => void fetchPage(true), 120);
+    const delay = initialLoad ? 0 : 120;
+    initialLoad = false;
+    timer = setTimeout(() => void fetchPage(true), delay);
   });
 
   cleanup(() => {
@@ -159,7 +222,7 @@ export function MembersPanel(p: {
 
   return (
     <PanelShell testID="members-panel" title={t("room.members")} close={p.close}>
-      <View style={{ padding: 10, borderBottomWidth: 1, borderBottomColor: c().border }}>
+      <View style={{ padding: 10, gap: 8, borderBottomWidth: 1, borderBottomColor: c().border }}>
         <Input
           testID="members-filter"
           value={filter()}
@@ -178,6 +241,38 @@ export function MembersPanel(p: {
             backgroundColor: c().paper,
           }}
         />
+        <If when={canManage()}>
+          <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
+            <Input
+              testID="members-invite-input"
+              value={inviteQuery()}
+              onChange={(e) => inviteQuery.set(e.value)}
+              onSubmit={() => void inviteByUsername()}
+              placeholder={t("members.inviteHint")}
+              accessibilityLabel={t("members.invite")}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                height: 32,
+                borderWidth: 1,
+                borderColor: c().line,
+                borderRadius: 7,
+                paddingHorizontal: 10,
+                fontSize: 13,
+                color: c().ink,
+                placeholderColor: c().muted,
+                backgroundColor: c().paper,
+              }}
+            />
+            <Action
+              id="members-invite-submit"
+              primary
+              disabled={!inviteQuery().trim() || inviting()}
+              label={t("members.invite")}
+              action={() => void inviteByUsername()}
+            />
+          </View>
+        </If>
       </View>
       <Scroll style={{ flex: 1 }} contentStyle={{ padding: 10, gap: 6 }}>
         <If when={error()}>
@@ -190,39 +285,71 @@ export function MembersPanel(p: {
               testID={"member-" + member().username}
               onPress={() => p.openUser(member().username)}
               style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 10,
+                gap: 8,
                 padding: 8,
                 borderRadius: 8,
                 cursor: "pointer",
               }}
               hoverStyle={{ backgroundColor: c().hover }}
             >
-              <View>
-                <Avatar name={member().name} src={p.w.avatarOf(member().username)} size={32} square />
-                <View
-                  style={{
-                    position: "absolute",
-                    right: -2,
-                    bottom: -2,
-                    width: 10,
-                    height: 10,
-                    borderRadius: 5,
-                    borderWidth: 2,
-                    borderColor: c().paper,
-                    backgroundColor: presenceColor[member().status],
-                  }}
-                />
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                <View>
+                  <Avatar name={member().name} src={p.w.avatarOf(member().username)} size={32} square />
+                  <View
+                    style={{
+                      position: "absolute",
+                      right: -2,
+                      bottom: -2,
+                      width: 10,
+                      height: 10,
+                      borderRadius: 5,
+                      borderWidth: 2,
+                      borderColor: c().paper,
+                      backgroundColor: presenceColor[member().status],
+                    }}
+                  />
+                </View>
+                <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                  <Text style={{ fontSize: 14, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
+                    {member().name}
+                  </Text>
+                  <Text style={{ fontSize: 12, color: c().muted, numberOfLines: 1 }}>
+                    {"@" + member().username + (member().statusText ? " · " + member().statusText : "")}
+                  </Text>
+                </View>
               </View>
-              <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                <Text style={{ fontSize: 14, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
-                  {member().name}
-                </Text>
-                <Text style={{ fontSize: 12, color: c().muted, numberOfLines: 1 }}>
-                  {"@" + member().username + (member().statusText ? " · " + member().statusText : "")}
-                </Text>
-              </View>
+              <If when={canManage() && member().id !== p.w.me.id}>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                  <Action
+                    id={"member-mod-" + member().username}
+                    disabled={moderating()}
+                    label={t("extra.makeMod")}
+                    action={() =>
+                      void moderate(() => p.w.client.setMemberRole(p.room, member().id, "moderator", true))
+                    }
+                  />
+                  <Action
+                    id={"member-owner-" + member().username}
+                    disabled={moderating()}
+                    label={t("extra.makeOwner")}
+                    action={() =>
+                      void moderate(() => p.w.client.setMemberRole(p.room, member().id, "owner", true))
+                    }
+                  />
+                  <Action
+                    disabled={moderating()}
+                    label={t("members.mute")}
+                    action={() =>
+                      void moderate(() => p.w.client.muteUser(p.room.id, member().username, true))
+                    }
+                  />
+                  <Action
+                    disabled={moderating()}
+                    label={t("members.kick")}
+                    action={() => void moderate(() => p.w.client.kickUser(p.room, member().id))}
+                  />
+                </View>
+              </If>
             </View>
           )}
         </Each>
@@ -270,7 +397,7 @@ export function PinnedPanel(p: {
   });
 
   async function unpin(message: Message) {
-    if (await p.w.togglePin({ ...message, pinned: true })) {
+    if ((await p.w.togglePin({ ...message, pinned: true })) && alive) {
       list.update((items) => items.filter((item) => item.id !== message.id));
     }
   }
@@ -339,7 +466,7 @@ export function StarredPanel(p: {
       ...message,
       starredIds: [...new Set([...(message.starredIds ?? []), p.w.me.id])],
     };
-    if (await p.w.toggleStar(starred)) {
+    if ((await p.w.toggleStar(starred)) && alive) {
       list.update((items) => items.filter((item) => item.id !== message.id));
     }
   }
@@ -442,6 +569,7 @@ export function ServerSearchPanel(p: {
           accessibilityLabel={t("room.serverSearch")}
           style={{
             flex: 1,
+            minWidth: 0,
             height: 34,
             borderWidth: 1,
             borderColor: c().line,
@@ -486,8 +614,10 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
   const info = signal<UserProfileInfo | null>(null);
   const loading = signal(true);
   const startingDm = signal(false);
+  const busyAction = signal(false);
   const error = signal<Notice | null>(null);
   let alive = true;
+  useMountDismiss(p.close, 20);
 
   void p.w.client
     .userInfo(p.username)
@@ -519,6 +649,7 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
   }
 
   const isSelf = () => p.username === p.w.me.profile.username;
+  const dlg = dialogMotion();
 
   return (
     <Dialog
@@ -536,6 +667,7 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
         borderRadius: 12,
         overflow: "hidden",
         boxShadow: "0 10px 40px #11182735",
+        ...dlg.style,
       }}
     >
       <View
@@ -610,7 +742,62 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
                 {u().bio || t("userCard.noBio")}
               </Text>
               <If when={!isSelf()}>
-                <View style={{ flexDirection: "row", justifyContent: "flex-end", paddingTop: 4 }}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    justifyContent: "flex-end",
+                    gap: 8,
+                    paddingTop: 4,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <If when={p.w.room()}>
+                    {(room) => (
+                      <Action
+                        id="user-card-ignore"
+                        disabled={busyAction()}
+                        label={t("userCard.ignore")}
+                        action={() => {
+                          if (busyAction()) return;
+                          busyAction.set(true);
+                          void p.w.client
+                            .ignoreUser(room().id, u().id, true)
+                            .then(() => {
+                              if (alive) p.close();
+                            })
+                            .catch((e: unknown) => {
+                              if (alive) error.set(reason(e));
+                            })
+                            .finally(() => {
+                              if (alive) busyAction.set(false);
+                            });
+                        }}
+                      />
+                    )}
+                  </If>
+                  <If when={p.w.room()?.section === "direct" && p.w.room()?.username === u().username}>
+                    <Action
+                      id="user-card-block"
+                      disabled={busyAction()}
+                      label={t("userCard.block")}
+                      action={() => {
+                        const activeRoom = p.w.room();
+                        if (!activeRoom || busyAction()) return;
+                        busyAction.set(true);
+                        void p.w.client
+                          .blockUser(activeRoom.id, u().id, true)
+                          .then(() => {
+                            if (alive) p.close();
+                          })
+                          .catch((e: unknown) => {
+                            if (alive) error.set(reason(e));
+                          })
+                          .finally(() => {
+                            if (alive) busyAction.set(false);
+                          });
+                      }}
+                    />
+                  </If>
                   <Action
                     id="user-card-dm"
                     primary
@@ -634,6 +821,7 @@ export function ForwardDialog(p: { w: Workspace; message: Message; close: () => 
   const sending = signal(false);
   const status = signal("");
   let alive = true;
+  useMountDismiss(p.close, 20);
   cleanup(() => {
     alive = false;
   });
@@ -641,7 +829,7 @@ export function ForwardDialog(p: { w: Workspace; message: Message; close: () => 
   const targets = computed(() => {
     const q = filter().trim().toLowerCase();
     return p.w.rooms().filter((r) => {
-      if (r.encrypted || !canPostInRoom(p.w.me, r)) return false;
+      if (r.encrypted || !canPostInRoom(p.w.me, r, p.w.permissions())) return false;
       return !q || r.name.toLowerCase().includes(q);
     });
   });
@@ -659,7 +847,6 @@ export function ForwardDialog(p: { w: Workspace; message: Message; close: () => 
       const res = await p.w.forwardMessage(p.message, ids);
       if (!alive) return;
       if (res.failed === 0) {
-        status.set(t("forward.done", { count: res.sent }));
         p.close();
       } else {
         status.set(t("forward.partial", { sent: res.sent, failed: res.failed }));
@@ -668,6 +855,8 @@ export function ForwardDialog(p: { w: Workspace; message: Message; close: () => 
       if (alive) sending.set(false);
     }
   }
+
+  const dlg = dialogMotion();
 
   return (
     <Dialog
@@ -681,11 +870,12 @@ export function ForwardDialog(p: { w: Workspace; message: Message; close: () => 
       style={{
         margin: "auto",
         width: Math.min(440, windowSize().width - 36),
-        maxHeight: Math.min(500, windowSize().height - 40),
+        height: Math.min(500, windowSize().height - 40),
         backgroundColor: c().paper,
         borderRadius: 12,
         overflow: "hidden",
         boxShadow: "0 10px 40px #11182735",
+        ...dlg.style,
       }}
     >
       <View
@@ -702,7 +892,7 @@ export function ForwardDialog(p: { w: Workspace; message: Message; close: () => 
         <Text style={{ flex: 1, fontSize: 16, fontWeight: 700, color: c().ink }}>{t("forward.title")}</Text>
         <Tool id="forward-close" label={t("message.cancel")} icon="close" action={p.close} />
       </View>
-      <View style={{ padding: 14, gap: 10 }}>
+      <View style={{ flex: 1, minHeight: 0, padding: 14, gap: 10 }}>
         <View
           style={{
             padding: 10,
@@ -733,7 +923,7 @@ export function ForwardDialog(p: { w: Workspace; message: Message; close: () => 
             placeholderColor: c().muted,
           }}
         />
-        <Scroll style={{ height: 210 }} contentStyle={{ gap: 4 }}>
+        <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ gap: 4 }}>
           <Each of={targets()} key={(r) => r.id}>
             {(r) => {
               const selected = () => chosen().includes(r().id);

@@ -8,10 +8,12 @@ import {
   type Signal,
   keymap,
   cleanup,
+  createMotion,
   List,
   Picker,
   Scroll,
   signal,
+  Storage,
   Text,
   View,
   windowSize,
@@ -66,11 +68,35 @@ import {
   type RoomTool,
 } from "./RoomPanels";
 import { t } from "nsh/i18n";
+import { messageDensity } from "./desktop";
+import {
+  DiscussionsPanel,
+  E2EDialog,
+  MentionsPanel,
+  ReadReceiptsDialog,
+  ReportMessageDialog,
+  RoomFilesPanel,
+  RoomSettingsPanel,
+  TeamChannelsPanel,
+  VideoConfPanel,
+} from "./EnterprisePanels";
+import { formatSystemMessage } from "./systemMessages";
+import {
+  backdropMotion,
+  bannerMotion,
+  colorTransition,
+  hoverBarMotion,
+  playPop,
+  popoverMotion,
+  pressTransition,
+  TypingDots,
+} from "./motion";
 import { roomIcon } from "./Navigation";
+import { useDismiss } from "./overlay";
 import { ThreadPanel } from "./ThreadPanel";
 import { palette as c } from "./theme";
-import { Action, Avatar, Icon, Tool } from "./ui";
-import { messageQuotes, quoteLink, stripLeadingQuote, type Message, type Room } from "./protocol";
+import { Action, authorName, Avatar, Icon, Tool } from "./ui";
+import { messageQuotes, quoteLink, reason, stripLeadingQuote, type Message, type Room } from "./protocol";
 import type { Workspace } from "./workspace";
 
 const mimeByExt: Record<string, string> = {
@@ -132,9 +158,26 @@ const formats = [
   { icon: "quote", type: "blockquote", command: toggleWrap("blockquote") },
 ] as const;
 const faces = ["😀", "🥳", "😄", "😊", "🤔", "😅", "👍", "👏", "✨", "🚀", "❤️", "🎉"];
+const recentEmojiKey = "recentEmojis:v1";
+
+async function loadRecentEmojis(): Promise<string[]> {
+  try {
+    const raw = await Storage.getItem(recentEmojiKey);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string").slice(0, 12) : [];
+  } catch {
+    return [];
+  }
+}
+
+function recordRecentEmoji(current: string[], emoji: string): string[] {
+  const next = [emoji, ...current.filter((e) => e !== emoji)].slice(0, 12);
+  void Storage.setItem(recentEmojiKey, JSON.stringify(next)).catch(() => {});
+  return next;
+}
 
 type SuggestionItem = {
-  kind: "mention" | "channel";
+  kind: "mention" | "channel" | "command";
   value: string;
   label: string;
   detail?: string;
@@ -145,12 +188,18 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
   const rid = p.room.id;
   const version = w.composerVersion();
   const picker = signal(false);
+  const emojiSearch = signal("");
+  const recentEmojis = signal<string[]>([]);
+  void loadRecentEmojis().then((list) => {
+    if (alive) recentEmojis.set(list);
+  });
   const linking = signal(false);
   const address = signal("");
   const remoteSuggestions = signal<SuggestionItem[]>([]);
   const suggestionIndex = signal(0);
+  const tsOpen = signal(false);
   const locked = () => !w.canPost() || w.sending();
-  const disabled = () => locked() || linking() || (!w.outgoing() && !w.file());
+  const disabled = () => locked() || linking() || (!w.outgoing() && !w.file() && !w.extraFiles().length);
   const revision = signal(0);
   const contentHeight = signal(0);
   let composing = false;
@@ -158,8 +207,8 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
   let lookupVersion = 0;
   let lastLookupKey = "";
   let lastOpenKey = "";
-  const openState = { mention: false, channel: false };
-  const seenKeys = { mention: 0, channel: 0 };
+  const openState = { mention: false, channel: false, command: false };
+  const seenKeys = { mention: 0, channel: 0, command: 0 };
   const active = (type: string) => {
     revision();
     return editor.isActive(type);
@@ -178,6 +227,11 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
       }
       if (picker()) {
         picker.set(false);
+        emojiSearch.set("");
+        return;
+      }
+      if (tsOpen()) {
+        tsOpen.set(false);
         return;
       }
       p.hide();
@@ -196,6 +250,7 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
     plugins: [
       suggestion({ key: "mention", char: "@", captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"] }),
       suggestion({ key: "channel", char: "#", captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"] }),
+      suggestion({ key: "command", char: "/", captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"] }),
       submit,
       history(),
       // Bind Mod-a and Mod-e ahead of starterKeymap/baseKeymap so cross-platform
@@ -233,6 +288,8 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
     if (mention?.active) return { kind: "mention" as const, state: mention };
     const channel = editor.suggestion("channel");
     if (channel?.active) return { kind: "channel" as const, state: channel };
+    const command = editor.suggestion("command");
+    if (command?.active) return { kind: "command" as const, state: command };
     return null;
   });
   const suggestions = computed<SuggestionItem[]>(() => {
@@ -272,6 +329,15 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
       }
       push({ kind: "mention", value: "all", label: "@all", detail: t("mention.all") });
       push({ kind: "mention", value: "here", label: "@here", detail: t("mention.here") });
+    } else if (current.kind === "command") {
+      for (const cmd of w.commands()) {
+        push({
+          kind: "command",
+          value: cmd.command,
+          label: "/" + cmd.command + (cmd.params ? " " + cmd.params : ""),
+          detail: cmd.description || undefined,
+        });
+      }
     } else {
       for (const r of w.rooms()) {
         if (r.section === "direct") continue;
@@ -289,7 +355,7 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
   });
   function applySuggestion(item: SuggestionItem) {
     if (!alive || locked()) return;
-    const prefix = item.kind === "mention" ? "@" : "#";
+    const prefix = item.kind === "mention" ? "@" : item.kind === "command" ? "/" : "#";
     editor.run(replaceSuggestion(prefix + item.value + " ", item.kind));
     remoteSuggestions.set([]);
     suggestionIndex.set(0);
@@ -303,6 +369,10 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
       lastLookupKey = "";
       remoteSuggestions.set([]);
       suggestionIndex.set(0);
+      return;
+    }
+    if (current.kind === "command") {
+      void w.loadCommands();
       return;
     }
     const q = (current.state.query ?? "").trim();
@@ -355,6 +425,7 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
       lastOpenKey = "";
       openState.mention = false;
       openState.channel = false;
+      openState.command = false;
       return;
     }
     const openKey = current.kind + ":" + (current.state.query ?? "");
@@ -373,11 +444,14 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
     if (!alive || locked()) return;
     const mention = editor.suggestion("mention");
     const channel = editor.suggestion("channel");
+    const command = editor.suggestion("command");
     const current = mention?.active
       ? { kind: "mention" as const, state: mention }
       : channel?.active
         ? { kind: "channel" as const, state: channel }
-        : null;
+        : command?.active
+          ? { kind: "command" as const, state: command }
+          : null;
     if (!current || current.state.keyCount <= seenKeys[current.kind]) return;
     seenKeys[current.kind] = current.state.keyCount;
     const list = suggestions();
@@ -431,12 +505,28 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
     const current = editor.getAttributes("link") as { href?: string } | null;
     address.set(current?.href ?? "");
     picker.set(false);
+    emojiSearch.set("");
+    tsOpen.set(false);
     linking.set(true);
   }
   function closeLink() {
     linking.set(false);
     editor.focus();
   }
+  useDismiss(() => linking(), closeLink, 10);
+  useDismiss(
+    () => picker(),
+    () => {
+      picker.set(false);
+      emojiSearch.set("");
+    },
+    10,
+  );
+  useDismiss(
+    () => tsOpen(),
+    () => tsOpen.set(false),
+    10,
+  );
   function applyLink() {
     const href = webLink(address().trim());
     if (!href || locked()) return;
@@ -449,43 +539,56 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
     closeLink();
   }
   async function pick() {
+    if (p.room.encrypted) return;
     try {
-      const [picked] = await Picker.pickFiles({ maxSize: maxAttachmentBytes });
-      if (!alive || !picked || w.selected() !== rid || w.sending() || w.editing()) return;
-      if (picked.file) w.file.set(picked.file);
-      else w.error.set({ key: "error.tooLarge" });
+      const pickedList = await Picker.pickFiles({ multiple: true, maxSize: maxAttachmentBytes });
+      if (!alive || !pickedList.length || w.selected() !== rid || w.sending() || w.editing()) return;
+      let anyTooLarge = false;
+      for (const picked of pickedList) {
+        if (picked.file) w.stageFile(picked.file);
+        else anyTooLarge = true;
+      }
+      if (anyTooLarge) w.error.set({ key: "error.tooLarge" });
     } catch {
       if (alive) w.error.set({ key: "error.fileRead" });
     }
   }
   async function handlePasteFiles(paste: RichEditorPastedFiles) {
-    if (!alive || locked() || w.editing() || w.selected() !== rid) return;
+    if (!alive || locked() || w.editing() || p.room.encrypted || w.selected() !== rid) return;
     if (paste.tooLarge.length > 0 && !paste.files.length && !paste.uris.length) {
       w.error.set({ key: "error.tooLarge" });
       return;
     }
-    const pasted = paste.files[0];
-    if (pasted) {
-      if (pasted.data.byteLength > maxAttachmentBytes) {
-        w.error.set({ key: "error.tooLarge" });
-        return;
+    let tooLarge = paste.tooLarge.length > 0;
+    if (paste.files.length) {
+      for (const pasted of paste.files) {
+        if (pasted.data.byteLength > maxAttachmentBytes) {
+          tooLarge = true;
+          continue;
+        }
+        const name = pasted.name || "pasted-image.png";
+        const type = pasted.mime || "application/octet-stream";
+        w.stageFile(new File([new Uint8Array(pasted.data)], name, { type }));
       }
-      const name = pasted.name || "pasted-image.png";
-      const type = pasted.mime || "application/octet-stream";
-      w.file.set(new File([new Uint8Array(pasted.data)], name, { type }));
+      if (tooLarge) w.error.set({ key: "error.tooLarge" });
       return;
     }
-    const uri = paste.uris[0];
-    if (uri) {
-      try {
-        const file = await readLocalFileUri(uri);
-        if (!alive || w.selected() !== rid || w.sending() || w.editing()) return;
-        if (file === "tooLarge") w.error.set({ key: "error.tooLarge" });
-        else if (file) w.file.set(file);
-        else w.error.set({ key: "error.fileRead" });
-      } catch {
-        if (alive) w.error.set({ key: "error.fileRead" });
+    if (paste.uris.length) {
+      let readFailed = false;
+      for (const uri of paste.uris) {
+        try {
+          const file = await readLocalFileUri(uri);
+          if (!alive || w.selected() !== rid || w.sending() || w.editing()) return;
+          if (file === "tooLarge") tooLarge = true;
+          else if (file) w.stageFile(file);
+          else readFailed = true;
+        } catch {
+          readFailed = true;
+        }
       }
+      if (!alive) return;
+      if (tooLarge) w.error.set({ key: "error.tooLarge" });
+      else if (readFailed) w.error.set({ key: "error.fileRead" });
     }
   }
 
@@ -574,36 +677,78 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
           </View>
         </If>
         <If when={p.w.quoting()}>
-          {(quoted) => (
-            <View
-              testID="quote-banner"
-              style={{
-                flexDirection: "row",
-                paddingHorizontal: 10,
-                paddingVertical: 6,
-                gap: 8,
-                backgroundColor: c().panel,
-                borderLeftWidth: 3,
-                borderLeftColor: c().accent,
-                alignItems: "center",
-              }}
-            >
-              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                <Text style={{ fontSize: 12, fontWeight: 600, color: c().accent }}>
-                  {t("quote.replyingTo", { author: authorLabel(quoted(), p.w) })}
-                </Text>
-                <Text style={{ fontSize: 12, color: c().muted, numberOfLines: 1 }}>
-                  {messageText(quoted()) || quoted().attachment || ""}
-                </Text>
+          {(quoted) => {
+            const m = bannerMotion();
+            return (
+              <View
+                testID="quote-banner"
+                style={{
+                  flexDirection: "row",
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                  gap: 8,
+                  backgroundColor: c().panel,
+                  borderLeftWidth: 3,
+                  borderLeftColor: c().accent,
+                  alignItems: "center",
+                  ...m.style,
+                }}
+              >
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Text style={{ fontSize: 12, fontWeight: 600, color: c().accent }}>
+                    {t("quote.replyingTo", { author: authorLabel(quoted(), p.w) })}
+                  </Text>
+                  <Text style={{ fontSize: 12, color: c().muted, numberOfLines: 1 }}>
+                    {messageText(quoted()) || quoted().attachment || ""}
+                  </Text>
+                </View>
+                <Tool
+                  id="cancel-quote"
+                  label={t("quote.cancel")}
+                  icon="close"
+                  action={() => p.w.cancelQuote()}
+                />
               </View>
-              <Tool
-                id="cancel-quote"
-                label={t("quote.cancel")}
-                icon="close"
-                action={() => p.w.cancelQuote()}
-              />
-            </View>
-          )}
+            );
+          }}
+        </If>
+        <If when={p.w.outbox().some((item) => item.rid === rid)}>
+          {() => {
+            const m = bannerMotion();
+            return (
+              <View
+                testID="outbox-banner"
+                style={{
+                  padding: 8,
+                  gap: 6,
+                  backgroundColor: c().panel,
+                  borderBottomWidth: 1,
+                  borderBottomColor: c().border,
+                  ...m.style,
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: 600, color: c().accent }}>{t("queue.title")}</Text>
+                <Each of={p.w.outbox().filter((item) => item.rid === rid)} key={(q) => q.id}>
+                  {(q) => (
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      <Text style={{ flex: 1, fontSize: 12, color: c().text, numberOfLines: 1 }}>
+                        {q().text}
+                      </Text>
+                      <Action
+                        id={"queue-retry-" + q().id}
+                        primary
+                        disabled={q().status === "sending"}
+                        label={t("queue.retry")}
+                        action={() => void p.w.retryQueued(q())}
+                      />
+                      <Action label={t("message.edit")} action={() => p.w.editQueued(q())} />
+                      <Action label={t("message.cancel")} action={() => p.w.cancelQueued(q().id)} />
+                    </View>
+                  )}
+                </Each>
+              </View>
+            );
+          }}
         </If>
         <If when={p.w.file()}>
           {(file) => (
@@ -617,17 +762,85 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
               }}
             >
               <FileIcon file={file()} />
-              <Text style={{ flex: 1, color: c().text, fontSize: 13, numberOfLines: 1 }}>{file().name}</Text>
+              <Text style={{ maxWidth: 160, color: c().text, fontSize: 13, numberOfLines: 1 }}>
+                {file().name}
+              </Text>
+              <Input
+                testID="attachment-caption"
+                placeholder={t("composer.fileCaption")}
+                value={p.w.fileCaption()}
+                onChange={(e) => p.w.fileCaption.set(e.value)}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  height: 28,
+                  fontSize: 12,
+                  color: c().ink,
+                  placeholderColor: c().muted,
+                  backgroundColor: c().paper,
+                  borderWidth: 1,
+                  borderColor: c().border,
+                  borderRadius: 5,
+                  paddingHorizontal: 8,
+                }}
+              />
               <Tool
                 id="clear-attachment"
                 label={t("composer.remove")}
                 icon="close"
                 disabled={locked()}
-                action={() => p.w.file.set(null)}
+                action={() => {
+                  p.w.file.set(null);
+                  p.w.fileCaption.set("");
+                }}
               />
             </View>
           )}
         </If>
+        <Each of={p.w.extraFiles()} key={(item) => item.id}>
+          {(item) => (
+            <View
+              testID={"extra-attachment-" + item().id}
+              style={{
+                flexDirection: "row",
+                paddingHorizontal: 12,
+                paddingVertical: 4,
+                gap: 8,
+                alignItems: "center",
+                backgroundColor: c().panel,
+                borderTopWidth: 1,
+                borderTopColor: c().border,
+              }}
+            >
+              <FileIcon file={item().file} />
+              <Text style={{ maxWidth: 160, color: c().text, fontSize: 12, numberOfLines: 1 }}>
+                {item().file.name}
+              </Text>
+              <Input
+                placeholder={t("composer.fileCaption")}
+                value={item().description}
+                onChange={(e) => p.w.updateStagedDescription(item().id, e.value)}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  height: 28,
+                  fontSize: 12,
+                  color: c().text,
+                  placeholderColor: c().muted,
+                  backgroundColor: c().paper,
+                  paddingHorizontal: 6,
+                  borderRadius: 5,
+                }}
+              />
+              <Tool
+                label={t("composer.remove")}
+                icon="close"
+                disabled={locked()}
+                action={() => p.w.removeStagedFile(item().id)}
+              />
+            </View>
+          )}
+        </Each>
         <RichEditor
           editor={editor}
           testID="composer"
@@ -720,24 +933,169 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
           </View>
         </If>
         <If when={picker()}>
-          <View style={{ padding: 6, flexDirection: "row", flexWrap: "wrap" }}>
-            <Each of={faces}>
-              {(face) => (
-                <View
-                  role="button"
-                  onPress={() => {
-                    editor.insertContent(face(), "text");
-                    picker.set(false);
+          {() => {
+            const m = popoverMotion();
+            return (
+              <View
+                style={{
+                  padding: 8,
+                  gap: 6,
+                  borderTopWidth: 1,
+                  borderTopColor: c().border,
+                  backgroundColor: c().panel,
+                  ...m.style,
+                }}
+              >
+                <Input
+                  testID="emoji-search"
+                  placeholder={t("composer.searchEmoji")}
+                  value={emojiSearch()}
+                  onChange={(e) => emojiSearch.set(e.value)}
+                  style={{
+                    height: 30,
+                    fontSize: 12,
+                    color: c().ink,
+                    placeholderColor: c().muted,
+                    backgroundColor: c().paper,
+                    borderWidth: 1,
+                    borderColor: c().line,
+                    borderRadius: 6,
+                    paddingHorizontal: 8,
+                  }}
+                />
+                <If when={!emojiSearch().trim() && recentEmojis().length > 0}>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 2 }}>
+                    <Text style={{ fontSize: 11, color: c().muted, marginRight: 4 }}>
+                      {t("composer.recentEmoji")}
+                    </Text>
+                    <Each of={recentEmojis()}>
+                      {(face) => (
+                        <View
+                          role="button"
+                          onPress={() => {
+                            editor.insertContent(face(), "text");
+                            recentEmojis.set(recordRecentEmoji(recentEmojis(), face()));
+                            picker.set(false);
+                            emojiSearch.set("");
+                            editor.focus();
+                          }}
+                          style={{ cursor: "pointer", padding: 4, borderRadius: 5 }}
+                          hoverStyle={{ backgroundColor: c().hover }}
+                        >
+                          <Text style={{ fontSize: 18 }}>{face()}</Text>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </If>
+                <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+                  <Each of={faces}>
+                    {(face) => (
+                      <View
+                        role="button"
+                        onPress={() => {
+                          editor.insertContent(face(), "text");
+                          recentEmojis.set(recordRecentEmoji(recentEmojis(), face()));
+                          picker.set(false);
+                          emojiSearch.set("");
+                          editor.focus();
+                        }}
+                        style={{ cursor: "pointer", padding: 5, borderRadius: 5 }}
+                        hoverStyle={{ backgroundColor: c().hover }}
+                      >
+                        <Text style={{ fontSize: 20 }}>{face()}</Text>
+                      </View>
+                    )}
+                  </Each>
+                  <Each
+                    of={w
+                      .customEmojis()
+                      .filter((item) => {
+                        const q = emojiSearch().trim().toLowerCase();
+                        return (
+                          !q ||
+                          item.name.toLowerCase().includes(q) ||
+                          item.aliases.some((a) => a.toLowerCase().includes(q))
+                        );
+                      })
+                      .slice(0, 16)}
+                    key={(e) => e.name}
+                  >
+                    {(custom) => (
+                      <View
+                        role="button"
+                        onPress={() => {
+                          const token = `:${custom().name}: `;
+                          editor.insertContent(token, "text");
+                          recentEmojis.set(recordRecentEmoji(recentEmojis(), token.trim()));
+                          picker.set(false);
+                          emojiSearch.set("");
+                          editor.focus();
+                        }}
+                        style={{
+                          cursor: "pointer",
+                          paddingHorizontal: 6,
+                          paddingVertical: 4,
+                          borderRadius: 5,
+                          backgroundColor: c().paper,
+                          margin: 2,
+                        }}
+                        hoverStyle={{ backgroundColor: c().hover }}
+                      >
+                        <Text style={{ fontSize: 12, color: c().ink }}>:{custom().name}:</Text>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </View>
+            );
+          }}
+        </If>
+        <If when={tsOpen()}>
+          {() => {
+            const m = popoverMotion();
+            return (
+              <View
+                testID="timestamp-picker"
+                style={{
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: 8,
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                  borderTopWidth: 1,
+                  borderTopColor: c().border,
+                  backgroundColor: c().panel,
+                  ...m.style,
+                }}
+              >
+                <Action
+                  id="ts-insert-local"
+                  label={t("extra.insertNow")}
+                  action={() => {
+                    const now = new Date();
+                    editor.insertContent(now.toLocaleString() + " ", "text");
+                    tsOpen.set(false);
                     editor.focus();
                   }}
-                  style={{ cursor: "pointer", padding: 5, borderRadius: 5 }}
-                  hoverStyle={{ backgroundColor: c().hover }}
-                >
-                  <Text style={{ fontSize: 20 }}>{face()}</Text>
-                </View>
-              )}
-            </Each>
-          </View>
+                />
+                <Action
+                  id="ts-insert-utc"
+                  label={t("extra.insertUtc")}
+                  action={() => {
+                    editor.insertContent(
+                      new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC ",
+                      "text",
+                    );
+                    tsOpen.set(false);
+                    editor.focus();
+                  }}
+                />
+                <Tool icon="close" label={t("message.cancel")} action={() => tsOpen.set(false)} />
+              </View>
+            );
+          }}
         </If>
         <View
           style={{
@@ -754,7 +1112,30 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
             label={t("composer.emoji")}
             active={picker()}
             disabled={locked() || linking()}
-            action={() => picker.set(!picker())}
+            action={() => {
+              const next = !picker();
+              picker.set(next);
+              if (!next) emojiSearch.set("");
+              if (next) {
+                tsOpen.set(false);
+                void w.loadCustomEmojis();
+              }
+            }}
+          />
+          <Tool
+            icon="calendar"
+            id="insert-timestamp"
+            label={t("extra.timestamp")}
+            active={tsOpen()}
+            disabled={locked() || linking()}
+            action={() => {
+              const next = !tsOpen();
+              tsOpen.set(next);
+              if (next) {
+                picker.set(false);
+                emojiSearch.set("");
+              }
+            }}
           />
           <View style={{ backgroundColor: c().line, marginHorizontal: 6, width: 1, height: 18 }} />
           <Scroll
@@ -791,14 +1172,16 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
             id="attach"
             label={t("composer.attach")}
             icon="clip"
-            disabled={locked() || !!p.w.editing()}
+            disabled={locked() || !!p.w.editing() || p.room.encrypted}
             action={pick}
           />
           <View style={{ flex: 1 }} />
-          <If when={windowSize().width > 940 || (p.w.sending() && p.w.file())}>
+          <If
+            when={windowSize().width > 940 || (p.w.sending() && (p.w.file() || p.w.extraFiles().length > 0))}
+          >
             <Text style={{ fontSize: 11, color: c().muted, marginRight: 9 }}>
               {p.w.sending()
-                ? t(p.w.file() ? "composer.uploading" : "composer.sending")
+                ? t(p.w.file() || p.w.extraFiles().length > 0 ? "composer.uploading" : "composer.sending")
                 : t("composer.newline")}
             </Text>
           </If>
@@ -846,11 +1229,12 @@ function Body(p: { text: string; w: Workspace }) {
 }
 
 function authorLabel(message: Message, workspace: Workspace) {
-  if (message.uid === workspace.me.id) return workspace.me.name;
-  return message.author || t("message.systemAuthor");
+  return authorName(message, workspace.me);
 }
 
 function messageText(message: Message) {
+  const sys = formatSystemMessage(message);
+  if (sys) return sys;
   return message.placeholder ? t(message.placeholder) : message.text;
 }
 
@@ -863,11 +1247,16 @@ function Row(p: {
   selected: boolean;
   highlighted: boolean;
   firstUnread: boolean;
+  grouped?: boolean;
+  dateLabel?: string;
   toggle: () => void;
   jump: (id: string) => void;
   openThread: (message: Message) => void;
   openForward: (message: Message) => void;
   openUser: (username: string) => void;
+  onReport: (message: Message) => void;
+  onReceipts: (message: Message) => void;
+  onDiscuss: (message: Message) => void;
 }) {
   const author = () => authorLabel(p.message, p.w);
   const images = computed(() => {
@@ -880,7 +1269,19 @@ function Row(p: {
   });
   const quotes = computed(() => messageQuotes(p.message));
   const reactions = computed(() => reactionList(p.message.reactions, p.w.me.profile.username));
-  const text = () => messageText(p.message);
+  const showTranslated = signal(false);
+  const translating = signal(false);
+  const translatedText = () => {
+    const tr = p.message.translations;
+    if (!tr) return "";
+    const lang = p.room.autoTranslateLanguage;
+    if (lang && tr[lang]) return tr[lang];
+    return Object.values(tr)[0] || "";
+  };
+  const text = () => {
+    if (showTranslated() && translatedText()) return translatedText();
+    return messageText(p.message);
+  };
   const displayText = () => (quotes().length ? stripLeadingQuote(text()) : text());
   const copyText = () => copyableMessageText(p.message, displayText());
   const hover = signal(false);
@@ -888,20 +1289,65 @@ function Row(p: {
   const copied = signal(false);
   const mine = () => p.message.uid === p.w.me.id;
   const starred = () => p.w.isStarred(p.message);
+  const isSystem = () => Boolean(p.message.systemType && p.message.systemType !== "e2e");
   let timeout: number | undefined;
-  cleanup(() => clearTimeout(timeout));
+  let alive = true;
+  cleanup(() => {
+    alive = false;
+    clearTimeout(timeout);
+  });
+  async function toggleTranslate() {
+    if (translating()) return;
+    if (showTranslated()) {
+      showTranslated.set(false);
+      return;
+    }
+    if (translatedText()) {
+      showTranslated.set(true);
+      return;
+    }
+    translating.set(true);
+    try {
+      const updated = await p.w.translateMessage(p.message, p.room.autoTranslateLanguage);
+      if (alive && updated?.translations && Object.keys(updated.translations).length) {
+        showTranslated.set(true);
+      }
+    } catch (e) {
+      if (alive) p.w.error.set(reason(e));
+    } finally {
+      if (alive) translating.set(false);
+    }
+  }
   async function copy(value: string) {
     if (!value) return;
     if ((await Clipboard.writeText(value)) === "failed") {
-      p.w.error.set({ key: "error.copyFailed" });
+      if (alive) p.w.error.set({ key: "error.copyFailed" });
       return;
     }
+    if (!alive) return;
     copied.set(true);
     clearTimeout(timeout);
-    timeout = setTimeout(() => copied.set(false), 1000);
+    timeout = setTimeout(() => {
+      if (alive) copied.set(false);
+    }, 1000);
   }
   return (
     <View>
+      <If when={p.dateLabel}>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingHorizontal: 20,
+            paddingVertical: 6,
+          }}
+        >
+          <View style={{ flex: 1, height: 1, backgroundColor: c().border }} />
+          <Text style={{ fontSize: 11, fontWeight: 600, color: c().muted }}>{p.dateLabel}</Text>
+          <View style={{ flex: 1, height: 1, backgroundColor: c().border }} />
+        </View>
+      </If>
       <If when={p.firstUnread}>
         <View
           testID="unread-divider"
@@ -931,8 +1377,9 @@ function Row(p: {
           flexDirection: "row",
           paddingHorizontal: p.selecting ? 12 : 20,
           gap: 12,
-          paddingVertical: 7,
+          paddingVertical: messageDensity() === "compact" ? 3 : 7,
           backgroundColor: p.selected || p.highlighted ? c().tint : "transparent",
+          ...colorTransition(220),
         }}
       >
         <If when={p.selecting}>
@@ -954,44 +1401,49 @@ function Row(p: {
             </If>
           </View>
         </If>
-        <View
-          role={p.message.username ? "button" : undefined}
-          onPress={p.message.username ? () => p.openUser(p.message.username!) : undefined}
-          style={{ cursor: p.message.username ? "pointer" : "default" }}
-        >
-          <Avatar
-            name={author()}
-            size={37}
-            square
-            src={p.message.uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(p.message.username)}
-          />
-        </View>
+        <If when={!p.grouped} else={<View style={{ width: 37 }} />}>
+          <View
+            role={p.message.username ? "button" : undefined}
+            onPress={p.message.username ? () => p.openUser(p.message.username!) : undefined}
+            style={{ cursor: p.message.username ? "pointer" : "default" }}
+          >
+            <Avatar
+              name={author()}
+              size={37}
+              square
+              src={p.message.uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(p.message.username)}
+            />
+          </View>
+        </If>
         <View style={{ flex: 1, gap: 3, minWidth: 0 }} selectable>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 9, flexWrap: "wrap" }}>
-            <View
-              role={p.message.username ? "button" : undefined}
-              testID={p.message.username ? "author-" + p.message.id : undefined}
-              onPress={p.message.username ? () => p.openUser(p.message.username!) : undefined}
-              style={{ cursor: p.message.username ? "pointer" : "default", flexShrink: 1 }}
-            >
-              <Text
-                style={{
-                  fontSize: 15,
-                  fontWeight: 700,
-                  numberOfLines: 1,
-                  color: mine() ? c().accent : c().ink,
-                }}
+          <If when={!p.grouped}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 9, flexWrap: "wrap" }}>
+              <View
+                role={p.message.username ? "button" : undefined}
+                testID={p.message.username ? "author-" + p.message.id : undefined}
+                onPress={p.message.username ? () => p.openUser(p.message.username!) : undefined}
+                style={{ cursor: p.message.username ? "pointer" : "default", flexShrink: 1 }}
               >
-                {author()}
+                <Text
+                  style={{
+                    fontSize: 15,
+                    fontWeight: 700,
+                    numberOfLines: 1,
+                    color: mine() ? c().accent : c().ink,
+                  }}
+                >
+                  {author()}
+                </Text>
+              </View>
+              <Text style={{ fontSize: 12, color: c().muted }}>
+                {timeLabel(p.message.time) +
+                  (p.message.decrypted ? " · 🔒" : "") +
+                  (p.message.edited ? " · " + t("message.edited") : "") +
+                  (p.message.pinned ? " · " + t("message.pinned") : "") +
+                  (starred() ? " · " + t("message.starred") : "")}
               </Text>
             </View>
-            <Text style={{ fontSize: 12, color: c().muted }}>
-              {timeLabel(p.message.time) +
-                (p.message.edited ? " · " + t("message.edited") : "") +
-                (p.message.pinned ? " · " + t("message.pinned") : "") +
-                (starred() ? " · " + t("message.starred") : "")}
-            </Text>
-          </View>
+          </If>
           <Each of={quotes()} key={(q, i) => (q.id || "quote") + "-" + i}>
             {(q) => (
               <View
@@ -1054,8 +1506,10 @@ function Row(p: {
                       borderColor: r().reacted ? c().accent : c().border,
                       backgroundColor: r().reacted ? c().tint : c().panel,
                       cursor: "pointer",
+                      ...pressTransition(),
                     }}
                     hoverStyle={{ backgroundColor: c().hover }}
+                    activeStyle={{ scale: 0.92 }}
                   >
                     <Text style={{ fontSize: 13 }}>{r().glyph}</Text>
                     <Text
@@ -1087,8 +1541,10 @@ function Row(p: {
                   borderRadius: 6,
                   backgroundColor: c().tint,
                   cursor: "pointer",
+                  ...pressTransition(),
                 }}
                 hoverStyle={{ backgroundColor: c().hover }}
+                activeStyle={{ scale: 0.96 }}
               >
                 <Icon name="thread" size={14} color={c().accent} />
                 <Text style={{ fontSize: 12, fontWeight: 600, color: c().accent }}>
@@ -1109,140 +1565,218 @@ function Row(p: {
           />
         </If>
         <If when={!p.selecting && hover()}>
-          <View
-            style={{
-              position: "absolute",
-              top: 2,
-              right: 15,
-              alignItems: "flex-end",
-              gap: 4,
-            }}
-          >
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                borderWidth: 1,
-                borderRadius: 8,
-                borderColor: c().border,
-                backgroundColor: c().paper,
-              }}
-            >
-              <If when={copied()}>
-                <Text style={{ fontSize: 12, color: c().muted, marginLeft: 7 }}>{t("message.copied")}</Text>
-              </If>
-              <If when={!p.room.encrypted && !p.message.placeholder}>
-                <Tool
-                  id="react-open"
-                  label={t("message.react")}
-                  icon="smile"
-                  active={reacting()}
-                  action={() => reacting.update((v) => !v)}
-                />
-              </If>
-              <If when={p.w.canPost() && !p.message.placeholder}>
-                <Tool id="quote" label={t("quote.action")} icon="quote" action={() => p.w.quote(p.message)} />
-              </If>
-              <If when={!p.room.encrypted && !p.message.placeholder && !p.message.tmid}>
-                <Tool
-                  id="reply-thread"
-                  label={t("thread.reply")}
-                  icon="thread"
-                  action={() => p.openThread(p.message)}
-                />
-              </If>
-              <If when={!p.room.encrypted && !p.message.placeholder}>
-                <Tool
-                  id="forward"
-                  label={t("message.forward")}
-                  icon="forward"
-                  action={() => p.openForward(p.message)}
-                />
-              </If>
-              <If when={p.w.canStar(p.message)}>
-                <Tool
-                  id="star"
-                  label={starred() ? t("message.unstar") : t("message.star")}
-                  icon="star"
-                  filled={starred()}
-                  color={starred() ? "#e2951a" : undefined}
-                  action={() => void p.w.toggleStar(p.message)}
-                />
-              </If>
-              <If when={p.w.canPin(p.message)}>
-                <Tool
-                  id="pin"
-                  label={p.message.pinned ? t("message.unpin") : t("message.pin")}
-                  icon="pin"
-                  active={!!p.message.pinned}
-                  action={() => void p.w.togglePin(p.message)}
-                />
-              </If>
-              <If when={copyText()}>
-                <Tool label={t("message.copy")} icon="copy" action={() => void copy(copyText())} />
-              </If>
-              <If when={!p.message.placeholder}>
-                <Tool
-                  id="copy-link"
-                  label={t("message.copyLink")}
-                  icon="link"
-                  action={() => void copy(quoteLink(p.w.client.base, p.room, p.message.id))}
-                />
-              </If>
-              <If when={!mine() && !p.message.placeholder}>
-                <Tool
-                  id="mark-unread"
-                  label={t("message.markUnread")}
-                  icon="unread"
-                  action={() => void p.w.markMessageUnread(p.message)}
-                />
-              </If>
-              <If when={p.w.canEdit(p.message)}>
-                <Tool id="edit" label={t("message.edit")} icon="edit" action={() => p.w.edit(p.message)} />
-              </If>
-              <If when={p.w.canDelete(p.message)}>
-                <Tool
-                  id="delete"
-                  label={t("message.delete")}
-                  icon="trash"
-                  color={c().accent}
-                  action={p.remove}
-                />
-              </If>
-            </View>
-            <If when={reacting()}>
+          {() => {
+            const barMotion = hoverBarMotion();
+            return (
               <View
-                testID="quick-react-bar"
                 style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  padding: 4,
-                  gap: 2,
-                  borderWidth: 1,
-                  borderRadius: 8,
-                  borderColor: c().border,
-                  backgroundColor: c().paper,
+                  position: "absolute",
+                  top: 2,
+                  right: 15,
+                  maxWidth: "94%",
+                  alignItems: "flex-end",
+                  gap: 4,
+                  ...barMotion.style,
                 }}
               >
-                <Each of={quickReactions}>
-                  {(emoji) => (
-                    <View
-                      role="button"
-                      testID={"quick-react-" + emoji().replace(/:/g, "")}
-                      onPress={() => {
-                        reacting.set(false);
-                        void p.w.react(p.message, emoji());
-                      }}
-                      style={{ padding: 4, borderRadius: 6, cursor: "pointer" }}
-                      hoverStyle={{ backgroundColor: c().hover }}
-                    >
-                      <Text style={{ fontSize: 16 }}>{reactionGlyph(emoji())}</Text>
-                    </View>
-                  )}
-                </Each>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    flexWrap: "wrap",
+                    justifyContent: "flex-end",
+                    alignItems: "center",
+                    maxWidth: "100%",
+                    borderWidth: 1,
+                    borderRadius: 8,
+                    borderColor: c().border,
+                    backgroundColor: c().paper,
+                  }}
+                >
+                  <If when={copied()}>
+                    <Text style={{ fontSize: 12, color: c().muted, marginLeft: 7 }}>
+                      {t("message.copied")}
+                    </Text>
+                  </If>
+                  <If when={!p.room.encrypted && !p.message.placeholder && !isSystem()}>
+                    <Tool
+                      id="react-open"
+                      label={t("message.react")}
+                      icon="smile"
+                      active={reacting()}
+                      action={() => reacting.update((v) => !v)}
+                    />
+                  </If>
+                  <If when={p.w.canPost() && !p.message.placeholder && !isSystem()}>
+                    <Tool
+                      id="quote"
+                      label={t("quote.action")}
+                      icon="quote"
+                      action={() => p.w.quote(p.message)}
+                    />
+                  </If>
+                  <If when={!p.room.encrypted && !p.message.placeholder && !p.message.tmid && !isSystem()}>
+                    <Tool
+                      id="reply-thread"
+                      label={t("thread.reply")}
+                      icon="thread"
+                      action={() => p.openThread(p.message)}
+                    />
+                  </If>
+                  <If when={!p.room.encrypted && !p.message.placeholder && !isSystem()}>
+                    <Tool
+                      id="forward"
+                      label={t("message.forward")}
+                      icon="forward"
+                      action={() => p.openForward(p.message)}
+                    />
+                  </If>
+                  <If when={p.w.canStar(p.message)}>
+                    <Tool
+                      id="star"
+                      label={starred() ? t("message.unstar") : t("message.star")}
+                      icon="star"
+                      filled={starred()}
+                      color={starred() ? "#e2951a" : undefined}
+                      action={() => void p.w.toggleStar(p.message)}
+                    />
+                  </If>
+                  <If when={p.w.canPin(p.message)}>
+                    <Tool
+                      id="pin"
+                      label={p.message.pinned ? t("message.unpin") : t("message.pin")}
+                      icon="pin"
+                      active={!!p.message.pinned}
+                      action={() => void p.w.togglePin(p.message)}
+                    />
+                  </If>
+                  <If when={copyText()}>
+                    <Tool label={t("message.copy")} icon="copy" action={() => void copy(copyText())} />
+                  </If>
+                  <If when={!p.message.placeholder}>
+                    <Tool
+                      id="copy-link"
+                      label={t("message.copyLink")}
+                      icon="link"
+                      action={() => void copy(quoteLink(p.w.client.base, p.room, p.message.id))}
+                    />
+                  </If>
+                  <If when={!mine() && !p.message.placeholder}>
+                    <Tool
+                      id="mark-unread"
+                      label={t("message.markUnread")}
+                      icon="unread"
+                      action={() => void p.w.markMessageUnread(p.message)}
+                    />
+                  </If>
+                  <If
+                    when={
+                      !mine() && p.message.username && p.room.section !== "direct" && !p.message.placeholder
+                    }
+                  >
+                    <Tool
+                      id="reply-dm"
+                      label={t("message.replyDm")}
+                      icon="user"
+                      action={() =>
+                        void p.w.replyInDirect(p.message).catch((e: unknown) => {
+                          if (alive) p.w.error.set(reason(e));
+                        })
+                      }
+                    />
+                  </If>
+                  <If when={!p.room.encrypted && !p.message.placeholder && !p.message.tmid && !isSystem()}>
+                    <Tool
+                      id="start-discussion"
+                      label={t("discussions.start")}
+                      icon="chat"
+                      action={() => p.onDiscuss(p.message)}
+                    />
+                  </If>
+                  <If when={!p.room.encrypted && !p.message.placeholder && !isSystem() && p.message.text}>
+                    <Tool
+                      id="translate-msg"
+                      label={t(showTranslated() ? "extra.showOriginal" : "extra.translate")}
+                      icon="translate"
+                      active={showTranslated()}
+                      action={() => void toggleTranslate()}
+                    />
+                  </If>
+                  <If when={!p.message.placeholder}>
+                    <Tool
+                      id="read-receipts"
+                      label={t("message.readReceipts")}
+                      icon="check"
+                      action={() => p.onReceipts(p.message)}
+                    />
+                  </If>
+                  <If when={!mine() && !p.message.placeholder}>
+                    <Tool
+                      id="report-msg"
+                      label={t("message.report")}
+                      icon="info"
+                      action={() => p.onReport(p.message)}
+                    />
+                  </If>
+                  <If when={p.w.canEdit(p.message)}>
+                    <Tool
+                      id="edit"
+                      label={t("message.edit")}
+                      icon="edit"
+                      action={() => p.w.edit(p.message)}
+                    />
+                  </If>
+                  <If when={p.w.canDelete(p.message)}>
+                    <Tool
+                      id="delete"
+                      label={t("message.delete")}
+                      icon="trash"
+                      color={c().accent}
+                      action={p.remove}
+                    />
+                  </If>
+                </View>
+                <If when={reacting()}>
+                  {() => {
+                    const reactMotion = popoverMotion();
+                    return (
+                      <View
+                        testID="quick-react-bar"
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          padding: 4,
+                          gap: 2,
+                          borderWidth: 1,
+                          borderRadius: 8,
+                          borderColor: c().border,
+                          backgroundColor: c().paper,
+                          ...reactMotion.style,
+                        }}
+                      >
+                        <Each of={quickReactions}>
+                          {(emoji) => (
+                            <View
+                              role="button"
+                              testID={"quick-react-" + emoji().replace(/:/g, "")}
+                              onPress={() => {
+                                reacting.set(false);
+                                void p.w.react(p.message, emoji());
+                              }}
+                              style={{ padding: 4, borderRadius: 6, cursor: "pointer", ...pressTransition() }}
+                              hoverStyle={{ backgroundColor: c().hover, scale: 1.15 }}
+                              activeStyle={{ scale: 0.9 }}
+                            >
+                              <Text style={{ fontSize: 16 }}>{reactionGlyph(emoji())}</Text>
+                            </View>
+                          )}
+                        </Each>
+                      </View>
+                    );
+                  }}
+                </If>
               </View>
-            </If>
-          </View>
+            );
+          }}
         </If>
       </View>
     </View>
@@ -1262,14 +1796,37 @@ export function Chat(p: {
   const query = signal("");
   const deletion = signal<Message | null>(null);
   const forwarding = signal<Message | null>(null);
+  const reporting = signal<Message | null>(null);
+  const receiptsFor = signal<Message | null>(null);
+  const showE2E = signal(false);
   const selectedUser = signal<string | null>(null);
   const dragging = signal(false);
   const highlighted = signal<string | null>(null);
   const quoteMissing = signal(false);
+  const findCursor = signal(0);
+  const jumpDateText = signal("");
   let timeline: ListRef | undefined;
   let highlightTimer: number | undefined;
   let quoteTimer: number | undefined;
   let alive = true;
+  useDismiss(
+    () => !!deletion(),
+    () => deletion.set(null),
+    10,
+  );
+  useDismiss(
+    () => info(),
+    () => info.set(false),
+    10,
+  );
+  useDismiss(
+    () => search(),
+    () => {
+      query.set("");
+      search.set(false);
+    },
+    10,
+  );
   const selection = useExportSelection(p.w);
   const exporting = () => p.tool() === "export" && p.w.exportAccess().allowed;
   const threading = () => p.tool() === "threads";
@@ -1279,7 +1836,13 @@ export function Chat(p: {
     p.tool() === "members" ||
     p.tool() === "pinned" ||
     p.tool() === "starred" ||
-    p.tool() === "search";
+    p.tool() === "search" ||
+    p.tool() === "files" ||
+    p.tool() === "mentions" ||
+    p.tool() === "discussions" ||
+    p.tool() === "videoconf" ||
+    p.tool() === "settings" ||
+    p.tool() === "teamChannels";
   const selecting = () => exporting() && selection.method() !== "file";
   const closeExport = () => {
     p.tool.set(null);
@@ -1332,19 +1895,29 @@ export function Chat(p: {
       : p.w.items();
   });
   function jumpTo(id: string) {
-    if (!p.w.items().some((m) => m.id === id)) {
-      quoteMissing.set(true);
-      clearTimeout(quoteTimer);
-      quoteTimer = setTimeout(() => quoteMissing.set(false), 3000);
+    const scrollAndHighlight = () => {
+      if (query().trim() && !filtered().some((m) => m.id === id)) query.set("");
+      const index = filtered().findIndex((m) => m.id === id);
+      if (index >= 0) timeline?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+      quoteMissing.set(false);
+      highlighted.set(id);
+      clearTimeout(highlightTimer);
+      highlightTimer = setTimeout(() => highlighted.set(null), 2500);
+    };
+    if (p.w.items().some((m) => m.id === id)) {
+      scrollAndHighlight();
       return;
     }
-    if (query().trim() && !filtered().some((m) => m.id === id)) query.set("");
-    const index = filtered().findIndex((m) => m.id === id);
-    if (index >= 0) timeline?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
-    quoteMissing.set(false);
-    highlighted.set(id);
-    clearTimeout(highlightTimer);
-    highlightTimer = setTimeout(() => highlighted.set(null), 2500);
+    void p.w.loadMessageContext(id).then((found) => {
+      if (!alive) return;
+      if (found) {
+        scrollAndHighlight();
+      } else {
+        quoteMissing.set(true);
+        clearTimeout(quoteTimer);
+        quoteTimer = setTimeout(() => quoteMissing.set(false), 3000);
+      }
+    });
   }
   function toggleSearch() {
     if (p.blocked) return;
@@ -1357,27 +1930,33 @@ export function Chat(p: {
     files: { file: File | null; name: string; type: string; size: number; status: "read" | "tooLarge" }[];
   }) {
     dragging.set(false);
-    if (!alive || !p.w.canPost() || p.w.sending() || p.w.editing()) return;
-    const dropped = e.files[0];
-    if (dropped) {
-      if (dropped.status === "tooLarge" || dropped.size > maxAttachmentBytes) {
-        p.w.error.set({ key: "error.tooLarge" });
-      } else if (dropped.file) {
-        p.w.file.set(dropped.file);
+    if (!alive || !p.w.canPost() || p.w.sending() || p.w.editing() || p.room.encrypted) return;
+    if (e.files.length) {
+      let tooLarge = false;
+      for (const dropped of e.files) {
+        if (dropped.status === "tooLarge" || dropped.size > maxAttachmentBytes) tooLarge = true;
+        else if (dropped.file) p.w.stageFile(dropped.file);
       }
+      if (tooLarge) p.w.error.set({ key: "error.tooLarge" });
       return;
     }
-    const uri = e.uris[0];
-    if (!uri) return;
-    try {
-      const file = await readLocalFileUri(uri, e.mimeTypes[0]);
-      if (!alive || p.w.selected() !== p.room.id || p.w.sending() || p.w.editing()) return;
-      if (file === "tooLarge") p.w.error.set({ key: "error.tooLarge" });
-      else if (file) p.w.file.set(file);
-      else p.w.error.set({ key: "error.fileRead" });
-    } catch {
-      if (alive) p.w.error.set({ key: "error.fileRead" });
+    if (!e.uris.length) return;
+    let tooLarge = false;
+    let readFailed = false;
+    for (let i = 0; i < e.uris.length; i++) {
+      try {
+        const file = await readLocalFileUri(e.uris[i], e.mimeTypes[i]);
+        if (!alive || p.w.selected() !== p.room.id || p.w.sending() || p.w.editing()) return;
+        if (file === "tooLarge") tooLarge = true;
+        else if (file) p.w.stageFile(file);
+        else readFailed = true;
+      } catch {
+        readFailed = true;
+      }
     }
+    if (!alive) return;
+    if (tooLarge) p.w.error.set({ key: "error.tooLarge" });
+    else if (readFailed) p.w.error.set({ key: "error.fileRead" });
   }
   cleanup(keymap.bind("mod+f", toggleSearch));
   const firstUnreadId = () => p.w.firstUnreadId();
@@ -1385,7 +1964,7 @@ export function Chat(p: {
     <View
       testID="chat-drop-zone"
       onFileDragEnter={() => {
-        if (p.w.canPost() && !p.w.editing()) dragging.set(true);
+        if (p.w.canPost() && !p.w.editing() && !p.room.encrypted) dragging.set(true);
       }}
       onFileDragLeave={() => dragging.set(false)}
       onFileDrop={(e) => void handleFileDrop(e)}
@@ -1398,84 +1977,140 @@ export function Chat(p: {
     >
       <View
         style={{
-          height: 47,
+          minHeight: 47,
           flexDirection: "row",
+          flexWrap: "wrap",
           alignItems: "center",
           gap: 5,
-          paddingHorizontal: 13,
+          paddingHorizontal: 10,
+          paddingVertical: 4,
           borderBottomWidth: 1,
           borderBottomColor: c().border,
         }}
       >
-        <Tool
-          id="favorite"
-          label={p.room.favorite ? t("room.unfavorite") : t("room.favorite")}
-          icon="star"
-          filled={p.room.favorite}
-          color={p.room.favorite ? "#e2951a" : c().text}
-          action={() => void p.w.favorite()}
-        />
-        <Icon name={roomIcon(p.room)} color={c().ink} />
-        <Text
-          style={{
-            fontSize: 16,
-            fontWeight: 700,
-            color: c().ink,
-            numberOfLines: 1,
-            flexShrink: 1,
-            maxWidth: "47%",
-          }}
-        >
-          {p.room.name}
-        </Text>
-        <Text style={{ fontSize: 13, color: c().muted, flex: 1, marginLeft: 7, numberOfLines: 1 }}>
-          {p.room.topic}
-        </Text>
-        <Tool
-          label={t("room.members")}
-          id="room-members"
-          icon="users"
-          active={p.tool() === "members"}
-          action={() => openPanel("members")}
-        />
-        <If when={!p.room.encrypted}>
-          <Tool
-            label={t("thread.list")}
-            id="room-threads"
-            icon="thread"
-            active={threading()}
-            action={() => (threading() ? closeThreads() : openThreadsList())}
-          />
-          <Tool
-            label={t("room.pinnedList")}
-            id="room-pinned"
-            icon="pin"
-            active={p.tool() === "pinned"}
-            action={() => openPanel("pinned")}
-          />
-          <Tool
-            label={t("room.starredList")}
-            id="room-starred"
-            icon="star"
-            active={p.tool() === "starred"}
-            action={() => openPanel("starred")}
-          />
-        </If>
-        <Tool label={t("room.info")} id="info" icon="info" active={info()} action={() => info.set(!info())} />
-        <Tool label={t("room.find")} id="find" icon="search" active={search()} action={toggleSearch} />
-        <If when={p.w.exportAccess().allowed}>
-          <ExportMenu
-            tool={p.tool}
-            open={() => {
-              deletion.set(null);
-              info.set(false);
-              p.w.activity.stopTyping();
-              selection.reset();
-              p.tool.set("export");
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexGrow: 1, minWidth: 140 }}>
+          {(() => {
+            const favMotion = createMotion();
+            return (
+              <View style={favMotion.style}>
+                <Tool
+                  id="favorite"
+                  label={p.room.favorite ? t("room.unfavorite") : t("room.favorite")}
+                  icon="star"
+                  filled={p.room.favorite}
+                  color={p.room.favorite ? "#e2951a" : c().text}
+                  action={() => {
+                    if (!p.room.favorite) playPop(favMotion);
+                    void p.w.favorite();
+                  }}
+                />
+              </View>
+            );
+          })()}
+          <Icon name={roomIcon(p.room)} color={c().ink} />
+          <Text
+            style={{
+              fontSize: 16,
+              fontWeight: 700,
+              color: c().ink,
+              numberOfLines: 1,
+              flexShrink: 1,
+              minWidth: 0,
             }}
+          >
+            {p.room.name}
+          </Text>
+          <If when={p.room.topic}>
+            <Text
+              style={{
+                fontSize: 13,
+                color: c().muted,
+                flex: 1,
+                minWidth: 0,
+                marginLeft: 7,
+                numberOfLines: 1,
+              }}
+            >
+              {p.room.topic}
+            </Text>
+          </If>
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0 }}>
+          <Tool
+            label={t("room.members")}
+            id="room-members"
+            icon="users"
+            active={p.tool() === "members"}
+            action={() => openPanel("members")}
           />
-        </If>
+          <If when={!p.room.encrypted}>
+            <Tool
+              label={t("thread.list")}
+              id="room-threads"
+              icon="thread"
+              active={threading()}
+              action={() => (threading() ? closeThreads() : openThreadsList())}
+            />
+            <Tool
+              label={t("room.pinnedList")}
+              id="room-pinned"
+              icon="pin"
+              active={p.tool() === "pinned"}
+              action={() => openPanel("pinned")}
+            />
+            <Tool
+              label={t("room.starredList")}
+              id="room-starred"
+              icon="star"
+              active={p.tool() === "starred"}
+              action={() => openPanel("starred")}
+            />
+          </If>
+          <Tool
+            label={t("room.info")}
+            id="info"
+            icon="info"
+            active={info()}
+            action={() => info.set(!info())}
+          />
+          <Tool label={t("room.find")} id="find" icon="search" active={search()} action={toggleSearch} />
+          <If when={p.w.exportAccess().allowed}>
+            <ExportMenu
+              tool={p.tool}
+              open={() => {
+                deletion.set(null);
+                info.set(false);
+                p.w.activity.stopTyping();
+                selection.reset();
+                p.tool.set("export");
+              }}
+            />
+          </If>
+        </View>
       </View>
+      <If when={p.room.prid}>
+        {(parentId) => (
+          <View
+            testID="discussion-parent-bar"
+            style={{
+              paddingHorizontal: 14,
+              paddingVertical: 6,
+              backgroundColor: c().panel,
+              borderBottomWidth: 1,
+              borderBottomColor: c().border,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+            }}
+          >
+            <Action
+              id="discussion-back-parent"
+              label={t("discussions.backToParent")}
+              action={() => p.w.select(parentId())}
+            />
+          </View>
+        )}
+      </If>
       <If when={p.room.announcement}>
         <View
           style={{
@@ -1494,76 +2129,203 @@ export function Chat(p: {
         </View>
       </If>
       <If when={info()}>
-        <View style={{ padding: 12, gap: 6, backgroundColor: c().panel }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Text style={{ fontWeight: 600, color: c().ink, flex: 1 }}>
-              {p.room.name + "  ·  " + t(`section.${p.room.section}`)}
-            </Text>
-            <If when={!leaving()}>
-              <Action
-                id="room-leave"
-                label={t(p.room.section === "direct" ? "rooms.closeDm" : "rooms.leave")}
-                action={() => leaving.set(true)}
-              />
-            </If>
-          </View>
-          <Text style={{ fontSize: 13, color: c().muted }}>{p.room.topic || t("room.noTopic")}</Text>
-          <Text style={{ fontSize: 13, color: c().muted }}>
-            {p.w.client.base} · {t(`status.${p.w.status()}`)}
-          </Text>
-          <If when={leaving()}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 4 }}>
-              <Text style={{ flex: 1, fontSize: 13, color: c().text }}>
-                {t(p.room.section === "direct" ? "rooms.confirmCloseDm" : "rooms.confirmLeave", {
-                  name: p.room.name,
-                })}
+        {() => {
+          const m = bannerMotion();
+          return (
+            <View style={{ padding: 12, gap: 6, backgroundColor: c().panel, ...m.style }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <Text style={{ fontWeight: 600, color: c().ink, flex: 1 }}>
+                  {p.room.name + "  ·  " + t(`section.${p.room.section}`)}
+                </Text>
+                <If when={!leaving()}>
+                  <Action
+                    id="room-leave"
+                    label={t(p.room.section === "direct" ? "rooms.closeDm" : "rooms.leave")}
+                    action={() => leaving.set(true)}
+                  />
+                </If>
+              </View>
+              <Text style={{ fontSize: 13, color: c().muted }}>{p.room.topic || t("room.noTopic")}</Text>
+              <Text style={{ fontSize: 13, color: c().muted }}>
+                {p.w.client.base} · {t(`status.${p.w.status()}`)}
               </Text>
-              <Action label={t("message.cancel")} action={() => leaving.set(false)} />
-              <Action
-                id="confirm-leave"
-                primary
-                label={t(p.room.section === "direct" ? "rooms.closeDm" : "rooms.leave")}
-                action={() => {
-                  leaving.set(false);
-                  void p.w.leaveRoom(p.room);
-                }}
-              />
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingTop: 2 }}>
+                <Action id="room-files" label={t("files.title")} action={() => openPanel("files")} />
+                <Action id="room-mentions" label={t("mentions.title")} action={() => openPanel("mentions")} />
+                <If when={!p.room.encrypted}>
+                  <Action
+                    id="room-discussions"
+                    label={t("discussions.title")}
+                    action={() => openPanel("discussions")}
+                  />
+                </If>
+                <Action id="room-videoconf" label={t("call.title")} action={() => openPanel("videoconf")} />
+                <Action
+                  id="room-settings"
+                  label={t("roomSettings.title")}
+                  action={() => openPanel("settings")}
+                />
+                <If when={p.room.teamId}>
+                  <Action
+                    id="room-team-channels"
+                    label={t("extra.teamChannels")}
+                    action={() => openPanel("teamChannels")}
+                  />
+                </If>
+                <Action
+                  id="room-hide"
+                  label={t("rooms.hide")}
+                  action={() => {
+                    info.set(false);
+                    void p.w.hideRoom(p.room);
+                  }}
+                />
+              </View>
+              <If when={leaving()}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 4 }}>
+                  <Text style={{ flex: 1, fontSize: 13, color: c().text }}>
+                    {t(p.room.section === "direct" ? "rooms.confirmCloseDm" : "rooms.confirmLeave", {
+                      name: p.room.name,
+                    })}
+                  </Text>
+                  <Action label={t("message.cancel")} action={() => leaving.set(false)} />
+                  <Action
+                    id="confirm-leave"
+                    primary
+                    label={t(p.room.section === "direct" ? "rooms.closeDm" : "rooms.leave")}
+                    action={() => {
+                      leaving.set(false);
+                      void p.w.leaveRoom(p.room);
+                    }}
+                  />
+                </View>
+              </If>
             </View>
-          </If>
-        </View>
+          );
+        }}
       </If>
       <If when={search()}>
-        <View
-          style={{
-            flexDirection: "row",
-            paddingHorizontal: 15,
-            paddingVertical: 4,
-            alignItems: "center",
-            backgroundColor: c().panel,
-            gap: 9,
-          }}
-        >
-          <Icon name="search" size={16} />
-          <Input
-            autoFocus
-            testID="find-input"
-            placeholder={t("room.search")}
-            value={query()}
-            onChange={(e) => query.set(e.value)}
-            style={{ flex: 1, height: 34, fontSize: 14, color: c().text, placeholderColor: c().muted }}
-          />
-          <Text style={{ color: c().muted, fontSize: 13 }}>
-            {t(filtered().length === 1 ? "room.match" : "room.matches", { count: filtered().length })}
-          </Text>
-          <If when={!p.room.encrypted}>
-            <Action
-              id="server-search-open"
-              label={t("room.serverSearch")}
-              action={() => openPanel("search")}
-            />
-          </If>
-          <Tool label={t("room.closeSearch")} icon="close" action={toggleSearch} />
-        </View>
+        {() => {
+          const m = bannerMotion();
+          return (
+            <View
+              style={{
+                flexDirection: "row",
+                flexWrap: "wrap",
+                paddingHorizontal: 12,
+                paddingVertical: 6,
+                alignItems: "center",
+                backgroundColor: c().panel,
+                gap: 6,
+                ...m.style,
+              }}
+            >
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                  flexGrow: 1,
+                  flexBasis: 210,
+                  minWidth: 0,
+                }}
+              >
+                <Icon name="search" size={16} />
+                <Input
+                  autoFocus
+                  testID="find-input"
+                  placeholder={t("room.search")}
+                  value={query()}
+                  onChange={(e) => {
+                    query.set(e.value);
+                    findCursor.set(0);
+                  }}
+                  style={{
+                    flex: 1,
+                    minWidth: 80,
+                    height: 32,
+                    fontSize: 14,
+                    color: c().text,
+                    placeholderColor: c().muted,
+                  }}
+                />
+                <Text style={{ color: c().muted, fontSize: 13 }}>
+                  {t(filtered().length === 1 ? "room.match" : "room.matches", { count: filtered().length })}
+                </Text>
+                <If when={query().trim() && filtered().length > 1}>
+                  <Text testID="find-cursor" style={{ color: c().muted, fontSize: 12 }}>
+                    {`${Math.min(findCursor(), filtered().length - 1) + 1}/${filtered().length}`}
+                  </Text>
+                  <Tool
+                    id="find-prev"
+                    icon="up"
+                    label={t("extra.findPrev")}
+                    action={() => {
+                      const len = filtered().length;
+                      const next = (findCursor() - 1 + len) % len;
+                      findCursor.set(next);
+                      const target = filtered()[next];
+                      if (target) jumpTo(target.id);
+                    }}
+                  />
+                  <Tool
+                    id="find-next"
+                    icon="down"
+                    label={t("extra.findNext")}
+                    action={() => {
+                      const len = filtered().length;
+                      const next = (findCursor() + 1) % len;
+                      findCursor.set(next);
+                      const target = filtered()[next];
+                      if (target) jumpTo(target.id);
+                    }}
+                  />
+                </If>
+                <Tool label={t("room.closeSearch")} icon="close" action={toggleSearch} />
+              </View>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                  flexShrink: 0,
+                  flexWrap: "wrap",
+                }}
+              >
+                <Input
+                  testID="find-date"
+                  placeholder={t("extra.jumpDate")}
+                  value={jumpDateText()}
+                  onChange={(e) => jumpDateText.set(e.value)}
+                  onSubmit={() => {
+                    void p.w.jumpToDate(jumpDateText()).then((id) => {
+                      if (id && alive) jumpTo(id);
+                    });
+                  }}
+                  style={{
+                    width: 136,
+                    height: 30,
+                    fontSize: 12,
+                    color: c().text,
+                    placeholderColor: c().muted,
+                    backgroundColor: c().paper,
+                    borderWidth: 1,
+                    borderColor: c().border,
+                    borderRadius: 6,
+                    paddingHorizontal: 8,
+                  }}
+                />
+                <If when={!p.room.encrypted}>
+                  <Action
+                    id="server-search-open"
+                    label={t("room.serverSearch")}
+                    action={() => openPanel("search")}
+                  />
+                </If>
+              </View>
+            </View>
+          );
+        }}
       </If>
       <If when={p.w.cachedOffline()}>
         <View
@@ -1625,6 +2387,33 @@ export function Chat(p: {
           <Text style={{ fontSize: 12, color: c().accent }}>{t("quote.missing")}</Text>
         </View>
       </If>
+      <If when={p.w.historicalJump()}>
+        <View
+          style={{
+            paddingHorizontal: 14,
+            paddingVertical: 5,
+            backgroundColor: c().panel,
+            borderBottomWidth: 1,
+            borderBottomColor: c().border,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Action
+            id="jump-latest"
+            primary
+            label={t("extra.jumpLatest")}
+            action={() => {
+              void p.w.returnToLatest().then(() => {
+                if (!alive) return;
+                const last = filtered().length - 1;
+                if (last >= 0) timeline?.scrollToIndex({ index: last, viewPosition: 1, animated: false });
+              });
+            }}
+          />
+        </View>
+      </If>
       <If when={p.w.previous() && !p.w.loading()}>
         <View style={{ alignItems: "center", paddingTop: 5 }}>
           <Action id="older" label={t("room.loadEarlier")} action={() => void p.w.load(true)} />
@@ -1638,12 +2427,24 @@ export function Chat(p: {
             <Text style={{ color: c().muted, fontSize: 14 }}>
               {p.w.loading()
                 ? t("room.loading")
-                : p.room.encrypted
+                : p.room.encrypted && !p.w.roomKeyReady()
                   ? t("room.encrypted")
                   : query()
                     ? t("room.noMatches")
                     : t("room.noMessages")}
             </Text>
+            <If when={p.room.encrypted && !p.w.roomKeyReady()}>
+              <Action
+                id="e2e-open-dialog"
+                primary
+                label={t(p.w.e2e.state() === "uninitialized" ? "e2e.initialize" : "e2e.unlock")}
+                action={() => {
+                  void p.w.syncE2EState().then(() => {
+                    if (alive) showE2E.set(true);
+                  });
+                }}
+              />
+            </If>
           </View>
         }
       >
@@ -1654,29 +2455,59 @@ export function Chat(p: {
           each={filtered()}
           testID="timeline"
           keyExtractor={(m) => m.id}
+          smoothWheel
           style={{ flex: 1 }}
           estimatedItemSize={74}
           initialScrollAtEnd
           contentStyle={{ paddingVertical: 8 }}
           maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 96, animated: false }}
         >
-          {(item) => (
-            <Row
-              message={item()}
-              room={p.room}
-              w={p.w}
-              remove={() => deletion.set(item())}
-              selecting={selecting() && selectable(item(), p.room.id)}
-              selected={selecting() && selection.ids().has(item().id)}
-              highlighted={highlighted() === item().id}
-              firstUnread={firstUnreadId() === item().id}
-              toggle={() => selection.toggle(item().id)}
-              jump={jumpTo}
-              openThread={openMessageThread}
-              openForward={(m) => forwarding.set(m)}
-              openUser={(u) => selectedUser.set(u)}
-            />
-          )}
+          {(item, index) => {
+            const prev = () => (index() > 0 ? filtered()[index() - 1] : undefined);
+            const showDate = () => {
+              const cur = item().time;
+              if (!cur) return undefined;
+              const pTime = prev()?.time;
+              if (!pTime || new Date(cur).toDateString() !== new Date(pTime).toDateString()) {
+                return new Date(cur).toLocaleDateString();
+              }
+              return undefined;
+            };
+            const isGrouped = () => {
+              const pMsg = prev();
+              if (!pMsg || showDate() || firstUnreadId() === item().id) return false;
+              if (!item().uid || item().uid !== pMsg.uid) return false;
+              if (item().systemType || pMsg.systemType) return false;
+              return Math.abs(item().time - pMsg.time) < 5 * 60_000;
+            };
+            return (
+              <Row
+                message={item()}
+                room={p.room}
+                w={p.w}
+                remove={() => deletion.set(item())}
+                selecting={selecting() && selectable(item(), p.room.id)}
+                selected={selecting() && selection.ids().has(item().id)}
+                highlighted={highlighted() === item().id}
+                firstUnread={firstUnreadId() === item().id}
+                grouped={isGrouped()}
+                dateLabel={showDate()}
+                toggle={() => selection.toggle(item().id)}
+                jump={jumpTo}
+                openThread={openMessageThread}
+                openForward={(m) => forwarding.set(m)}
+                openUser={(u) => selectedUser.set(u)}
+                onReport={(m) => reporting.set(m)}
+                onReceipts={(m) => receiptsFor.set(m)}
+                onDiscuss={(m) => {
+                  const title = (m.text || m.attachment || p.room.name).slice(0, 60);
+                  void p.w.createDiscussion(p.room.id, title, m.id).catch((e: unknown) => {
+                    if (alive) p.w.error.set(reason(e));
+                  });
+                }}
+              />
+            );
+          }}
         </List>
       </If>
       <If when={deletion()}>
@@ -1702,37 +2533,56 @@ export function Chat(p: {
         <Each of={[p.w.composerVersion()]} key={(version) => version}>
           {() => <Composer w={p.w} room={p.room} hide={p.hide} />}
         </Each>
-        <View style={{ height: 20, marginHorizontal: 20, justifyContent: "center" }}>
+        <View
+          style={{
+            height: 20,
+            marginHorizontal: 20,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 7,
+          }}
+        >
+          <If when={activityText(p.w.activity.participants())}>
+            <TypingDots color={c().accent} />
+          </If>
           <Text
             testID="room-activity"
             accessibilityLiveRegion="polite"
-            style={{ color: c().muted, fontSize: 12, numberOfLines: 1 }}
+            style={{ color: c().muted, fontSize: 12, numberOfLines: 1, flex: 1 }}
           >
             {activityText(p.w.activity.participants())}
           </Text>
         </View>
       </View>
       <If when={dragging()}>
-        <View
-          testID="file-drop-overlay"
-          style={{
-            position: "absolute",
-            top: 48,
-            right: rightPanelOpen() ? panelWidth() + 12 : 12,
-            bottom: 12,
-            left: 12,
-            borderRadius: 12,
-            borderWidth: 2,
-            borderColor: c().accent,
-            backgroundColor: c().tint,
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 8,
-          }}
-        >
-          <Icon name="clip" size={28} color={c().accent} />
-          <Text style={{ fontSize: 15, fontWeight: 700, color: c().accent }}>{t("composer.dropHint")}</Text>
-        </View>
+        {() => {
+          const dropMotion = backdropMotion();
+          return (
+            <View
+              testID="file-drop-overlay"
+              style={{
+                position: "absolute",
+                top: 48,
+                right: rightPanelOpen() ? panelWidth() + 12 : 12,
+                bottom: 12,
+                left: 12,
+                borderRadius: 12,
+                borderWidth: 2,
+                borderColor: c().accent,
+                backgroundColor: c().tint,
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 8,
+                ...dropMotion.style,
+              }}
+            >
+              <Icon name="clip" size={28} color={c().accent} />
+              <Text style={{ fontSize: 15, fontWeight: 700, color: c().accent }}>
+                {t("composer.dropHint")}
+              </Text>
+            </View>
+          );
+        }}
       </If>
       <If when={exporting()}>
         <ExportPanel
@@ -1744,7 +2594,7 @@ export function Chat(p: {
         />
       </If>
       <If when={threading()}>
-        <ThreadPanel w={p.w} room={p.room} close={closeThreads} />
+        <ThreadPanel w={p.w} room={p.room} close={closeThreads} onJumpRoot={jumpTo} />
       </If>
       <If when={p.tool() === "members"}>
         <MembersPanel
@@ -1768,6 +2618,41 @@ export function Chat(p: {
           close={() => p.tool.set(null)}
           onJump={(m) => jumpTo(m.id)}
         />
+      </If>
+      <If when={p.tool() === "files"}>
+        <RoomFilesPanel w={p.w} room={p.room} close={() => p.tool.set(null)} />
+      </If>
+      <If when={p.tool() === "mentions"}>
+        <MentionsPanel w={p.w} room={p.room} jump={jumpTo} close={() => p.tool.set(null)} />
+      </If>
+      <If when={p.tool() === "discussions"}>
+        <DiscussionsPanel w={p.w} room={p.room} close={() => p.tool.set(null)} />
+      </If>
+      <If when={p.tool() === "videoconf"}>
+        <VideoConfPanel w={p.w} room={p.room} close={() => p.tool.set(null)} />
+      </If>
+      <If when={p.tool() === "settings"}>
+        <RoomSettingsPanel w={p.w} room={p.room} close={() => p.tool.set(null)} />
+      </If>
+      <If when={p.tool() === "teamChannels"}>
+        <TeamChannelsPanel
+          w={p.w}
+          room={p.room}
+          openRoom={(rid) => {
+            p.tool.set(null);
+            p.w.select(rid);
+          }}
+          close={() => p.tool.set(null)}
+        />
+      </If>
+      <If when={showE2E()}>
+        <E2EDialog w={p.w} close={() => showE2E.set(false)} />
+      </If>
+      <If when={reporting()}>
+        {(msg) => <ReportMessageDialog w={p.w} message={msg()} close={() => reporting.set(null)} />}
+      </If>
+      <If when={receiptsFor()}>
+        {(msg) => <ReadReceiptsDialog w={p.w} message={msg()} close={() => receiptsFor.set(null)} />}
       </If>
       <If when={selectedUser()}>
         {(username) => <UserCardDialog w={p.w} username={username()} close={() => selectedUser.set(null)} />}

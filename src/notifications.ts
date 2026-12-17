@@ -67,14 +67,19 @@ export function setupNotifications(options: {
 
   let enabledPicked = false;
   let previewPicked = false;
+  let alive = true;
+  let fallbackSeq = 0;
+  cleanup(() => {
+    alive = false;
+  });
   void Storage.getItem("notifications")
     .then((saved) => {
-      if (!enabledPicked && (saved === "on" || saved === "off")) enabled.set(saved === "on");
+      if (alive && !enabledPicked && (saved === "on" || saved === "off")) enabled.set(saved === "on");
     })
     .catch(() => {});
   void Storage.getItem("notificationsPreview")
     .then((saved) => {
-      if (!previewPicked && (saved === "on" || saved === "off")) preview.set(saved === "on");
+      if (alive && !previewPicked && (saved === "on" || saved === "off")) preview.set(saved === "on");
     })
     .catch(() => {});
 
@@ -112,10 +117,19 @@ export function setupNotifications(options: {
     return true;
   }
 
+  function forget(id: string) {
+    recentSet.delete(id);
+    const idx = recentIds.indexOf(id);
+    if (idx >= 0) recentIds.splice(idx, 1);
+    const oldTarget = targets.get(id);
+    targets.delete(id);
+    if (oldTarget) workspaceNotifications.get(oldTarget.workspaceKey)?.delete(id);
+  }
+
   async function notify(workspace: Workspace, incoming: IncomingNotification) {
     if (!incoming.rid || incoming.senderId === workspace.me.id) return false;
-    if (
-      !shouldNotify({
+    const canShow = () =>
+      shouldNotify({
         enabled: enabled(),
         presence: workspace.presence(),
         inForeground: options.inForeground(),
@@ -125,21 +139,23 @@ export function setupNotifications(options: {
         settingsOpen: options.settingsOpen(),
         workspaceKey: workspace.key,
         rid: incoming.rid,
-      })
-    ) {
-      return false;
-    }
-    const id = workspace.key + "|" + incoming.rid + "|" + (incoming.id || String(Date.now()));
+      });
+    if (!canShow()) return false;
+    const id = workspace.key + "|" + incoming.rid + "|" + (incoming.id || `n${++fallbackSeq}`);
+    if (recentSet.has(id)) return false;
+    if (!(await ensurePermission())) return false;
+    // Re-check alive, workspace membership, and focus/unread state after awaiting permission.
+    if (!alive || !options.spaces().some((w) => w.key === workspace.key) || !canShow()) return false;
     if (!remember(id, { workspaceKey: workspace.key, rid: incoming.rid, tmid: incoming.tmid })) {
       return false;
     }
-    if (!(await ensurePermission())) return false;
-    // Re-check that the workspace was not signed out while awaiting permission.
-    if (!options.spaces().some((w) => w.key === workspace.key)) return false;
-    const { title, body } = formatNotification(incoming, workspace.name, preview());
+    const roomEncrypted = Boolean(workspace.rooms().find((r) => r.id === incoming.rid)?.encrypted);
+    const safeIncoming = roomEncrypted && !incoming.encrypted ? { ...incoming, encrypted: true } : incoming;
+    const { title, body } = formatNotification(safeIncoming, workspace.name, preview());
     try {
       return await Notifications.show({ id, title, body });
     } catch {
+      forget(id);
       return false;
     }
   }
@@ -149,6 +165,9 @@ export function setupNotifications(options: {
     if (!ids) return;
     workspaceNotifications.delete(workspaceKey);
     for (const id of ids) {
+      recentSet.delete(id);
+      const idx = recentIds.indexOf(id);
+      if (idx >= 0) recentIds.splice(idx, 1);
       targets.delete(id);
       void Notifications.close(id).catch(() => {});
     }

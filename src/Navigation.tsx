@@ -1,7 +1,10 @@
 import {
   batch,
   cleanup,
+  Clipboard,
   computed,
+  effect,
+  network,
   openUrl,
   signal,
   Scroll,
@@ -10,14 +13,36 @@ import {
   windowSize,
   type InputRef,
   type JSX,
+  type ViewRef,
 } from "nsh";
-import { Input } from "nsh/base";
-import { currentWindow } from "nsh/desktop";
+import { Dialog, Input } from "nsh/base";
+import { currentWindow, Menu } from "nsh/desktop";
 import { t } from "nsh/i18n";
+import { clearWorkspaceCache } from "./cache";
+import { sidebarExtended } from "./desktop";
 import { noticeText, type Language, type Notice } from "./language";
+import {
+  animateLayout,
+  bannerMotion,
+  cardEnterMotion,
+  colorTransition,
+  dialogMotion,
+  playShake,
+  PulseDot,
+  springTransform,
+} from "./motion";
+import { useDismiss } from "./overlay";
 import { palette as c, type Theme } from "./theme";
 import { Action, Avatar, Icon, LanguageSwitch, ThemeSwitch, Tool, type Glyph } from "./ui";
-import { Client, type OAuthProvider, RequestError, type Room, reason, workspaceURL } from "./protocol";
+import {
+  Client,
+  type OAuthProvider,
+  type PublicWorkspaceMeta,
+  RequestError,
+  type Room,
+  reason,
+  workspaceURL,
+} from "./protocol";
 import { unreadLabel } from "./tray";
 import { Workspace } from "./workspace";
 
@@ -37,6 +62,8 @@ export function TabStrip(p: {
   adding: boolean;
   activate: (w: Workspace) => void;
   add: () => void;
+  move?: (w: Workspace, delta: -1 | 1) => void;
+  remove?: (w: Workspace) => void;
 }) {
   const win = currentWindow();
   const mode = () => win.state()?.mode ?? "normal";
@@ -59,7 +86,7 @@ export function TabStrip(p: {
         desktop={{ windowDrag: false }}
         horizontal
         scrollbar={false}
-        style={{ flexShrink: 1 }}
+        style={{ flexShrink: 1, minWidth: 0 }}
         contentStyle={{ flexDirection: "row", gap: 5, alignItems: "center", paddingHorizontal: 5 }}
       >
         <Each of={p.spaces}>
@@ -67,6 +94,34 @@ export function TabStrip(p: {
             <View
               role="tab"
               onPress={() => p.activate(w())}
+              onContextMenu={(e) => {
+                const target = w();
+                const idx = p.spaces.indexOf(target);
+                void Menu.popup(
+                  [
+                    {
+                      label: t("workspace.copyUrl"),
+                      onSelect: () => void Clipboard.writeText(target.client.base),
+                    },
+                    { label: t("workspace.reconnect"), onSelect: () => target.reconnect() },
+                    { label: t("idle.clearCache"), onSelect: () => void clearWorkspaceCache(target.key) },
+                    p.move &&
+                      idx > 0 && { label: t("workspace.moveLeft"), onSelect: () => p.move!(target, -1) },
+                    p.move &&
+                      idx < p.spaces.length - 1 && {
+                        label: t("workspace.moveRight"),
+                        onSelect: () => p.move!(target, 1),
+                      },
+                    p.remove && { type: "separator" },
+                    p.remove && {
+                      label: t("workspace.remove"),
+                      destructive: true,
+                      onSelect: () => p.remove!(target),
+                    },
+                  ],
+                  e.pagePosition,
+                ).catch(() => {});
+              }}
               testID={"tab-" + w().me.name}
               accessibilityState={{ selected: !p.adding && w() === p.current }}
               tooltip={w().client.base + " · " + w().me.name}
@@ -80,6 +135,7 @@ export function TabStrip(p: {
                 flexDirection: "row",
                 cursor: "pointer",
                 backgroundColor: !p.adding && w() === p.current ? c().paper : "transparent",
+                ...colorTransition(140),
               }}
               hoverStyle={{ backgroundColor: c().panel }}
             >
@@ -129,7 +185,13 @@ export function TabStrip(p: {
                 onPress={exitFullScreen() ? () => win.setMode("normal") : undefined}
                 onMouseEnter={() => hovered.set(true)}
                 onMouseLeave={() => hovered.set(false)}
-                style={{ width: 46, height: 41, alignItems: "center", justifyContent: "center" }}
+                style={{
+                  width: 46,
+                  height: 41,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  ...colorTransition(110),
+                }}
                 hoverStyle={{ backgroundColor: close ? "#d8203c" : c().border }}
                 activeStyle={{ opacity: 0.72 }}
               >
@@ -178,6 +240,7 @@ export function Toolbar(p: {
   go: (by: number) => void;
   refresh: () => void;
   createRoom: () => void;
+  openDirectory?: () => void;
 }) {
   return (
     <View
@@ -193,13 +256,16 @@ export function Toolbar(p: {
       <View
         style={{
           flexDirection: "row",
-          width: windowSize().width > 900 ? 260 : 104,
+          width: windowSize().width > 900 ? 260 : 136,
           alignItems: "center",
         }}
       >
         <Tool id="toggle" rail label={t("nav.toggle")} icon="menu" action={p.toggle} />
         <Tool id="refresh" rail label={t("nav.refreshAll")} icon="refresh" action={p.refresh} />
         <Tool id="new-room" rail label={t("rooms.title")} icon="plus" action={p.createRoom} />
+        <If when={p.openDirectory}>
+          {(open) => <Tool id="directory" rail label={t("directory.title")} icon="team" action={open()} />}
+        </If>
       </View>
       <View
         style={{
@@ -213,6 +279,7 @@ export function Toolbar(p: {
           borderWidth: 1,
           paddingLeft: 10,
           gap: 8,
+          ...colorTransition(140),
         }}
         focusWithinStyle={{ borderColor: "#94b1dc" }}
       >
@@ -250,11 +317,15 @@ export function Sidebar(p: {
   account: () => void;
 }) {
   const folded = signal<string[]>([]);
+  const unreadOnly = signal(false);
+  const visibleRooms = computed(() =>
+    unreadOnly() ? p.rooms.filter((r) => r.unread > 0 || r.alert) : p.rooms,
+  );
   const groups = computed(() =>
     sections
       .map((section) => ({
         section,
-        rooms: p.rooms.filter((room) =>
+        rooms: visibleRooms().filter((room) =>
           section === "favorites" ? room.favorite : room.section === section && !room.favorite,
         ),
       }))
@@ -265,18 +336,53 @@ export function Sidebar(p: {
       testID="sidebar"
       style={{ width: windowSize().width > 1000 ? 280 : 224, backgroundColor: c().rail }}
     >
-      <Scroll style={{ flex: 1 }} contentStyle={{ paddingTop: 6, paddingBottom: 12 }}>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          paddingHorizontal: 12,
+          paddingTop: 6,
+          paddingBottom: 2,
+        }}
+      >
+        <View
+          role="button"
+          testID="filter-unread"
+          onPress={() => unreadOnly.set(!unreadOnly())}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 5,
+            paddingHorizontal: 8,
+            paddingVertical: 3,
+            borderRadius: 6,
+            cursor: "pointer",
+            backgroundColor: unreadOnly() ? c().railActive : "transparent",
+            ...colorTransition(130),
+          }}
+          hoverStyle={{ backgroundColor: c().railHover }}
+        >
+          <Icon name="unread" size={13} color={unreadOnly() ? "#ffffff" : c().railMuted} />
+          <Text style={{ fontSize: 11, fontWeight: 600, color: unreadOnly() ? "#ffffff" : c().railMuted }}>
+            {t("nav.unreadOnly")}
+          </Text>
+        </View>
+      </View>
+      <Scroll smoothWheel style={{ flex: 1 }} contentStyle={{ paddingTop: 2, paddingBottom: 12 }}>
         <Each of={groups()} key={(g) => g.section}>
           {(group) => {
             const closed = () => !p.query && folded().includes(group().section);
+            let groupRef: ViewRef | undefined;
             function toggle() {
               const name = group().section;
+              animateLayout(groupRef);
               folded.update((list) =>
                 list.includes(name) ? list.filter((s) => s !== name) : [...list, name],
               );
             }
             return (
-              <View>
+              <View ref={(node) => (groupRef = node)}>
                 <View
                   role="button"
                   accessibilityState={{ expanded: !closed() }}
@@ -293,7 +399,9 @@ export function Sidebar(p: {
                   <Text style={{ fontSize: 12, fontWeight: 600, color: c().railMuted }}>
                     {t(`section.${group().section}`)}
                   </Text>
-                  <Icon name={closed() ? "right" : "down"} size={14} color={c().railMuted} />
+                  <View style={{ rotate: closed() ? "0deg" : "90deg", ...springTransform() }}>
+                    <Icon name="right" size={14} color={c().railMuted} />
+                  </View>
                 </View>
                 <If when={!closed()}>
                   <Each of={group().rooms} key={(r) => r.id}>
@@ -303,11 +411,33 @@ export function Sidebar(p: {
                         <View
                           role="button"
                           onPress={() => p.choose(room().id)}
+                          onContextMenu={(e) => {
+                            const r = room();
+                            void Menu.popup(
+                              [
+                                {
+                                  label: r.favorite ? t("room.unfavorite") : t("room.favorite"),
+                                  onSelect: () => {
+                                    p.choose(r.id);
+                                    void p.workspace.favorite();
+                                  },
+                                },
+                                { label: t("rooms.hide"), onSelect: () => void p.workspace.hideRoom(r) },
+                                {
+                                  label: r.section === "direct" ? t("rooms.closeDm") : t("rooms.leave"),
+                                  destructive: true,
+                                  onSelect: () => void p.workspace.leaveRoom(r),
+                                },
+                              ],
+                              e.pagePosition,
+                            ).catch(() => {});
+                          }}
                           testID={"room-" + room().id}
                           accessibilityState={{ selected: active() }}
                           style={{
                             flexDirection: "row",
-                            height: 39,
+                            minHeight: sidebarExtended() ? 52 : 39,
+                            paddingVertical: sidebarExtended() ? 6 : 0,
                             alignItems: "center",
                             gap: 7,
                             paddingHorizontal: 12,
@@ -315,6 +445,7 @@ export function Sidebar(p: {
                             borderLeftColor: active() ? "#ff5477" : "transparent",
                             backgroundColor: active() ? c().railActive : "transparent",
                             cursor: "pointer",
+                            ...colorTransition(120),
                           }}
                           hoverStyle={{ backgroundColor: active() ? c().railActive : c().railHover }}
                         >
@@ -327,17 +458,49 @@ export function Sidebar(p: {
                             square
                           />
                           <Icon name={roomIcon(room())} color={c().railMuted} size={15} />
-                          <Text
-                            style={{
-                              flex: 1,
-                              fontSize: 14,
-                              numberOfLines: 1,
-                              color: active() || room().unread || room().alert ? "#fff" : c().railText,
-                              fontWeight: active() || room().unread || room().alert ? 600 : 400,
-                            }}
-                          >
-                            {room().name}
-                          </Text>
+                          <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                            <Text
+                              style={{
+                                fontSize: 14,
+                                numberOfLines: 1,
+                                color: active() || room().unread || room().alert ? "#fff" : c().railText,
+                                fontWeight: active() || room().unread || room().alert ? 600 : 400,
+                              }}
+                            >
+                              {room().name}
+                            </Text>
+                            <If
+                              when={sidebarExtended() && (room().lastMessageText || room().lastMessageTime)}
+                            >
+                              <Text style={{ fontSize: 11, color: c().railMuted, numberOfLines: 1 }}>
+                                {[
+                                  room().lastMessageText,
+                                  room().lastMessageTime
+                                    ? new Date(room().lastMessageTime!).toLocaleTimeString([], {
+                                        hour: "2-digit",
+                                        minute: "2-digit",
+                                      })
+                                    : "",
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </Text>
+                            </If>
+                          </View>
+                          <If when={(room().userMentions ?? 0) > 0}>
+                            <View
+                              style={{
+                                paddingHorizontal: 5,
+                                height: 17,
+                                borderRadius: 8,
+                                backgroundColor: c().accent,
+                                alignItems: "center",
+                                justifyContent: "center",
+                              }}
+                            >
+                              <Text style={{ fontSize: 10, fontWeight: 700, color: "#fff" }}>@</Text>
+                            </View>
+                          </If>
                           <If when={room().unread > 0 || room().alert}>
                             <Badge count={room().unread || "dot"} />
                           </If>
@@ -367,13 +530,10 @@ export function Sidebar(p: {
           <Text style={{ fontWeight: 600, color: c().railMuted, fontSize: 11 }}>NSH</Text>
         </View>
         <View style={{ flexDirection: "row", gap: 7, alignItems: "center" }}>
-          <View
-            style={{
-              width: 8,
-              height: 8,
-              borderRadius: 4,
-              backgroundColor: p.workspace.status() === "connected" ? "#3cd5a1" : "#ffb961",
-            }}
+          <PulseDot
+            size={8}
+            color={p.workspace.status() === "connected" ? "#3cd5a1" : "#ffb961"}
+            active={p.workspace.status() === "connecting" || p.workspace.status() === "reconnecting"}
           />
           <Text style={{ color: c().railText, fontSize: 12, numberOfLines: 1, flex: 1 }}>
             {p.workspace.me.name + "  ·  " + t(`status.${p.workspace.status()}`)}
@@ -392,6 +552,9 @@ export function SignIn(p: {
   cancel?: () => void;
 }) {
   const address = signal(p.initial);
+  effect(() => {
+    if (p.initial) address.set(p.initial);
+  });
   const user = signal("");
   const password = signal("");
   const twoFactor = signal<"totp" | "email" | null>(null);
@@ -402,18 +565,43 @@ export function SignIn(p: {
   const ssoChecked = signal(false);
   const ssoProviders = signal<OAuthProvider[]>([]);
   const ssoBase = signal("");
+  const authMode = signal<"login" | "register" | "forgot">("login");
+  const regName = signal("");
+  const regEmail = signal("");
+  const authInfo = signal("");
+  const publicMeta = signal<PublicWorkspaceMeta | null>(null);
+  const legalModal = signal<{ title: string; body: string } | null>(null);
   const busy = signal(false);
   const error = signal<Notice | null>(null);
-  let username!: InputRef;
-  let secret!: InputRef;
+  const cardMotion = cardEnterMotion();
+  effect(() => {
+    if (error()) playShake(cardMotion);
+  });
+  let username: InputRef | undefined;
+  let secret: InputRef | undefined;
   let cancelled = false;
+  useDismiss(
+    () => !!legalModal(),
+    () => legalModal.set(null),
+    25,
+  );
   cleanup(() => {
     cancelled = true;
     password.set("");
     code.set("");
   });
+  function switchAuthMode(next: "login" | "register" | "forgot") {
+    batch(() => {
+      authMode.set(next);
+      error.set(null);
+      authInfo.set("");
+    });
+  }
   const disabled = () =>
     busy() || !address().trim() || !user().trim() || !password() || (twoFactor() !== null && !code().trim());
+  const registerDisabled = () =>
+    busy() || !address().trim() || !regName().trim() || !user().trim() || !regEmail().trim() || !password();
+  const forgotDisabled = () => busy() || !address().trim() || !regEmail().trim();
 
   function cancelTwoFactor() {
     batch(() => {
@@ -497,18 +685,76 @@ export function SignIn(p: {
     try {
       const base = workspaceURL(address());
       const client = new Client(base);
-      const list = await client.oauthProviders();
+      const [list, meta] = await Promise.all([
+        client.oauthProviders().catch(() => []),
+        client.publicSettings().catch(() => null),
+      ]);
       if (!cancelled) {
         batch(() => {
           ssoBase.set(base);
           ssoProviders.set(list);
           ssoChecked.set(true);
+          if (meta) publicMeta.set(meta);
         });
       }
     } catch (e) {
       if (!cancelled) error.set(reason(e));
     } finally {
       if (!cancelled) ssoLoading.set(false);
+    }
+  }
+
+  async function submitRegister() {
+    if (
+      busy() ||
+      !address().trim() ||
+      !regName().trim() ||
+      !user().trim() ||
+      !regEmail().trim() ||
+      !password()
+    )
+      return;
+    busy.set(true);
+    error.set(null);
+    authInfo.set("");
+    try {
+      const client = new Client(workspaceURL(address()));
+      await client.registerUser({
+        name: regName().trim(),
+        username: user().trim(),
+        email: regEmail().trim(),
+        pass: password(),
+      });
+      if (!cancelled) {
+        authInfo.set(t("login.registered"));
+        regName.set("");
+        regEmail.set("");
+        authMode.set("login");
+      }
+    } catch (e) {
+      if (!cancelled) error.set(reason(e));
+    } finally {
+      if (!cancelled) busy.set(false);
+    }
+  }
+
+  async function submitForgot() {
+    if (busy() || !address().trim() || !regEmail().trim()) return;
+    busy.set(true);
+    error.set(null);
+    authInfo.set("");
+    try {
+      const client = new Client(workspaceURL(address()));
+      await client.forgotPassword(regEmail());
+      if (!cancelled) {
+        authInfo.set(t("login.resetSent"));
+        regEmail.set("");
+        authMode.set("login");
+      }
+    } catch (e) {
+      if (!cancelled) error.set(reason(e));
+    } finally {
+      if (!cancelled) busy.set(false);
     }
   }
 
@@ -522,6 +768,7 @@ export function SignIn(p: {
     borderRadius: 7,
     backgroundColor: c().paper,
     paddingHorizontal: 12,
+    ...colorTransition(130),
   });
   return (
     <View style={{ flex: 1, backgroundColor: c().panel }}>
@@ -554,6 +801,7 @@ export function SignIn(p: {
         </View>
       </View>
       <Scroll
+        smoothWheel
         style={{ flex: 1 }}
         contentStyle={{ alignItems: "center", paddingVertical: windowSize().height > 650 ? 64 : 14 }}
       >
@@ -566,11 +814,30 @@ export function SignIn(p: {
             borderColor: c().border,
             borderRadius: 14,
             gap: 11,
+            ...cardMotion.style,
           }}
         >
           <Icon name="chat" size={32} color={c().accent} />
           <Text style={{ fontWeight: 700, fontSize: 22, color: c().ink }}>{t("login.connect")}</Text>
           <Text style={{ fontSize: 13, color: c().muted }}>{t("login.description")}</Text>
+          <If when={network().kind === "none"}>
+            {() => {
+              const m = bannerMotion();
+              return (
+                <View
+                  testID="offline-login-banner"
+                  style={{
+                    padding: 10,
+                    borderRadius: 8,
+                    backgroundColor: c().tint,
+                    ...m.style,
+                  }}
+                >
+                  <Text style={{ fontSize: 12, color: c().accent }}>{t("extra.offlineNotice")}</Text>
+                </View>
+              );
+            }}
+          </If>
           <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("login.address")}</Text>
           <Input
             value={address()}
@@ -586,11 +853,50 @@ export function SignIn(p: {
             readonly={busy() || twoFactor() !== null}
             autoCapitalize="none"
             autoCorrect={false}
-            onSubmit={() => username.focus()}
+            onSubmit={() => {
+              if (authMode() === "forgot") void submitForgot();
+              else username?.focus();
+            }}
             style={field()}
             focusStyle={{ borderColor: c().accent }}
           />
-          <If when={twoFactor() === null}>
+          <If when={twoFactor() === null && authMode() === "register"}>
+            <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("account.name")}</Text>
+            <Input
+              testID="register-name"
+              accessibilityLabel={t("account.name")}
+              value={regName()}
+              onChange={(e) => regName.set(e.value)}
+              readonly={busy()}
+              style={field()}
+            />
+            <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("account.email")}</Text>
+            <Input
+              testID="register-email"
+              accessibilityLabel={t("account.email")}
+              value={regEmail()}
+              onChange={(e) => regEmail.set(e.value)}
+              autoCapitalize="none"
+              autoCorrect={false}
+              readonly={busy()}
+              style={field()}
+            />
+          </If>
+          <If when={twoFactor() === null && authMode() === "forgot"}>
+            <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("account.email")}</Text>
+            <Input
+              testID="forgot-email"
+              accessibilityLabel={t("account.email")}
+              value={regEmail()}
+              onChange={(e) => regEmail.set(e.value)}
+              onSubmit={() => void submitForgot()}
+              autoCapitalize="none"
+              autoCorrect={false}
+              readonly={busy()}
+              style={field()}
+            />
+          </If>
+          <If when={twoFactor() === null && authMode() !== "forgot"}>
             <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("login.user")}</Text>
             <Input
               ref={(node) => {
@@ -603,7 +909,7 @@ export function SignIn(p: {
               autoCapitalize="none"
               autoCorrect={false}
               readonly={busy()}
-              onSubmit={() => secret.focus()}
+              onSubmit={() => secret?.focus()}
               style={field()}
               focusStyle={{ borderColor: c().accent }}
             />
@@ -619,7 +925,7 @@ export function SignIn(p: {
               accessibilityLabel={t("login.password")}
               autoComplete="off"
               readonly={busy()}
-              onSubmit={login}
+              onSubmit={() => void (authMode() === "register" ? submitRegister() : login())}
               style={field()}
               focusStyle={{ borderColor: c().accent }}
             />
@@ -647,7 +953,7 @@ export function SignIn(p: {
                 autoFocus
                 value={code()}
                 onChange={(e) => code.set(e.value)}
-                onSubmit={login}
+                onSubmit={() => void (authMode() === "register" ? submitRegister() : login())}
                 autoComplete="off"
                 autoCorrect={false}
                 readonly={busy()}
@@ -679,32 +985,94 @@ export function SignIn(p: {
               </View>
             </View>
           </If>
+          <If when={authInfo()}>
+            <Text testID="auth-info" style={{ color: c().infoText, fontSize: 13 }}>
+              {authInfo()}
+            </Text>
+          </If>
           <If when={error()}>
             <Text accessibilityLiveRegion="polite" style={{ color: c().accent, fontSize: 13 }}>
               {noticeText(error())}
             </Text>
           </If>
-          <Action
-            id="connect"
-            primary
-            label={
-              busy()
-                ? t("login.signingIn")
-                : twoFactor() !== null
-                  ? t("login.verifyLogin")
-                  : t("login.signIn")
+          <If
+            when={authMode() === "login"}
+            else={
+              <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
+                <Action label={t("login.back")} disabled={busy()} action={() => switchAuthMode("login")} />
+                <Action
+                  id={authMode() === "register" ? "register-submit" : "forgot-submit"}
+                  primary
+                  disabled={authMode() === "register" ? registerDisabled() : forgotDisabled()}
+                  label={t(authMode() === "register" ? "login.register" : "login.sendReset")}
+                  action={() => void (authMode() === "register" ? submitRegister() : submitForgot())}
+                />
+              </View>
             }
-            disabled={disabled()}
-            action={login}
-          />
-          <If when={twoFactor() === null && address().trim()}>
+          >
+            <Action
+              id="connect"
+              primary
+              label={
+                busy()
+                  ? t("login.signingIn")
+                  : twoFactor() !== null
+                    ? t("login.verifyLogin")
+                    : t("login.signIn")
+              }
+              disabled={disabled()}
+              action={login}
+            />
+          </If>
+          <If when={twoFactor() === null && authMode() === "login" && address().trim()}>
             <View style={{ gap: 8, paddingTop: 4 }}>
-              <Action
-                id="check-sso"
-                label={t("login.checkSso")}
-                disabled={ssoLoading() || busy()}
-                action={() => void checkSso()}
-              />
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                <Action
+                  id="check-sso"
+                  label={t("login.checkSso")}
+                  disabled={ssoLoading() || busy()}
+                  action={() => void checkSso()}
+                />
+                <Action
+                  id="open-register"
+                  label={t("login.register")}
+                  disabled={busy()}
+                  action={() => switchAuthMode("register")}
+                />
+                <Action
+                  id="open-forgot"
+                  label={t("login.forgotPassword")}
+                  disabled={busy()}
+                  action={() => switchAuthMode("forgot")}
+                />
+              </View>
+              <If when={publicMeta()?.terms || publicMeta()?.privacy || publicMeta()?.legal}>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                  <If when={publicMeta()?.terms}>
+                    <Action
+                      id="legal-terms"
+                      label={t("login.terms")}
+                      action={() => legalModal.set({ title: t("login.terms"), body: publicMeta()!.terms })}
+                    />
+                  </If>
+                  <If when={publicMeta()?.privacy}>
+                    <Action
+                      id="legal-privacy"
+                      label={t("login.privacy")}
+                      action={() =>
+                        legalModal.set({ title: t("login.privacy"), body: publicMeta()!.privacy })
+                      }
+                    />
+                  </If>
+                  <If when={publicMeta()?.legal}>
+                    <Action
+                      id="legal-notice"
+                      label={t("login.legal")}
+                      action={() => legalModal.set({ title: t("login.legal"), body: publicMeta()!.legal })}
+                    />
+                  </If>
+                </View>
+              </If>
               <If when={ssoChecked()}>
                 <If
                   when={ssoProviders().length > 0}
@@ -744,6 +1112,55 @@ export function SignIn(p: {
           </If>
         </View>
       </Scroll>
+      <If when={legalModal()}>
+        {(doc) => {
+          const dlg = dialogMotion();
+          return (
+            <Dialog
+              testID="legal-dialog"
+              animation="none"
+              accessibilityLabel={doc().title}
+              onOpenChange={({ open }) => {
+                if (!open) legalModal.set(null);
+              }}
+              backdropStyle={{ backgroundColor: "#0b122090" }}
+              style={{
+                margin: "auto",
+                width: Math.min(540, windowSize().width - 36),
+                height: Math.min(460, windowSize().height - 36),
+                backgroundColor: c().paper,
+                borderRadius: 12,
+                overflow: "hidden",
+                ...dlg.style,
+              }}
+            >
+              <View
+                style={{
+                  height: 48,
+                  paddingHorizontal: 14,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  borderBottomWidth: 1,
+                  borderBottomColor: c().border,
+                }}
+              >
+                <Text style={{ flex: 1, fontSize: 15, fontWeight: 700, color: c().ink }}>{doc().title}</Text>
+                <Tool
+                  id="legal-close"
+                  icon="close"
+                  label={t("message.cancel")}
+                  action={() => legalModal.set(null)}
+                />
+              </View>
+              <Scroll smoothWheel style={{ flex: 1 }} contentStyle={{ padding: 16 }}>
+                <View selectable>
+                  <Text style={{ fontSize: 13, lineHeight: 20, color: c().text }}>{doc().body}</Text>
+                </View>
+              </Scroll>
+            </Dialog>
+          );
+        }}
+      </If>
     </View>
   );
 }

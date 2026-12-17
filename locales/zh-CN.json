@@ -46,7 +46,10 @@
     "next": "下一个会话",
     "noMatches": "没有匹配的聊天室",
     "noRooms": "暂无会话",
-    "settings": "设置"
+    "settings": "设置",
+    "channels": "频道",
+    "teams": "团队",
+    "unreadOnly": "仅看未读"
   },
   "login": {
     "back": "返回",
@@ -67,7 +70,15 @@
     "checkSso": "查看单点登录方式",
     "ssoNone": "当前工作区未启用外部单点登录。",
     "ssoOpen": "在浏览器中打开工作区登录",
-    "ssoHint": "该工作区启用了以下单点登录，请在浏览器中完成授权或使用密码登录："
+    "ssoHint": "该工作区启用了以下单点登录，请在浏览器中完成授权或使用密码登录：",
+    "register": "注册账号",
+    "forgotPassword": "忘记密码",
+    "sendReset": "发送重置邮件",
+    "registered": "账号已注册，请使用新账号登录。",
+    "resetSent": "密码重置邮件已发送，请查收邮箱。",
+    "terms": "使用条款",
+    "privacy": "隐私政策",
+    "legal": "法律声明"
   },
   "format": {
     "bold": "加粗",
@@ -107,7 +118,7 @@
   },
   "file": {
     "download": "下载文件",
-    "save": "另存为",
+    "save": "保存",
     "downloading": "正在下载…",
     "retry": "重试下载",
     "saved": "已保存到 %{path}",
@@ -129,7 +140,10 @@
     "uploading": "正在上传…",
     "newline": "Shift + Enter 换行",
     "send": "发送",
-    "dropHint": "松开以添加为附件"
+    "dropHint": "松开以添加为附件",
+    "fileCaption": "附件说明（可选）",
+    "searchEmoji": "搜索自定义表情…",
+    "recentEmoji": "最近使用"
   },
   "message": {
     "systemAuthor": "系统",
@@ -153,7 +167,13 @@
     "starred": "已星标",
     "forward": "转发",
     "markUnread": "从此消息标为未读",
-    "reactedBy": "%{emoji} · %{users}"
+    "reactedBy": "%{emoji} · %{users}",
+    "replyDm": "私聊回复",
+    "report": "举报消息",
+    "reportReason": "填写举报原因",
+    "reportSubmit": "提交举报",
+    "readReceipts": "已读回执",
+    "noReceipts": "暂无已读记录。"
   },
   "quote": {
     "action": "引用回复",
@@ -259,14 +279,15 @@
     "filter": "搜索目标会话",
     "send": "转发到所选会话",
     "empty": "没有可发言的目标会话",
-    "done": "已转发到 %{count} 个会话",
     "partial": "已转发 %{sent} 个，%{failed} 个失败"
   },
   "userCard": {
     "title": "用户资料",
     "message": "发私信",
     "noBio": "暂无简介",
-    "loading": "正在加载资料…"
+    "loading": "正在加载资料…",
+    "ignore": "忽略成员",
+    "block": "屏蔽用户"
   },
   "idle": {
     "title": "自动离开",
@@ -298,7 +319,12 @@
     "leave": "退出频道",
     "closeDm": "关闭私聊",
     "confirmLeave": "确定退出「%{name}」？",
-    "confirmCloseDm": "确定关闭与「%{name}」的私聊？"
+    "confirmCloseDm": "确定关闭与「%{name}」的私聊？",
+    "tabTeam": "新建团队",
+    "teamName": "团队名称",
+    "teamHint": "输入团队名称",
+    "createTeam": "创建团队",
+    "hide": "隐藏会话"
   },
   "tray": {
     "show": "显示",
@@ -371,7 +397,8 @@
     "channelName": "频道名称无效。",
     "channelDuplicate": "已存在同名频道，请换一个名称。",
     "lastOwner": "你是该频道最后一名所有者，无法直接退出。",
-    "joinCode": "加入该频道需要正确的口令。"
+    "joinCode": "加入该频道需要正确的口令。",
+    "e2eNoKeys": "服务器尚未初始化端到端加密密钥。"
   },
   "account": {
     "section": "账户",
@@ -417,5 +444,294 @@
     "custom": "自定义状态",
     "placeholder": "例如，正在开会",
     "clear": "清除"
+  },
+  "profile": {
+    "title": "资料",
+    "save": "保存",
+    "saved": "已保存",
+    "startDm": "发私信"
+  },
+  "menu": {
+    "app": "应用",
+    "about": "关于与更新",
+    "downloads": "下载管理",
+    "diagnostics": "诊断与日志",
+    "edit": "编辑",
+    "workspaces": "工作区",
+    "window": "窗口"
+  },
+  "workspace": {
+    "copyUrl": "复制站点地址",
+    "reconnect": "重新连接",
+    "moveLeft": "向左移动标签",
+    "moveRight": "向右移动标签",
+    "remove": "移除工作区"
+  },
+  "prefs": {
+    "search": "筛选设置…",
+    "density": "消息密度",
+    "comfortable": "舒适",
+    "compact": "紧凑",
+    "fontScale": "文字缩放",
+    "launchLoginOn": "开机自启：已开启",
+    "launchLoginOff": "开机自启：已关闭",
+    "resetWindow": "重置窗口位置"
+  },
+  "downloads": {
+    "title": "下载管理",
+    "search": "按文件名或工作区筛选…",
+    "clear": "清空记录",
+    "confirmClear": "确认清空",
+    "empty": "暂无下载记录。",
+    "statusAll": "全部",
+    "statusDownloading": "下载中",
+    "statusCompleted": "已完成",
+    "statusFailed": "失败",
+    "statusCancelled": "已取消",
+    "statusInterrupted": "已中断"
+  },
+  "diagnostics": {
+    "title": "诊断、日志与关于",
+    "logs": "日志",
+    "servers": "工作区状态",
+    "about": "关于与更新",
+    "searchLogs": "按关键词筛选日志…",
+    "copyLogs": "复制脱敏日志",
+    "exportLogs": "导出日志",
+    "noLogs": "暂无日志记录。",
+    "noWorkspaces": "当前未连接任何工作区。",
+    "serverVersion": "服务端版本：%{version}（%{status}）",
+    "connectionState": "连接状态：%{state}",
+    "appVersion": "版本 %{version}",
+    "unknown": "未知",
+    "compatSupported": "受支持",
+    "compatOutdated": "客户端版本低于服务端最低要求",
+    "compatUnknown": "未检测"
+  },
+  "update": {
+    "channel": "更新通道",
+    "stable": "稳定版",
+    "prerelease": "预发布版",
+    "check": "检查更新",
+    "checking": "正在检查…",
+    "upToDate": "已是最新版本（%{version}）",
+    "available": "发现新版本：v%{version}",
+    "skipped": "已跳过版本 v%{version}",
+    "openRelease": "前往发布页下载",
+    "skip": "跳过此版本"
+  },
+  "doc": {
+    "preview": "预览",
+    "rendered": "预览视图",
+    "source": "查看源码"
+  },
+  "deeplink": {
+    "title": "打开外部工作区链接",
+    "prompt": "是否打开并连接到站点 %{host}？",
+    "confirm": "继续打开"
+  },
+  "media": {
+    "play": "播放",
+    "pause": "暂停",
+    "loadVideo": "加载视频"
+  },
+  "directory": {
+    "title": "工作区目录",
+    "users": "成员",
+    "search": "搜索频道、成员或团队…",
+    "empty": "未找到匹配结果。"
+  },
+  "files": {
+    "title": "文件列表",
+    "search": "按文件名搜索…",
+    "empty": "此会话暂无文件。",
+    "typeImage": "图片",
+    "typeAudio": "音频",
+    "typeVideo": "视频",
+    "typeDoc": "文档"
+  },
+  "mentions": {
+    "title": "提及我的",
+    "empty": "此会话暂无提及消息。"
+  },
+  "discussions": {
+    "title": "讨论",
+    "start": "发起讨论",
+    "name": "讨论名称",
+    "message": "开场消息（可选）",
+    "create": "创建讨论",
+    "search": "搜索讨论…",
+    "empty": "此会话暂无讨论。",
+    "count": "%{count} 条消息",
+    "backToParent": "返回父会话"
+  },
+  "roomSettings": {
+    "title": "房间与通知设置",
+    "notifications": "通知偏好",
+    "mute": "静音此会话",
+    "unmute": "取消静音",
+    "desktop": "桌面通知范围",
+    "modeDefault": "默认",
+    "modeAll": "全部消息",
+    "modeMentions": "仅提及",
+    "modeNothing": "不通知",
+    "details": "编辑房间资料",
+    "topic": "话题",
+    "announcement": "公告",
+    "description": "描述"
+  },
+  "members": {
+    "invite": "邀请",
+    "inviteHint": "输入用户名邀请…",
+    "mute": "禁言",
+    "kick": "移除"
+  },
+  "call": {
+    "title": "视频会议",
+    "start": "发起会议",
+    "join": "加入",
+    "empty": "暂无会议记录。",
+    "confirmExternal": "将在系统浏览器中打开外部会议链接：",
+    "openBrowser": "在浏览器中打开"
+  },
+  "e2e": {
+    "title": "端到端加密（E2EE）",
+    "setupTitle": "初始化端到端加密密钥",
+    "unlockTitle": "解锁端到端加密",
+    "setupHint": "请妥善保管下方恢复口令，后续在新设备解锁加密会话时需要使用：",
+    "unlockHint": "输入你的端到端加密恢复口令以在本机内存中解锁加密消息：",
+    "passphrase": "输入加密口令",
+    "initialize": "生成并启用密钥",
+    "unlock": "解锁加密会话",
+    "lock": "锁定密钥",
+    "reset": "重置密钥",
+    "resetDone": "已重置服务器端的个人 E2EE 密钥。",
+    "status": "当前状态：%{state}"
+  },
+  "security": {
+    "twoFactor": "双因素认证（2FA）",
+    "enableEmail2fa": "开启邮箱验证码",
+    "disableEmail2fa": "关闭邮箱验证码",
+    "email2faEnabled": "已开启邮箱二次验证。",
+    "email2faDisabled": "已关闭邮箱二次验证。",
+    "devices": "登录设备与会话",
+    "loadDevices": "刷新设备",
+    "currentDevice": "当前设备",
+    "revoke": "撤销",
+    "pats": "个人访问令牌（PAT）",
+    "loadPats": "刷新令牌",
+    "patName": "输入令牌名称",
+    "createPat": "生成令牌"
+  },
+  "queue": {
+    "title": "待发消息队列（网络异常）",
+    "retry": "重发"
+  },
+  "admin": {
+    "title": "管理与客服",
+    "overview": "概览",
+    "settings": "站点设置",
+    "omnichannel": "客服接待",
+    "invites": "邀请链接",
+    "moderation": "举报审核",
+    "statsSummary": "用户 %{users}（在线 %{online}）· 房间 %{rooms} · 消息 %{messages}",
+    "activate": "启用",
+    "deactivate": "停用",
+    "archive": "归档",
+    "unarchive": "恢复",
+    "agentAvailable": "坐席上线",
+    "agentUnavailable": "坐席离线",
+    "noInquiries": "当前队列中没有待接咨询。",
+    "takeInquiry": "领取咨询",
+    "returnQueue": "退回队列",
+    "forwardChat": "转接咨询",
+    "forwardUser": "目标坐席用户名",
+    "closeChat": "结案",
+    "closeComment": "结案备注（可选）",
+    "cannedResponses": "快捷回复",
+    "noInvites": "暂无邀请链接。",
+    "revokeInvite": "撤销",
+    "noReports": "暂无待处理举报。",
+    "dismissReports": "忽略举报"
+  },
+  "system": {
+    "joined": "%{user} 加入了房间",
+    "left": "%{user} 离开了房间",
+    "removed": "%{user} 移出了 %{target}",
+    "added": "%{user} 邀请了 %{target}",
+    "renamed": "%{user} 将房间改名为 %{value}",
+    "topic": "%{user} 将话题修改为：%{value}",
+    "announcement": "%{user} 更新了房间公告：%{value}",
+    "description": "%{user} 更新了房间描述：%{value}",
+    "privacy": "%{user} 将房间类型修改为 %{value}",
+    "roleAdded": "%{user} 授予了 %{target} 房间角色",
+    "roleRemoved": "%{user} 移除了 %{target} 的房间角色",
+    "pinned": "%{user} 置顶了一条消息",
+    "discussion": "%{user} 发起了讨论：%{value}",
+    "teamJoined": "%{user} 加入了团队",
+    "teamLeft": "%{user} 离开了团队",
+    "teamAdded": "%{user} 将 %{target} 加入团队",
+    "teamRemoved": "%{user} 将 %{target} 移出团队",
+    "deleted": "该消息已被删除",
+    "muted": "%{user} 禁言了 %{target}",
+    "unmuted": "%{user} 解除了 %{target} 的禁言",
+    "e2eEnabled": "%{user} 开启了端到端加密",
+    "e2eDisabled": "%{user} 关闭了端到端加密",
+    "videoConf": "%{user} 发起了视频会议",
+    "livechatClosed": "客服会话已结案",
+    "livechatHold": "会话已挂起",
+    "livechatResumed": "会话已恢复"
+  },
+  "extra": {
+    "offlineNotice": "当前设备已离线，恢复网络后将自动重连并保留已输入内容。",
+    "copyDiag": "复制诊断",
+    "crashTitle": "界面渲染遇到异常",
+    "crashRetry": "重新加载界面",
+    "saveAs": "另存为…",
+    "copyImage": "复制图片",
+    "imageCopied": "已复制图片",
+    "prevImage": "上一张",
+    "nextImage": "下一张",
+    "makeMod": "设为主持人",
+    "makeOwner": "设为所有者",
+    "inviteLink": "房间邀请链接",
+    "generateInvite": "生成邀请链接",
+    "inviteMeta": "有效 %{days} 天 · 最多 %{max} 次",
+    "pruneTitle": "清理历史消息",
+    "pruneOldest": "起始日期（YYYY-MM-DD）",
+    "pruneLatest": "截止日期（YYYY-MM-DD）",
+    "pruneExcludePinned": "保留置顶消息",
+    "pruneFilesOnly": "仅清理文件",
+    "pruneSubmit": "清理历史消息",
+    "pruneConfirm": "确认永久清理（不可恢复）",
+    "pruneDone": "已提交历史清理请求。",
+    "deleteRoom": "永久删除房间",
+    "deleteRoomConfirm": "确认永久删除（不可恢复）",
+    "teamChannels": "团队子频道",
+    "teamAddChannel": "关联已有频道",
+    "teamRemoveChannel": "移出团队",
+    "teamLeave": "退出团队",
+    "teamEmpty": "该团队暂无子频道。",
+    "previewRoom": "预览消息",
+    "previewEmpty": "该频道暂无可预览的消息。",
+    "findPrev": "上一条匹配",
+    "findNext": "下一条匹配",
+    "jumpDate": "按日期跳转（YYYY-MM-DD）",
+    "jumpLatest": "回到最新消息",
+    "jumpRoot": "定位主会话原消息",
+    "timestamp": "插入时间戳",
+    "insertNow": "插入当前时间",
+    "insertUtc": "插入 UTC 时间",
+    "translate": "翻译消息",
+    "showOriginal": "查看原文",
+    "autoTranslate": "房间自动翻译",
+    "autoTranslateLang": "目标语言（如 zh / en）",
+    "sidebarExtended": "侧栏显示摘要与时间",
+    "serverPrefs": "服务端账号偏好同步",
+    "loadServerPrefs": "读取服务端偏好",
+    "saveServerPrefs": "同步到服务端",
+    "serverPrefsSynced": "已与服务端同步账号偏好。",
+    "autoImageLoad": "自动加载图片",
+    "collapseMedia": "默认折叠媒体"
   }
 }

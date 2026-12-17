@@ -31,7 +31,7 @@ function inline(nodes: Inlines[], marks: Mark[] = []): Node[] {
       case "STRIKE":
         return inline(node.value, [...marks, { type: node.type.toLowerCase() }]);
       case "INLINE_CODE":
-        return text(node.value.value, [{ type: "code" }]);
+        return text(node.value.value, [{ type: "code" }, ...marks]);
       case "LINK": {
         const { src, label } = node.value;
         const href = webLink(src.value);
@@ -178,11 +178,12 @@ export function messageSource(doc: Node | null): string {
 function displayInline(node: Node): TextViewInline {
   if (node.type === "hardBreak") return { type: "break" };
   const value = node.text ?? "";
-  let span: TextViewInline = { type: "text", text: value };
-  for (const mark of node.marks ?? []) {
+  const marks = node.marks ?? [];
+  const hasCode = marks.some((m) => m.type === "code");
+  let span: TextViewInline = hasCode ? { type: "code", code: value } : { type: "text", text: value };
+  for (const mark of marks) {
     switch (mark.type) {
       case "code":
-        span = { type: "code", code: value };
         break;
       case "link": {
         const url = webLink(mark.attrs?.href);

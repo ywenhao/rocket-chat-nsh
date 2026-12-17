@@ -1,21 +1,26 @@
-import { effect, Scroll, signal, Text, View } from "nsh";
+import { cleanup, effect, openUrl, Scroll, signal, Text, View } from "nsh";
 import { Input, TextView } from "nsh/base";
 import { t } from "nsh/i18n";
 import { panelWidth } from "./ExportPanel";
-import { displayMessage } from "./richText";
-import type { Message, Room } from "./protocol";
+import { colorTransition, panelMotion, TypingDots } from "./motion";
+import { displayMessage, webLink } from "./richText";
+import type { Room } from "./protocol";
 import { palette as c } from "./theme";
-import { Action, Avatar, Icon, Tool } from "./ui";
+import { Action, authorName, Avatar, Icon, Tool } from "./ui";
 import type { Workspace } from "./workspace";
 
-function authorOf(message: Message, w: Workspace) {
-  return message.uid === w.me.id ? w.me.name : message.author || t("message.systemAuthor");
-}
-
-function ThreadBody(p: { text: string }) {
+function ThreadBody(p: { text: string; w: Workspace }) {
+  async function open(url: string) {
+    const safe = webLink(url);
+    if (!safe) return;
+    const result = await openUrl(safe).catch(() => ({ opened: false }));
+    if (!result.opened) p.w.error.set({ key: "error.openLink" });
+  }
   return (
     <TextView
       document={displayMessage(p.text)}
+      links="report"
+      onLinkPress={(e) => void open(e.url)}
       selectable
       styles={{
         root: { fontSize: 13, lineHeight: 20, color: c().text },
@@ -28,27 +33,50 @@ function ThreadBody(p: { text: string }) {
   );
 }
 
-export function ThreadPanel(p: { w: Workspace; room: Room; close: () => void }) {
+export function ThreadPanel(p: {
+  w: Workspace;
+  room: Room;
+  close: () => void;
+  onJumpRoot?: (id: string) => void;
+}) {
   const draft = signal("");
   const alsoSend = signal(false);
-  const locked = () =>
-    p.room.readonly || p.room.encrypted || p.w.threadSending() || p.w.status() === "expired";
+  const followBusy = signal(false);
+  let alive = true;
+  let currentThreadId = "";
+  const locked = () => !p.w.canPost() || p.room.encrypted || p.w.threadSending();
 
   effect(() => {
     const root = p.w.activeThread();
-    draft.set(root ? p.w.threadDraft(root.id) : "");
-    alsoSend.set(false);
+    const nextId = root?.id ?? "";
+    if (nextId !== currentThreadId) {
+      if (currentThreadId) p.w.publishThreadTyping(currentThreadId, false);
+      currentThreadId = nextId;
+      draft.set(root ? p.w.threadDraft(root.id) : "");
+      alsoSend.set(false);
+    }
+  });
+
+  cleanup(() => {
+    alive = false;
+    if (currentThreadId) p.w.publishThreadTyping(currentThreadId, false);
   });
 
   async function send() {
     const root = p.w.activeThread();
     if (!root || locked() || !draft().trim()) return;
-    if (await p.w.sendThreadReply(root, draft(), alsoSend())) {
+    p.w.publishThreadTyping(root.id, false);
+    if (
+      (await p.w.sendThreadReply(root, draft(), alsoSend())) &&
+      alive &&
+      p.w.activeThread()?.id === root.id
+    ) {
       draft.set("");
       alsoSend.set(false);
     }
   }
 
+  const enter = panelMotion();
   return (
     <View
       testID={p.w.activeThread() ? "thread-panel" : "threads-panel"}
@@ -61,6 +89,7 @@ export function ThreadPanel(p: { w: Workspace; room: Room; close: () => void }) 
         borderLeftWidth: 1,
         borderLeftColor: c().border,
         backgroundColor: c().paper,
+        ...enter.style,
       }}
     >
       <View
@@ -86,7 +115,9 @@ export function ThreadPanel(p: { w: Workspace; room: Room; close: () => void }) 
           />
         </If>
         <Icon name="thread" size={16} color={c().ink} />
-        <Text style={{ flex: 1, fontSize: 15, fontWeight: 700, color: c().ink, numberOfLines: 1 }}>
+        <Text
+          style={{ flex: 1, minWidth: 0, fontSize: 15, fontWeight: 700, color: c().ink, numberOfLines: 1 }}
+        >
           {t(p.w.activeThread() ? "thread.title" : "thread.list")}
         </Text>
         <If when={p.w.activeThread()}>
@@ -96,8 +127,15 @@ export function ThreadPanel(p: { w: Workspace; room: Room; close: () => void }) 
               <Action
                 id="thread-follow"
                 primary={following()}
+                disabled={followBusy()}
                 label={t(following() ? "thread.following" : "thread.follow")}
-                action={() => void p.w.toggleFollowThread(root())}
+                action={() => {
+                  if (followBusy()) return;
+                  followBusy.set(true);
+                  void p.w.toggleFollowThread(root()).finally(() => {
+                    if (alive) followBusy.set(false);
+                  });
+                }}
               />
             );
           }}
@@ -134,15 +172,22 @@ export function ThreadPanel(p: { w: Workspace; room: Room; close: () => void }) 
                 >
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                     <Avatar
-                      name={authorOf(item(), p.w)}
+                      name={authorName(item(), p.w.me)}
                       src={item().uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(item().username)}
                       size={22}
                       square
                     />
                     <Text
-                      style={{ flex: 1, fontSize: 13, fontWeight: 600, color: c().ink, numberOfLines: 1 }}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        fontSize: 13,
+                        fontWeight: 600,
+                        color: c().ink,
+                        numberOfLines: 1,
+                      }}
                     >
-                      {authorOf(item(), p.w)}
+                      {authorName(item(), p.w.me)}
                     </Text>
                     <Text style={{ fontSize: 11, color: c().accent, fontWeight: 600 }}>
                       {t("export.replies", { count: item().tcount ?? 0 })}
@@ -154,12 +199,19 @@ export function ThreadPanel(p: { w: Workspace; room: Room; close: () => void }) 
                 </View>
               )}
             </Each>
+            <If when={p.w.threadListHasMore() && !p.w.threadListLoading()}>
+              <Action
+                id="threads-more"
+                label={t("room.loadMore")}
+                action={() => void p.w.loadThreadsList(true)}
+              />
+            </If>
           </Scroll>
         }
       >
         {(root) => (
           <View style={{ flex: 1, minHeight: 0 }}>
-            <Scroll style={{ flex: 1 }} contentStyle={{ padding: 12, gap: 12 }}>
+            <Scroll smoothWheel style={{ flex: 1 }} contentStyle={{ padding: 12, gap: 12 }}>
               <View
                 style={{
                   padding: 10,
@@ -172,16 +224,34 @@ export function ThreadPanel(p: { w: Workspace; room: Room; close: () => void }) 
               >
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                   <Avatar
-                    name={authorOf(root(), p.w)}
+                    name={authorName(root(), p.w.me)}
                     src={root().uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(root().username)}
                     size={26}
                     square
                   />
-                  <Text style={{ fontSize: 13, fontWeight: 700, color: c().ink, flex: 1, numberOfLines: 1 }}>
-                    {authorOf(root(), p.w)}
+                  <Text
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: c().ink,
+                      flex: 1,
+                      minWidth: 0,
+                      numberOfLines: 1,
+                    }}
+                  >
+                    {authorName(root(), p.w.me)}
                   </Text>
+                  <If when={p.onJumpRoot}>
+                    {(jump) => (
+                      <Action
+                        id="thread-jump-root"
+                        label={t("extra.jumpRoot")}
+                        action={() => jump()(root().id)}
+                      />
+                    )}
+                  </If>
                 </View>
-                <ThreadBody text={root().text || root().attachment || t("message.system")} />
+                <ThreadBody text={root().text || root().attachment || t("message.system")} w={p.w} />
               </View>
               <If when={p.w.threadLoading()}>
                 <Text style={{ color: c().muted, fontSize: 12 }}>{t("room.loading")}</Text>
@@ -196,16 +266,16 @@ export function ThreadPanel(p: { w: Workspace; room: Room; close: () => void }) 
                     style={{ flexDirection: "row", gap: 8, alignItems: "flex-start" }}
                   >
                     <Avatar
-                      name={authorOf(reply(), p.w)}
+                      name={authorName(reply(), p.w.me)}
                       src={reply().uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(reply().username)}
                       size={28}
                       square
                     />
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                       <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>
-                        {authorOf(reply(), p.w)}
+                        {authorName(reply(), p.w.me)}
                       </Text>
-                      <ThreadBody text={reply().text || reply().attachment || t("message.system")} />
+                      <ThreadBody text={reply().text || reply().attachment || t("message.system")} w={p.w} />
                     </View>
                   </View>
                 )}
@@ -220,6 +290,16 @@ export function ThreadPanel(p: { w: Workspace; room: Room; close: () => void }) 
                 backgroundColor: c().panel,
               }}
             >
+              <If when={p.w.threadTyping().length > 0}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <TypingDots color={c().accent} />
+                  <Text testID="thread-typing" style={{ fontSize: 12, color: c().muted }}>
+                    {t(p.w.threadTyping().length > 1 ? "activity.typingMany" : "activity.typing", {
+                      names: p.w.threadTyping().join(", "),
+                    })}
+                  </Text>
+                </View>
+              </If>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                 <Input
                   testID="thread-composer"
@@ -227,6 +307,7 @@ export function ThreadPanel(p: { w: Workspace; room: Room; close: () => void }) 
                   onChange={(e) => {
                     draft.set(e.value);
                     p.w.setThreadDraft(root().id, e.value);
+                    p.w.publishThreadTyping(root().id, Boolean(e.value.trim()));
                   }}
                   onSubmit={() => void send()}
                   readonly={locked()}
@@ -234,6 +315,7 @@ export function ThreadPanel(p: { w: Workspace; room: Room; close: () => void }) 
                   accessibilityLabel={t("thread.replyPlaceholder")}
                   style={{
                     flex: 1,
+                    minWidth: 0,
                     height: 36,
                     borderWidth: 1,
                     borderColor: c().line,
@@ -272,6 +354,7 @@ export function ThreadPanel(p: { w: Workspace; room: Room; close: () => void }) 
                     backgroundColor: alsoSend() ? c().solid : c().paper,
                     alignItems: "center",
                     justifyContent: "center",
+                    ...colorTransition(120),
                   }}
                 >
                   <If when={alsoSend()}>

@@ -1,0 +1,806 @@
+import { cleanup, Clipboard, computed, openUrl, Scroll, signal, Text, View, windowSize } from "nsh";
+import { Dialog, Input, TextView } from "nsh/base";
+import { openPath, revealPath } from "nsh/desktop";
+import { t } from "nsh/i18n";
+import config from "../nsh.json";
+import type { DeepLinkTarget } from "./deeplink";
+import {
+  cancelDownload,
+  canRetryDownload,
+  clearDownloadHistory,
+  downloadItems,
+  filterDownloads,
+  retryDownload,
+  type DownloadStatus,
+} from "./downloads";
+import { saveAttachment } from "./export";
+import { formatBytes } from "./images";
+import { noticeText, type ErrorKey, type Notice } from "./language";
+import { clearLogs, filterLogs, formatLogsText, logEntries, type LogCategory, type LogLevel } from "./logger";
+import { dialogMotion, Spinner } from "./motion";
+import { useMountDismiss } from "./overlay";
+import { reason } from "./protocol";
+import { webLink } from "./richText";
+import { palette as c } from "./theme";
+import { Action, Icon, Tool } from "./ui";
+import {
+  checkAppUpdate,
+  evaluateServerCompatibility,
+  loadUpdateChannel,
+  saveUpdateChannel,
+  skipUpdateVersion,
+  type UpdateChannel,
+  type UpdateResult,
+} from "./updater";
+import type { Workspace } from "./workspace";
+
+const row = { flexDirection: "row", alignItems: "center", gap: 8 } as const;
+
+export function DownloadsDialog(p: { close: () => void }) {
+  const query = signal("");
+  const status = signal<DownloadStatus | "all">("all");
+  const error = signal<Notice | null>(null);
+  const confirmClear = signal(false);
+  let alive = true;
+  useMountDismiss(p.close, 25);
+  cleanup(() => {
+    alive = false;
+  });
+  const filtered = computed(() => filterDownloads(downloadItems(), { query: query(), status: status() }));
+  const statuses: (DownloadStatus | "all")[] = [
+    "all",
+    "downloading",
+    "completed",
+    "failed",
+    "cancelled",
+    "interrupted",
+  ];
+  const formatDownloadError = (raw?: string) => {
+    if (!raw) return "";
+    return raw.startsWith("error.") ? noticeText({ key: raw as ErrorKey }) : raw;
+  };
+  const statusLabel = (st: DownloadStatus | "all") =>
+    st === "all"
+      ? t("downloads.statusAll")
+      : st === "downloading"
+        ? t("downloads.statusDownloading")
+        : st === "completed"
+          ? t("downloads.statusCompleted")
+          : st === "failed"
+            ? t("downloads.statusFailed")
+            : st === "cancelled"
+              ? t("downloads.statusCancelled")
+              : t("downloads.statusInterrupted");
+
+  function runPath(path: string | undefined, reveal: boolean) {
+    if (!path) return;
+    error.set(null);
+    void (reveal ? revealPath(path) : openPath(path)).catch((e: unknown) => {
+      if (alive) error.set(reason(e));
+    });
+  }
+
+  const dlg = dialogMotion();
+
+  return (
+    <Dialog
+      testID="downloads-dialog"
+      animation="none"
+      accessibilityLabel={t("downloads.title")}
+      onOpenChange={({ open }) => {
+        if (!open) p.close();
+      }}
+      backdropStyle={{ backgroundColor: "#0b122090" }}
+      style={{
+        margin: "auto",
+        width: Math.min(640, windowSize().width - 36),
+        height: Math.min(540, windowSize().height - 36),
+        backgroundColor: c().paper,
+        borderRadius: 12,
+        overflow: "hidden",
+        ...dlg.style,
+      }}
+    >
+      <View
+        style={{
+          ...row,
+          height: 50,
+          paddingHorizontal: 16,
+          borderBottomWidth: 1,
+          borderBottomColor: c().border,
+        }}
+      >
+        <Icon name="download" color={c().ink} />
+        <Text style={{ flex: 1, fontSize: 16, fontWeight: 700, color: c().ink }}>{t("downloads.title")}</Text>
+        <If
+          when={confirmClear()}
+          else={
+            <Action
+              id="downloads-clear"
+              label={t("downloads.clear")}
+              disabled={!downloadItems().some((item) => item.status !== "downloading")}
+              action={() => confirmClear.set(true)}
+            />
+          }
+        >
+          <View style={row}>
+            <Action
+              id="downloads-clear-confirm"
+              primary
+              label={t("downloads.confirmClear")}
+              action={() => {
+                clearDownloadHistory();
+                confirmClear.set(false);
+              }}
+            />
+            <Action label={t("message.cancel")} action={() => confirmClear.set(false)} />
+          </View>
+        </If>
+        <Tool id="downloads-close" icon="close" label={t("message.cancel")} action={p.close} />
+      </View>
+      <View style={{ padding: 12, gap: 8, borderBottomWidth: 1, borderBottomColor: c().border }}>
+        <Input
+          testID="downloads-search"
+          accessibilityLabel={t("downloads.search")}
+          placeholder={t("downloads.search")}
+          value={query()}
+          onChange={({ value }) => query.set(value)}
+          style={{
+            height: 36,
+            borderWidth: 1,
+            borderRadius: 7,
+            borderColor: c().line,
+            backgroundColor: c().paper,
+            paddingHorizontal: 10,
+            fontSize: 14,
+            color: c().text,
+            placeholderColor: c().muted,
+          }}
+        />
+        <View style={{ ...row, flexWrap: "wrap" }}>
+          <Each of={statuses}>
+            {(st) => (
+              <Action
+                id={"downloads-filter-" + st()}
+                primary={status() === st()}
+                label={statusLabel(st())}
+                action={() => status.set(st())}
+              />
+            )}
+          </Each>
+        </View>
+        <If when={error()}>
+          <Text style={{ fontSize: 12, color: c().accent }}>{noticeText(error())}</Text>
+        </If>
+      </View>
+      <Scroll style={{ flex: 1 }} contentStyle={{ padding: 12, gap: 8 }}>
+        <If when={!filtered().length}>
+          <Text style={{ fontSize: 13, color: c().muted }}>{t("downloads.empty")}</Text>
+        </If>
+        <Each of={filtered()} key={(item) => item.id}>
+          {(item) => (
+            <View
+              testID={"download-row-" + item().id}
+              style={{
+                gap: 6,
+                padding: 10,
+                borderRadius: 8,
+                borderWidth: 1,
+                borderColor: c().border,
+                backgroundColor: c().panel,
+              }}
+            >
+              <View style={row}>
+                <Text style={{ flex: 1, fontSize: 13, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
+                  {item().name}
+                </Text>
+                <If when={item().status === "downloading"}>
+                  <Spinner size={13} color={c().accent} trackColor={c().border} />
+                </If>
+                <Text style={{ fontSize: 12, color: item().status === "failed" ? c().accent : c().muted }}>
+                  {statusLabel(item().status)}
+                </Text>
+              </View>
+              <Text style={{ fontSize: 12, color: c().muted, numberOfLines: 1 }}>
+                {[item().workspace, formatBytes(item().size), new Date(item().time).toLocaleString()]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Text>
+              <If when={item().error}>
+                <Text style={{ fontSize: 12, color: c().accent }}>{formatDownloadError(item().error)}</Text>
+              </If>
+              <View style={{ ...row, flexWrap: "wrap" }}>
+                <If when={item().status === "downloading"}>
+                  <Action label={t("message.cancel")} action={() => cancelDownload(item().id)} />
+                </If>
+                <If when={item().status === "completed" && item().path}>
+                  <Action label={t("file.open")} action={() => runPath(item().path, false)} />
+                  <Action label={t("file.reveal")} action={() => runPath(item().path, true)} />
+                  <Action
+                    label={t("export.copy")}
+                    action={() => void Clipboard.writeText(item().path ?? "")}
+                  />
+                </If>
+                <If
+                  when={
+                    (item().status === "failed" || item().status === "cancelled") &&
+                    canRetryDownload(item().id)
+                  }
+                >
+                  <Action label={t("file.retry")} action={() => retryDownload(item().id)} />
+                </If>
+              </View>
+            </View>
+          )}
+        </Each>
+      </Scroll>
+    </Dialog>
+  );
+}
+
+export function DiagnosticsDialog(p: {
+  workspaces: Workspace[];
+  initialTab?: "logs" | "server" | "about";
+  close: () => void;
+}) {
+  const tab = signal<"logs" | "server" | "about">(p.initialTab ?? "logs");
+  const level = signal<LogLevel | "all">("all");
+  const category = signal<LogCategory | "all">("all");
+  const query = signal("");
+  const copied = signal(false);
+  const exporting = signal(false);
+  const exportedPath = signal("");
+  const notice = signal<Notice | null>(null);
+  const channel = signal<UpdateChannel>("stable");
+  let channelSelected = false;
+  let alive = true;
+  let copyTimer: number | undefined;
+  let exportAbort: AbortController | undefined;
+  useMountDismiss(p.close, 25);
+  cleanup(() => {
+    alive = false;
+    clearTimeout(copyTimer);
+    exportAbort?.abort();
+  });
+  void loadUpdateChannel().then((saved) => {
+    if (alive && !channelSelected) channel.set(saved);
+  });
+  for (const w of p.workspaces) void w.loadServerMeta();
+  const checking = signal(false);
+  const update = signal<UpdateResult | null>(null);
+  const updateError = signal("");
+
+  const filtered = computed(() =>
+    filterLogs(logEntries(), { level: level(), category: category(), query: query() }),
+  );
+
+  function openSafeUrl(url: string) {
+    const safe = webLink(url);
+    if (safe) void openUrl(safe).catch(() => {});
+  }
+
+  async function copyLogs() {
+    const text = formatLogsText(filtered());
+    if (!text) return;
+    if ((await Clipboard.writeText(text)) !== "failed" && alive) {
+      copied.set(true);
+      clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => {
+        if (alive) copied.set(false);
+      }, 1500);
+    }
+  }
+
+  async function exportLogs() {
+    if (exporting()) return;
+    exportAbort?.abort();
+    const controller = new AbortController();
+    exportAbort = controller;
+    exporting.set(true);
+    notice.set(null);
+    exportedPath.set("");
+    try {
+      const text = formatLogsText(filtered());
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const bytes = new TextEncoder().encode(text || "No logs recorded.\n");
+      const path = await saveAttachment(`rocket-chat-nsh-${stamp}.log`, bytes, controller.signal);
+      if (alive && !controller.signal.aborted) exportedPath.set(path);
+    } catch (e) {
+      if (alive && !controller.signal.aborted) notice.set(reason(e));
+    } finally {
+      if (alive && exportAbort === controller) exporting.set(false);
+    }
+  }
+
+  async function checkUpdates() {
+    if (checking()) return;
+    checking.set(true);
+    updateError.set("");
+    try {
+      const res = await checkAppUpdate(config.version, channel());
+      if (alive) update.set(res);
+    } catch (e) {
+      if (alive) updateError.set(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (alive) checking.set(false);
+    }
+  }
+
+  const levels: (LogLevel | "all")[] = ["all", "info", "warn", "error"];
+  const categories: (LogCategory | "all")[] = ["all", "app", "network", "ddp", "files", "e2e", "deeplink"];
+  const dlg = dialogMotion();
+
+  return (
+    <Dialog
+      testID="diagnostics-dialog"
+      animation="none"
+      accessibilityLabel={t("diagnostics.title")}
+      onOpenChange={({ open }) => {
+        if (!open) p.close();
+      }}
+      backdropStyle={{ backgroundColor: "#0b122090" }}
+      style={{
+        margin: "auto",
+        width: Math.min(700, windowSize().width - 36),
+        height: Math.min(580, windowSize().height - 36),
+        backgroundColor: c().paper,
+        borderRadius: 12,
+        overflow: "hidden",
+        ...dlg.style,
+      }}
+    >
+      <View
+        style={{
+          ...row,
+          height: 50,
+          paddingHorizontal: 16,
+          borderBottomWidth: 1,
+          borderBottomColor: c().border,
+        }}
+      >
+        <Icon name="info" color={c().ink} />
+        <Text
+          style={{ flex: 1, minWidth: 0, fontSize: 16, fontWeight: 700, color: c().ink, numberOfLines: 1 }}
+        >
+          {t("diagnostics.title")}
+        </Text>
+        <Tool id="diag-close" icon="close" label={t("message.cancel")} action={p.close} />
+      </View>
+      <View
+        style={{
+          ...row,
+          flexWrap: "wrap",
+          paddingHorizontal: 16,
+          paddingVertical: 8,
+          backgroundColor: c().panel,
+          borderBottomWidth: 1,
+          borderBottomColor: c().border,
+        }}
+      >
+        <Action
+          id="diag-tab-logs"
+          primary={tab() === "logs"}
+          label={t("diagnostics.logs")}
+          action={() => tab.set("logs")}
+        />
+        <Action
+          id="diag-tab-server"
+          primary={tab() === "server"}
+          label={t("diagnostics.servers")}
+          action={() => tab.set("server")}
+        />
+        <Action
+          id="diag-tab-about"
+          primary={tab() === "about"}
+          label={t("diagnostics.about")}
+          action={() => tab.set("about")}
+        />
+      </View>
+
+      <If when={tab() === "logs"}>
+        <View style={{ padding: 12, gap: 8, borderBottomWidth: 1, borderBottomColor: c().border }}>
+          <View style={row}>
+            <Input
+              testID="diag-log-search"
+              accessibilityLabel={t("diagnostics.searchLogs")}
+              placeholder={t("diagnostics.searchLogs")}
+              value={query()}
+              onChange={({ value }) => query.set(value)}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                height: 34,
+                borderWidth: 1,
+                borderRadius: 7,
+                borderColor: c().line,
+                backgroundColor: c().paper,
+                paddingHorizontal: 10,
+                fontSize: 13,
+                color: c().text,
+                placeholderColor: c().muted,
+              }}
+            />
+            <Action
+              id="diag-copy-logs"
+              label={t(copied() ? "message.copied" : "diagnostics.copyLogs")}
+              action={() => void copyLogs()}
+            />
+            <Action
+              id="diag-export-logs"
+              disabled={exporting()}
+              label={t("diagnostics.exportLogs")}
+              action={() => void exportLogs()}
+            />
+            <Action id="diag-clear-logs" label={t("downloads.clear")} action={clearLogs} />
+          </View>
+          <View style={{ ...row, flexWrap: "wrap" }}>
+            <Each of={levels}>
+              {(lv) => (
+                <Action
+                  primary={level() === lv()}
+                  label={lv().toUpperCase()}
+                  action={() => level.set(lv())}
+                />
+              )}
+            </Each>
+            <Each of={categories}>
+              {(cat) => (
+                <Action primary={category() === cat()} label={cat()} action={() => category.set(cat())} />
+              )}
+            </Each>
+          </View>
+          <If when={notice()}>
+            <Text style={{ fontSize: 12, color: c().accent }}>{noticeText(notice())}</Text>
+          </If>
+          <If when={exportedPath()}>
+            <View style={{ ...row, flexWrap: "wrap" }}>
+              <Text style={{ flex: 1, fontSize: 12, color: c().infoText, numberOfLines: 1 }}>
+                {t("file.saved", { path: exportedPath() })}
+              </Text>
+              <Action
+                label={t("file.reveal")}
+                action={() => void revealPath(exportedPath()).catch(() => {})}
+              />
+            </View>
+          </If>
+        </View>
+        <Scroll style={{ flex: 1 }} contentStyle={{ padding: 12, gap: 6 }}>
+          <If when={!filtered().length}>
+            <Text style={{ fontSize: 13, color: c().muted }}>{t("diagnostics.noLogs")}</Text>
+          </If>
+          <Each of={filtered()} key={(item) => item.id}>
+            {(entry) => (
+              <View
+                selectable
+                style={{
+                  padding: 8,
+                  borderRadius: 6,
+                  backgroundColor: c().panel,
+                  gap: 2,
+                }}
+              >
+                <Text style={{ fontSize: 11, color: entry().level === "error" ? c().accent : c().muted }}>
+                  {new Date(entry().time).toLocaleTimeString()} · {entry().level.toUpperCase()} ·{" "}
+                  {entry().category}
+                  {entry().workspace ? ` · ${entry().workspace}` : ""}
+                  {entry().count > 1 ? ` (×${entry().count})` : ""}
+                </Text>
+                <Text style={{ fontSize: 12, color: c().text }}>{entry().message}</Text>
+              </View>
+            )}
+          </Each>
+        </Scroll>
+      </If>
+
+      <If when={tab() === "server"}>
+        <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 12 }}>
+          <If when={!p.workspaces.length}>
+            <Text style={{ fontSize: 13, color: c().muted }}>{t("diagnostics.noWorkspaces")}</Text>
+          </If>
+          <Each of={p.workspaces} key={(w) => w.key}>
+            {(w) => {
+              const compat = () =>
+                evaluateServerCompatibility(w().serverVersion(), w().minimumDesktopVersion());
+              return (
+                <View
+                  style={{
+                    padding: 12,
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderColor: c().border,
+                    backgroundColor: c().panel,
+                    gap: 4,
+                  }}
+                >
+                  <Text style={{ fontSize: 14, fontWeight: 700, color: c().ink }}>
+                    {w().name} · @{w().me.profile.username}
+                  </Text>
+                  <Text style={{ fontSize: 12, color: c().muted }}>{w().client.base}</Text>
+                  <Text style={{ fontSize: 13, color: c().text }}>
+                    {t("diagnostics.serverVersion", {
+                      version: compat().serverVersion || t("diagnostics.unknown"),
+                      status:
+                        compat().status === "supported"
+                          ? t("diagnostics.compatSupported")
+                          : compat().status === "clientOutdated"
+                            ? t("diagnostics.compatOutdated")
+                            : t("diagnostics.compatUnknown"),
+                    })}
+                  </Text>
+                  <Text style={{ fontSize: 12, color: c().muted }}>
+                    {t("diagnostics.connectionState", { state: w().status() })} · E2EE: {w().e2e.state()}
+                  </Text>
+                </View>
+              );
+            }}
+          </Each>
+        </Scroll>
+      </If>
+
+      <If when={tab() === "about"}>
+        <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 14 }}>
+          <View style={{ gap: 4 }}>
+            <Text style={{ fontSize: 18, fontWeight: 700, color: c().ink }}>{config.name}</Text>
+            <Text style={{ fontSize: 13, color: c().muted }}>
+              {t("diagnostics.appVersion", { version: config.version })} · Native Shell (NSH 0.10.0)
+            </Text>
+          </View>
+          <View style={{ gap: 8, padding: 12, borderRadius: 8, backgroundColor: c().panel }}>
+            <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>{t("update.channel")}</Text>
+            <View style={{ ...row, flexWrap: "wrap" }}>
+              <Action
+                id="update-channel-stable"
+                primary={channel() === "stable"}
+                label={t("update.stable")}
+                action={() => {
+                  channelSelected = true;
+                  channel.set("stable");
+                  saveUpdateChannel("stable");
+                }}
+              />
+              <Action
+                id="update-channel-pre"
+                primary={channel() === "prerelease"}
+                label={t("update.prerelease")}
+                action={() => {
+                  channelSelected = true;
+                  channel.set("prerelease");
+                  saveUpdateChannel("prerelease");
+                }}
+              />
+              <Action
+                id="update-check"
+                primary
+                disabled={checking()}
+                label={t(checking() ? "update.checking" : "update.check")}
+                action={() => void checkUpdates()}
+              />
+              <If when={checking()}>
+                <Spinner size={14} color={c().accent} trackColor={c().border} />
+              </If>
+            </View>
+            <If when={updateError()}>
+              <Text testID="update-error" style={{ fontSize: 12, color: c().accent }}>
+                {updateError()}
+              </Text>
+            </If>
+            <If when={update()}>
+              {(u) => (
+                <View style={{ gap: 6, paddingTop: 4 }}>
+                  <Text testID="update-status" style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>
+                    {u().status === "latest"
+                      ? t("update.upToDate", { version: u().currentVersion })
+                      : u().status === "skipped"
+                        ? t("update.skipped", { version: u().latestVersion })
+                        : t("update.available", { version: u().latestVersion })}
+                  </Text>
+                  <If when={u().notes && u().status !== "latest"}>
+                    <TextView
+                      markdown={u().notes.slice(0, 1200)}
+                      selectable
+                      links="report"
+                      styles={{ root: { fontSize: 12, color: c().text } }}
+                      onLinkPress={({ url }) => openSafeUrl(url)}
+                    />
+                  </If>
+                  <If when={u().status === "available"}>
+                    <View style={row}>
+                      <Action
+                        id="update-download"
+                        primary
+                        label={t("update.openRelease")}
+                        action={() => openSafeUrl(u().url)}
+                      />
+                      <Action
+                        id="update-skip"
+                        label={t("update.skip")}
+                        action={() => {
+                          skipUpdateVersion(u().latestVersion);
+                          update.set({ ...u(), status: "skipped" });
+                        }}
+                      />
+                    </View>
+                  </If>
+                </View>
+              )}
+            </If>
+          </View>
+        </Scroll>
+      </If>
+    </Dialog>
+  );
+}
+
+export function DocumentViewerDialog(p: {
+  title: string;
+  content: string;
+  markdown: boolean;
+  save: () => Promise<string>;
+  saveAs?: () => Promise<string | null>;
+  close: () => void;
+}) {
+  const source = signal(!p.markdown);
+  const saved = signal("");
+  const error = signal<Notice | null>(null);
+  const saving = signal(false);
+  let alive = true;
+  useMountDismiss(p.close, 25);
+  cleanup(() => {
+    alive = false;
+  });
+
+  async function saveFile(custom = false) {
+    if (saving()) return;
+    saving.set(true);
+    error.set(null);
+    try {
+      const path = custom && p.saveAs ? await p.saveAs() : await p.save();
+      if (alive && path) saved.set(path);
+    } catch (e) {
+      if (alive) error.set(reason(e));
+    } finally {
+      if (alive) saving.set(false);
+    }
+  }
+
+  const dlg = dialogMotion();
+
+  return (
+    <Dialog
+      testID="document-viewer"
+      animation="none"
+      accessibilityLabel={p.title}
+      onOpenChange={({ open }) => {
+        if (!open) p.close();
+      }}
+      backdropStyle={{ backgroundColor: "#0b122090" }}
+      style={{
+        margin: "auto",
+        width: Math.min(760, windowSize().width - 36),
+        height: Math.min(600, windowSize().height - 36),
+        backgroundColor: c().paper,
+        borderRadius: 12,
+        overflow: "hidden",
+        ...dlg.style,
+      }}
+    >
+      <View
+        style={{
+          ...row,
+          height: 48,
+          paddingHorizontal: 14,
+          borderBottomWidth: 1,
+          borderBottomColor: c().border,
+        }}
+      >
+        <Text style={{ flex: 1, fontSize: 15, fontWeight: 700, color: c().ink, numberOfLines: 1 }}>
+          {p.title}
+        </Text>
+        <If when={p.markdown}>
+          <Action
+            id="doc-toggle-source"
+            label={t(source() ? "doc.rendered" : "doc.source")}
+            action={() => source.set(!source())}
+          />
+        </If>
+        <Action
+          id="doc-save"
+          primary
+          disabled={saving()}
+          label={t(saving() ? "file.downloading" : "file.save")}
+          action={() => void saveFile(false)}
+        />
+        <If when={p.saveAs}>
+          <Action
+            id="doc-save-as"
+            disabled={saving()}
+            label={t("extra.saveAs")}
+            action={() => void saveFile(true)}
+          />
+        </If>
+        <Tool id="doc-close" icon="close" label={t("message.cancel")} action={p.close} />
+      </View>
+      <Scroll smoothWheel style={{ flex: 1 }} contentStyle={{ padding: 16 }}>
+        <If
+          when={!source() && p.markdown}
+          else={
+            <View selectable>
+              <Text testID="doc-raw" style={{ fontSize: 13, lineHeight: 20, color: c().text }}>
+                {p.content}
+              </Text>
+            </View>
+          }
+        >
+          <TextView
+            markdown={p.content}
+            selectable
+            links="report"
+            styles={{ root: { fontSize: 14, lineHeight: 22, color: c().text } }}
+            onLinkPress={({ url }) => {
+              const safe = webLink(url);
+              if (safe) void openUrl(safe).catch(() => {});
+            }}
+          />
+        </If>
+      </Scroll>
+      <If when={saved() || error()}>
+        <View
+          style={{
+            ...row,
+            paddingHorizontal: 14,
+            paddingVertical: 8,
+            borderTopWidth: 1,
+            borderTopColor: c().border,
+            backgroundColor: c().panel,
+          }}
+        >
+          <Text style={{ flex: 1, fontSize: 12, color: error() ? c().accent : c().text, numberOfLines: 1 }}>
+            {error() ? noticeText(error()) : t("file.saved", { path: saved() })}
+          </Text>
+          <If when={saved()}>
+            <Action label={t("file.open")} action={() => void openPath(saved()).catch(() => {})} />
+            <Action label={t("file.reveal")} action={() => void revealPath(saved()).catch(() => {})} />
+          </If>
+        </View>
+      </If>
+    </Dialog>
+  );
+}
+
+export function DeepLinkConfirmDialog(p: {
+  target: DeepLinkTarget;
+  confirm: () => void;
+  cancel: () => void;
+}) {
+  useMountDismiss(p.cancel, 30);
+  const dlg = dialogMotion();
+  return (
+    <Dialog
+      testID="deeplink-confirm"
+      animation="none"
+      accessibilityLabel={t("deeplink.title")}
+      onOpenChange={({ open }) => {
+        if (!open) p.cancel();
+      }}
+      backdropStyle={{ backgroundColor: "#0b122090" }}
+      style={{
+        margin: "auto",
+        width: Math.min(460, windowSize().width - 36),
+        backgroundColor: c().paper,
+        borderRadius: 12,
+        padding: 18,
+        gap: 12,
+        ...dlg.style,
+      }}
+    >
+      <Text style={{ fontSize: 16, fontWeight: 700, color: c().ink }}>{t("deeplink.title")}</Text>
+      <Text style={{ fontSize: 13, lineHeight: 20, color: c().text }}>
+        {t("deeplink.prompt", { host: p.target.base })}
+      </Text>
+      <View style={{ ...row, justifyContent: "flex-end" }}>
+        <Action id="deeplink-cancel" label={t("message.cancel")} action={p.cancel} />
+        <Action id="deeplink-allow" primary label={t("deeplink.confirm")} action={p.confirm} />
+      </View>
+    </Dialog>
+  );
+}

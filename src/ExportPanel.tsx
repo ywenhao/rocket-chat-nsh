@@ -24,6 +24,7 @@ import {
   type ExportMethod,
 } from "./export";
 import { noticeText, type Notice } from "./language";
+import { panelMotion } from "./motion";
 import { reason, RequestError, type Message } from "./protocol";
 import { palette as c } from "./theme";
 import { Action, Icon, Tool } from "./ui";
@@ -75,15 +76,20 @@ export function ExportMenu(p: { tool: Signal<RoomTool>; open: () => void }) {
           style={{
             width: 32,
             height: 32,
+            flexShrink: 0,
             borderRadius: 7,
             alignItems: "center",
             justifyContent: "center",
             cursor: "pointer",
-            backgroundColor: p.tool() ? c().tint : "transparent",
+            backgroundColor: p.tool() === "more" || p.tool() === "export" ? c().tint : "transparent",
           }}
           hoverStyle={{ backgroundColor: c().hover }}
         >
-          <Icon name="more" fill color={p.tool() ? c().accent : c().text} />
+          <Icon
+            name="more"
+            fill
+            color={p.tool() === "more" || p.tool() === "export" ? c().accent : c().text}
+          />
         </View>
       }
     >
@@ -382,7 +388,8 @@ export function ExportPanel(p: {
   searching: boolean;
 }) {
   const w = p.w;
-  const room = w.room()!;
+  const initialRoom = w.room()!;
+  const room = () => w.room() ?? initialRoom;
   const { chosen, method, ids, busy } = p.selection;
   const format = signal<ExportFormat>("html");
   const from = signal("");
@@ -391,7 +398,7 @@ export function ExportPanel(p: {
   const query = signal("");
   const emails = signal("");
   const subject = signal<string | null>(null);
-  const subjectText = () => subject() ?? t("export.defaultSubject", { room: room.name });
+  const subjectText = () => subject() ?? t("export.defaultSubject", { room: room().name });
   const notice = signal<Notice | null>(null);
   const saved = signal("");
   const copied = signal(false);
@@ -416,7 +423,7 @@ export function ExportPanel(p: {
           : ["json"]
     ).map((value) => ({ value, title: value.toUpperCase() }));
   const output = () => (formats().some((item) => item.value === format()) ? format() : "json");
-  const visible = () => p.visible.filter((m) => selectable(m, room.id));
+  const visible = () => p.visible.filter((m) => selectable(m, room().id));
   const state = () => (method() === "email" ? [users(), query(), emails(), subjectText()] : [from(), to()]);
   effect(() => {
     // Clear status only on a form change, not on the next incoming message.
@@ -447,8 +454,9 @@ export function ExportPanel(p: {
     });
   }
   async function submit() {
-    if (busy() || !w.exportAccess().allowed || w.selected() !== room.id) return;
-    const rid = room.id;
+    const activeRoom = room();
+    if (busy() || !w.exportAccess().allowed || w.selected() !== activeRoom.id) return;
+    const rid = activeRoom.id;
     const type = method();
     const selected = chosen();
     const emailsList = emailAddresses(emails());
@@ -474,8 +482,8 @@ export function ExportPanel(p: {
           throw new RequestError(0, "error.exportSelection");
         const data =
           kind === "pdf"
-            ? await (await import("./exportPdf")).exportPDF(room.name, current, w.client, signal, w.me)
-            : exportJSON(room, w.me, w.client.base, w.items(), chosenIds);
+            ? await (await import("./exportPdf")).exportPDF(activeRoom.name, current, w.client, signal, w.me)
+            : exportJSON(activeRoom, w.me, w.client.base, w.items(), chosenIds);
         signal.throwIfAborted();
         const path = await saveDownload(kind, data, signal);
         if (!signal.aborted) saved.set(path);
@@ -520,6 +528,7 @@ export function ExportPanel(p: {
       if (!abort.signal.aborted) notice.set(reason(e));
     });
   }
+  const enter = panelMotion();
   return (
     <View
       testID="export-panel"
@@ -532,6 +541,7 @@ export function ExportPanel(p: {
         backgroundColor: c().paper,
         borderLeftWidth: 1,
         borderLeftColor: c().border,
+        ...enter.style,
       }}
     >
       <View
@@ -547,7 +557,7 @@ export function ExportPanel(p: {
         <Text style={{ fontWeight: 700, fontSize: 16, color: c().ink, flex: 1 }}>{t("export.title")}</Text>
         <Tool id="export-close" icon="close" label={t("message.cancel")} action={p.close} />
       </View>
-      <Scroll testID="export-fields" style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 15 }}>
+      <Scroll testID="export-fields" smoothWheel style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 15 }}>
         <Choice
           id="export-method"
           label={t("export.method")}
@@ -683,7 +693,8 @@ export function ExportPanel(p: {
                 label={t("export.copy")}
                 icon={copied() ? "check" : "copy"}
                 action={async () => {
-                  if ((await Clipboard.writeText(saved())) !== "failed") copied.set(true);
+                  if ((await Clipboard.writeText(saved())) !== "failed" && !abort.signal.aborted)
+                    copied.set(true);
                 }}
               />
             </View>

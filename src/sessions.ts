@@ -69,14 +69,21 @@ export async function loadSessions(): Promise<SessionStore> {
   }
 }
 
+let persistQueue: Promise<void> = Promise.resolve();
+
 export async function persistSessions(sessions: readonly SavedSession[], active?: string) {
-  try {
-    if (!sessions.length) {
-      await Storage.removeItem(storageKey);
-      return;
+  const snapshot = sessions.map((s) => ({ ...s }));
+  const run = persistQueue.then(async () => {
+    try {
+      if (!snapshot.length) {
+        await Storage.removeItem(storageKey);
+        return;
+      }
+      await Storage.setItem(storageKey, JSON.stringify({ active, sessions: snapshot }));
+    } catch {
+      // Storage quota or unavailable storage must never break active chat sessions.
     }
-    await Storage.setItem(storageKey, JSON.stringify({ active, sessions }));
-  } catch {
-    // Storage quota or unavailable storage must never break active chat sessions.
-  }
+  });
+  persistQueue = run.catch(() => {});
+  return run;
 }

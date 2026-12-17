@@ -1,6 +1,7 @@
 import { Canvas, Scroll, Text, View, windowSize } from "nsh";
 import { Popover, Radio, RadioGroup } from "nsh/base";
 import { t } from "nsh/i18n";
+import { colorTransition, popoverMotion } from "./motion";
 import { presences, type Presence } from "./protocol";
 import { palette as c } from "./theme";
 import { Avatar, Icon, type Glyph } from "./ui";
@@ -50,6 +51,7 @@ const row = () =>
     gap: 9,
     paddingHorizontal: 14,
     cursor: "pointer",
+    ...colorTransition(110),
   }) as const;
 
 function Entry(p: { id: string; label: string; icon: Glyph; action: () => void; disabled?: boolean }) {
@@ -131,12 +133,13 @@ export function AccountMenu(p: {
     >
       <Scroll
         testID="account-menu"
-        style={{ width: 238, maxHeight: windowSize().height - 96 }}
+        smoothWheel
+        style={{ width: 238, maxHeight: windowSize().height - 96, ...(p.open ? popoverMotion().style : {}) }}
         contentStyle={{ paddingVertical: 6 }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 9, padding: compact() ? 7 : 12 }}>
           <Avatar name={p.w.me.name} src={p.w.avatar()} size={36} square />
-          <View style={{ flex: 1, gap: 3 }}>
+          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
             <Text style={{ color: c().ink, fontSize: 15, fontWeight: 600, numberOfLines: 1 }}>
               {p.w.me.name}
             </Text>

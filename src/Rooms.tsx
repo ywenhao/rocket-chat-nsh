@@ -2,19 +2,22 @@ import { batch, cleanup, effect, Scroll, signal, Text, View, windowSize } from "
 import { Dialog, Input } from "nsh/base";
 import { t } from "nsh/i18n";
 import { noticeText, type Notice } from "./language";
-import { reason, RequestError, type DirectoryRoom } from "./protocol";
+import { colorTransition, dialogMotion } from "./motion";
+import { useMountDismiss } from "./overlay";
+import { reason, RequestError, type DirectoryRoom, type Message } from "./protocol";
 import { palette as c } from "./theme";
 import { Action, Avatar, Icon, Tool } from "./ui";
 import type { Workspace } from "./workspace";
 
-type Tab = "dm" | "create" | "browse";
+type Tab = "dm" | "create" | "team" | "browse";
 const tabs: readonly {
   id: Tab;
-  icon: "user" | "hash" | "search";
-  labelKey: "rooms.tabDm" | "rooms.tabCreate" | "rooms.tabBrowse";
+  icon: "user" | "hash" | "team" | "search";
+  labelKey: "rooms.tabDm" | "rooms.tabCreate" | "rooms.tabTeam" | "rooms.tabBrowse";
 }[] = [
   { id: "dm", icon: "user", labelKey: "rooms.tabDm" },
   { id: "create", icon: "hash", labelKey: "rooms.tabCreate" },
+  { id: "team", icon: "team", labelKey: "rooms.tabTeam" },
   { id: "browse", icon: "search", labelKey: "rooms.tabBrowse" },
 ];
 
@@ -26,6 +29,7 @@ const field = () =>
     borderRadius: 7,
     borderColor: c().line,
     backgroundColor: c().paper,
+    ...colorTransition(130),
     paddingHorizontal: 10,
     color: c().ink,
     placeholderColor: c().muted,
@@ -196,15 +200,37 @@ export function RoomDialog(p: { w: Workspace; close: () => void; openRoom: (id: 
   const readOnly = signal(false);
   const channelMembers = signal<string[]>([]);
 
+  // Create team state
+  const teamName = signal("");
+  const teamPrivate = signal(false);
+  const teamMembers = signal<string[]>([]);
+
   // Browse channels state
   const browseQuery = signal("");
   const directory = signal<DirectoryRoom[]>([]);
   const loadingDir = signal(false);
   const joinCodeFor = signal<string | null>(null);
   const joinCode = signal("");
+  const previewRoom = signal<{ id: string; name: string; messages: Message[] } | null>(null);
+  const loadingPreview = signal(false);
+
+  async function openPreview(item: DirectoryRoom) {
+    if (loadingPreview()) return;
+    loadingPreview.set(true);
+    error.set(null);
+    try {
+      const messages = await p.w.client.previewPublicChannel(item.id, 12);
+      if (alive) previewRoom.set({ id: item.id, name: item.name, messages });
+    } catch (e) {
+      if (alive) error.set(reason(e));
+    } finally {
+      if (alive) loadingPreview.set(false);
+    }
+  }
   let dirReq = 0;
   let dirTimer: number | undefined;
   let alive = true;
+  useMountDismiss(p.close, 20);
   cleanup(() => {
     alive = false;
     clearTimeout(dirTimer);
@@ -214,9 +240,18 @@ export function RoomDialog(p: { w: Workspace; close: () => void; openRoom: (id: 
     const activeTab = tab();
     const term = browseQuery();
     clearTimeout(dirTimer);
-    if (activeTab !== "browse") return;
+    if (activeTab !== "browse") {
+      ++dirReq;
+      loadingDir.set(false);
+      joinCodeFor.set(null);
+      joinCode.set("");
+      previewRoom.set(null);
+      return;
+    }
     const id = ++dirReq;
     loadingDir.set(true);
+    joinCodeFor.set(null);
+    joinCode.set("");
     dirTimer = setTimeout(
       () => {
         void p.w.client
@@ -276,6 +311,23 @@ export function RoomDialog(p: { w: Workspace; close: () => void; openRoom: (id: 
     }
   }
 
+  async function submitTeam() {
+    if (busy() || !teamName().trim()) return;
+    busy.set(true);
+    error.set(null);
+    try {
+      const id = await p.w.createTeam(teamName(), teamPrivate(), teamMembers());
+      if (alive) {
+        if (id) p.openRoom(id);
+        p.close();
+      }
+    } catch (e) {
+      if (alive) error.set(reason(e));
+    } finally {
+      if (alive) busy.set(false);
+    }
+  }
+
   async function join(roomId: string, code?: string) {
     if (busy()) return;
     busy.set(true);
@@ -298,6 +350,7 @@ export function RoomDialog(p: { w: Workspace; close: () => void; openRoom: (id: 
   }
 
   const joinedIds = () => new Set(p.w.rooms().map((r) => r.id));
+  const dlg = dialogMotion();
 
   return (
     <Dialog
@@ -316,6 +369,7 @@ export function RoomDialog(p: { w: Workspace; close: () => void; openRoom: (id: 
         borderRadius: 14,
         overflow: "hidden",
         boxShadow: "0 10px 40px #11182735",
+        ...dlg.style,
       }}
     >
       <View
@@ -334,6 +388,7 @@ export function RoomDialog(p: { w: Workspace; close: () => void; openRoom: (id: 
       <View
         style={{
           ...row,
+          flexWrap: "wrap",
           paddingHorizontal: 16,
           paddingVertical: 10,
           borderBottomWidth: 1,
@@ -462,6 +517,53 @@ export function RoomDialog(p: { w: Workspace; close: () => void; openRoom: (id: 
             </View>
           </View>
         </If>
+        <If when={tab() === "team"}>
+          <View style={{ gap: 12 }}>
+            <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>{t("rooms.teamName")}</Text>
+            <Input
+              testID="team-name"
+              value={teamName()}
+              onChange={(e) => teamName.set(e.value)}
+              onSubmit={() => void submitTeam()}
+              readonly={busy()}
+              placeholder={t("rooms.teamHint")}
+              accessibilityLabel={t("rooms.teamName")}
+              style={field()}
+              focusStyle={{ borderColor: c().accent }}
+            />
+            <View style={{ ...row, flexWrap: "wrap" }}>
+              <Action
+                id="team-public"
+                primary={!teamPrivate()}
+                label={t("rooms.public")}
+                action={() => teamPrivate.set(false)}
+              />
+              <Action
+                id="team-private"
+                primary={teamPrivate()}
+                label={t("rooms.private")}
+                action={() => teamPrivate.set(true)}
+              />
+            </View>
+            <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>{t("rooms.members")}</Text>
+            <UserPicker
+              w={p.w}
+              inputId="team-member-search"
+              selected={teamMembers()}
+              add={(u) => teamMembers.update((list) => (list.includes(u) ? list : [...list, u]))}
+              remove={(u) => teamMembers.update((list) => list.filter((x) => x !== u))}
+            />
+            <View style={{ ...row, justifyContent: "flex-end", paddingTop: 4 }}>
+              <Action
+                id="create-team"
+                primary
+                disabled={busy() || !teamName().trim()}
+                label={busy() ? t("export.working") : t("rooms.createTeam")}
+                action={() => void submitTeam()}
+              />
+            </View>
+          </View>
+        </If>
         <If when={tab() === "browse"}>
           <View style={{ gap: 12 }}>
             <Input
@@ -485,7 +587,7 @@ export function RoomDialog(p: { w: Workspace; close: () => void; openRoom: (id: 
                     onSubmit={() => void join(rid(), joinCode())}
                     placeholder={t("rooms.joinCode")}
                     accessibilityLabel={t("rooms.joinCode")}
-                    style={{ ...field(), flex: 1 }}
+                    style={{ ...field(), flex: 1, minWidth: 0 }}
                     focusStyle={{ borderColor: c().accent }}
                   />
                   <Action
@@ -503,6 +605,50 @@ export function RoomDialog(p: { w: Workspace; close: () => void; openRoom: (id: 
             </If>
             <If when={!loadingDir() && !directory().length}>
               <Text style={{ fontSize: 13, color: c().muted }}>{t("rooms.noChannels")}</Text>
+            </If>
+            <If when={previewRoom()}>
+              {(prev) => (
+                <View
+                  testID="channel-preview-box"
+                  style={{
+                    padding: 10,
+                    gap: 6,
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderColor: c().border,
+                    backgroundColor: c().panel,
+                  }}
+                >
+                  <View style={row}>
+                    <Text style={{ flex: 1, fontSize: 13, fontWeight: 700, color: c().ink }}>
+                      #{prev().name}
+                    </Text>
+                    <Action
+                      id="preview-join-now"
+                      primary
+                      disabled={busy()}
+                      label={t("rooms.join")}
+                      action={() => void join(prev().id)}
+                    />
+                    <Tool
+                      id="preview-close"
+                      icon="close"
+                      label={t("message.cancel")}
+                      action={() => previewRoom.set(null)}
+                    />
+                  </View>
+                  <If when={!prev().messages.length}>
+                    <Text style={{ fontSize: 12, color: c().muted }}>{t("extra.previewEmpty")}</Text>
+                  </If>
+                  <Each of={prev().messages} key={(m) => m.id}>
+                    {(m) => (
+                      <Text style={{ fontSize: 12, color: c().text, numberOfLines: 2 }}>
+                        {m().author}: {m().text || m().attachment || t("message.system")}
+                      </Text>
+                    )}
+                  </Each>
+                </View>
+              )}
             </If>
             <Each of={directory()} key={(item) => item.id}>
               {(item) => {
@@ -529,6 +675,14 @@ export function RoomDialog(p: { w: Workspace; close: () => void; openRoom: (id: 
                         </Text>
                       </If>
                     </View>
+                    <If when={!joined() && !item().private}>
+                      <Action
+                        id={"preview-" + item().id}
+                        disabled={loadingPreview()}
+                        label={t("extra.previewRoom")}
+                        action={() => void openPreview(item())}
+                      />
+                    </If>
                     <Action
                       id={(joined() ? "open-" : "join-") + item().id}
                       primary={!joined()}

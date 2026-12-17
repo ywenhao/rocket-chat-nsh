@@ -66,15 +66,17 @@ export function useAppearance() {
     preference.set(mode);
     setColorScheme(mode);
   }
-  void Storage.getItem("appearance").then((value) => {
-    if (!selected && (value === "light" || value === "dark" || value === "system")) apply(value);
-  });
+  void Storage.getItem("appearance")
+    .then((value) => {
+      if (!selected && (value === "light" || value === "dark" || value === "system")) apply(value);
+    })
+    .catch(() => {});
   return {
     preference,
     select(mode: Appearance) {
       selected = true;
       apply(mode);
-      void Storage.setItem("appearance", mode);
+      void Storage.setItem("appearance", mode).catch(() => {});
     },
   };
 }

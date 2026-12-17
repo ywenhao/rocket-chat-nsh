@@ -8,7 +8,10 @@ import {
   saveWorkspaceCache,
   type WorkspaceCache,
 } from "./cache";
+import { clearWorkspaceDrafts, loadWorkspaceDrafts, saveWorkspaceDrafts } from "./drafts";
+import { WorkspaceE2E, wrapRoomKeyForPublicKey } from "./e2e";
 import { exportAccess } from "./export";
+import { logEvent } from "./logger";
 import {
   canDeleteMessage,
   canEditMessage,
@@ -17,6 +20,7 @@ import {
   canStarMessage,
   type WorkspacePermissions,
 } from "./permissions";
+import { clearQueuedMessages, loadQueuedMessages, saveQueuedMessages, type QueuedMessage } from "./queue";
 import { toggleReactionMap } from "./reactions";
 import { messageDocument, messageSource } from "./richText";
 import type { SavedSession } from "./sessions";
@@ -30,12 +34,15 @@ import {
   RequestError,
   workspaceURL,
   type AccountPolicy,
+  type CustomEmojiItem,
+  type CustomStatusItem,
   type Identity,
   type IncomingNotification,
   type LiveConnection,
   type Message,
   type Presence,
   type Room,
+  type SlashCommandItem,
   type Status,
 } from "./protocol";
 
@@ -43,6 +50,12 @@ export interface WorkspaceHooks {
   onNotification?: (workspace: Workspace, notification: IncomingNotification) => void;
   onSessionChange?: () => void;
   onManualStatusChange?: (workspace: Workspace) => void;
+}
+
+export interface StagedAttachment {
+  id: string;
+  file: File;
+  description: string;
 }
 
 export class Workspace {
@@ -56,6 +69,19 @@ export class Workspace {
   readonly statusText = signal("");
   readonly changingStatus = signal(false);
   readonly statusError = signal<Notice | null>(null);
+  readonly serverVersion = signal("");
+  readonly minimumDesktopVersion = signal<string | undefined>(undefined);
+  readonly e2e: WorkspaceE2E;
+  readonly roomKeyReady = signal(false);
+  readonly commands = signal<SlashCommandItem[]>([]);
+  readonly customEmojis = signal<CustomEmojiItem[]>([]);
+  readonly customStatuses = signal<CustomStatusItem[]>([]);
+  readonly outbox = signal<QueuedMessage[]>([]);
+  readonly extraFiles = signal<StagedAttachment[]>([]);
+  private commandsLoaded = false;
+  private emojisLoaded = false;
+  private serverMetaLoaded = false;
+  private draftTimer?: number;
   private readonly identity;
   private profileRequest = 0;
   private statusVersion = 0;
@@ -69,6 +95,16 @@ export class Workspace {
   readonly quoting = signal<Message | null>(null);
   readonly sending = signal(false);
   readonly file = signal<File | null>(null);
+  readonly fileCaption = signal("");
+  readonly siteName = signal("");
+  readonly autoTranslateEnabled = signal(false);
+  readonly historicalJump = signal(false);
+  readonly threadTyping = signal<string[]>([]);
+  readonly threadListHasMore = signal(false);
+  private threadTypingTimers = new Map<string, number>();
+  private threadTypingStop?: number;
+  private lastThreadTypingAt = 0;
+  private lastThreadTypingId = "";
   readonly activeThread = signal<Message | null>(null);
   readonly threadItems = signal<Message[]>([]);
   readonly threadLoading = signal(false);
@@ -77,7 +113,7 @@ export class Workspace {
   readonly threadListLoading = signal(false);
   readonly unreadMark = signal<{ count: number; since: number } | null>(null);
   readonly cachedOffline = signal(false);
-  private readonly permissions = signal<WorkspacePermissions>();
+  readonly permissions = signal<WorkspacePermissions>();
   private permissionRequest = 0;
   private cache: WorkspaceCache | null = null;
   private cacheTimer?: number;
@@ -87,7 +123,9 @@ export class Workspace {
 
   private drafts = new Map<string, RichNodeJSON>();
   private quotes = new Map<string, Message>();
-  private threadDrafts = new Map<string, string>();
+  private threadDrafts = new Map<string, { rid: string; text: string }>();
+  private pendingThreads = new Set<string>();
+  private flushingOutbox = false;
   private threadRequest = 0;
   private threadListRequest = 0;
   private readonly avatars = signal<Record<string, string>>({});
@@ -109,9 +147,247 @@ export class Workspace {
     me: Identity,
     readonly client: Client,
   ) {
+    this.e2e = new WorkspaceE2E(host);
     this.identity = signal(me);
     this.presence.set(me.presence);
     this.statusText.set(me.statusText);
+  }
+
+  isAdmin() {
+    return !!this.me.roles?.includes("admin");
+  }
+
+  isLivechatAgent() {
+    return !!this.me.roles?.some((r) => r === "livechat-agent" || r === "livechat-manager" || r === "admin");
+  }
+
+  canEditRoom(room = this.room()) {
+    if (!room || this.disposed || this.status() === "expired" || room.section === "direct") return false;
+    return !!(
+      this.me.roles?.includes("admin") ||
+      room.roles?.includes("owner") ||
+      room.roles?.includes("moderator")
+    );
+  }
+
+  stageFile(file: File, description = "") {
+    if (this.room()?.encrypted) return;
+    if (!this.file()) {
+      this.file.set(file);
+      return;
+    }
+    this.extraFiles.update((list) => [...list, { id: crypto.randomUUID(), file, description }]);
+  }
+
+  removeStagedFile(id: string) {
+    this.extraFiles.update((list) => list.filter((item) => item.id !== id));
+  }
+
+  updateStagedDescription(id: string, description: string) {
+    this.extraFiles.update((list) => list.map((item) => (item.id === id ? { ...item, description } : item)));
+  }
+
+  private encryptedRoomIds() {
+    return new Set(
+      this.rooms()
+        .filter((r) => r.encrypted)
+        .map((r) => r.id),
+    );
+  }
+
+  private scheduleDraftSave() {
+    if (this.disposed) return;
+    clearTimeout(this.draftTimer);
+    this.draftTimer = setTimeout(() => {
+      if (this.disposed) return;
+      const snapshot = new Map(this.drafts);
+      const currentRid = this.selected();
+      const currentDraft = this.draft();
+      if (currentRid && currentDraft && !this.editing()) snapshot.set(currentRid, currentDraft);
+      saveWorkspaceDrafts(this.key, snapshot, this.threadDrafts, this.encryptedRoomIds());
+    }, 350);
+  }
+
+  async loadServerMeta() {
+    if (this.serverMetaLoaded || this.disposed || this.cachedOffline()) return;
+    const [info, pub] = await Promise.all([
+      this.client.serverInfo().catch(() => null),
+      this.client.publicSettings().catch(() => null),
+    ]);
+    if (this.disposed) return;
+    if (info || pub) this.serverMetaLoaded = true;
+    if (info) {
+      this.serverVersion.set(info.version);
+      this.minimumDesktopVersion.set(info.minimumDesktop);
+    }
+    if (pub) {
+      if (pub.siteName) this.siteName.set(pub.siteName);
+      this.autoTranslateEnabled.set(pub.autoTranslateEnabled);
+    }
+  }
+
+  async loadCommands() {
+    if (this.commandsLoaded || this.disposed || this.cachedOffline()) return;
+    try {
+      const list = await this.client.commandsList();
+      if (!this.disposed) {
+        this.commandsLoaded = true;
+        if (list.length) this.commands.set(list);
+      }
+    } catch {
+      // Allow retrying on subsequent opens after transient failure.
+    }
+  }
+
+  async loadCustomEmojis() {
+    if (this.emojisLoaded || this.disposed || this.cachedOffline()) return;
+    try {
+      const list = await this.client.customEmojis();
+      if (!this.disposed) {
+        this.emojisLoaded = true;
+        if (list.length) this.customEmojis.set(list);
+      }
+    } catch {
+      // Allow retrying on subsequent opens after transient failure.
+    }
+  }
+
+  async loadCustomStatuses() {
+    if (this.disposed || this.cachedOffline()) return;
+    const list = await this.client.customStatuses().catch(() => []);
+    if (!this.disposed) this.customStatuses.set(list);
+  }
+
+  async syncE2EState() {
+    if (this.disposed || this.e2e.isReady()) return;
+    const keys = await this.client.fetchE2EKeys().catch(() => null);
+    if (!this.disposed) this.e2e.markHasServerKeys(!!keys);
+  }
+
+  async unlockE2E(passphrase: string) {
+    const keys = await this.client.fetchE2EKeys();
+    if (!keys) throw new RequestError(0, "error.e2eNoKeys");
+    await this.e2e.unlockWithKeys(this.me.id, keys.publicKey, keys.privateKey, passphrase);
+    const room = this.room();
+    if (room?.encrypted) {
+      await this.ensureRoomE2EKey(room);
+      if (this.e2e.hasRoomKey(room.id)) {
+        this.connection?.select(room.id);
+        await this.load();
+      }
+    }
+  }
+
+  async initializeE2E(passphrase: string) {
+    const prepared = await this.e2e.prepareNewKeys(this.me.id, passphrase);
+    await this.client.setE2EKeys(prepared.publicKey, prepared.privateKey);
+    if (this.disposed) return;
+    prepared.commit();
+    const room = this.room();
+    if (room?.encrypted) {
+      await this.ensureRoomE2EKey(room);
+      if (!this.disposed && this.selected() === room.id && this.e2e.hasRoomKey(room.id)) {
+        this.connection?.select(room.id);
+        await this.load();
+      }
+    }
+  }
+
+  async resetE2E() {
+    await this.client.resetOwnE2EKey();
+    this.e2e.lock();
+    this.e2e.markHasServerKeys(false);
+    this.roomKeyReady.set(false);
+  }
+
+  lockE2E() {
+    this.e2e.lock();
+    this.roomKeyReady.set(false);
+    const room = this.room();
+    if (room?.encrypted) {
+      this.items.set([]);
+      this.connection?.select("");
+    }
+  }
+
+  async ensureRoomE2EKey(room: Room): Promise<boolean> {
+    const setReady = (val: boolean) => {
+      if (!this.disposed && this.selected() === room.id) this.roomKeyReady.set(val);
+    };
+    if (!room.encrypted) {
+      setReady(false);
+      return false;
+    }
+    if (!this.e2e.isReady()) {
+      setReady(false);
+      return false;
+    }
+    if (this.e2e.hasRoomKey(room.id, room.e2eKeyId)) {
+      setReady(true);
+      return true;
+    }
+    let keyStr = room.e2eKey;
+    if (!keyStr && room.suggestedE2EKey) {
+      await this.client.acceptSuggestedGroupKey(room.id).catch(() => {});
+      if (this.disposed) return false;
+      keyStr = room.suggestedE2EKey;
+    }
+    if (keyStr) {
+      const ok = await this.e2e.importRoomKey(room.id, keyStr, room.oldRoomKeys);
+      setReady(ok);
+      if (ok) void this.shareRoomKeyWithMissingMembers(room.id);
+      return ok;
+    }
+    if (!room.e2eKeyId) {
+      const created = await this.e2e.prepareRoomKey(room.id);
+      if (!created || this.disposed) return false;
+      try {
+        await this.client.setRoomKeyID(room.id, created.keyId);
+        await this.client.updateGroupKey(room.id, this.me.id, created.myWrappedKey);
+        if (this.disposed) return false;
+        created.commit();
+        this.patchRoom(room.id, { e2eKeyId: created.keyId, e2eKey: created.myWrappedKey });
+        setReady(true);
+        void this.shareRoomKeyWithMissingMembers(room.id);
+        return true;
+      } catch {
+        setReady(false);
+        return false;
+      }
+    }
+    setReady(false);
+    return false;
+  }
+
+  private async shareRoomKeyWithMissingMembers(rid: string) {
+    const exported = this.e2e.roomKeyExport(rid);
+    if (!exported || this.disposed) return;
+    const users = await this.client.getUsersOfRoomWithoutKey(rid).catch(() => []);
+    if (!users.length || this.disposed) return;
+    const list: { _id: string; key: string }[] = [];
+    for (const u of users) {
+      try {
+        const key = await wrapRoomKeyForPublicKey(u.publicKey, exported.keyId, exported.jwkString);
+        list.push({ _id: u.id, key });
+      } catch {
+        // skip invalid user key
+      }
+    }
+    if (list.length && !this.disposed) {
+      await this.client.provideUsersSuggestedGroupKeys({ [rid]: list }).catch(() => {});
+    }
+  }
+
+  private async decryptBatch(rid: string, messages: Message[]): Promise<Message[]> {
+    if (!this.e2e.hasRoomKey(rid)) return messages;
+    return Promise.all(
+      messages.map(async (m) => {
+        if (!m.encryptedRaw) return m;
+        const plain = await this.e2e.decryptForRoom(rid, m.encryptedRaw);
+        if (plain === null) return m;
+        return { ...m, text: plain, placeholder: undefined, decrypted: true };
+      }),
+    );
   }
 
   get me() {
@@ -119,7 +395,11 @@ export class Workspace {
   }
 
   private activityName() {
-    return this.policy().useRealName ? this.me.profile.name : this.me.profile.username;
+    return (this.policy().useRealName ? this.me.profile.name : "") || this.me.profile.username;
+  }
+
+  private roomE2EReady(room = this.room()) {
+    return Boolean(room?.encrypted && this.roomKeyReady() && this.e2e.hasRoomKey(room.id));
   }
 
   exportAccess() {
@@ -130,7 +410,8 @@ export class Workspace {
 
   canPost() {
     if (this.disposed || this.status() === "expired") return false;
-    return canPostInRoom(this.me, this.room(), this.permissions());
+    const room = this.room();
+    return canPostInRoom(this.me, room, this.permissions(), this.roomE2EReady(room));
   }
 
   canEdit(message: Message) {
@@ -140,17 +421,28 @@ export class Workspace {
 
   canDelete(message: Message) {
     if (this.disposed || this.status() === "expired" || message.rid !== this.selected()) return false;
-    return canDeleteMessage(this.me, this.room(), message, this.policy(), this.permissions());
+    const room = this.room();
+    return canDeleteMessage(
+      this.me,
+      room,
+      message,
+      this.policy(),
+      this.permissions(),
+      Date.now(),
+      this.roomE2EReady(room),
+    );
   }
 
   canPin(message: Message) {
     if (this.disposed || this.status() === "expired" || message.rid !== this.selected()) return false;
-    return canPinMessage(this.me, this.room(), message, this.policy(), this.permissions());
+    const room = this.room();
+    return canPinMessage(this.me, room, message, this.policy(), this.permissions(), this.roomE2EReady(room));
   }
 
   canStar(message: Message) {
     if (this.disposed || this.status() === "expired") return false;
-    return canStarMessage(this.room(), message, this.policy());
+    const room = this.room();
+    return canStarMessage(room, message, this.policy(), this.roomE2EReady(room));
   }
 
   isStarred(message: Message) {
@@ -214,6 +506,7 @@ export class Workspace {
   typing() {
     const room = this.room();
     if (this.disposed || !room || !this.canPost() || this.sending()) return;
+    this.scheduleDraftSave();
     if (this.outgoing()) this.activity.typing(room.id);
     else this.activity.stopTyping();
   }
@@ -345,7 +638,6 @@ export class Workspace {
       if (this.statusVersion !== version) return true;
       if ("status" in change) {
         this.presence.set(change.status);
-        if (change.status === "online") this.statusText.set("");
       } else this.statusText.set(change.message);
       return true;
     } catch (e) {
@@ -385,6 +677,14 @@ export class Workspace {
     if (!offlineCache) void workspace.refreshPermissions();
     if (!offlineCache && me.avatarETag) void workspace.loadAvatar(me, workspace.profileRequest);
     workspace.rooms.set(rooms);
+    const [restoredDrafts, restoredQueue] = await Promise.all([
+      loadWorkspaceDrafts(workspace.key).catch(() => ({ rooms: {}, threads: {} })),
+      loadQueuedMessages(workspace.key).catch(() => []),
+    ]);
+    for (const [rid, doc] of Object.entries(restoredDrafts.rooms)) workspace.drafts.set(rid, doc);
+    for (const [tmid, entry] of Object.entries(restoredDrafts.threads))
+      workspace.threadDrafts.set(tmid, entry);
+    workspace.outbox.set(restoredQueue);
     if (!offlineCache) workspace.scheduleCacheSave();
     let connectedBefore = false;
     workspace.connection = client.subscribe({
@@ -396,11 +696,17 @@ export class Workspace {
           void workspace.refresh();
         }
         if (status === "expired") {
+          clearTimeout(workspace.cacheTimer);
+          clearTimeout(workspace.draftTimer);
           void clearWorkspaceCache(workspace.key);
+          clearWorkspaceDrafts(workspace.key);
+          clearQueuedMessages(workspace.key);
+          workspace.e2e.lock();
           workspace.hooks?.onSessionChange?.();
         }
       },
       activity: (args) => workspace.activity.receive(args, workspace.activityName()),
+      threadActivity: (tmid, args) => workspace.receiveThreadActivity(tmid, args),
       authenticated: () => {
         // REST login can precede the socket becoming online. Resync after reconnects too.
         void workspace.refreshProfile().catch(() => {});
@@ -413,7 +719,7 @@ export class Workspace {
               if (!workspace.disposed) workspace.policy.set(next);
             })
             .catch(() => {});
-          void workspace.refreshRooms();
+          void workspace.refreshRooms().then(() => workspace.flushOutboxOnReconnect());
         }
         connectedBefore = true;
       },
@@ -426,7 +732,15 @@ export class Workspace {
         });
       },
       message: (m) => {
-        if (workspace.room()?.encrypted || workspace.removed.has(m.id)) return;
+        if (workspace.removed.has(m.id)) return;
+        const room = workspace.room();
+        if (room?.encrypted) {
+          if (!workspace.e2e.hasRoomKey(room.id)) return;
+          void workspace.decryptBatch(room.id, [m]).then((list) => {
+            if (!workspace.disposed && workspace.selected() === room.id) workspace.receive(list);
+          });
+          return;
+        }
         workspace.receive([m]);
       },
       deletedMessage: (id) => {
@@ -476,7 +790,10 @@ export class Workspace {
       return await Workspace.connect(client, me, saved.roomId, hooks);
     } catch (error) {
       if (error instanceof RequestError && error.status === 401) {
-        void clearWorkspaceCache(base + "|" + saved.uid);
+        const wsKey = base + "|" + saved.uid;
+        void clearWorkspaceCache(wsKey);
+        clearWorkspaceDrafts(wsKey);
+        clearQueuedMessages(wsKey);
         throw error;
       }
       // If the workspace is temporarily unreachable, open from local offline cache when available.
@@ -520,7 +837,7 @@ export class Workspace {
       !room ||
       this.disposed ||
       this.cachedOffline() ||
-      room.encrypted ||
+      (room.encrypted && !this.e2e.hasRoomKey(room.id)) ||
       this.loading() ||
       this.error() ||
       (!room.unread && !room.alert) ||
@@ -530,7 +847,7 @@ export class Workspace {
     this.reading.add(room.id);
     try {
       await this.client.read(room.id);
-      if (!this.disposed && this.room() === room) this.patchRoom(room.id, { unread: 0, alert: false });
+      if (!this.disposed && this.selected() === room.id) this.patchRoom(room.id, { unread: 0, alert: false });
     } catch (e) {
       if (!this.disposed && this.selected() === room.id) this.error.set(reason(e));
     } finally {
@@ -580,6 +897,11 @@ export class Workspace {
     this.removed.clear();
     this.lastHistory = 0;
     this.file.set(null);
+    this.fileCaption.set("");
+    this.extraFiles.set([]);
+    this.roomKeyReady.set(false);
+    this.historicalJump.set(false);
+    this.clearThreadTyping();
     const targetRoom = this.rooms().find((r) => r.id === id);
     const cachedItems = targetRoom && !targetRoom.encrypted ? (this.cache?.messages[id] ?? []) : [];
     const unreadSnapshot =
@@ -604,9 +926,29 @@ export class Workspace {
       this.threadListLoading.set(false);
     });
     const room = this.room();
-    this.connection?.select(room && !room.encrypted ? id : "");
-    if (!room || room.encrypted) return;
+    if (!room) {
+      this.connection?.select("");
+      return;
+    }
     this.hooks?.onSessionChange?.();
+    if (room.encrypted) {
+      if (this.e2e.isReady()) {
+        void this.ensureRoomE2EKey(room).then((ok) => {
+          if (this.disposed || this.selected() !== id) return;
+          if (ok) {
+            this.connection?.select(id);
+            if (!this.cachedOffline()) void this.load();
+          } else {
+            this.connection?.select("");
+          }
+        });
+      } else {
+        this.connection?.select("");
+        void this.syncE2EState();
+      }
+      return;
+    }
+    this.connection?.select(id);
     if (!this.cachedOffline()) void this.load();
   }
 
@@ -618,13 +960,26 @@ export class Workspace {
       if (request !== this.roomRequest || this.disposed) return;
       const previous = this.room();
       this.rooms.set(rooms);
-      this.scheduleCacheSave();
       const current = this.room();
-      if (!current) this.select(rooms[0]?.id || "");
-      else if (previous?.encrypted !== current.encrypted) {
+      if (!current) {
+        this.select(rooms[0]?.id || "");
+      } else if (previous?.encrypted !== current.encrypted) {
         this.select("");
         this.select(current.id);
+      } else if (
+        current.encrypted &&
+        this.e2e.isReady() &&
+        (previous?.e2eKey !== current.e2eKey ||
+          previous?.suggestedE2EKey !== current.suggestedE2EKey ||
+          previous?.e2eKeyId !== current.e2eKeyId)
+      ) {
+        void this.ensureRoomE2EKey(current).then((ok) => {
+          if (this.disposed || this.selected() !== current.id || !ok) return;
+          this.connection?.select(current.id);
+          if (!this.cachedOffline()) void this.load();
+        });
       }
+      this.scheduleCacheSave();
     } catch (e) {
       if (request === this.roomRequest && !this.disposed) this.error.set(reason(e));
     }
@@ -632,7 +987,8 @@ export class Workspace {
 
   async load(older = false) {
     const room = this.room();
-    if (!room || room.encrypted || this.disposed) return;
+    if (!room || this.disposed) return;
+    if (room.encrypted && !this.e2e.hasRoomKey(room.id)) return;
     const cursor = older ? this.previous() : "";
     if (older && (!cursor || this.loading())) return;
     const generation = ++this.generation;
@@ -651,7 +1007,9 @@ export class Workspace {
         this.items.update((items) => items.filter((m) => !this.removed.has(m.id)));
         if (this.removed.has(this.editing()?.id ?? "")) this.cancelEdit();
       }
-      const incoming = result.messages.concat(changes?.updated || []);
+      const rawIncoming = result.messages.concat(changes?.updated || []);
+      const incoming = room.encrypted ? await this.decryptBatch(room.id, rawIncoming) : rawIncoming;
+      if (generation !== this.generation) return;
       this.receive(incoming);
       if (!older) {
         for (const m of incoming) this.lastHistory = Math.max(this.lastHistory, m.updated);
@@ -661,6 +1019,333 @@ export class Workspace {
       if (generation === this.generation) this.error.set(reason(e));
     } finally {
       if (generation === this.generation) this.loading.set(false);
+    }
+  }
+
+  async loadMessageContext(msgId: string): Promise<boolean> {
+    const room = this.room();
+    if (!room || this.disposed || !msgId) return false;
+    if (this.items().some((m) => m.id === msgId)) return true;
+    const generation = ++this.generation;
+    try {
+      const target = await this.client.getMessage(msgId);
+      if (
+        !target ||
+        target.rid !== room.id ||
+        this.disposed ||
+        generation !== this.generation ||
+        this.selected() !== room.id
+      ) {
+        return false;
+      }
+      const context = await this.client.historyAround(room.id, target.id).catch(() => [target]);
+      const combined = context.some((m) => m.id === target.id) ? context : [...context, target];
+      const finalList = room.encrypted ? await this.decryptBatch(room.id, combined) : combined;
+      if (!this.disposed && generation === this.generation && this.selected() === room.id) {
+        this.receive(finalList);
+        this.historicalJump.set(true);
+      }
+      return this.items().some((m) => m.id === msgId);
+    } catch {
+      return false;
+    }
+  }
+
+  async jumpToDate(dateStr: string): Promise<string | null> {
+    const room = this.room();
+    if (!room || this.disposed || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())) return null;
+    const ms = Date.parse(dateStr.trim() + "T00:00:00.000Z");
+    if (!Number.isFinite(ms)) return null;
+    const generation = ++this.generation;
+    try {
+      const context = await this.client.historyAtDate(room, ms);
+      if (this.disposed || generation !== this.generation || this.selected() !== room.id) return null;
+      const finalList = room.encrypted ? await this.decryptBatch(room.id, context) : context;
+      if (
+        !finalList.length ||
+        this.disposed ||
+        generation !== this.generation ||
+        this.selected() !== room.id
+      ) {
+        return null;
+      }
+      this.receive(finalList);
+      this.historicalJump.set(true);
+      return finalList[finalList.length - 1].id;
+    } catch {
+      return null;
+    }
+  }
+
+  async returnToLatest() {
+    this.historicalJump.set(false);
+    await this.load(false);
+  }
+
+  private purgeRoomLocalState(rid: string) {
+    this.drafts.delete(rid);
+    this.quotes.delete(rid);
+    for (const [tmid, entry] of this.threadDrafts) {
+      if (entry.rid === rid) this.threadDrafts.delete(tmid);
+    }
+    this.scheduleDraftSave();
+  }
+
+  async deleteRoom(room: Room) {
+    if (this.disposed) return false;
+    await this.client.deleteRoom(room);
+    if (this.disposed) return false;
+    this.purgeRoomLocalState(room.id);
+    const remaining = this.rooms().filter((r) => r.id !== room.id);
+    this.rooms.set(remaining);
+    if (this.selected() === room.id) this.select(remaining[0]?.id || "");
+    this.scheduleCacheSave();
+    return true;
+  }
+
+  async translateMessage(message: Message, targetLang?: string) {
+    if (this.disposed || this.room()?.encrypted) return null;
+    const updated = await this.client.translateMessage(message.id, targetLang);
+    if (!this.disposed && updated && updated.rid === this.selected()) {
+      this.receive([updated]);
+    }
+    return updated;
+  }
+
+  private clearThreadTyping() {
+    for (const timer of this.threadTypingTimers.values()) clearTimeout(timer);
+    this.threadTypingTimers.clear();
+    clearTimeout(this.threadTypingStop);
+    this.threadTyping.set([]);
+  }
+
+  private receiveThreadActivity(tmid: string, args: unknown) {
+    if (this.disposed || this.activeThread()?.id !== tmid || !Array.isArray(args)) return;
+    const name = typeof args[0] === "string" ? args[0].trim() : "";
+    const actions = Array.isArray(args[1]) ? args[1] : [];
+    if (!name || name === this.activityName()) return;
+    const isTyping = actions.includes("user-typing");
+    clearTimeout(this.threadTypingTimers.get(name));
+    if (isTyping) {
+      this.threadTypingTimers.set(
+        name,
+        setTimeout(() => {
+          this.threadTypingTimers.delete(name);
+          this.threadTyping.set([...this.threadTypingTimers.keys()]);
+        }, 15_000),
+      );
+    } else {
+      this.threadTypingTimers.delete(name);
+    }
+    this.threadTyping.set([...this.threadTypingTimers.keys()]);
+  }
+
+  publishThreadTyping(tmid: string, typing: boolean) {
+    const rid = this.selected();
+    if (!rid || !tmid || this.disposed || this.room()?.encrypted) return;
+    clearTimeout(this.threadTypingStop);
+    const now = Date.now();
+    if (typing) {
+      if (this.lastThreadTypingId !== tmid || now - this.lastThreadTypingAt >= 2000) {
+        this.lastThreadTypingId = tmid;
+        this.lastThreadTypingAt = now;
+        this.connection?.publishActivity(rid, this.activityName(), ["user-typing"], tmid);
+      }
+      this.threadTypingStop = setTimeout(() => {
+        this.lastThreadTypingAt = 0;
+        this.connection?.publishActivity(rid, this.activityName(), [], tmid);
+      }, 4500);
+    } else {
+      this.lastThreadTypingAt = 0;
+      this.lastThreadTypingId = "";
+      this.connection?.publishActivity(rid, this.activityName(), [], tmid);
+    }
+  }
+
+  async flushOutboxOnReconnect() {
+    if (this.flushingOutbox) return;
+    const pending = this.outbox().filter((q) => q.status === "failed");
+    if (!pending.length || this.disposed || this.status() === "expired") return;
+    this.flushingOutbox = true;
+    try {
+      for (const item of pending) {
+        if (this.disposed || this.status() === "expired") return;
+        const live = this.outbox().find((q) => q.id === item.id);
+        if (!live || live.status === "sending") continue;
+        if (this.rooms().find((r) => r.id === item.rid)?.encrypted) {
+          this.cancelQueued(item.id);
+          continue;
+        }
+        const existing = await this.client.getMessage(item.id).catch(() => null);
+        if (this.disposed) return;
+        if (existing) {
+          this.outbox.update((list) => list.filter((q) => q.id !== item.id));
+          saveQueuedMessages(this.key, this.outbox(), this.encryptedRoomIds());
+          if (item.rid === this.selected()) {
+            if (existing.tmid) this.receiveThreadReply(existing);
+            if (!existing.tmid || item.tshow) this.receive([existing]);
+          }
+          continue;
+        }
+        await this.retryQueued(item);
+      }
+    } finally {
+      this.flushingOutbox = false;
+    }
+  }
+
+  async hideRoom(room: Room) {
+    if (this.disposed) return false;
+    try {
+      await this.client.hideRoom(room);
+      if (this.disposed) return false;
+      this.purgeRoomLocalState(room.id);
+      const remaining = this.rooms().filter((r) => r.id !== room.id);
+      this.rooms.set(remaining);
+      if (this.selected() === room.id) this.select(remaining[0]?.id || "");
+      this.scheduleCacheSave();
+      return true;
+    } catch (e) {
+      if (!this.disposed) this.error.set(reason(e, room.name));
+      return false;
+    }
+  }
+
+  async saveRoomSettings(
+    room: Room,
+    settings: {
+      roomName?: string;
+      roomTopic?: string;
+      roomAnnouncement?: string;
+      roomDescription?: string;
+      readOnly?: boolean;
+      encrypted?: boolean;
+    },
+  ) {
+    await this.client.saveRoomSettings(room.id, settings);
+    if (!this.disposed) {
+      const encryptionChanged = settings.encrypted !== undefined && settings.encrypted !== room.encrypted;
+      this.patchRoom(room.id, {
+        ...(settings.roomName !== undefined ? { name: settings.roomName } : {}),
+        ...(settings.roomTopic !== undefined ? { topic: settings.roomTopic } : {}),
+        ...(settings.roomAnnouncement !== undefined ? { announcement: settings.roomAnnouncement } : {}),
+        ...(settings.roomDescription !== undefined ? { description: settings.roomDescription } : {}),
+        ...(settings.readOnly !== undefined ? { readonly: settings.readOnly } : {}),
+        ...(settings.encrypted !== undefined ? { encrypted: settings.encrypted } : {}),
+      });
+      if (encryptionChanged && room.id === this.selected()) {
+        this.closeThread();
+        this.select("");
+        this.select(room.id);
+      }
+      void this.refreshRooms();
+    }
+  }
+
+  async saveRoomNotification(
+    room: Room,
+    settings: {
+      muted: boolean;
+      desktopNotifications: string;
+      mobilePushNotifications: string;
+      emailNotifications: string;
+    },
+  ) {
+    await this.client.saveRoomNotification(room.id, {
+      disableNotifications: settings.muted ? "1" : "0",
+      desktopNotifications: settings.desktopNotifications,
+      mobilePushNotifications: settings.mobilePushNotifications,
+      emailNotifications: settings.emailNotifications,
+    });
+    if (!this.disposed) {
+      this.patchRoom(room.id, {
+        muted: settings.muted,
+        desktopNotifications: settings.desktopNotifications,
+        mobilePushNotifications: settings.mobilePushNotifications,
+        emailNotifications: settings.emailNotifications,
+      });
+    }
+  }
+
+  async createDiscussion(prid: string, name: string, pmid?: string, reply?: string) {
+    const id = await this.client.createDiscussion(prid, name, pmid, reply);
+    if (this.disposed) return "";
+    await this.refreshRooms();
+    if (id && !this.disposed && this.rooms().some((r) => r.id === id)) this.select(id);
+    return id;
+  }
+
+  async createTeam(name: string, isPrivate: boolean, members: string[] = []) {
+    const roomId = await this.client.createTeam(name, isPrivate, members);
+    if (this.disposed) return "";
+    await this.refreshRooms();
+    if (roomId && !this.disposed && this.rooms().some((r) => r.id === roomId)) this.select(roomId);
+    return roomId;
+  }
+
+  async replyInDirect(message: Message) {
+    const sourceRoom = this.room();
+    if (!sourceRoom || !message.username || this.disposed) return "";
+    const link = quoteLink(this.client.base, sourceRoom, message.id);
+    const dmId = await this.openDirectWith(message.username);
+    if (!dmId || this.disposed) return "";
+    const prefill = `[ ](${link}) `;
+    this.replaceDraft(messageDocument(prefill));
+    return dmId;
+  }
+
+  reconnect() {
+    if (this.disposed) return;
+    logEvent("info", "ddp", "Manual workspace reconnect requested", this.name);
+    this.connection?.reconnect();
+    void this.refresh();
+  }
+
+  async retryQueued(item: QueuedMessage) {
+    if (this.disposed || this.status() === "expired") return;
+    const live = this.outbox().find((q) => q.id === item.id);
+    if (!live || live.status === "sending") return;
+    // Never send plaintext outbox entries into an encrypted room.
+    if (this.rooms().find((r) => r.id === item.rid)?.encrypted) {
+      this.cancelQueued(item.id);
+      return;
+    }
+    this.outbox.update((list) =>
+      list.map((q) => (q.id === item.id ? { ...q, status: "sending", error: undefined } : q)),
+    );
+    try {
+      const sent = await this.client.send(
+        item.rid,
+        item.id,
+        item.text,
+        item.tmid ? { tmid: item.tmid, tshow: item.tshow } : undefined,
+      );
+      if (this.disposed) return;
+      this.outbox.update((list) => list.filter((q) => q.id !== item.id));
+      saveQueuedMessages(this.key, this.outbox(), this.encryptedRoomIds());
+      if (item.rid === this.selected()) {
+        if (sent.tmid) this.receiveThreadReply(sent);
+        if (!sent.tmid || item.tshow) this.receive([sent]);
+      }
+    } catch (e) {
+      if (this.disposed) return;
+      const err = reason(e);
+      this.outbox.update((list) =>
+        list.map((q) => (q.id === item.id ? { ...q, status: "failed", error: err.key } : q)),
+      );
+      saveQueuedMessages(this.key, this.outbox(), this.encryptedRoomIds());
+    }
+  }
+
+  cancelQueued(id: string) {
+    this.outbox.update((list) => list.filter((q) => q.id !== id));
+    saveQueuedMessages(this.key, this.outbox(), this.encryptedRoomIds());
+  }
+
+  editQueued(item: QueuedMessage) {
+    this.cancelQueued(item.id);
+    if (item.rid === this.selected()) {
+      this.replaceDraft(messageDocument(item.text));
     }
   }
 
@@ -676,12 +1361,12 @@ export class Workspace {
 
   async favorite() {
     const room = this.room();
-    if (!room) return;
+    if (!room || this.disposed) return;
     try {
       await this.client.favorite(room.id, !room.favorite);
-      this.patchRoom(room.id, { favorite: !room.favorite });
+      if (!this.disposed) this.patchRoom(room.id, { favorite: !room.favorite });
     } catch (e) {
-      this.error.set(reason(e));
+      if (!this.disposed) this.error.set(reason(e));
     }
   }
 
@@ -717,7 +1402,7 @@ export class Workspace {
     try {
       await this.client.leaveRoom(room);
       if (this.disposed) return false;
-      this.drafts.delete(room.id);
+      this.purgeRoomLocalState(room.id);
       const remaining = this.rooms().filter((r) => r.id !== room.id);
       this.rooms.set(remaining);
       if (this.selected() === room.id) this.select(remaining[0]?.id || "");
@@ -738,7 +1423,7 @@ export class Workspace {
   }
 
   edit(message: Message) {
-    if (!this.canEdit(message) || this.sending() || this.file()) return;
+    if (!this.canEdit(message) || this.sending() || this.file() || this.extraFiles().length) return;
     if (!this.editing()) {
       const original = this.draft();
       if (original) this.drafts.set(message.rid, original);
@@ -756,7 +1441,13 @@ export class Workspace {
   }
 
   quote(message: Message) {
-    if (this.sending() || message.rid !== this.selected() || message.placeholder) return;
+    if (
+      this.sending() ||
+      message.rid !== this.selected() ||
+      message.placeholder ||
+      (message.systemType && message.systemType !== "e2e")
+    )
+      return;
     if (this.editing()) this.cancelEdit();
     this.quoting.set(message);
     this.quotes.set(message.rid, message);
@@ -769,24 +1460,27 @@ export class Workspace {
   }
 
   threadDraft(tmid: string) {
-    return this.threadDrafts.get(tmid) ?? "";
+    return this.threadDrafts.get(tmid)?.text ?? "";
   }
 
   setThreadDraft(tmid: string, text: string) {
-    if (text) this.threadDrafts.set(tmid, text);
+    if (text) this.threadDrafts.set(tmid, { rid: this.selected(), text });
     else this.threadDrafts.delete(tmid);
+    this.scheduleDraftSave();
   }
 
-  async loadThreadsList() {
+  async loadThreadsList(more = false) {
     const room = this.room();
     if (!room || this.disposed || room.encrypted) return;
     const request = ++this.threadListRequest;
     const rid = room.id;
+    const offset = more ? this.threadList().length : 0;
     this.threadListLoading.set(true);
     try {
-      const list = await this.client.threadsList(rid);
+      const list = await this.client.threadsList(rid, 30, offset);
       if (!this.disposed && request === this.threadListRequest && this.selected() === rid) {
-        this.threadList.set(list);
+        this.threadList.set(more ? [...this.threadList(), ...list] : list);
+        this.threadListHasMore.set(list.length >= 30);
       }
     } catch (e) {
       if (!this.disposed && request === this.threadListRequest && this.selected() === rid) {
@@ -822,28 +1516,39 @@ export class Workspace {
 
   closeThread() {
     this.threadRequest++;
+    this.clearThreadTyping();
     batch(() => {
       this.activeThread.set(null);
       this.threadItems.set([]);
       this.threadLoading.set(false);
+      this.threadSending.set(false);
     });
   }
 
   async sendThreadReply(root: Message, raw: string, alsoSend: boolean) {
     const room = this.room();
     const text = raw.trim();
-    if (this.disposed || !room || !text || this.threadSending() || !this.canPost()) {
+    if (
+      this.disposed ||
+      !room ||
+      room.encrypted ||
+      !text ||
+      this.pendingThreads.has(root.id) ||
+      !this.canPost()
+    ) {
       return false;
     }
     const rid = room.id;
     const tmid = root.id;
     const id = crypto.randomUUID().replace(/-/g, "").slice(0, 17);
+    this.pendingThreads.add(tmid);
     this.threadSending.set(true);
     this.error.set(null);
     try {
       const message = await this.client.send(rid, id, text, { tmid, tshow: alsoSend });
-      if (this.disposed || this.selected() !== rid) return false;
       this.threadDrafts.delete(tmid);
+      this.scheduleDraftSave();
+      if (this.disposed || this.selected() !== rid) return false;
       if (this.activeThread()?.id === tmid) {
         this.threadItems.set(mergeMessages(this.threadItems(), [message], rid));
       }
@@ -867,8 +1572,20 @@ export class Workspace {
       if (!this.disposed) this.error.set(reason(e, room.name));
       return false;
     } finally {
-      if (!this.disposed) this.threadSending.set(false);
+      this.pendingThreads.delete(tmid);
+      if (!this.disposed && (this.activeThread()?.id === tmid || this.pendingThreads.size === 0)) {
+        this.threadSending.set(
+          this.activeThread() ? this.pendingThreads.has(this.activeThread()!.id) : false,
+        );
+      }
     }
+  }
+
+  private patchMessageLocal(updated: Message) {
+    if (updated.rid !== this.selected()) return;
+    this.items.update((list) => list.map((m) => (m.id === updated.id ? updated : m)));
+    if (this.activeThread()?.id === updated.id) this.activeThread.set(updated);
+    this.scheduleCacheSave();
   }
 
   async toggleFollowThread(root: Message) {
@@ -881,9 +1598,8 @@ export class Workspace {
       const replies = following
         ? (root.replies ?? []).filter((id) => id !== this.me.id)
         : [...new Set([...(root.replies ?? []), this.me.id])];
-      const updated: Message = { ...root, replies, updated: Math.max(root.updated, Date.now()) };
-      this.receive([updated]);
-      if (this.activeThread()?.id === root.id) this.activeThread.set(updated);
+      const updated: Message = { ...root, replies };
+      this.patchMessageLocal(updated);
       this.threadList.update((list) => list.map((item) => (item.id === root.id ? updated : item)));
     } catch (e) {
       if (!this.disposed) this.error.set(reason(e));
@@ -894,32 +1610,36 @@ export class Workspace {
     if (!this.canDelete(message)) return;
     try {
       await this.client.remove(message.rid, message.id);
-      if (this.selected() !== message.rid) return;
+      if (this.disposed || this.selected() !== message.rid) return;
       if (this.editing()?.id === message.id) this.cancelEdit();
       this.removed.add(message.id);
       this.items.update((list) => list.filter((m) => m.id !== message.id));
+      this.threadItems.update((list) => list.filter((m) => m.id !== message.id));
       this.scheduleCacheSave();
     } catch (e) {
-      this.error.set(reason(e));
+      if (!this.disposed) this.error.set(reason(e));
     }
   }
 
   async react(message: Message, emoji: string) {
-    if (this.disposed || this.status() === "expired" || this.room()?.encrypted || message.placeholder) return;
+    if (
+      this.disposed ||
+      this.status() === "expired" ||
+      this.room()?.encrypted ||
+      message.placeholder ||
+      (message.systemType && message.systemType !== "e2e")
+    )
+      return;
     const username = this.me.profile.username;
     if (!username) return;
     const { next, shouldReact } = toggleReactionMap(message.reactions, emoji, username);
-    const optimistic: Message = {
-      ...message,
-      reactions: next,
-      updated: Math.max(message.updated, Date.now()),
-    };
-    this.receive([optimistic]);
+    const optimistic: Message = { ...message, reactions: next };
+    this.patchMessageLocal(optimistic);
     try {
       await this.client.react(message.id, emoji, shouldReact);
     } catch (e) {
       if (!this.disposed) {
-        this.receive([{ ...message, updated: Math.max(optimistic.updated + 1, Date.now()) }]);
+        this.patchMessageLocal(message);
         this.error.set(reason(e));
       }
     }
@@ -931,14 +1651,11 @@ export class Workspace {
     try {
       await this.client.pin(message.id, nextPinned);
       if (this.disposed) return false;
-      this.receive([
-        {
-          ...message,
-          pinned: nextPinned,
-          pinnedBy: nextPinned ? this.me.profile.username : undefined,
-          updated: Math.max(message.updated, Date.now()),
-        },
-      ]);
+      this.patchMessageLocal({
+        ...message,
+        pinned: nextPinned,
+        pinnedBy: nextPinned ? this.me.profile.username : undefined,
+      });
       return true;
     } catch (e) {
       if (!this.disposed) this.error.set(reason(e));
@@ -955,13 +1672,10 @@ export class Workspace {
       const ids = starred
         ? (message.starredIds ?? []).filter((id) => id !== this.me.id)
         : [...new Set([...(message.starredIds ?? []), this.me.id])];
-      this.receive([
-        {
-          ...message,
-          starredIds: ids.length ? ids : undefined,
-          updated: Math.max(message.updated, Date.now()),
-        },
-      ]);
+      this.patchMessageLocal({
+        ...message,
+        starredIds: ids.length ? ids : undefined,
+      });
       return true;
     } catch (e) {
       if (!this.disposed) this.error.set(reason(e));
@@ -1028,10 +1742,54 @@ export class Workspace {
     const draft = this.draft();
     const text = this.outgoing();
     const file = this.file();
-    if (this.disposed || (!text && !file) || !room || this.sending() || !this.canPost()) return;
+    const extras = this.extraFiles();
+    if (this.disposed || (!text && !file && !extras.length) || !room || this.sending() || !this.canPost())
+      return;
     const rid = room.id;
     const editing = this.editing();
     const quoted = editing ? null : this.quoting();
+    // Never upload unencrypted attachments in E2EE rooms.
+    if (room.encrypted && (file || extras.length)) {
+      this.file.set(null);
+      this.fileCaption.set("");
+      this.extraFiles.set([]);
+      this.error.set({ key: "error.forbidden", room: room.name });
+      return;
+    }
+    // Handle slash commands like "/topic New topic" (disabled in E2EE rooms to avoid plaintext leak)
+    if (
+      !room.encrypted &&
+      !editing &&
+      !file &&
+      !extras.length &&
+      !quoted &&
+      /^\/([a-z0-9_-]+)(?:\s+([\s\S]*))?$/i.test(text)
+    ) {
+      const match = /^\/([a-z0-9_-]+)(?:\s+([\s\S]*))?$/i.exec(text)!;
+      const cmd = match[1].toLowerCase();
+      const params = (match[2] ?? "").trim();
+      const known = this.commands();
+      if (known.some((c) => c.command.toLowerCase() === cmd)) {
+        this.pending.add(rid);
+        this.sending.set(true);
+        this.error.set(null);
+        try {
+          await this.client.runCommand(cmd, rid, params);
+          if (!this.disposed && rid === this.selected()) {
+            this.replaceDraft(null);
+          }
+          if (this.drafts.get(rid) === draft) this.drafts.delete(rid);
+          this.scheduleDraftSave();
+          return;
+        } catch (e) {
+          if (!this.disposed) this.error.set(reason(e, room.name));
+          return;
+        } finally {
+          this.pending.delete(rid);
+          if (this.selected() === rid) this.sending.set(false);
+        }
+      }
+    }
     const wireText = quoted ? `[ ](${quoteLink(this.client.base, room, quoted.id)}) ${text}` : text;
     const id = editing?.id || crypto.randomUUID().replace(/-/g, "").slice(0, 17);
     this.activity.stopTyping();
@@ -1041,9 +1799,35 @@ export class Workspace {
     this.error.set(null);
     try {
       let message: Message;
-      if (file) {
+      if (file || extras.length) {
         this.activity.startUpload(rid);
-        message = await this.client.upload(rid, file, wireText);
+        const queue: { file: File; caption: string; extraId?: string }[] = [];
+        const primaryCaption = this.fileCaption().trim() || wireText;
+        if (file) queue.push({ file, caption: primaryCaption });
+        for (const item of extras) {
+          queue.push({
+            file: item.file,
+            caption: item.description || (file ? "" : wireText),
+            extraId: item.id,
+          });
+        }
+        let lastMessage: Message | undefined;
+        for (const entry of queue) {
+          lastMessage = await this.client.upload(rid, entry.file, entry.caption);
+          if (this.disposed) return;
+          if (rid === this.selected()) this.receive([lastMessage]);
+          if (entry.extraId) this.removeStagedFile(entry.extraId);
+          else if (file && file === this.file()) {
+            this.file.set(null);
+            this.fileCaption.set("");
+          }
+        }
+        message = lastMessage!;
+      } else if (room.encrypted) {
+        const encrypted = await this.e2e.encryptForRoom(rid, wireText);
+        if (!encrypted) throw new RequestError(0, "error.forbidden");
+        const sent = await this.client.sendEncrypted(rid, id, encrypted);
+        message = { ...sent, text: wireText, placeholder: undefined, decrypted: true };
       } else if (editing) message = await this.client.edit(rid, id, text);
       else message = await this.client.send(rid, id, wireText);
       if (this.disposed) return;
@@ -1058,7 +1842,9 @@ export class Workspace {
       }
       if (!editing && this.drafts.get(rid) === draft) this.drafts.delete(rid);
       if (quoted && this.quotes.get(rid)?.id === quoted.id) this.quotes.delete(rid);
+      this.scheduleDraftSave();
     } catch (e) {
+      if (this.disposed) return;
       if (
         rid === this.selected() &&
         this.items().some((m) => m.id === id && m.uid === this.me.id && m.text === wireText)
@@ -1069,10 +1855,34 @@ export class Workspace {
           if (this.draft() === draft) this.replaceDraft(null);
         }
       } else {
-        this.error.set(reason(e, room.name));
+        const err = reason(e, room.name);
+        this.error.set(err);
+        if (
+          !editing &&
+          !file &&
+          !extras.length &&
+          !room.encrypted &&
+          (err.key === "error.network" || err.key === "error.sendUnconfirmed")
+        ) {
+          const queued: QueuedMessage = {
+            id,
+            rid,
+            text: wireText,
+            status: "failed",
+            error: err.key,
+            createdAt: Date.now(),
+          };
+          this.outbox.update((list) => [...list.filter((q) => q.id !== id), queued]);
+          saveQueuedMessages(this.key, this.outbox(), this.encryptedRoomIds());
+          if (rid === this.selected() && this.draft() === draft) {
+            this.replaceDraft(null);
+          }
+          if (this.drafts.get(rid) === draft) this.drafts.delete(rid);
+          this.scheduleDraftSave();
+        }
       }
     } finally {
-      if (file) this.activity.finishUpload(rid);
+      if (file || extras.length) this.activity.finishUpload(rid);
       this.pending.delete(rid);
       if (this.selected() === rid) this.sending.set(false);
     }
@@ -1083,10 +1893,14 @@ export class Workspace {
     ++this.generation;
     clearTimeout(this.refreshTimer);
     clearTimeout(this.cacheTimer);
+    clearTimeout(this.draftTimer);
+    this.clearThreadTyping();
+    this.e2e.lock();
     this.avatarFetched.clear();
     this.avatarOrder.length = 0;
     this.avatars.set({});
     this.activity.close();
     this.connection?.stop();
+    this.client.dispose();
   }
 }

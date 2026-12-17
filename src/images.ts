@@ -134,6 +134,20 @@ export function messageFiles(file?: WireFile, attachments?: WireAttachment[]) {
   return files.length ? files : undefined;
 }
 
+const windowsReservedName = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+function isControlOrBidi(cp: number) {
+  return (
+    cp <= 0x1f ||
+    cp === 0x7f ||
+    cp === 0x061c ||
+    cp === 0x200e ||
+    cp === 0x200f ||
+    (cp >= 0x202a && cp <= 0x202e) ||
+    (cp >= 0x2066 && cp <= 0x2069)
+  );
+}
+
 export function safeFileName(raw: string) {
   const leaf =
     raw
@@ -142,9 +156,23 @@ export function safeFileName(raw: string) {
       .pop() ?? "";
   let out = "";
   for (const ch of leaf) {
-    out += ch.charCodeAt(0) < 32 || '<>:"/\\|?*'.includes(ch) ? "_" : ch;
+    const cp = ch.codePointAt(0) ?? 0;
+    out += isControlOrBidi(cp) || '<>:"/\\|?*'.includes(ch) ? "_" : ch;
   }
-  const cleaned = out.replace(/_+/g, "_").replace(/^\.+/, "").trim().slice(0, 120);
+  let cleaned = out
+    .replace(/_+/g, "_")
+    .replace(/^\.+/, "")
+    .replace(/[. ]+$/, "")
+    .trim();
+  if (!cleaned) return "attachment";
+  const dot = cleaned.lastIndexOf(".");
+  let stem = dot > 0 ? cleaned.slice(0, dot) : cleaned;
+  const ext = dot > 0 && cleaned.length - dot <= 16 ? cleaned.slice(dot) : "";
+  if (windowsReservedName.test(stem)) stem = "_" + stem;
+  if (stem.length + ext.length > 120) {
+    stem = stem.slice(0, Math.max(1, 120 - ext.length)).replace(/[. ]+$/, "") || "attachment";
+  }
+  cleaned = stem + ext;
   return cleaned || "attachment";
 }
 
@@ -181,14 +209,9 @@ export function imageURL(base: string, source: string) {
   }
 }
 
-export async function readImage(response: Response) {
+export async function readImage(response: Response, maxBytes = maxAttachmentBytes) {
   const type = imageType(response.headers.get("content-type"));
-  if (
-    !response.ok ||
-    !type ||
-    !response.body ||
-    Number(response.headers.get("content-length")) > maxAttachmentBytes
-  ) {
+  if (!response.ok || !type || !response.body || Number(response.headers.get("content-length")) > maxBytes) {
     await response.body?.cancel();
     throw new Error("Invalid image response");
   }
@@ -199,7 +222,7 @@ export async function readImage(response: Response) {
     const { value, done } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > maxAttachmentBytes) {
+    if (size > maxBytes) {
       await reader.cancel();
       throw new Error("Image too large");
     }
