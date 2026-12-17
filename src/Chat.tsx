@@ -52,7 +52,6 @@ import {
   exitSuggestion,
   type RichEditorPastedFiles,
   type TextViewDocument,
-  type TextViewCustomNode,
 } from "nsh/base";
 import { displayMessage, messageSource, webLink } from "./richText";
 import { activityText } from "./activity";
@@ -61,6 +60,7 @@ import { ExportPanel, panelWidth, useExportSelection } from "./ExportPanel";
 import { selectable } from "./export";
 import { FileAttachment, FileIcon, ImageAttachment } from "./ImageAttachment";
 import { imageURL, maxAttachmentBytes } from "./images";
+import { MessageInline } from "./MessageInline";
 import { copyableMessageText } from "./permissions";
 import { customEmojiUrl, formatReactionTooltip, reactionList, searchPickerEmojis } from "./reactions";
 import {
@@ -101,18 +101,7 @@ import { roomIcon } from "./Navigation";
 import { useDismiss } from "./overlay";
 import { ThreadPanel } from "./ThreadPanel";
 import { linkStyle, palette as c } from "./theme";
-import {
-  Action,
-  authorName,
-  Avatar,
-  Icon,
-  MentionBadge,
-  PresenceDot,
-  RoleBadge,
-  Tip,
-  Tool,
-  type Glyph,
-} from "./ui";
+import { Action, authorName, Avatar, Icon, PresenceDot, RoleBadge, Tip, Tool, type Glyph } from "./ui";
 import { messageQuotes, quoteLink, reason, stripLeadingQuote, type Message, type Room } from "./protocol";
 import type { Workspace } from "./workspace";
 
@@ -1154,43 +1143,12 @@ function Body(p: { text: string; w: Workspace; openUser?: (username: string) => 
     const result = await openUrl(url).catch(() => ({ opened: false }));
     if (!result.opened) p.w.error.set({ key: "error.openLink" });
   }
-  function renderCustom(node: TextViewCustomNode) {
-    if (node.name !== "mention") {
-      return <Text style={{ color: c().text }}>{node.text ?? ""}</Text>;
-    }
-    const kind = node.attributes?.kind === "channel" ? "channel" : "user";
-    const value = node.attributes?.value ?? "";
-    const press =
-      kind === "user" && value !== "all" && value !== "here" && p.openUser
-        ? () => p.openUser!(value)
-        : kind === "channel"
-          ? () => {
-              const target = p.w
-                .rooms()
-                .find(
-                  (r) =>
-                    r.slug?.toLowerCase() === value.toLowerCase() ||
-                    r.name.toLowerCase() === value.toLowerCase(),
-                );
-              if (target) p.w.select(target.id);
-            }
-          : undefined;
-    return (
-      <MentionBadge
-        kind={kind}
-        value={value}
-        selfUsername={p.w.me.profile.username}
-        displayName={kind === "user" ? p.w.displayNameOf(value) : undefined}
-        onPress={press}
-      />
-    );
-  }
   return (
     <TextView
       document={document()}
       links="report"
       onLinkPress={(e) => void open(e.url)}
-      renderCustom={renderCustom}
+      renderCustom={(node) => <MessageInline node={node} w={p.w} openUser={p.openUser} />}
       selectable
       styles={{
         root: { fontSize: 15, lineHeight: 23, color: c().text },

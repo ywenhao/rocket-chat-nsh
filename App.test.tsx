@@ -2893,6 +2893,110 @@ test("runs server-side full-text search with pagination and opens member list an
   expect(createdDms).toEqual(["bob"]);
 });
 
+test("previews mentioned users on hover in chat and thread replies", async () => {
+  const bob = { _id: "u-bob", username: "bob", name: "Bob Li" };
+  let dmCreated = false;
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "rooms.get"]: () => ({
+        body: {
+          update: [
+            { _id: "one", t: "c", name: "Lobby" },
+            ...(dmCreated ? [{ _id: "dm-bob", t: "d", name: "bob", usernames: [user.username, "bob"] }] : []),
+          ],
+        },
+      }),
+      [v1 + "subscriptions.get"]: () => ({
+        body: {
+          update: [{ rid: "one" }, ...(dmCreated ? [{ rid: "dm-bob", name: "bob", fname: "Bob Li" }] : [])],
+        },
+      }),
+      [v1 + "rooms.history?*"]: (req) => ({
+        body: {
+          messages: req.url.includes("dm-bob")
+            ? [{ _id: "dm-hello", rid: "dm-bob", msg: "Private conversation", ts: 500, u: bob }]
+            : [
+                {
+                  _id: "m1",
+                  rid: "one",
+                  msg: "Hi @bob @all @here #Lobby",
+                  ts: 100,
+                  u: user,
+                  tcount: 1,
+                  tlm: 150,
+                },
+              ],
+        },
+      }),
+      [v1 + "chat.getThreadMessages?*"]: {
+        body: { messages: [{ _id: "tr1", rid: "one", tmid: "m1", msg: "Thanks @bob", ts: 150, u: user }] },
+      },
+      [v1 + "rooms.roles?*"]: { body: { roles: [{ u: bob, roles: ["leader"] }] } },
+      [v1 + "users.info?username=bob"]: {
+        body: { user: { ...bob, status: "online", bio: "Backend engineer", utcOffset: 0 } },
+      },
+      "https://chat.example.org/tenant/avatar/bob?*": {
+        headers: { "content-type": "image/png" },
+        body: Buffer.from(png, "base64"),
+      },
+      ["POST " + v1 + "im.create"]: (req) => {
+        expect(JSON.parse(req.body!)).toEqual({ username: "bob" });
+        dmCreated = true;
+        return { body: { room: { _id: "dm-bob" } } };
+      },
+    },
+  });
+  const card = "id:mention-user-card";
+  const requests = () => app.requests().filter((req) => req.url.includes("users.info?"));
+  await app.waitFor("id:mention-user-bob");
+  for (const mention of ["user-all", "user-here", "channel-Lobby"]) {
+    await app.hover("id:mention-" + mention);
+    await app.wait(450);
+    expect(app.shows(card)).toBe(false);
+  }
+  expect(requests()).toHaveLength(0);
+
+  await app.hover("id:mention-user-bob");
+  await app.wait(100);
+  expect(app.shows(card)).toBe(false);
+  expect(requests()).toHaveLength(0);
+  await app.waitFor("id:mention-user-localtime");
+  await app.waitFor(card + " >> id:avatar-image");
+  expect(app.shows(card + " >> id:presence-dot-online")).toBe(true);
+  expect(app.shows(card + " >> text:Leader")).toBe(true);
+  expect(app.shows(card + " >> text:Bob Li")).toBe(true);
+  expect(app.texts().some((s) => s.includes("(UTC+0)"))).toBe(true);
+
+  await app.hover("id:mention-user-full-profile");
+  await app.wait(400);
+  expect(app.shows(card)).toBe(true);
+  await app.press("id:mention-user-full-profile");
+  await app.waitFor("text:Backend engineer");
+  expect(requests()).toHaveLength(1);
+  await app.press("id:user-card-close");
+  expect(app.shows(card)).toBe(false);
+
+  await app.hover("id:mention-user-bob");
+  await app.waitFor(card);
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows(card));
+  expect(app.shows("id:composer")).toBe(true);
+
+  await app.press("id:mention-user-bob");
+  await app.waitFor("id:user-card");
+  await app.press("id:user-card-close");
+  await app.press("id:thread-summary-m1");
+  await app.waitFor("id:thread-reply-tr1");
+  await app.hover("id:thread-reply-tr1 >> id:mention-user-bob");
+  await app.waitFor("id:mention-user-dm");
+  await app.press("id:mention-user-dm");
+  await app.waitFor("text:Private conversation");
+  expect(requests()).toHaveLength(1);
+  expect(app.shows(card)).toBe(false);
+});
+
 test("preserves unread messages outside the timeline viewport and clears the banner once read", async () => {
   let unread = 25;
   let lastSeen = 150;

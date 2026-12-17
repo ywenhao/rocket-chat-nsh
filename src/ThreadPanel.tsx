@@ -13,19 +13,20 @@ import {
   windowSize,
   type ScrollRef,
 } from "nsh";
-import { Input, Popover, TextView, type TextViewCustomNode } from "nsh/base";
+import { Input, Popover, TextView } from "nsh/base";
 import { t } from "nsh/i18n";
 import { EmojiPicker, EmojiPickerButton, emojiPopupStyle } from "./EmojiPicker";
 import { panelWidth } from "./ExportPanel";
 import { FileAttachment, ImageAttachment } from "./ImageAttachment";
 import { imageURL, maxAttachmentBytes } from "./images";
+import { MessageInline } from "./MessageInline";
 import { colorTransition, panelMotion, TypingDots } from "./motion";
 import { copyableMessageText } from "./permissions";
 import { customEmojiUrl, reactionList } from "./reactions";
 import { displayMessage, webLink } from "./richText";
 import type { Message, Room } from "./protocol";
 import { linkStyle, palette as c } from "./theme";
-import { Action, authorName, Avatar, Icon, MentionBadge, Tip, Tool } from "./ui";
+import { Action, authorName, Avatar, Icon, Tip, Tool } from "./ui";
 import type { Workspace } from "./workspace";
 
 function formatShortTime(ts?: number) {
@@ -40,41 +41,12 @@ function ThreadBody(p: { text: string; w: Workspace; openUser?: (username: strin
     const result = await openUrl(safe).catch(() => ({ opened: false }));
     if (!result.opened) p.w.error.set({ key: "error.openLink" });
   }
-  function renderCustom(node: TextViewCustomNode) {
-    if (node.name !== "mention") return <Text style={{ color: c().text }}>{node.text ?? ""}</Text>;
-    const kind = node.attributes?.kind === "channel" ? "channel" : "user";
-    const value = node.attributes?.value ?? "";
-    const press =
-      kind === "user" && value !== "all" && value !== "here" && p.openUser
-        ? () => p.openUser!(value)
-        : kind === "channel"
-          ? () => {
-              const target = p.w
-                .rooms()
-                .find(
-                  (r) =>
-                    r.slug?.toLowerCase() === value.toLowerCase() ||
-                    r.name.toLowerCase() === value.toLowerCase(),
-                );
-              if (target) p.w.select(target.id);
-            }
-          : undefined;
-    return (
-      <MentionBadge
-        kind={kind}
-        value={value}
-        selfUsername={p.w.me.profile.username}
-        displayName={kind === "user" ? p.w.displayNameOf(value) : undefined}
-        onPress={press}
-      />
-    );
-  }
   return (
     <TextView
       document={displayMessage(p.text)}
       links="report"
       onLinkPress={(e) => void open(e.url)}
-      renderCustom={renderCustom}
+      renderCustom={(node) => <MessageInline node={node} w={p.w} openUser={p.openUser} />}
       selectable
       styles={{
         root: { fontSize: 13, lineHeight: 20, color: c().text },

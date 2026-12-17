@@ -21,7 +21,17 @@ import { canPostInRoom } from "./permissions";
 import { reason, type Message, type Room, type RoomMember, type UserProfileInfo } from "./protocol";
 import { displayMessage, webLink } from "./richText";
 import { linkStyle, palette as c } from "./theme";
-import { Action, authorName, Avatar, Icon, PresenceDot, RoleBadge, Tool, type Glyph } from "./ui";
+import {
+  Action,
+  authorName,
+  Avatar,
+  Icon,
+  PresenceDot,
+  RoleBadge,
+  Tool,
+  userLocalTime,
+  type Glyph,
+} from "./ui";
 import type { Workspace } from "./workspace";
 
 export type RoomTool =
@@ -832,19 +842,11 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
   let alive = true;
   useMountDismiss(p.close, 20);
 
-  const presenceAtOpen = p.w.peerPresenceByUsername(p.username);
-  void p.w.client
-    .userInfo(p.username)
+  void p.w
+    .getUserProfile(p.username)
     .then((data) => {
       if (!alive) return;
       info.set(data);
-      if (p.w.peerPresenceByUsername(p.username) !== presenceAtOpen) return;
-      p.w.recordPeerPresence({
-        id: data.id,
-        username: data.username,
-        status: data.status,
-        text: data.statusText,
-      });
     })
     .catch((e: unknown) => {
       if (alive) error.set(reason(e));
@@ -965,19 +967,9 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
               <If when={u().utcOffset !== undefined || u().email}>
                 <View style={{ gap: 4 }}>
                   <If when={u().utcOffset !== undefined}>
-                    {() => {
-                      const offset = u().utcOffset!;
-                      const localMs = Date.now() + offset * 3_600_000;
-                      const dt = new Date(localMs);
-                      const hh = String(dt.getUTCHours()).padStart(2, "0");
-                      const mm = String(dt.getUTCMinutes()).padStart(2, "0");
-                      const sign = offset >= 0 ? "+" : "";
-                      return (
-                        <Text testID="user-card-localtime" style={{ fontSize: 12, color: c().muted }}>
-                          {t("userCard.localTime", { time: `${hh}:${mm} (UTC${sign}${offset})` })}
-                        </Text>
-                      );
-                    }}
+                    <Text testID="user-card-localtime" style={{ fontSize: 12, color: c().muted }}>
+                      {t("userCard.localTime", { time: userLocalTime(u().utcOffset!) })}
+                    </Text>
                   </If>
                   <If when={u().email}>
                     <Text style={{ fontSize: 12, color: c().muted }}>{u().email}</Text>

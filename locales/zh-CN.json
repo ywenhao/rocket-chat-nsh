@@ -362,6 +362,7 @@
   },
   "userCard": {
     "title": "用户资料",
+    "fullProfile": "完整资料",
     "message": "发私信",
     "noBio": "暂无简介",
     "loading": "正在加载资料…",

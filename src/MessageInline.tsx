@@ -1,0 +1,219 @@
+import { cleanup, signal, Text, View, windowSize } from "nsh";
+import { HoverCard, type TextViewCustomNode } from "nsh/base";
+import { t } from "nsh/i18n";
+import { noticeText, type Notice } from "./language";
+import { useDismiss } from "./overlay";
+import { reason, type UserProfileInfo } from "./protocol";
+import { linkStyle, palette as c } from "./theme";
+import { Avatar, Icon, MentionBadge, PresenceDot, RoleBadge, userLocalTime } from "./ui";
+import type { Workspace } from "./workspace";
+
+const detailRow = { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 20 } as const;
+
+function MentionProfile(p: {
+  w: Workspace;
+  username: string;
+  openProfile?: (username: string) => void;
+  close: () => void;
+}) {
+  const info = signal<UserProfileInfo | null>(null);
+  const error = signal<Notice | null>(null);
+  const startingDm = signal(false);
+  const username = () => info()?.username ?? p.username;
+  const name = () => info()?.name ?? p.w.displayNameOf(p.username) ?? p.username;
+  const presence = () => p.w.peerPresenceByUsername(username()) ?? info();
+  const roles = () => p.w.roomRolesOf(info()?.id ?? "");
+  const isSelf = () => username().toLowerCase() === p.w.me.profile.username.toLowerCase();
+  let alive = true;
+  cleanup(() => {
+    alive = false;
+  });
+  void p.w.getUserProfile(p.username).then(
+    (profile) => {
+      if (alive) info.set(profile);
+    },
+    (e: unknown) => {
+      if (alive) error.set(reason(e));
+    },
+  );
+
+  async function startDm() {
+    if (startingDm()) return;
+    startingDm.set(true);
+    try {
+      await p.w.openDirectWith(username());
+      if (alive) p.close();
+    } catch (e) {
+      if (alive) error.set(reason(e));
+    } finally {
+      if (alive) startingDm.set(false);
+    }
+  }
+
+  return (
+    <View
+      testID="mention-user-card"
+      accessibilityLabel={t("userCard.title")}
+      style={{ padding: 16, gap: 12 }}
+    >
+      <View style={{ ...detailRow, minHeight: 36, gap: 8 }}>
+        <Avatar name={name()} src={p.w.avatarOf(username())} size={36} square />
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <If when={presence()}>{(state) => <PresenceDot status={state().status} />}</If>
+            <Text
+              style={{
+                flex: 1,
+                minWidth: 0,
+                fontSize: 15,
+                fontWeight: 700,
+                color: c().ink,
+                numberOfLines: 1,
+              }}
+            >
+              {name()}
+            </Text>
+          </View>
+          <If when={presence()}>
+            {(state) => (
+              <Text style={{ fontSize: 13, color: c().muted, numberOfLines: 1 }}>
+                {state().statusText || t(`presence.${state().status}`)}
+              </Text>
+            )}
+          </If>
+        </View>
+      </View>
+      <View style={{ gap: 4 }}>
+        <View style={detailRow}>
+          <Icon name="at" size={15} />
+          <Text style={{ flex: 1, minWidth: 0, fontSize: 13, color: c().text, numberOfLines: 1 }}>
+            {username()}
+          </Text>
+        </View>
+        <If when={roles().length > 0}>
+          <View style={detailRow}>
+            <Icon name="shield" size={15} />
+            <RoleBadge label={roles().join(", ")} roles={roles()} />
+          </View>
+        </If>
+        <If when={info()?.utcOffset !== undefined}>
+          <View style={detailRow}>
+            <Icon name="clock" size={15} />
+            <Text testID="mention-user-localtime" style={{ fontSize: 13, color: c().text }}>
+              {userLocalTime(info()!.utcOffset!)}
+            </Text>
+          </View>
+        </If>
+        <If when={p.openProfile}>
+          <View
+            role="link"
+            testID="mention-user-full-profile"
+            onPress={() => p.openProfile?.(username())}
+            style={{ ...detailRow, alignSelf: "flex-start", cursor: "pointer" }}
+          >
+            <Icon name="link" size={15} />
+            <Text style={{ ...linkStyle(), fontSize: 13 }}>{t("userCard.fullProfile")}</Text>
+          </View>
+        </If>
+      </View>
+      <If when={!info() || error()}>
+        <Text style={{ fontSize: 12, color: error() ? c().accent : c().muted }}>
+          {error() ? noticeText(error()) : t("userCard.loading")}
+        </Text>
+      </If>
+      <If when={info() && !isSelf()}>
+        <View
+          role="button"
+          testID="mention-user-dm"
+          disabled={startingDm() || p.w.cachedOffline() || p.w.status() === "expired"}
+          onPress={() => void startDm()}
+          style={{
+            ...detailRow,
+            height: 29,
+            justifyContent: "center",
+            borderRadius: 5,
+            backgroundColor: c().roleBg,
+            cursor: "pointer",
+          }}
+          hoverStyle={{ backgroundColor: c().border }}
+          disabledStyle={{ opacity: 0.45 }}
+        >
+          <Icon name="chat" size={13} />
+          <Text style={{ fontSize: 12, fontWeight: 600, color: c().text }}>{t("userCard.message")}</Text>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+export function MessageInline(p: {
+  node: TextViewCustomNode;
+  w: Workspace;
+  openUser?: (username: string) => void;
+}) {
+  if (p.node.name !== "mention") return <Text style={{ color: c().text }}>{p.node.text ?? ""}</Text>;
+  const kind = p.node.attributes?.kind === "channel" ? "channel" : "user";
+  const value = p.node.attributes?.value ?? "";
+
+  if (kind === "channel" || !value || value === "all" || value === "here") {
+    function openChannel() {
+      const slug = value.toLowerCase();
+      const target = p.w
+        .rooms()
+        .find((room) => room.slug?.toLowerCase() === slug || room.name.toLowerCase() === slug);
+      if (target) p.w.select(target.id);
+    }
+    return (
+      <MentionBadge
+        kind={kind}
+        value={value}
+        selfUsername={p.w.me.profile.username}
+        onPress={kind === "channel" ? openChannel : undefined}
+      />
+    );
+  }
+
+  const open = signal(false);
+  const close = () => open.set(false);
+  useDismiss(open, close, 18);
+  function openProfile(username: string) {
+    close();
+    p.openUser?.(username);
+  }
+
+  return (
+    <HoverCard
+      open={open()}
+      onOpenChange={(event) => open.set(event.open)}
+      openDelay={350}
+      placement="top"
+      align="start"
+      offset={5}
+      margin={8}
+      popupStyle={{
+        width: Math.min(400, windowSize().width - 16),
+        backgroundColor: c().paper,
+        borderRadius: 9,
+        borderWidth: 1,
+        borderColor: c().border,
+        boxShadow: "0 4px 16px #11182724",
+      }}
+      trigger={
+        <MentionBadge
+          kind="user"
+          value={value}
+          selfUsername={p.w.me.profile.username}
+          showTooltip={false}
+          onPress={p.openUser ? () => openProfile(value) : undefined}
+        />
+      }
+    >
+      <MentionProfile
+        w={p.w}
+        username={value}
+        openProfile={p.openUser ? openProfile : undefined}
+        close={close}
+      />
+    </HoverCard>
+  );
+}

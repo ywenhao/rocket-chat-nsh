@@ -52,6 +52,7 @@ const paths = {
   check: "M5 12L10 17L20 6",
   calendar: "M5 5H19Q21 5 21 7V19Q21 21 19 21H5Q3 21 3 19V7Q3 5 5 5ZM7 3V7M17 3V7M3 10H21",
   clock: "M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12ZM12 6V12L16 15",
+  shield: "M12 2L21 6V11C21 16 17 20 12 22C7 20 3 16 3 11V6Z",
   leaf: "M4 18C0 8 12 2 21 3C21 13 16 23 5 20M3 22L16 9",
   burger: "M3 9C4 1 20 1 21 9ZM3 12H21M3 15Q5 13 7 15T11 15T15 15T19 15H21M3 18H21Q21 21 18 21H6Q3 21 3 18Z",
   ball: "M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12ZM12 7L17 10L15 15H9L7 10ZM12 2V7M2.6 9L7 10M17 10L21.4 9M9 15L6 20M15 15L18 20",
@@ -406,11 +407,19 @@ export function authorName(message: { uid?: string; author?: string }, me: { id:
   return message.uid === me.id ? me.name : message.author || t("message.systemAuthor");
 }
 
+export function userLocalTime(offset: number) {
+  const local = new Date(Date.now() + offset * 3_600_000);
+  const hours = String(local.getUTCHours()).padStart(2, "0");
+  const minutes = String(local.getUTCMinutes()).padStart(2, "0");
+  const sign = offset >= 0 ? "+" : "";
+  return `${hours}:${minutes} (UTC${sign}${offset})`;
+}
+
 export function MentionBadge(p: {
   kind: "user" | "channel";
   value: string;
   selfUsername: string;
-  displayName?: string;
+  showTooltip?: boolean;
   onPress?: () => void;
 }) {
   const isAll = p.kind === "user" && p.value === "all";
@@ -419,13 +428,7 @@ export function MentionBadge(p: {
   const isSelf =
     p.kind === "user" && !!p.selfUsername && p.value.toLowerCase() === p.selfUsername.toLowerCase();
   const label = isAll ? "all" : isHere ? "here" : p.kind === "user" ? "@" + p.value : "#" + p.value;
-  const tipText = isAll
-    ? t("mention.allTooltip")
-    : isHere
-      ? t("mention.hereTooltip")
-      : p.kind === "user" && p.displayName && p.displayName !== p.value
-        ? `${p.displayName} (@${p.value})`
-        : label;
+  const tipText = isAll ? t("mention.allTooltip") : isHere ? t("mention.hereTooltip") : label;
   const bg = isSpecial ? c().mentionAllBg : isSelf ? c().tint : p.kind === "user" ? c().info : c().panel;
   const fg = isSpecial
     ? c().mentionAllText
@@ -439,7 +442,7 @@ export function MentionBadge(p: {
       testID={"mention-" + p.kind + "-" + p.value}
       role={p.onPress ? "button" : undefined}
       copyText={(p.kind === "user" ? "@" : "#") + p.value}
-      tooltip={<Tip text={tipText} placement="top" delay={200} />}
+      tooltip={p.showTooltip !== false ? <Tip text={tipText} placement="top" delay={200} /> : undefined}
       onPress={p.onPress}
       style={{
         paddingHorizontal: 4,

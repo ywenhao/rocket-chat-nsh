@@ -45,6 +45,7 @@ import {
   type Room,
   type SlashCommandItem,
   type Status,
+  type UserProfileInfo,
 } from "./protocol";
 
 export interface WorkspaceHooks {
@@ -84,6 +85,7 @@ export class Workspace {
   private reactionNamesFetched = new Map<string, string>();
   private reactionNamesPending = new Set<string>();
   private readonly knownNames = new Map<string, string>();
+  private readonly userProfiles = new Map<string, { request: Promise<UserProfileInfo>; expiresAt: number }>();
   private serverMetaLoaded = false;
   private draftTimer?: number;
   private readonly identity;
@@ -801,6 +803,7 @@ export class Workspace {
         if (status === "reconnecting" || status === "expired") workspace.activity.leave();
         workspace.status.set(status);
         if (status === "expired") {
+          workspace.userProfiles.clear();
           clearTimeout(workspace.cacheTimer);
           clearTimeout(workspace.draftTimer);
           void clearWorkspaceCache(workspace.key);
@@ -2170,6 +2173,47 @@ export class Workspace {
     return undefined;
   }
 
+  async getUserProfile(username: string): Promise<UserProfileInfo> {
+    if (this.disposed || this.status() === "expired") {
+      throw new RequestError(0, "error.network");
+    }
+    const key = username.trim();
+    const cached = this.userProfiles.get(key);
+    if (cached && cached.expiresAt > Date.now()) return cached.request;
+    this.userProfiles.delete(key);
+    const presenceAtRequest = this.peerPresenceByUsername(username);
+    const entry: { request: Promise<UserProfileInfo>; expiresAt: number } = {
+      expiresAt: Infinity,
+      request: this.client.userInfo(username).then(
+        (profile) => {
+          entry.expiresAt = Date.now() + 60_000;
+          if (
+            this.userProfiles.get(key) === entry &&
+            this.peerPresenceByUsername(profile.username) === presenceAtRequest
+          ) {
+            this.recordPeerPresence({
+              id: profile.id,
+              username: profile.username,
+              status: profile.status,
+              text: profile.statusText,
+            });
+          }
+          return profile;
+        },
+        (error: unknown) => {
+          if (this.userProfiles.get(key) === entry) this.userProfiles.delete(key);
+          throw error;
+        },
+      ),
+    };
+    this.userProfiles.set(key, entry);
+    if (this.userProfiles.size > 64) {
+      const oldest = this.userProfiles.keys().next().value;
+      if (oldest !== undefined) this.userProfiles.delete(oldest);
+    }
+    return entry.request;
+  }
+
   async loadReactionNames(message: Message) {
     if (this.disposed || this.cachedOffline() || this.status() === "expired" || !message.reactions) return;
     const entries = Object.entries(message.reactions);
@@ -2447,6 +2491,7 @@ export class Workspace {
 
   close() {
     this.disposed = true;
+    this.userProfiles.clear();
     ++this.generation;
     clearTimeout(this.refreshTimer);
     clearTimeout(this.cacheTimer);

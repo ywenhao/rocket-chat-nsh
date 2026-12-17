@@ -362,6 +362,7 @@
   },
   "userCard": {
     "title": "User profile",
+    "fullProfile": "Full profile",
     "message": "Direct message",
     "noBio": "No bio",
     "loading": "Loading profile…",
