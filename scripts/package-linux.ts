@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import config from "../nsh.json" with { type: "json" };
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const { id, name } = config;
+const { id, name, version } = config;
 const basename = "rocketchatnsh";
 const slug = "rocket-chat-nsh";
 const out = join(root, "dist");
@@ -39,6 +39,9 @@ for (const extension of [".desktop", ".metainfo.xml"]) {
 // Rename the extracted folder to a space-free slug so desktop Exec/Icon paths need no quoting.
 renameSync(staged, dir);
 rmSync(join(out, name + ".tar.gz"), { force: true });
+const arch = process.arch === "x64" ? "x86_64" : process.arch === "arm64" ? "aarch64" : process.arch;
+const updateArchive = `${name.replace(/[^a-z0-9]/gi, "-")}-${version}-linux-${arch}.tar.gz`;
+rmSync(join(out, updateArchive), { force: true });
 
 // NSH created its archive before the renames.
 execFileSync("tar", ["-czf", slug + ".tar.gz", "--", slug], { cwd: out, stdio: "inherit" });

@@ -1,7 +1,8 @@
 import { cleanup, Clipboard, computed, openUrl, Scroll, signal, Text, View, windowSize } from "nsh";
-import { Dialog, Input, TextView } from "nsh/base";
+import { Dialog, Input, Progress, TextView } from "nsh/base";
 import { openPath, revealPath } from "nsh/desktop";
 import { t } from "nsh/i18n";
+import { downloadUpdate, installAndRestart, type UpdateProgress } from "nsh/updater";
 import config from "../nsh.json";
 import type { DeepLinkTarget } from "./deeplink";
 import {
@@ -16,7 +17,15 @@ import {
 import { saveAttachment } from "./export";
 import { formatBytes } from "./images";
 import { noticeText, type ErrorKey, type Notice } from "./language";
-import { clearLogs, filterLogs, formatLogsText, logEntries, type LogCategory, type LogLevel } from "./logger";
+import {
+  clearLogs,
+  filterLogs,
+  formatLogsText,
+  logEntries,
+  logEvent,
+  type LogCategory,
+  type LogLevel,
+} from "./logger";
 import { dialogMotion, Spinner } from "./motion";
 import { useMountDismiss } from "./overlay";
 import { reason } from "./protocol";
@@ -241,6 +250,7 @@ export function DownloadsDialog(p: { close: () => void }) {
 export function DiagnosticsDialog(p: {
   workspaces: Workspace[];
   initialTab?: "logs" | "server" | "about";
+  beforeRestart: () => Promise<void>;
   close: () => void;
 }) {
   const tab = signal<"logs" | "server" | "about">(p.initialTab ?? "logs");
@@ -252,15 +262,25 @@ export function DiagnosticsDialog(p: {
   const exportedPath = signal("");
   const notice = signal<Notice | null>(null);
   const channel = signal<UpdateChannel>("stable");
+  const phase = signal<"idle" | "downloading" | "ready" | "installing">("idle");
+  const progress = signal<UpdateProgress | null>(null);
+  const percent = computed(() => {
+    const value = progress();
+    return value?.total ? Math.round((value.received / value.total) * 100) : undefined;
+  });
   let channelSelected = false;
   let alive = true;
   let copyTimer: number | undefined;
   let exportAbort: AbortController | undefined;
-  useMountDismiss(p.close, 25);
+  let updateAbort: AbortController | undefined;
+  useMountDismiss(() => {
+    if (phase() !== "installing") p.close();
+  }, 25);
   cleanup(() => {
     alive = false;
     clearTimeout(copyTimer);
     exportAbort?.abort();
+    updateAbort?.abort();
   });
   void loadUpdateChannel().then((saved) => {
     if (alive && !channelSelected) channel.set(saved);
@@ -269,6 +289,7 @@ export function DiagnosticsDialog(p: {
   const checking = signal(false);
   const update = signal<UpdateResult | null>(null);
   const updateError = signal("");
+  const busyUpdate = () => checking() || phase() === "downloading" || phase() === "installing";
 
   const filtered = computed(() =>
     filterLogs(logEntries(), { level: level(), category: category(), query: query() }),
@@ -313,8 +334,11 @@ export function DiagnosticsDialog(p: {
   }
 
   async function checkUpdates() {
-    if (checking()) return;
+    if (busyUpdate()) return;
+    channelSelected = true;
     checking.set(true);
+    update.set(null);
+    phase.set("idle");
     updateError.set("");
     try {
       const res = await checkAppUpdate(config.version, channel());
@@ -323,6 +347,59 @@ export function DiagnosticsDialog(p: {
       if (alive) updateError.set(e instanceof Error ? e.message : String(e));
     } finally {
       if (alive) checking.set(false);
+    }
+  }
+
+  function selectUpdateChannel(next: UpdateChannel) {
+    if (busyUpdate() || next === channel()) return;
+    channelSelected = true;
+    channel.set(next);
+    update.set(null);
+    phase.set("idle");
+    updateError.set("");
+    saveUpdateChannel(next);
+  }
+
+  async function downloadAvailableUpdate() {
+    if (busyUpdate() || phase() !== "idle" || update()?.status !== "available" || !update()?.canInstall)
+      return;
+    const controller = new AbortController();
+    updateAbort = controller;
+    phase.set("downloading");
+    progress.set(null);
+    updateError.set("");
+    try {
+      await downloadUpdate(
+        (value) => {
+          if (alive && !controller.signal.aborted) progress.set(value);
+        },
+        { signal: controller.signal },
+      );
+      if (alive && !controller.signal.aborted) phase.set("ready");
+    } catch (error) {
+      if (alive && !controller.signal.aborted) {
+        logEvent("warn", "app", `Update download failed: ${String(error)}`);
+        updateError.set(t("update.downloadFailed"));
+      }
+    } finally {
+      if (updateAbort === controller) updateAbort = undefined;
+      if (alive && phase() === "downloading") phase.set("idle");
+    }
+  }
+
+  async function restartWithUpdate() {
+    if (phase() !== "ready") return;
+    phase.set("installing");
+    updateError.set("");
+    try {
+      await p.beforeRestart();
+      await installAndRestart();
+    } catch (error) {
+      if (alive) {
+        logEvent("warn", "app", `Update install failed: ${String(error)}`);
+        phase.set("ready");
+        updateError.set(t("update.installFailed"));
+      }
     }
   }
 
@@ -335,6 +412,8 @@ export function DiagnosticsDialog(p: {
       testID="diagnostics-dialog"
       animation="none"
       accessibilityLabel={t("diagnostics.title")}
+      closeOnEscape={phase() !== "installing"}
+      closeOnBackdropPress={phase() !== "installing"}
       onOpenChange={({ open }) => {
         if (!open) p.close();
       }}
@@ -364,7 +443,13 @@ export function DiagnosticsDialog(p: {
         >
           {t("diagnostics.title")}
         </Text>
-        <Tool id="diag-close" icon="close" label={t("message.cancel")} action={p.close} />
+        <Tool
+          id="diag-close"
+          icon="close"
+          label={t("message.cancel")}
+          disabled={phase() === "installing"}
+          action={p.close}
+        />
       </View>
       <View
         style={{
@@ -552,26 +637,20 @@ export function DiagnosticsDialog(p: {
                 id="update-channel-stable"
                 primary={channel() === "stable"}
                 label={t("update.stable")}
-                action={() => {
-                  channelSelected = true;
-                  channel.set("stable");
-                  saveUpdateChannel("stable");
-                }}
+                disabled={busyUpdate()}
+                action={() => selectUpdateChannel("stable")}
               />
               <Action
                 id="update-channel-pre"
                 primary={channel() === "prerelease"}
                 label={t("update.prerelease")}
-                action={() => {
-                  channelSelected = true;
-                  channel.set("prerelease");
-                  saveUpdateChannel("prerelease");
-                }}
+                disabled={busyUpdate()}
+                action={() => selectUpdateChannel("prerelease")}
               />
               <Action
                 id="update-check"
                 primary
-                disabled={checking()}
+                disabled={busyUpdate()}
                 label={t(checking() ? "update.checking" : "update.check")}
                 action={() => void checkUpdates()}
               />
@@ -604,21 +683,69 @@ export function DiagnosticsDialog(p: {
                     />
                   </If>
                   <If when={u().status === "available"}>
-                    <View style={row}>
-                      <Action
-                        id="update-download"
-                        primary
-                        label={t("update.openRelease")}
-                        action={() => openSafeUrl(u().url)}
-                      />
-                      <Action
-                        id="update-skip"
-                        label={t("update.skip")}
-                        action={() => {
-                          skipUpdateVersion(u().latestVersion);
-                          update.set({ ...u(), status: "skipped" });
-                        }}
-                      />
+                    <If when={phase() === "downloading"}>
+                      <Progress
+                        testID="update-progress"
+                        value={percent()}
+                        indeterminate={percent() === undefined}
+                        indicatorClass={percent() === undefined ? "w-1/3" : undefined}
+                        trackStyle={{ height: 6, backgroundColor: c().border, borderRadius: 3 }}
+                        indicatorStyle={{ height: 6, backgroundColor: c().accent, borderRadius: 3 }}
+                        accessibilityLabel={t("update.downloading")}
+                      >
+                        <Text style={{ fontSize: 12, color: c().muted }}>
+                          {percent() === undefined
+                            ? t("update.downloading")
+                            : t("update.progress", { percent: percent()! })}
+                        </Text>
+                      </Progress>
+                    </If>
+                    <If when={phase() === "ready" || phase() === "installing"}>
+                      <Text style={{ fontSize: 12, color: c().muted }}>{t("update.ready")}</Text>
+                    </If>
+                    <View style={{ ...row, flexWrap: "wrap" }}>
+                      <If when={u().canInstall && phase() === "idle"}>
+                        <Action
+                          id="update-download"
+                          primary
+                          label={t("update.download")}
+                          action={() => void downloadAvailableUpdate()}
+                        />
+                      </If>
+                      <If when={phase() === "downloading"}>
+                        <Action
+                          id="update-cancel"
+                          label={t("message.cancel")}
+                          action={() => updateAbort?.abort()}
+                        />
+                      </If>
+                      <If when={phase() === "ready" || phase() === "installing"}>
+                        <Action
+                          id="update-install"
+                          primary
+                          disabled={phase() === "installing"}
+                          label={t(phase() === "installing" ? "update.installing" : "update.install")}
+                          action={() => void restartWithUpdate()}
+                        />
+                      </If>
+                      <If when={!busyUpdate()}>
+                        <Action
+                          id={u().canInstall ? "update-release" : "update-download"}
+                          primary={!u().canInstall}
+                          label={t("update.openRelease")}
+                          action={() => openSafeUrl(u().url)}
+                        />
+                        <Action
+                          id="update-skip"
+                          label={t("update.skip")}
+                          action={() => {
+                            skipUpdateVersion(u().latestVersion);
+                            update.set({ ...u(), status: "skipped" });
+                            phase.set("idle");
+                            updateError.set("");
+                          }}
+                        />
+                      </If>
                     </View>
                   </If>
                 </View>

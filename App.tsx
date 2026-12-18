@@ -40,9 +40,9 @@ import { Chat } from "./src/Chat";
 import { groupSidebarRooms, HomeView, Sidebar, SignIn, TabStrip, Toolbar } from "./src/Navigation";
 import { setupNotifications } from "./src/notifications";
 import { dismissTopOverlay, hasOpenDialog } from "./src/overlay";
-import { reason, RequestError, type SpotlightResult } from "./src/protocol";
+import { reason, RequestError, type Message, type SpotlightResult } from "./src/protocol";
 import { clearQueuedMessages } from "./src/queue";
-import { UserCardDialog, type RoomTool } from "./src/RoomPanels";
+import { ServerSearchPanel, UserCardDialog, type RoomTool } from "./src/RoomPanels";
 import { RoomDialog, type RoomDialogTab } from "./src/Rooms";
 import { loadSessions, persistSessions, type SavedSession } from "./src/sessions";
 import { palette as c, useAppearance } from "./src/theme";
@@ -85,6 +85,9 @@ function App() {
   const dirProfile = signal<string | null>(null);
   const pendingDeepLink = signal<DeepLinkTarget | null>(null);
   const roomTool = signal<RoomTool>(null);
+  const workspaceSearch = signal<string | null>(null);
+  const showWorkspaceSearch = signal(false);
+  const searchHit = signal<Message | null>(null);
   const page = signal<AccountPage | null>(null);
   const modalOpen = () =>
     hasOpenDialog() ||
@@ -95,6 +98,7 @@ function App() {
       showAdmin() ||
       showDownloads() ||
       showDiagnostics() ||
+      showWorkspaceSearch() ||
       dirProfile() ||
       pendingDeepLink()
     );
@@ -106,6 +110,7 @@ function App() {
     else if (dirProfile()) dirProfile.set(null);
     else if (showAdmin()) showAdmin.set(false);
     else if (showDirectory()) showDirectory.set(false);
+    else if (showWorkspaceSearch()) showWorkspaceSearch.set(false);
     else if (page()) page.set(null);
     else if (creatingRoom()) creatingRoom.set(false);
     else if (account()) account.set(false);
@@ -138,10 +143,12 @@ function App() {
     if (compact !== narrow()) showSidebar.set(null);
     compact = narrow();
   });
-  const compactExport = () => roomTool() !== null && roomTool() !== "more" && windowSize().width < 925;
+  const compactExport = () =>
+    (showWorkspaceSearch() || (roomTool() !== null && roomTool() !== "more")) && windowSize().width < 925;
   const visible = () => !compactExport() && (showSidebar() ?? !narrow());
   function revealSidebar() {
     if (compactExport()) roomTool.set(null);
+    showWorkspaceSearch.set(false);
     showSidebar.set(true);
   }
   let search: InputRef | undefined;
@@ -289,7 +296,10 @@ function App() {
       const key = item.base + "|" + item.uid;
       if (!seen.has(key)) active.push(item);
     }
-    void persistSessions(active, current()?.key);
+    return persistSessions(active, current()?.key);
+  }
+  async function saveBeforeRestart() {
+    await Promise.all([saveState(), ...spaces().map((workspace) => workspace.flushDrafts())]);
   }
   const idle = setupIdle(spaces);
   const hooks: WorkspaceHooks = {
@@ -309,6 +319,9 @@ function App() {
       showDirectory.set(false);
       dirProfile.set(null);
       showAdmin.set(false);
+      if (current() !== workspace) workspaceSearch.set(null);
+      showWorkspaceSearch.set(false);
+      searchHit.set(null);
       current.set(workspace);
       adding.set(false);
       account.set(false);
@@ -316,7 +329,7 @@ function App() {
       query.set("");
       showSidebar.set(null);
     });
-    if (persist && workspace) saveState();
+    if (persist && workspace) void saveState();
   }
   function add(workspace: Workspace) {
     workspace.attachHooks(hooks);
@@ -340,7 +353,7 @@ function App() {
     const remaining = spaces().filter((other) => other !== w);
     spaces.set(remaining);
     if (current() === w) activate(remaining[0] ?? null, false);
-    saveState();
+    void saveState();
     void w.client.logout().catch(() => warning.set({ key: "error.logout" }));
   }
   function logout() {
@@ -355,7 +368,7 @@ function App() {
     animateLayout();
     [list[idx], list[next]] = [list[next], list[idx]];
     spaces.set(list);
-    saveState();
+    void saveState();
   }
   function handleDeepLink(target: DeepLinkTarget, confirmed = false) {
     logEvent("info", "deeplink", `Received deep link for ${target.base}`);
@@ -385,10 +398,35 @@ function App() {
     if (!id || !active) return;
     showHome.set(false);
     roomTool.set(null);
+    showWorkspaceSearch.set(false);
+    searchHit.set(null);
     active.select(id);
     notifications.clearRoom(active.key, id);
     query.set("");
     if (narrow()) showSidebar.set(false);
+  }
+  function toggleWorkspaceSearch() {
+    if (showWorkspaceSearch()) {
+      showWorkspaceSearch.set(false);
+      return;
+    }
+    const text = query().trim();
+    batch(() => {
+      roomTool.set(null);
+      if (workspaceSearch() === null || text) workspaceSearch.set(text);
+      query.set("");
+      showWorkspaceSearch.set(true);
+    });
+  }
+  function openSearchHit(message: Message) {
+    const room = current()
+      ?.rooms()
+      .find((r) => r.id === message.rid);
+    if (!room || room.encrypted) return;
+    batch(() => {
+      choose(room.id);
+      searchHit.set(message);
+    });
   }
   function go(by: number) {
     const active = current();
@@ -405,6 +443,8 @@ function App() {
       showDirectory.set(false);
       dirProfile.set(null);
       showAdmin.set(false);
+      showWorkspaceSearch.set(false);
+      searchHit.set(null);
       account.set(false);
       page.set(null);
       loginInitial.set(initial);
@@ -472,7 +512,7 @@ function App() {
         }
         restoring.set(false);
       });
-      if (expired) saveState();
+      if (expired) void saveState();
     })
     .finally(() => {
       if (mounted && restoring()) restoring.set(false);
@@ -529,6 +569,7 @@ function App() {
         if (target) handleDeepLink(target);
       })
     : () => {};
+  const stopQuit = isAvailable ? Application.on("quit", () => saveState()) : () => {};
 
   // Stagger-reconnect all workspaces & flush pending outbox when network returns or system wakes
   let wasOffline = false;
@@ -565,6 +606,7 @@ function App() {
     while (reconnectTimers.length) clearTimeout(reconnectTimers.pop());
     stopUrlScheme();
     stopSecondInstance();
+    stopQuit();
     mounted = false;
     for (const w of spaces()) w.close();
   });
@@ -663,6 +705,8 @@ function App() {
                 if (value) revealSidebar();
               }}
               open={submitSearch}
+              messageSearchOpen={showWorkspaceSearch()}
+              openMessageSearch={toggleWorkspaceSearch}
               onSearchKeyDown={handleSearchKeyDown}
               onRef={(ref) => {
                 search = ref;
@@ -800,10 +844,21 @@ function App() {
                       tool={roomTool}
                       hide={tray.escape}
                       blocked={modalOpen()}
-                      canAutoRead={!!tray.inForeground() && !page()}
+                      canAutoRead={!!tray.inForeground() && !page() && !showWorkspaceSearch()}
+                      searchHit={searchHit()}
+                      consumeSearchHit={() => searchHit.set(null)}
                     />
                   )}
                 </Each>
+                <If when={workspaceSearch() !== null}>
+                  <ServerSearchPanel
+                    w={active()}
+                    open={showWorkspaceSearch()}
+                    initialQuery={workspaceSearch() ?? ""}
+                    close={() => showWorkspaceSearch.set(false)}
+                    onJump={openSearchHit}
+                  />
+                </If>
               </View>
             </View>
           </View>
@@ -816,6 +871,7 @@ function App() {
         <DiagnosticsDialog
           workspaces={spaces()}
           initialTab={diagnosticsTab()}
+          beforeRestart={saveBeforeRestart}
           close={() => showDiagnostics.set(false)}
         />
       </If>

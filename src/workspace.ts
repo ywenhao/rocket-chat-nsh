@@ -24,7 +24,7 @@ import {
 import { clearQueuedMessages, loadQueuedMessages, saveQueuedMessages, type QueuedMessage } from "./queue";
 import { reactionGlyph, toggleReactionMap } from "./reactions";
 import { messageDocument, messageSource } from "./richText";
-import type { SavedSession } from "./sessions";
+import type { ReadingPosition, SavedSession } from "./sessions";
 import type { Notice } from "./language";
 import {
   Client,
@@ -92,6 +92,7 @@ export class Workspace {
   private profileRequest = 0;
   private statusVersion = 0;
   readonly loading = signal(false);
+  readonly historyReady = signal(false);
   readonly error = signal<Notice | null>(null);
   readonly previous = signal("");
   readonly draft = signal<RichNodeJSON | null>(null);
@@ -146,6 +147,7 @@ export class Workspace {
   private pendingThreads = new Set<string>();
   private flushingOutbox = false;
   private threadRequest = 0;
+  private threadOffset = 0;
   private threadListRequest = 0;
   private readonly avatars = signal<Record<string, string>>({});
   private readonly avatarFetched = new Set<string>();
@@ -157,6 +159,8 @@ export class Workspace {
   private roomRequest = 0;
   private refreshTimer?: number;
   private reading = new Map<string, Promise<void>>();
+  private readingPositions = new Map<string, ReadingPosition>();
+  private readingTimer?: number;
   // Keep an explicit unread flag while the user stays in that room.
   private manuallyUnreadRoomId = "";
   private disposed = false;
@@ -221,17 +225,20 @@ export class Workspace {
     if (this.disposed || this.status() === "expired") return;
     this.syncDraftRoomIds();
     clearTimeout(this.draftTimer);
-    this.draftTimer = setTimeout(() => {
-      if (this.disposed || this.status() === "expired") return;
-      const snapshot = new Map(this.drafts);
-      const currentRid = this.selected();
-      const currentDraft = this.draft();
-      if (currentRid && !this.editing()) {
-        if (currentDraft) snapshot.set(currentRid, currentDraft);
-        else snapshot.delete(currentRid);
-      }
-      saveWorkspaceDrafts(this.key, snapshot, this.threadDrafts, this.encryptedRoomIds());
-    }, 350);
+    this.draftTimer = setTimeout(() => void this.flushDrafts(), 350);
+  }
+
+  async flushDrafts() {
+    clearTimeout(this.draftTimer);
+    if (this.disposed || this.status() === "expired") return;
+    const snapshot = new Map(this.drafts);
+    const currentRid = this.selected();
+    const currentDraft = this.draft();
+    if (currentRid && !this.editing()) {
+      if (currentDraft) snapshot.set(currentRid, currentDraft);
+      else snapshot.delete(currentRid);
+    }
+    await saveWorkspaceDrafts(this.key, snapshot, this.threadDrafts, this.encryptedRoomIds());
   }
 
   async loadServerMeta() {
@@ -339,6 +346,7 @@ export class Workspace {
       ++this.jumpRequest;
       ++this.threadListRequest;
       this.loading.set(false);
+      this.historyReady.set(false);
       this.threadListLoading.set(false);
       this.historicalJump.set(false);
       this.cancelQuote();
@@ -521,16 +529,21 @@ export class Workspace {
     clearTimeout(this.cacheTimer);
     this.cacheTimer = setTimeout(() => {
       if (this.disposed || this.status() === "expired") return;
-      const room = this.room();
-      const next = buildWorkspaceCache(
-        this.rooms(),
-        this.cache,
-        room ? { id: room.id, encrypted: room.encrypted, messages: this.items() } : undefined,
-        this.siteName(),
-      );
-      this.cache = next;
-      void saveWorkspaceCache(this.key, next);
+      void saveWorkspaceCache(this.key, this.snapshotCache());
     }, 300);
+  }
+
+  private snapshotCache() {
+    const room = this.room();
+    this.cache = buildWorkspaceCache(
+      this.rooms(),
+      this.cache,
+      room
+        ? { id: room.id, encrypted: room.encrypted, messages: this.items(), checkpoint: this.lastHistory }
+        : undefined,
+      this.siteName(),
+    );
+    return this.cache;
   }
 
   private async refreshPermissions() {
@@ -676,7 +689,26 @@ export class Workspace {
       username: this.me.profile.username,
       name: this.me.name,
       roomId: this.selected() || undefined,
+      readingPositions: this.readingPositions.size ? Object.fromEntries(this.readingPositions) : undefined,
     };
+  }
+
+  readingPosition(rid: string) {
+    return this.readingPositions.get(rid);
+  }
+
+  rememberReadingPosition(rid: string, position: ReadingPosition | null) {
+    if (this.disposed || this.status() === "expired" || this.selected() !== rid) return;
+    const previous = this.readingPositions.get(rid);
+    if (position) {
+      if (previous?.messageId === position.messageId && previous.offset === position.offset) return;
+      this.readingPositions.set(rid, position);
+    } else if (!this.readingPositions.delete(rid)) return;
+    if (this.readingTimer !== undefined) return;
+    this.readingTimer = setTimeout(() => {
+      this.readingTimer = undefined;
+      if (!this.disposed && this.status() !== "expired") this.hooks?.onSessionChange?.();
+    }, 160);
   }
 
   attachHooks(hooks: WorkspaceHooks) {
@@ -751,9 +783,11 @@ export class Workspace {
     initialRoomId?: string,
     hooks?: WorkspaceHooks,
     offlineCache?: WorkspaceCache,
+    readingPositions?: SavedSession["readingPositions"],
   ) {
     const workspace = new Workspace(new URL(client.base).host, me, client);
     workspace.hooks = hooks;
+    if (readingPositions) workspace.readingPositions = new Map(Object.entries(readingPositions));
     const cached = offlineCache ?? (await loadWorkspaceCache(workspace.key).catch(() => null));
     workspace.cache = cached;
     if (cached?.siteName) workspace.siteName.set(cached.siteName);
@@ -790,7 +824,7 @@ export class Workspace {
       if (!encrypted.has(entry.rid)) workspace.threadDrafts.set(tmid, entry);
     }
     if (workspace.drafts.size !== drafts.length || workspace.threadDrafts.size !== replies.length) {
-      saveWorkspaceDrafts(workspace.key, workspace.drafts, workspace.threadDrafts, encrypted);
+      void saveWorkspaceDrafts(workspace.key, workspace.drafts, workspace.threadDrafts, encrypted);
     }
     workspace.outbox.set(restoredQueue.filter((item) => !encrypted.has(item.rid)));
     if (workspace.outbox().length !== restoredQueue.length) {
@@ -829,7 +863,7 @@ export class Workspace {
             })
             .catch(() => {});
           const refreshed = workspace.refreshRooms(true);
-          if (wasOffline) void workspace.load();
+          if (connectedBefore || wasOffline) void workspace.load();
           void Promise.all([refreshed, profile, permissions]).then(([ok]) => {
             if (ok) void workspace.flushOutboxOnReconnect();
           });
@@ -857,12 +891,7 @@ export class Workspace {
         workspace.receive([m]);
       },
       deletedMessage: (id) => {
-        if (workspace.disposed || !id) return;
-        workspace.removed.add(id);
-        if (workspace.editing()?.id === id) workspace.cancelEdit();
-        workspace.items.update((list) => list.filter((m) => m.id !== id));
-        workspace.threadItems.update((list) => list.filter((m) => m.id !== id));
-        workspace.scheduleCacheSave();
+        if (!workspace.disposed && id) workspace.receiveDeletions([id]);
       },
       threadMessage: (m) => {
         if (workspace.removed.has(m.id)) return;
@@ -917,7 +946,7 @@ export class Workspace {
     const client = Client.fromSession(base, saved.uid, saved.token);
     try {
       const me = await client.me();
-      return await Workspace.connect(client, me, saved.roomId, hooks);
+      return await Workspace.connect(client, me, saved.roomId, hooks, undefined, saved.readingPositions);
     } catch (error) {
       if (error instanceof RequestError && error.status === 401) {
         const wsKey = base + "|" + saved.uid;
@@ -942,7 +971,14 @@ export class Workspace {
           presence: "offline",
           statusText: "",
         };
-        return await Workspace.connect(client, offlineMe, saved.roomId, hooks, cached);
+        return await Workspace.connect(
+          client,
+          offlineMe,
+          saved.roomId,
+          hooks,
+          cached,
+          saved.readingPositions,
+        );
       }
       throw error;
     }
@@ -1092,30 +1128,46 @@ export class Workspace {
     const id = this.selected();
     const accepted = messages.filter((m) => m.rid === id && !this.removed.has(m.id));
     if (!accepted.length) return;
-    this.items.set(mergeMessages(this.items(), accepted, id));
+    const merged = mergeMessages(this.items(), accepted, id);
+    this.items.set(merged);
     const currentThread = this.activeThread();
-    if (currentThread) {
-      const updatedRoot = accepted.find((m) => m.id === currentThread.id);
+    if (currentThread && accepted.some((m) => m.id === currentThread.id)) {
+      const updatedRoot = merged.find((m) => m.id === currentThread.id);
       if (updatedRoot) this.activeThread.set(updatedRoot);
     }
     this.scheduleCacheSave();
   }
 
   private receiveThreadReply(reply: Message) {
-    if (!reply.tmid || reply.rid !== this.selected()) return;
+    if (!reply.tmid || reply.rid !== this.selected() || this.removed.has(reply.id)) return;
     if (this.activeThread()?.id === reply.tmid) {
       this.threadItems.set(mergeMessages(this.threadItems(), [reply], reply.rid));
     }
   }
 
+  private receiveDeletions(ids: string[]) {
+    for (const id of ids) this.removed.add(id);
+    if (this.removed.has(this.editing()?.id ?? "")) this.cancelEdit();
+    if (this.removed.has(this.activeThread()?.id ?? "")) this.closeThread();
+    this.items.update((list) => list.filter((m) => !this.removed.has(m.id)));
+    this.threadItems.update((list) => list.filter((m) => !this.removed.has(m.id)));
+    this.threadList.update((list) => list.filter((m) => !this.removed.has(m.id)));
+    this.scheduleCacheSave();
+  }
+
   select(id: string, notifySession = true) {
-    if (this.disposed || (id && !this.rooms().some((r) => r.id === id))) return;
+    if (this.disposed || this.status() === "expired" || (id && !this.rooms().some((r) => r.id === id)))
+      return;
     const old = this.selected();
     if (old === id) return;
     this.manuallyUnreadRoomId = "";
     this.activity.leave();
     this.cancelEdit();
     const previousRoom = this.room();
+    if (previousRoom) {
+      this.snapshotCache();
+      this.scheduleCacheSave();
+    }
     const draft = this.draft();
     if (draft && previousRoom) this.drafts.set(old, draft);
     else this.drafts.delete(old);
@@ -1128,7 +1180,6 @@ export class Workspace {
     this.threadRequest++;
     this.threadListRequest++;
     this.removed.clear();
-    this.lastHistory = 0;
     this.file.set(null);
     this.fileCaption.set("");
     this.extraFiles.set([]);
@@ -1137,10 +1188,17 @@ export class Workspace {
     this.clearThreadTyping();
     const targetRoom = this.rooms().find((r) => r.id === id);
     const cachedItems = targetRoom && !targetRoom.encrypted ? (this.cache?.messages[id] ?? []) : [];
+    this.lastHistory = this.cache?.checkpoints?.[id] ?? 0;
+    if (!this.lastHistory && cachedItems.length) {
+      // Old caches have no checkpoint. Reconcile from their earliest retained message.
+      const oldest = cachedItems.find((m) => m.time > 0);
+      this.lastHistory = oldest?.time ?? 0;
+    }
     batch(() => {
       this.error.set(null);
       this.selected.set(id);
       this.loading.set(false);
+      this.historyReady.set(false);
       this.sending.set(this.pending.has(id));
       this.previous.set("");
       this.items.set(cachedItems);
@@ -1195,6 +1253,10 @@ export class Workspace {
       if (!manuallyUnread?.unread && !manuallyUnread?.alert) this.manuallyUnreadRoomId = "";
       const previousEncrypted = this.encryptedRoomIds();
       this.rooms.set(rooms);
+      const roomIds = new Set(rooms.map((room) => room.id));
+      for (const rid of this.readingPositions.keys()) {
+        if (!roomIds.has(rid)) this.readingPositions.delete(rid);
+      }
       const encrypted = this.encryptedRoomIds();
       // A vanished encrypted room must never become eligible for the plaintext draft store.
       for (const rid of previousEncrypted) {
@@ -1237,11 +1299,12 @@ export class Workspace {
 
   async load(older = false) {
     const room = this.room();
-    if (!room || this.disposed || this.status() === "expired") return;
+    if (!room || this.disposed || this.status() === "expired" || this.cachedOffline()) return;
     if (room.encrypted && !this.e2e.hasRoomKey(room.id)) return;
     const cursor = older ? this.previous() : "";
     if (older && (!cursor || this.loading())) return;
     const generation = ++this.generation;
+    const isCurrent = () => generation === this.generation && this.status() !== "expired";
     this.loading.set(true);
     this.error.set(null);
     try {
@@ -1249,22 +1312,35 @@ export class Workspace {
       // event must not advance it past edits or deletions missed offline.
       const since = this.lastHistory;
       const result = await this.client.history(room.id, cursor);
-      if (generation !== this.generation) return;
-      const changes = !older && since ? await this.client.changes(room.id, since) : null;
-      if (generation !== this.generation) return;
-      if (changes?.deleted.length) {
-        for (const id of changes.deleted) this.removed.add(id);
-        this.items.update((items) => items.filter((m) => !this.removed.has(m.id)));
-        if (this.removed.has(this.editing()?.id ?? "")) this.cancelEdit();
-      }
+      if (!isCurrent()) return;
+      const changes = !older && since ? await this.client.changes(room.id, since, isCurrent) : null;
+      if (!isCurrent()) return;
       const rawIncoming = result.messages.concat(changes?.updated || []);
       const incoming = room.encrypted ? await this.decryptBatch(room.id, rawIncoming) : rawIncoming;
-      if (generation !== this.generation) return;
-      this.receive(incoming);
-      if (!older) {
-        for (const m of incoming) this.lastHistory = Math.max(this.lastHistory, m.updated);
-      }
-      if (older || !since) this.previous.set(result.previous);
+      const root = this.activeThread()?.id;
+      const rawReplies = root ? (changes?.replies.filter((m) => m.tmid === root) ?? []) : [];
+      const replies =
+        room.encrypted && rawReplies.length ? await this.decryptBatch(room.id, rawReplies) : rawReplies;
+      if (!isCurrent()) return;
+      batch(() => {
+        if (changes?.deleted.length) this.receiveDeletions(changes.deleted);
+        this.receive(incoming);
+        if (root && this.activeThread()?.id === root && replies.length) {
+          this.threadItems.update((items) =>
+            mergeMessages(
+              items,
+              replies.filter((m) => !this.removed.has(m.id)),
+              room.id,
+            ),
+          );
+        }
+        if (older || !this.historyReady()) this.previous.set(result.previous);
+        if (!older) {
+          this.lastHistory = Math.max(since, result.checkpoint);
+          this.historyReady.set(true);
+        }
+        this.scheduleCacheSave();
+      });
     } catch (e) {
       if (generation === this.generation) this.error.set(reason(e));
     } finally {
@@ -1274,9 +1350,16 @@ export class Workspace {
 
   async loadMessageContext(msgId: string): Promise<boolean> {
     const room = this.room();
-    if (!room || this.disposed || !msgId || (room.encrypted && !this.roomE2EReady(room))) return false;
-    if (this.items().some((m) => m.id === msgId)) return true;
+    if (
+      !room ||
+      this.disposed ||
+      this.status() === "expired" ||
+      !msgId ||
+      (room.encrypted && !this.roomE2EReady(room))
+    )
+      return false;
     const request = ++this.jumpRequest;
+    if (this.items().some((m) => m.id === msgId)) return true;
     try {
       const target = await this.client.getMessage(msgId);
       if (
@@ -1291,13 +1374,50 @@ export class Workspace {
       const context = await this.client.historyAround(room.id, target.id).catch(() => [target]);
       const combined = context.some((m) => m.id === target.id) ? context : [...context, target];
       const finalList = room.encrypted ? await this.decryptBatch(room.id, combined) : combined;
-      if (this.disposed || request !== this.jumpRequest || this.selected() !== room.id) return false;
+      if (
+        this.disposed ||
+        this.status() === "expired" ||
+        request !== this.jumpRequest ||
+        this.selected() !== room.id
+      )
+        return false;
       this.receive(finalList);
       this.historicalJump.set(true);
       return this.items().some((m) => m.id === msgId);
     } catch {
       return false;
     }
+  }
+
+  async findReadingAnchor(position: ReadingPosition) {
+    const room = this.room();
+    if (!room) return;
+    const target = this.loadMessageContext(position.messageId);
+    const request = this.jumpRequest;
+    if (await target) return position.messageId;
+    const isCurrent = () =>
+      !this.disposed &&
+      this.status() !== "expired" &&
+      this.selected() === room.id &&
+      request === this.jumpRequest;
+    if (!isCurrent()) return;
+    const first = this.items()[0];
+    // A deleted anchor may be older than the current page. Find the messages just before it.
+    if (position.time > 0 && (!first || first.time > position.time)) {
+      const around = await this.client
+        .history(room.id, String(Math.floor(position.time) + 1))
+        .catch(() => null);
+      if (!isCurrent()) return;
+      if (around?.messages.length) {
+        const nearby = room.encrypted ? await this.decryptBatch(room.id, around.messages) : around.messages;
+        if (!isCurrent()) return;
+        this.receive(nearby);
+        this.historicalJump.set(true);
+        return nearby.reduce((a, b) => (b.time > a.time ? b : a)).id;
+      }
+    }
+    const messages = this.items();
+    return messages.find((m) => m.time >= position.time)?.id ?? messages.at(-1)?.id;
   }
 
   async jumpToDate(dateStr: string): Promise<string | null> {
@@ -1335,6 +1455,7 @@ export class Workspace {
       this.draft.set(null);
     }
     this.drafts.delete(rid);
+    this.readingPositions.delete(rid);
     this.quotes.delete(rid);
     for (const [tmid, entry] of this.threadDrafts) {
       if (entry.rid === rid) this.threadDrafts.delete(tmid);
@@ -1835,11 +1956,12 @@ export class Workspace {
     }
   }
 
-  async openThread(root: Message) {
+  async openThread(root: Message, aroundId?: string) {
     const room = this.room();
     if (!room || this.disposed || (room.encrypted && !this.roomE2EReady(room)) || root.rid !== room.id)
       return;
     const request = ++this.threadRequest;
+    this.threadOffset = 0;
     batch(() => {
       this.activeThread.set(root);
       this.threadItems.set([]);
@@ -1848,9 +1970,10 @@ export class Workspace {
       this.threadSending.set(this.pendingThreads.has(root.id));
     });
     try {
-      const raw = await this.client.threadMessages(root.id, 0, 50);
-      const messages = room.encrypted ? await this.decryptBatch(room.id, raw) : raw;
+      const page = await this.client.threadMessages(root.id, 0, 50, aroundId);
+      const messages = room.encrypted ? await this.decryptBatch(room.id, page.messages) : page.messages;
       if (!this.disposed && request === this.threadRequest && this.activeThread()?.id === root.id) {
+        this.threadOffset = page.nextOffset;
         this.threadItems.set(
           mergeMessages(
             this.threadItems(),
@@ -1858,7 +1981,7 @@ export class Workspace {
             room.id,
           ),
         );
-        this.threadHasMore.set(raw.length >= 50);
+        this.threadHasMore.set(page.hasMore);
       }
     } catch (e) {
       if (!this.disposed && request === this.threadRequest && this.activeThread()?.id === root.id) {
@@ -1874,14 +1997,20 @@ export class Workspace {
     const root = this.activeThread();
     if (!room || !root || this.disposed || this.threadLoading() || !this.threadHasMore()) return;
     const request = ++this.threadRequest;
-    const offset = this.threadItems().length;
     this.threadLoading.set(true);
     try {
-      const raw = await this.client.threadMessages(root.id, offset, 50);
-      const messages = room.encrypted ? await this.decryptBatch(room.id, raw) : raw;
+      const page = await this.client.threadMessages(root.id, this.threadOffset, 50);
+      const messages = room.encrypted ? await this.decryptBatch(room.id, page.messages) : page.messages;
       if (!this.disposed && request === this.threadRequest && this.activeThread()?.id === root.id) {
-        this.threadItems.set(mergeMessages(this.threadItems(), messages, room.id));
-        this.threadHasMore.set(raw.length >= 50);
+        this.threadOffset = page.nextOffset;
+        this.threadItems.set(
+          mergeMessages(
+            this.threadItems(),
+            messages.filter((m) => !this.removed.has(m.id)),
+            room.id,
+          ),
+        );
+        this.threadHasMore.set(page.hasMore);
       }
     } catch (e) {
       if (!this.disposed && request === this.threadRequest && this.activeThread()?.id === root.id) {
@@ -2496,6 +2625,7 @@ export class Workspace {
     clearTimeout(this.refreshTimer);
     clearTimeout(this.cacheTimer);
     clearTimeout(this.draftTimer);
+    clearTimeout(this.readingTimer);
     this.clearThreadTyping();
     this.e2e.lock();
     this.avatarFetched.clear();

@@ -1,6 +1,12 @@
 import { Storage } from "nsh";
 import { workspaceURL } from "./protocol";
 
+export interface ReadingPosition {
+  messageId: string;
+  time: number;
+  offset: number;
+}
+
 export interface SavedSession {
   base: string;
   uid: string;
@@ -8,6 +14,7 @@ export interface SavedSession {
   username: string;
   name: string;
   roomId?: string;
+  readingPositions?: Record<string, ReadingPosition>;
 }
 
 interface SessionStore {
@@ -16,6 +23,26 @@ interface SessionStore {
 }
 
 const storageKey = "sessions";
+
+function parseReadingPositions(raw: unknown) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const positions: [string, ReadingPosition][] = [];
+  for (const [rid, entry] of Object.entries(raw)) {
+    if (!rid || !entry || typeof entry !== "object") continue;
+    const { messageId, time, offset } = entry as Partial<ReadingPosition>;
+    if (
+      typeof messageId !== "string" ||
+      !messageId ||
+      typeof time !== "number" ||
+      !Number.isFinite(time) ||
+      typeof offset !== "number" ||
+      !Number.isFinite(offset)
+    )
+      continue;
+    positions.push([rid, { messageId, time, offset }]);
+  }
+  return positions.length ? Object.fromEntries(positions) : undefined;
+}
 
 export function parseSessions(raw: string | null): SessionStore {
   if (!raw) return { sessions: [] };
@@ -52,6 +79,7 @@ export function parseSessions(raw: string | null): SessionStore {
         username: typeof entry.username === "string" ? entry.username : "",
         name: typeof entry.name === "string" ? entry.name : "",
         roomId: typeof entry.roomId === "string" && entry.roomId ? entry.roomId : undefined,
+        readingPositions: parseReadingPositions(entry.readingPositions),
       });
     }
     const active = typeof parsed.active === "string" && seen.has(parsed.active) ? parsed.active : undefined;

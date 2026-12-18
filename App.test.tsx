@@ -307,6 +307,7 @@ const routes = {
   [v1 + "rooms.history?*"]: {
     body: { messages: [{ _id: "a", rid: "one", msg: "Welcome", ts: 100, u: user }] },
   },
+  [v1 + "chat.syncMessages?*"]: { body: { result: { updated: [], deleted: [] } } },
   ["POST " + v1 + "logout"]: { status: 200, body: "" },
 } satisfies OpenOptions["network"];
 
@@ -688,6 +689,85 @@ test("refresh applies deletions even when the history page still includes the me
   await app.press("id:refresh");
   await app.waitFor("text:暂无消息");
   expect(app.texts()).not.toContain("Welcome");
+});
+
+test("reconnect drains message pages, retries a failed page, and refreshes background unread counts", async () => {
+  const original = { _id: "a", rid: "one", msg: "Old contents", ts: 100, _updatedAt: 100, u: user };
+  const deleted = { ...original, _id: "removed-offline", msg: "Deleted while offline" };
+  const latest = { ...original, _id: "latest", msg: "Latest page", ts: 600, _updatedAt: 600 };
+  const syncRequests: string[] = [];
+  let reconnected = false;
+  let failNextPage = true;
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "rooms.get"]: {
+        body: {
+          update: [
+            { _id: "one", t: "c", name: "Lobby" },
+            { _id: "bg", t: "c", name: "Background" },
+          ],
+        },
+      },
+      [v1 + "subscriptions.get"]: () => ({
+        body: { update: [{ rid: "one" }, { rid: "bg", unread: reconnected ? 8 : 0 }] },
+      }),
+      [v1 + "rooms.history?*"]: () => ({ body: { messages: reconnected ? [latest] : [original, deleted] } }),
+      [v1 + "chat.syncMessages?*"]: (req) => {
+        const params = new URL(req.url).searchParams;
+        const next = params.get("next");
+        const type = params.get("type");
+        syncRequests.push(type ? type + ":" + next : "legacy");
+        if (!type) return { body: { result: { updated: [], deleted: [{ _id: deleted._id }] } } };
+        if (type === "DELETED")
+          return { body: { result: { updated: [], deleted: [], cursor: { next: "170" } } } };
+        if (next === "99") {
+          return {
+            body: {
+              result: {
+                updated: [{ ...original, msg: "Edited while offline", _updatedAt: 200 }],
+                deleted: [],
+                cursor: { next: "200" },
+              },
+            },
+          };
+        }
+        if (next === "199" && failNextPage) {
+          failNextPage = false;
+          return { status: 503, body: { success: false } };
+        }
+        return {
+          body: {
+            result: {
+              updated: [
+                { ...latest, _id: "missed", msg: "From an intermediate page", ts: 250, _updatedAt: 250 },
+              ],
+              deleted: [],
+              cursor: { next: null },
+            },
+          },
+        };
+      },
+    },
+  });
+  await app.waitFor("text:Deleted while offline");
+  await app.setNetworkState({ kind: "none" });
+  reconnected = true;
+  await app.setNetworkState({ kind: "wifi" });
+  await app.waitFor("id:alert-copy-diag");
+  expect(app.texts()).toContain("Old contents");
+  expect(app.texts()).toContain("Deleted while offline");
+  expect(app.texts()).not.toContain("From an intermediate page");
+  await app.press("id:refresh");
+  await app.waitFor("text:From an intermediate page");
+  expect(app.texts()).toContain("Edited while offline");
+  expect(app.texts()).toContain("Latest page");
+  expect(app.texts()).not.toContain("Deleted while offline");
+  expect(app.shows("id:room-bg >> text:8")).toBe(true);
+  expect(syncRequests.filter((req) => req === "UPDATED:99")).toHaveLength(2);
+  expect(syncRequests.filter((req) => req === "UPDATED:199")).toHaveLength(2);
+  expect(syncRequests.filter((req) => req === "legacy")).toHaveLength(2);
 });
 
 test("verifies an ambiguous send by its original ID without posting twice", async () => {
@@ -3025,6 +3105,114 @@ test("runs server-side full-text search with pagination and opens member list an
   expect(createdDms).toEqual(["bob"]);
 });
 
+test("workspace message search pages across rooms and keeps the results at the same position after a jump", async () => {
+  const target = { _id: "cross-room", rid: "other", msg: "A result in another room", ts: 2900, u: user };
+  const firstPage = Array.from({ length: 25 }, (_, i) => ({
+    _id: "match-" + i,
+    rid: "one",
+    msg: "Search match " + i,
+    ts: 1000 + i * 100,
+    u: user,
+  }));
+  const last = { ...firstPage[0], _id: "more", ts: 50, msg: "Result on the second page" };
+  const requests: string[] = [];
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "rooms.get"]: {
+        body: {
+          update: [
+            { _id: "one", t: "c", name: "Lobby" },
+            { _id: "other", t: "c", name: "Release Notes" },
+            { _id: "two", t: "p", name: "Secret", encrypted: true },
+          ],
+        },
+      },
+      [v1 + "subscriptions.get"]: { body: { update: [{ rid: "one" }, { rid: "other" }, { rid: "two" }] } },
+      [v1 + "chat.search?*"]: (req) => {
+        const p = new URL(req.url).searchParams;
+        requests.push(`${p.get("roomId")}:${p.get("searchText")}:${p.get("offset")}`);
+        return {
+          body: {
+            messages: p.get("roomId") === "other" ? [target] : p.get("offset") === "0" ? firstPage : [last],
+          },
+        };
+      },
+      [v1 + "chat.getMessage?msgId=cross-room"]: { body: { message: target } },
+      [v1 + "rooms.history?*"]: (req) => ({
+        body: {
+          messages: new URL(req.url).searchParams.has("aroundId")
+            ? [target]
+            : [
+                {
+                  ...target,
+                  rid: new URL(req.url).searchParams.get("roomId"),
+                  _id: "latest-in-room",
+                  msg: "Latest",
+                  ts: 4000,
+                },
+              ],
+        },
+      }),
+    },
+  });
+  await app.type("id:search", "match");
+  await app.press("id:workspace-search-open");
+  const list = "id:workspace-search-panel-results";
+  const hit = "id:workspace-search-hit-cross-room";
+  await app.waitFor("id:workspace-search-hit-match-24");
+  expect(requests.slice().sort()).toEqual(["one:match:0", "other:match:0"]);
+  await app.wheel(list, { y: 390 });
+  await app.waitFor(hit + " >> text:Release Notes");
+  const originalY = app.layout(hit)!.y;
+  await app.press("id:workspace-search-hit-jump-cross-room");
+  await app.waitFor("id:message-cross-room");
+  expect(app.shows("id:workspace-search-panel")).toBe(false);
+  expect(app.requests().some((req) => req.url.includes("aroundId=cross-room"))).toBe(true);
+  await app.press("id:workspace-search-open");
+  await app.waitFor(hit);
+  expect(app.value("id:workspace-search-input")).toBe("match");
+  expect(Math.abs(app.layout(hit)!.y - originalY)).toBeLessThan(2);
+  await app.wheel(list, { y: 10_000 });
+  await app.press("id:workspace-search-more");
+  await app.wheel(list, { y: 500 });
+  await app.waitFor("id:workspace-search-hit-more");
+  expect(requests).toContain("one:match:25");
+});
+
+test("workspace search opens a thread around its matching reply and pages from the server offset", async () => {
+  const root = { _id: "root", rid: "one", msg: "Thread starter", ts: 100, u: user };
+  const reply = { ...root, _id: "match", tmid: "root", msg: "Matching reply", ts: 500 };
+  const next = { ...reply, _id: "next-reply", msg: "A later reply", ts: 800 };
+  const requests: string[] = [];
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: { body: { messages: [root] } },
+      [v1 + "chat.search?*"]: { body: { messages: [reply] } },
+      [v1 + "chat.getThreadMessages?*"]: (req) => {
+        const p = new URL(req.url).searchParams;
+        requests.push(p.get("aroundId") ?? p.get("offset") ?? "initial");
+        return p.has("aroundId")
+          ? { body: { messages: [reply], offset: 120, total: 122 } }
+          : { body: { messages: [next], offset: 121, total: 122 } };
+      },
+    },
+  });
+  await app.press("id:workspace-search-open");
+  await app.type("id:workspace-search-input", "Matching");
+  await app.press("id:workspace-search-go");
+  await app.press("id:workspace-search-hit-jump-match");
+  await app.waitFor("id:thread-reply-match");
+  expect(app.layout("id:thread-reply-match")?.clipped).toBe(false);
+  expect(app.shows("id:message-match")).toBe(false);
+  await app.press("id:thread-load-more");
+  await app.waitFor("id:thread-reply-next-reply");
+  expect(requests).toEqual(["match", "121"]);
+});
+
 test("shows display names for mentions and previews the right users in chat and threads", async () => {
   const bob = { _id: "u-bob", username: "bob", name: "Bob Li" };
   const shi = { _id: "u-shi", username: "heshihai", name: "何诗海" };
@@ -3204,6 +3392,51 @@ test("shows every message header and preserves short upward scrolls in the timel
   await app.press("id:refresh");
   await app.waitFor("id:message-while-reading");
   expect(Math.abs(position() - readingPosition)).toBeLessThan(1);
+});
+
+test("restart restores a historical message and the exact offset within its row", async () => {
+  const history = Array.from({ length: 100 }, (_, i) => ({
+    _id: "reading-" + i,
+    rid: "one",
+    msg: "Position " + i,
+    ts: 1000 + i * 100,
+    u: user,
+  }));
+  const network: NonNullable<OpenOptions["network"]> = {
+    ...routes,
+    [v1 + "rooms.history?*"]: { body: { messages: history.slice(0, 50) } },
+  };
+  const app = await signedIn({ clock: {}, network });
+  await app.waitFor("id:message-reading-49");
+  await app.wheel("id:timeline", { y: -1133 });
+  const storedPosition = () => JSON.parse(app.storage().sessions).sessions[0].readingPositions?.one;
+  await app.waitUntil(() => Math.abs(storedPosition()?.offset ?? 0) > 2);
+  const saved = storedPosition();
+  const row = "id:message-" + saved.messageId;
+  const relativePosition = (a: App) => a.layout(row)!.y - a.layout("id:timeline")!.y;
+  const originalPosition = relativePosition(app);
+  const storage = Object.fromEntries(
+    Object.entries(app.storage()).filter(([key]) => !key.startsWith("rocket-chat-nsh.cache.")),
+  );
+  const restarted = await desktop({
+    clock: {},
+    storage,
+    network: {
+      ...network,
+      [v1 + "chat.getMessage?*"]: (req) => ({
+        body: { message: history.find((m) => m._id === new URL(req.url).searchParams.get("msgId")) },
+      }),
+      [v1 + "rooms.history?*"]: (req) => ({
+        body: {
+          messages: new URL(req.url).searchParams.has("aroundId") ? history.slice(0, 50) : history.slice(50),
+        },
+      }),
+    },
+  });
+  await restarted.waitFor(row);
+  expect(Math.abs(relativePosition(restarted) - originalPosition)).toBeLessThan(2);
+  expect(restarted.requests().some((req) => req.url.includes("aroundId=" + saved.messageId))).toBe(true);
+  expect(restarted.shows("id:jump-latest")).toBe(true);
 });
 
 test("preserves unread messages outside the timeline viewport and clears the banner once read", async () => {
@@ -3926,6 +4159,94 @@ test("opens markdown document viewer, downloads manager, diagnostics and update 
   await app.press("id:update-skip");
   await app.waitUntil(() => !app.shows("id:update-download"));
   await app.press("id:diag-close");
+});
+
+test("downloads a stable NSH update, preserves drafts and retries an install failure", async () => {
+  const checks: unknown[] = [];
+  let downloads = 0;
+  let installs = 0;
+  const app = await signedIn({
+    clock: {},
+    modules: {
+      "nsh/updater": {
+        shellInfo: () => ({ version: config.version, nshVersion: "0.10.0", packages: false }),
+        checkForUpdate: (options: unknown) => {
+          checks.push(options);
+          return {
+            version: "9.9.9",
+            notes: "New stable release",
+            url: "https://github.com/ywenhao/rocket-chat-nsh/releases/tag/v9.9.9",
+            canInstall: true,
+            shell: false,
+          };
+        },
+        downloadUpdate: () => {
+          downloads++;
+          if (downloads === 1) throw new Error("offline");
+        },
+        installAndRestart: () => {
+          installs++;
+          if (installs === 1) throw new Error("application is locked");
+        },
+      },
+    },
+  });
+  await app.type("id:composer", "Unsent draft before updating");
+  await preferences(app);
+  await app.press("id:settings-diagnostics");
+  await app.press("id:diag-tab-about");
+  await app.press("id:update-check");
+  await app.waitFor("text:New stable release");
+  expect(checks).toEqual([{ locale: "zh-CN" }]);
+  expect(app.requests().some((request) => request.url.includes("api.github.com"))).toBe(false);
+  await app.press("id:update-download");
+  await app.waitFor("text:" + zh.update.downloadFailed);
+  expect(app.shows("id:update-install")).toBe(false);
+  await app.press("id:update-download");
+  await app.waitFor("id:update-install");
+  expect(installs).toBe(0);
+  await app.press("id:update-install");
+  await app.waitFor("text:" + zh.update.installFailed);
+  expect(JSON.stringify(app.storage())).toContain("Unsent draft before updating");
+  await app.press("id:update-install");
+  await app.waitUntil(() => installs === 2);
+  expect(downloads).toBe(2);
+});
+
+test("keeps prerelease checks and older releases available as manual downloads", async () => {
+  let nativeChecks = 0;
+  const app = await signedIn({
+    clock: {},
+    modules: {
+      "nsh/updater": {
+        shellInfo: () => ({ version: config.version, nshVersion: "0.10.0", packages: false }),
+        checkForUpdate: () => {
+          nativeChecks++;
+          throw new Error("Manifest not found");
+        },
+      },
+    },
+    network: {
+      ...routes,
+      "https://api.github.com/repos/ywenhao/rocket-chat-nsh/releases?*": {
+        body: [
+          { tag_name: "v9.9.9", prerelease: false },
+          { tag_name: "v9.10.0-beta.1", prerelease: true },
+        ],
+      },
+    },
+  });
+  await preferences(app);
+  await app.press("id:settings-diagnostics");
+  await app.press("id:diag-tab-about");
+  await app.press("id:update-check");
+  await app.waitFor("text:" + zh.update.openRelease);
+  expect(app.texts()).toContain(zh.update.available.replace("%{version}", "9.9.9"));
+  await app.press("id:update-channel-pre");
+  await app.press("id:update-check");
+  await app.waitFor("text:" + zh.update.available.replace("%{version}", "9.10.0-beta.1"));
+  expect(nativeChecks).toBe(1);
+  expect(app.texts()).toContain(zh.update.openRelease);
 });
 
 test("supports sign-in register/forgot/legal docs, security sessions/PATs/email2FA and admin console", async () => {

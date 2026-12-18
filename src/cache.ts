@@ -14,6 +14,7 @@ export interface WorkspaceCache {
   rooms: Room[];
   roomOrder: string[];
   messages: Record<string, Message[]>;
+  checkpoints?: Record<string, number>;
 }
 
 function cacheKey(workspaceKey: string) {
@@ -130,6 +131,18 @@ export function parseWorkspaceCache(raw: string | null): WorkspaceCache | null {
     const roomOrder = Array.isArray(parsed.roomOrder)
       ? parsed.roomOrder.filter((id): id is string => typeof id === "string" && !!messages[id])
       : Object.keys(messages);
+    const checkpoints = Object.fromEntries(
+      rooms.flatMap(({ id, encrypted }) => {
+        const value = parsed.checkpoints?.[id];
+        return !encrypted &&
+          typeof value === "number" &&
+          Number.isSafeInteger(value) &&
+          value > 0 &&
+          value <= 8.64e15
+          ? [[id, value]]
+          : [];
+      }),
+    );
     return {
       version: 1,
       savedAt: typeof parsed.savedAt === "number" ? parsed.savedAt : 0,
@@ -138,6 +151,7 @@ export function parseWorkspaceCache(raw: string | null): WorkspaceCache | null {
       rooms,
       roomOrder,
       messages,
+      checkpoints,
     };
   } catch {
     return null;
@@ -147,7 +161,7 @@ export function parseWorkspaceCache(raw: string | null): WorkspaceCache | null {
 export function buildWorkspaceCache(
   rooms: Room[],
   existing: WorkspaceCache | null,
-  activeRoom?: { id: string; encrypted: boolean; messages: Message[] },
+  activeRoom?: { id: string; encrypted: boolean; messages: Message[]; checkpoint?: number },
   siteName?: string,
 ): WorkspaceCache {
   const safeRooms = rooms.map((r) => sanitizeRoom(r)).filter((r): r is Room => r !== null);
@@ -190,6 +204,12 @@ export function buildWorkspaceCache(
     if (oldest) delete messages[oldest];
   }
   const cleanSiteName = (siteName ?? existing?.siteName ?? "").trim();
+  const checkpoints = Object.fromEntries(
+    safeRooms.flatMap(({ id, encrypted }) => {
+      const value = id === activeRoom?.id ? activeRoom.checkpoint : existing?.checkpoints?.[id];
+      return !encrypted && value ? [[id, value]] : [];
+    }),
+  );
   return {
     version: 1,
     savedAt: Date.now(),
@@ -197,6 +217,7 @@ export function buildWorkspaceCache(
     rooms: safeRooms,
     roomOrder: order,
     messages,
+    checkpoints,
   };
 }
 

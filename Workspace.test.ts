@@ -79,7 +79,7 @@ test("a read acknowledgement cannot clear newer unread mentions", async () => {
 
 test("failed context and date jumps leave the initial history load intact", async () => {
   const w = workspace();
-  w.client.history = async () => ({ messages: [root], previous: "older" });
+  w.client.history = async () => ({ messages: [root], previous: "older", checkpoint: root.updated });
   w.client.getMessage = async () => null;
   w.client.historyAtDate = async () => [];
   await Promise.all([w.load(), w.loadMessageContext("missing"), w.jumpToDate("2025-12-01")]);
@@ -251,7 +251,7 @@ test("uploading a thread file clears its caption and leaves the new thread alone
 
 test("a thread opened before a live reply arrives keeps that reply when history resolves", async () => {
   const w = workspace();
-  w.client.threadMessages = async () => [];
+  w.client.threadMessages = async () => ({ messages: [], nextOffset: 0, hasMore: false });
   const pending = w.openThread(root);
   const reply = { ...root, id: "live", tmid: root.id };
   w.threadItems.set([reply]);
@@ -265,7 +265,7 @@ test("locking an encrypted room clears decrypted quotes, threads and pending his
   const secret = { ...root, decrypted: true, text: "private" };
   w.e2e.hasRoomKey = () => w.roomKeyReady();
   w.roomKeyReady.set(true);
-  w.client.history = async () => ({ messages: [secret], previous: "" });
+  w.client.history = async () => ({ messages: [secret], previous: "", checkpoint: secret.updated });
   w.items.set([secret]);
   w.quote(secret);
   w.activeThread.set(secret);

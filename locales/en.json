@@ -331,6 +331,8 @@
     "pruneMessages": "Prune messages",
     "serverSearch": "Server search",
     "serverSearchHint": "Search full room history on server",
+    "workspaceSearch": "Search workspace messages",
+    "workspaceSearchHint": "Search in your workspace conversations",
     "searchAction": "Search",
     "loadMore": "Load more",
     "noPinned": "No pinned messages",
@@ -609,7 +611,15 @@
     "available": "Update available: v%{version}",
     "skipped": "Version v%{version} skipped",
     "openRelease": "Open release page",
-    "skip": "Skip version"
+    "skip": "Skip version",
+    "download": "Download update",
+    "downloading": "Downloading update…",
+    "progress": "Downloading update · %{percent}%",
+    "ready": "Update downloaded and verified.",
+    "install": "Install and restart",
+    "installing": "Installing update…",
+    "downloadFailed": "Could not download the update. Try again or open the release page.",
+    "installFailed": "Could not install the update. Try again or open the release page."
   },
   "doc": {
     "preview": "Preview",

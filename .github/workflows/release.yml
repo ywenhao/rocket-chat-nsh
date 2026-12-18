@@ -69,11 +69,13 @@ jobs:
             label: macos-arm64
             icon: Rocket Chat NSH.app/Contents/Resources/AppIcon.icns
             artifact: rocket-chat-nsh-macos-arm64.zip
+            update_archive: Rocket-Chat-NSH-*-macos-aarch64.tar.gz
           - os: macos-15-intel
             target: macos
             label: macos-x64
             icon: Rocket Chat NSH.app/Contents/Resources/AppIcon.icns
             artifact: rocket-chat-nsh-macos-x64.zip
+            update_archive: Rocket-Chat-NSH-*-macos-x86_64.tar.gz
           - os: windows-latest
             target: windows
             label: windows-x64
@@ -133,6 +135,13 @@ jobs:
           path: dist/${{ matrix.artifact }}
           if-no-files-found: error
           retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          name: updater-${{ matrix.label }}
+          path: dist/${{ matrix.update_archive }}
+          if-no-files-found: error
+          retention-days: 7
 
   release:
     needs: package
@@ -147,6 +156,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: "0.10.0"
       - uses: actions/download-artifact@v8
         with:
           path: release-assets
@@ -154,7 +169,7 @@ jobs:
       - name: Generate SHA-256 checksums
         working-directory: release-assets
         run: |
-          sha256sum rocket-chat-nsh-* > SHA256SUMS.txt
+          sha256sum rocket-chat-nsh-* Rocket-Chat-NSH-*-macos-*.tar.gz > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Generate release notes with git-cliff
         id: changelog
@@ -162,6 +177,10 @@ jobs:
         with:
           config: cliff.toml
           args: --latest --strip header
+      - name: Generate NSH update manifest
+        env:
+          RELEASE_NOTES: ${{ steps.changelog.outputs.content }}
+        run: node scripts/update-manifest.ts release-assets
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
@@ -170,5 +189,7 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             release-assets/rocket-chat-nsh-*
+            release-assets/Rocket-Chat-NSH-*-macos-*.tar.gz
+            release-assets/latest.json
             release-assets/SHA256SUMS.txt
           fail_on_unmatched_files: true

@@ -371,6 +371,8 @@ export function Toolbar(p: {
   toggle: () => void;
   onRef: (ref: InputRef) => void;
   open: () => void;
+  messageSearchOpen: boolean;
+  openMessageSearch: () => void;
   onSearchKeyDown?: (e: { key: string }) => void;
   go: (by: number) => void;
   refresh: () => void;
@@ -644,6 +646,15 @@ export function Toolbar(p: {
           />
         </If>
       </View>
+      <Tool
+        id="workspace-search-open"
+        rail
+        label={t("room.workspaceSearch")}
+        icon="chat"
+        active={p.messageSearchOpen}
+        tooltipPlacement="bottom"
+        action={p.openMessageSearch}
+      />
       <If when={windowSize().width > 780}>
         <Tool rail label={t("nav.previous")} icon="left" tooltipPlacement="bottom" action={() => p.go(-1)} />
         <Tool rail label={t("nav.next")} icon="right" tooltipPlacement="bottom" action={() => p.go(1)} />

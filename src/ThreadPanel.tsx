@@ -98,6 +98,7 @@ function ThreadReplyRow(p: {
   w: Workspace;
   room: Room;
   reply: Message;
+  focused?: boolean;
   openUser?: (username: string) => void;
   onEdit: (m: Message) => void;
 }) {
@@ -130,6 +131,9 @@ function ThreadReplyRow(p: {
   return (
     <View
       testID={"thread-reply-" + p.reply.id}
+      ref={(ref) => {
+        if (p.focused) ref.reveal({ vertical: "nearest", animated: false });
+      }}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
       style={{
@@ -139,6 +143,7 @@ function ThreadReplyRow(p: {
         paddingHorizontal: 6,
         paddingVertical: 5,
         borderRadius: 7,
+        backgroundColor: p.focused ? c().tint : undefined,
       }}
       hoverStyle={{ backgroundColor: c().panel }}
     >
@@ -358,6 +363,7 @@ export function ThreadPanel(p: {
   room: Room;
   close: () => void;
   onJumpRoot?: (id: string) => void;
+  focusedReply?: string | null;
   openUser?: (username: string) => void;
 }) {
   const draft = signal("");
@@ -408,12 +414,12 @@ export function ThreadPanel(p: {
 
   effect(() => {
     const count = p.w.threadItems().length;
-    if (count > lastReplyCount) {
-      lastReplyCount = count;
-      queueMicrotask(() => threadScroll?.scrollToEnd?.({ animated: true }));
-    } else {
-      lastReplyCount = count;
+    if (count > lastReplyCount && !p.focusedReply) {
+      queueMicrotask(() => {
+        if (!p.focusedReply) threadScroll?.scrollToEnd?.({ animated: true });
+      });
     }
+    lastReplyCount = count;
   });
 
   cleanup(() => {
@@ -766,6 +772,7 @@ export function ThreadPanel(p: {
                     w={p.w}
                     room={p.room}
                     reply={reply()}
+                    focused={p.focusedReply === reply().id}
                     openUser={p.openUser}
                     onEdit={(m) => {
                       if (locked()) return;

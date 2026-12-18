@@ -956,6 +956,7 @@ export class Client {
     data?: object,
     verification?: Verification,
     methodOverride?: "GET" | "POST" | "DELETE",
+    onHeaders?: (headers: Headers) => void,
   ): Promise<T> {
     const headers = this.authHeaders();
     if (verification) {
@@ -981,6 +982,7 @@ export class Client {
         body: upload ? data : data ? JSON.stringify(data) : undefined,
         signal: path === "v1/logout" ? timeout : AbortSignal.any([this.abort.signal, timeout]),
       });
+      onHeaders?.(response.headers);
       text = await response.text();
     } catch {
       throw new RequestError(0, "error.network");
@@ -1241,13 +1243,19 @@ export class Client {
     return Array.isArray(threads) ? threads.map(decodeMessage) : [];
   }
 
-  async threadMessages(tmid: string, offset = 0, count = 50) {
+  async threadMessages(tmid: string, offset = 0, count = 50, aroundId?: string) {
     const params = new URLSearchParams({ tmid, count: String(count) });
-    if (offset > 0) params.set("offset", String(offset));
-    const { messages } = await this.request<{ messages: WireMessage[] }>(
+    if (aroundId) params.set("aroundId", aroundId);
+    else if (offset > 0) params.set("offset", String(offset));
+    const page = await this.request<{ messages: WireMessage[]; offset?: number; total?: number }>(
       "v1/chat.getThreadMessages?" + params.toString(),
     );
-    return Array.isArray(messages) ? messages.map(decodeMessage) : [];
+    const messages = Array.isArray(page.messages) ? page.messages.map(decodeMessage) : [];
+    const nextOffset = (page.offset ?? offset) + messages.length;
+    const hasMore =
+      messages.length > 0 &&
+      (typeof page.total === "number" ? nextOffset < page.total : messages.length >= count);
+    return { messages, nextOffset, hasMore };
   }
 
   followMessage(mid: string) {
@@ -1297,8 +1305,9 @@ export class Client {
       "v1/chat.search?" + params.toString(),
     );
     const messages = Array.isArray(res.messages) ? res.messages.map(decodeMessage) : [];
-    const total = typeof res.total === "number" ? res.total : offset + messages.length;
-    return { messages, hasMore: offset + messages.length < total && messages.length >= count };
+    const hasMore =
+      typeof res.total === "number" ? offset + messages.length < res.total : messages.length >= count;
+    return { messages, hasMore: messages.length > 0 && hasMore };
   }
 
   async roomRoles(rid: string): Promise<RoomRoleEntry[]> {
@@ -1610,24 +1619,94 @@ export class Client {
   async history(rid: string, previous?: string) {
     const params = new URLSearchParams({ roomId: rid, count: "50" });
     if (previous) params.set("previous", previous);
+    const started = Date.now();
+    let checkpoint = 0;
     const result = await this.request<{ messages: WireMessage[]; cursor?: { previous?: string } }>(
       "v1/rooms.history?" + params.toString(),
+      undefined,
+      undefined,
+      undefined,
+      (headers) => {
+        const serverTime = Date.parse(headers.get("date") ?? "");
+        // Use the server clock even for rooms whose latest page is empty. Subtract the
+        // round trip so the checkpoint cannot run past the start of the history request.
+        if (Number.isFinite(serverTime))
+          checkpoint = Math.max(0, serverTime - Math.max(0, Date.now() - started));
+      },
     );
+    if (!checkpoint) {
+      for (const m of result.messages) {
+        if (m.rid === rid) checkpoint = Math.max(checkpoint, timestamp(m._updatedAt ?? m.ts));
+      }
+    }
     return {
       messages: result.messages.filter((m) => !m.tmid || m.tshow).map(decodeMessage),
       previous: result.cursor?.previous || "",
+      checkpoint,
     };
   }
 
-  async changes(roomId: string, since: number) {
-    const params = new URLSearchParams({ roomId, lastUpdate: new Date(since).toISOString() });
-    const { result } = await this.request<{ result: { updated: WireMessage[]; deleted: { _id: string }[] } }>(
-      "v1/chat.syncMessages?" + params.toString(),
-    );
-    return {
-      updated: result.updated.filter((m) => !m.tmid || m.tshow).map(decodeMessage),
-      deleted: result.deleted.map((m) => m._id),
+  async changes(roomId: string, since: number, isCurrent = () => true) {
+    type SyncType = "UPDATED" | "DELETED";
+    type SyncPage = {
+      updated: WireMessage[];
+      deleted: { _id: string }[];
+      cursor?: { next?: string | null };
     };
+    const start = Math.max(0, since - 1); // The server's timestamp comparisons are exclusive.
+    const page = async (params: URLSearchParams) => {
+      params.set("roomId", roomId);
+      const { result } = await this.request<{ result?: SyncPage }>("v1/chat.syncMessages?" + params);
+      if (!Array.isArray(result?.updated) || !Array.isArray(result.deleted)) {
+        throw new RequestError(0, "error.invalidResponse");
+      }
+      return result;
+    };
+    const cursorPage = (type: SyncType, next: string) =>
+      page(new URLSearchParams({ type, next, count: "50" }));
+    const legacyPage = () => page(new URLSearchParams({ lastUpdate: new Date(start).toISOString() }));
+    const decoded = (updated: WireMessage[], deleted: SyncPage["deleted"]) => ({
+      updated: updated.filter((m) => !m.tmid || m.tshow).map(decodeMessage),
+      replies: updated.filter((m) => m.tmid).map(decodeMessage),
+      deleted: [...new Set(deleted.map((m) => m._id))],
+    });
+    let initial: [SyncPage, SyncPage];
+    try {
+      initial = await Promise.all([
+        cursorPage("UPDATED", String(start)),
+        cursorPage("DELETED", String(start)),
+      ]);
+    } catch (e) {
+      if (!isCurrent()) return decoded([], []);
+      if (!(e instanceof RequestError) || (e.status !== 400 && e.status !== 404)) throw e;
+      const legacy = await legacyPage();
+      return decoded(legacy.updated, legacy.deleted);
+    }
+    let [updates, deletions] = initial;
+    if (!isCurrent()) return decoded([], []);
+    if (deletions.cursor?.next) {
+      // Rocket.Chat 9.1 sorts the trash by the original update time but advances by deletion time.
+      // Read all tombstones through lastUpdate when a deletion crosses the page boundary.
+      deletions = await legacyPage();
+    }
+    const updated = [...updates.updated];
+    const cursors = new Set<string>();
+    while (isCurrent() && updates.cursor?.next) {
+      const next = updates.cursor.next;
+      if (cursors.has(next)) {
+        // Many updates at an identical millisecond can fill a page before the cursor advances.
+        const legacy = await legacyPage();
+        return decoded(legacy.updated, legacy.deleted);
+      }
+      cursors.add(next);
+      const ms = Number(next);
+      // Include the boundary millisecond to retain messages sharing the last row's update time.
+      const cursor = Number.isSafeInteger(ms) && ms > 0 && String(ms) === next ? String(ms - 1) : next;
+      updates = await cursorPage("UPDATED", cursor);
+      for (const message of updates.updated) updated.push(message);
+    }
+    if (!isCurrent()) return decoded([], []);
+    return decoded(updated, deletions.deleted);
   }
 
   async upload(rid: string, file: File, msg: string, tmid?: string) {

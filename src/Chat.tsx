@@ -15,6 +15,7 @@ import {
   Scroll,
   signal,
   Text,
+  untracked,
   View,
   windowSize,
 } from "nsh";
@@ -2395,6 +2396,8 @@ export function Chat(p: {
   hide: () => void;
   blocked: boolean;
   canAutoRead: boolean;
+  searchHit: Message | null;
+  consumeSearchHit: () => void;
 }) {
   const info = signal(false);
   const headerWidth = signal(0);
@@ -2418,11 +2421,20 @@ export function Chat(p: {
   const dragging = signal(false);
   const highlighted = signal<string | null>(null);
   const quoteMissing = signal(false);
+  const focusedReply = signal<string | null>(null);
   const findCursor = signal(0);
   const jumpDateText = signal("");
   let timeline: ListRef | undefined;
+  const savedPosition = p.w.readingPosition(p.room.id);
+  const restoreStage = signal<"waiting" | "positioning" | "done">(savedPosition ? "waiting" : "done");
+  let restoreTarget: { id: string; offset: number } | undefined;
+  let fetchingAnchor = false;
+  let scrollDistance: number | undefined;
+  let readingRequest = 0;
+  let jumpRequest = 0;
   let highlightTimer: number | undefined;
   let quoteTimer: number | undefined;
+  let replyTimer: number | undefined;
   let alive = true;
   useDismiss(
     () => showAnnouncement(),
@@ -2489,14 +2501,16 @@ export function Chat(p: {
     deletion.set(null);
     info.set(false);
     p.w.closeThread();
+    focusedReply.set(null);
     p.tool.set("threads");
     void p.w.loadThreadsList();
   };
-  const openMessageThread = (message: Message) => {
+  const openMessageThread = (message: Message, replyId?: string) => {
     deletion.set(null);
     info.set(false);
+    focusedReply.set(replyId ?? null);
     p.tool.set("threads");
-    void p.w.openThread(message);
+    return p.w.openThread(message, replyId);
   };
   effect(() => {
     if (p.tool() === "export" && !p.w.exportAccess().allowed) closeExport();
@@ -2508,6 +2522,7 @@ export function Chat(p: {
     alive = false;
     clearTimeout(highlightTimer);
     clearTimeout(quoteTimer);
+    clearTimeout(replyTimer);
     p.w.closeThread();
     p.tool.set(null);
   });
@@ -2521,8 +2536,84 @@ export function Chat(p: {
           )
       : p.w.items();
   });
+  const preparingPosition = () =>
+    restoreStage() === "waiting" &&
+    !p.w.cachedOffline() &&
+    !p.w.error() &&
+    (!p.room.encrypted || p.w.roomKeyReady());
+  function preparePosition(id: string | undefined) {
+    if (!alive || restoreStage() !== "waiting" || !savedPosition) return;
+    if (id) {
+      const currentList = preparingPosition() ? undefined : timeline;
+      restoreTarget = { id, offset: id === savedPosition.messageId ? savedPosition.offset : 0 };
+      restoreStage.set("positioning");
+      if (currentList) restorePosition(currentList);
+    } else {
+      restoreStage.set("done");
+    }
+  }
+  function restorePosition(ref: ListRef) {
+    if (!restoreTarget) return;
+    const { id, offset } = restoreTarget;
+    restoreTarget = undefined;
+    const index = filtered().findIndex((m) => m.id === id);
+    if (index >= 0) ref.scrollToIndex({ index, viewOffset: -offset, animated: false });
+    void ref
+      .measureScrollPosition()
+      .catch(() => null)
+      .then(() => {
+        if (alive && restoreStage() === "positioning") restoreStage.set("done");
+      });
+  }
   effect(() => {
-    if (autoReadPending() || !p.canAutoRead || p.w.historicalJump() || query().trim()) return;
+    if (!savedPosition || restoreStage() !== "waiting" || p.searchHit?.rid === p.room.id) return;
+    if (p.room.encrypted && !p.w.roomKeyReady()) return;
+    if (p.w.cachedOffline()) {
+      if (p.w.items().some((m) => m.id === savedPosition.messageId)) preparePosition(savedPosition.messageId);
+      return;
+    }
+    if (!p.w.historyReady() || p.w.loading() || fetchingAnchor) return;
+    if (p.w.items().some((m) => m.id === savedPosition.messageId)) {
+      preparePosition(savedPosition.messageId);
+    } else {
+      fetchingAnchor = true;
+      void p.w.findReadingAnchor(savedPosition).then(preparePosition);
+    }
+  });
+  function captureReadingPosition() {
+    if (!timeline || restoreStage() !== "done" || query().trim() || scrollDistance === undefined) return;
+    const request = ++readingRequest;
+    if (scrollDistance <= 2) {
+      p.w.rememberReadingPosition(p.room.id, null);
+      return;
+    }
+    const ref = timeline;
+    const messages = filtered();
+    void ref
+      .measureScrollPosition()
+      .then((position) => {
+        if (!alive || request !== readingRequest || timeline !== ref || messages !== filtered() || !position)
+          return;
+        const anchor = messages[position.index];
+        if (anchor && Number.isFinite(position.offset)) {
+          p.w.rememberReadingPosition(p.room.id, {
+            messageId: anchor.id,
+            time: anchor.time,
+            offset: Math.round(position.offset * 100) / 100,
+          });
+        }
+      })
+      .catch(() => {});
+  }
+  effect(() => {
+    if (
+      autoReadPending() ||
+      !p.canAutoRead ||
+      restoreStage() !== "done" ||
+      p.w.historicalJump() ||
+      query().trim()
+    )
+      return;
     const first = firstUnreadId() ?? p.w.items().at(-1)?.id;
     if (!first || !visibleMessages().has(first)) return;
     const read = p.w.markRead();
@@ -2542,30 +2633,69 @@ export function Chat(p: {
     if (index >= 0) newBelowCount.update((n) => n + messages.length - index - 1);
   });
   function jumpTo(id: string) {
+    const request = ++jumpRequest;
     const scrollAndHighlight = () => {
       if (query().trim() && !filtered().some((m) => m.id === id)) query.set("");
-      const index = filtered().findIndex((m) => m.id === id);
-      if (index >= 0) timeline?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+      queueMicrotask(() => {
+        if (!alive || request !== jumpRequest) return;
+        const index = filtered().findIndex((m) => m.id === id);
+        if (index >= 0) timeline?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+      });
       quoteMissing.set(false);
       highlighted.set(id);
       clearTimeout(highlightTimer);
       highlightTimer = setTimeout(() => highlighted.set(null), 2500);
     };
-    if (p.w.items().some((m) => m.id === id)) {
+    const loaded = p.w.items().some((m) => m.id === id);
+    const context = p.w.loadMessageContext(id);
+    if (loaded) {
       scrollAndHighlight();
       return;
     }
-    void p.w.loadMessageContext(id).then((found) => {
-      if (!alive) return;
+    void context.then((found) => {
+      if (!alive || request !== jumpRequest) return;
       if (found) {
         scrollAndHighlight();
       } else {
-        quoteMissing.set(true);
-        clearTimeout(quoteTimer);
-        quoteTimer = setTimeout(() => quoteMissing.set(false), 3000);
+        showMissingMessage();
       }
     });
   }
+  function showMissingMessage() {
+    quoteMissing.set(true);
+    clearTimeout(quoteTimer);
+    quoteTimer = setTimeout(() => quoteMissing.set(false), 3000);
+  }
+  async function jumpToSearchHit(hit: Message) {
+    if (!hit.tmid) {
+      jumpTo(hit.id);
+      return;
+    }
+    const request = ++jumpRequest;
+    const found = await p.w.loadMessageContext(hit.tmid);
+    if (!alive || request !== jumpRequest) return;
+    const root = found ? p.w.items().find((m) => m.id === hit.tmid) : undefined;
+    if (!root) {
+      showMissingMessage();
+      return;
+    }
+    await openMessageThread(root, hit.id);
+    if (!alive || request !== jumpRequest || p.w.activeThread()?.id !== root.id || focusedReply() !== hit.id)
+      return;
+    if (!p.w.threadItems().some((m) => m.id === hit.id)) showMissingMessage();
+    clearTimeout(replyTimer);
+    replyTimer = setTimeout(() => focusedReply.set(null), 2500);
+  }
+  effect(() => {
+    const hit = p.searchHit;
+    if (!hit || hit.rid !== p.room.id || p.w.loading() || (!p.w.historyReady() && !p.w.error())) return;
+    untracked(() => {
+      restoreTarget = undefined;
+      restoreStage.set("done");
+      p.consumeSearchHit();
+      void jumpToSearchHit(hit);
+    });
+  });
   function toggleSearch() {
     if (p.blocked) return;
     query.set("");
@@ -3479,6 +3609,7 @@ export function Chat(p: {
             action={() => {
               void p.w.returnToLatest().then(() => {
                 if (!alive) return;
+                p.w.rememberReadingPosition(p.room.id, null);
                 const last = filtered().length - 1;
                 if (last >= 0) timeline?.scrollToIndex({ index: last, viewPosition: 1, animated: false });
               });
@@ -3487,12 +3618,12 @@ export function Chat(p: {
         </View>
       </If>
       <If
-        when={filtered().length > 0}
+        when={filtered().length > 0 && !preparingPosition()}
         else={
           <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12 }}>
             <Icon name={p.room.encrypted ? "lock" : "chat"} color={c().muted} size={36} />
             <Text style={{ color: c().muted, fontSize: 14 }}>
-              {p.w.loading()
+              {p.w.loading() || preparingPosition()
                 ? t("room.loading")
                 : p.room.encrypted && !p.w.roomKeyReady()
                   ? t("room.encrypted")
@@ -3519,6 +3650,7 @@ export function Chat(p: {
           <List
             ref={(ref) => {
               timeline = ref;
+              restorePosition(ref);
             }}
             each={filtered()}
             testID="timeline"
@@ -3526,7 +3658,7 @@ export function Chat(p: {
             smoothWheel
             style={{ flex: 1 }}
             estimatedItemSize={74}
-            initialScrollAtEnd
+            initialScrollAtEnd={restoreStage() !== "positioning"}
             contentStyle={{ paddingVertical: 8 }}
             maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 0, animated: false }}
             onViewableItemsChange={({ viewableItems }) => {
@@ -3535,10 +3667,13 @@ export function Chat(p: {
             scrollEventThrottle={80}
             onScroll={(e) => {
               const dist = e.contentSize.height - (e.offset.y + e.size.height);
+              scrollDistance = dist;
               const away = dist > 220;
               awayFromBottom.set(away);
               if (!away) newBelowCount.set(0);
+              captureReadingPosition();
             }}
+            onScrollEnd={captureReadingPosition}
             onLoadMoreAtStart={() => {
               if (p.w.previous() && !p.w.loading() && !query().trim()) void p.w.load(true);
             }}
@@ -3594,6 +3729,7 @@ export function Chat(p: {
               testID="jump-bottom"
               onPress={() => {
                 awayFromBottom.set(false);
+                p.w.rememberReadingPosition(p.room.id, null);
                 newBelowCount.set(0);
                 const last = filtered().length - 1;
                 if (last >= 0) timeline?.scrollToIndex({ index: last, viewPosition: 1, animated: true });
@@ -3723,6 +3859,7 @@ export function Chat(p: {
           room={p.room}
           close={closeThreads}
           onJumpRoot={jumpTo}
+          focusedReply={focusedReply()}
           openUser={(u) => selectedUser.set(u)}
         />
       </If>
@@ -3746,7 +3883,7 @@ export function Chat(p: {
           room={p.room}
           initialQuery={query()}
           close={() => p.tool.set(null)}
-          onJump={(m) => jumpTo(m.id)}
+          onJump={(m) => void jumpToSearchHit(m)}
         />
       </If>
       <If when={p.tool() === "files"}>

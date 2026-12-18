@@ -76,8 +76,7 @@ export function saveWorkspaceDrafts(
   const trimmedRooms = roomEntries.slice(-maxRoomsPerWorkspace);
   const trimmedThreads = threadEntries.slice(-maxRoomsPerWorkspace);
   if (!trimmedRooms.length && !trimmedThreads.length) {
-    void Storage.removeItem(keyFor(workspaceKey)).catch(() => {});
-    return;
+    return Storage.removeItem(keyFor(workspaceKey)).catch(() => {});
   }
   while (trimmedRooms.length || trimmedThreads.length) {
     const serialized = JSON.stringify({
@@ -85,13 +84,12 @@ export function saveWorkspaceDrafts(
       threads: Object.fromEntries(trimmedThreads),
     });
     if (serialized.length <= maxPayloadBytes) {
-      void Storage.setItem(keyFor(workspaceKey), serialized).catch(() => {});
-      return;
+      return Storage.setItem(keyFor(workspaceKey), serialized).catch(() => {});
     }
     if (trimmedThreads.length) trimmedThreads.shift();
     else trimmedRooms.shift();
   }
-  void Storage.removeItem(keyFor(workspaceKey)).catch(() => {});
+  return Storage.removeItem(keyFor(workspaceKey)).catch(() => {});
 }
 
 export function clearWorkspaceDrafts(workspaceKey: string) {

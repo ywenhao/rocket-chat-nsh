@@ -1,4 +1,5 @@
-import { Storage } from "nsh";
+import { locale, Storage } from "nsh";
+import { checkForUpdate, shellInfo } from "nsh/updater";
 import { logEvent } from "./logger";
 
 export type UpdateChannel = "stable" | "prerelease";
@@ -10,6 +11,7 @@ export interface UpdateResult {
   url: string;
   notes: string;
   prerelease: boolean;
+  canInstall?: boolean;
 }
 
 export interface ServerCompatibility {
@@ -134,10 +136,40 @@ export async function checkAppUpdate(
   channel: UpdateChannel,
   endpoint = releasesApi,
 ): Promise<UpdateResult> {
-  const key = `${channel}|${currentVersion}|${endpoint}`;
+  const language = locale();
+  const key = `${channel}|${currentVersion}|${endpoint}|${language}`;
   const existing = inflight.get(key);
   if (existing) return existing;
   const run = (async (): Promise<UpdateResult> => {
+    const installedVersion = channel === "stable" ? (await Promise.resolve(shellInfo())).version : null;
+    if (installedVersion) {
+      try {
+        const update = await checkForUpdate({ locale: language });
+        if (!update) {
+          return {
+            status: "latest",
+            currentVersion: installedVersion,
+            latestVersion: installedVersion,
+            url: releasesFallbackUrl,
+            notes: "",
+            prerelease: false,
+          };
+        }
+        const skipped = await skippedUpdateVersion();
+        return {
+          status: skipped === update.version ? "skipped" : "available",
+          currentVersion: installedVersion,
+          latestVersion: update.version,
+          url: releasesFallbackUrl + "/tag/" + encodeURIComponent("v" + update.version),
+          notes: update.notes ?? "",
+          prerelease: false,
+          canInstall: update.canInstall,
+        };
+      } catch (error) {
+        // Releases published before the native update feed still have manual downloads.
+        logEvent("warn", "app", `Native update check failed: ${String(error)}`);
+      }
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
     try {

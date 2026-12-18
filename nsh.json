@@ -3,6 +3,7 @@
   "id": "io.github.ywenhao.rocketchatnsh",
   "version": "0.3.4",
   "build": 1,
+  "updater": { "github": "ywenhao/rocket-chat-nsh" },
   "icon": {
     "linux": "assets/icon.png",
     "windows": "assets/icon.png",
