@@ -1,4 +1,5 @@
-import { mkdir, unlink, writeFile } from "fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "fs/promises";
+import type { NotificationPermission, ShowNotificationOptions } from "nsh";
 import { expect, open, test, type App, type OpenOptions, type Platform } from "nsh/test";
 import { homedir, platform as hostOS } from "os";
 import en from "./locales/en.json";
@@ -7,6 +8,7 @@ import config from "./nsh.json";
 import { displayMessage, messageDocument, messageSource, webLink } from "./src/richText";
 import { initialLanguage } from "./src/language";
 import { emailAddresses, exportAccess, exportJSON, validDates } from "./src/export";
+import type { DownloadItem } from "./src/downloads";
 import { imageURL, maxAttachmentBytes, readImage } from "./src/images";
 import { findSidebarOffscreenUnreads } from "./src/Navigation";
 import { trayFrame, trayModes } from "./src/tray";
@@ -257,21 +259,32 @@ const base = "https://chat.example.org/tenant/api/";
 const v1 = base + "v1/";
 const user = { _id: "me", username: "sample" };
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-const imagePath = "/file-upload/thumb-id/hello%20world.png";
+// The network stub sends text bodies as UTF-8. This GIF survives that round trip.
+const fixtureGif = "R0lGODlhAQABAAAAACwAAAAAAQABAMKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAkQBADs=";
+const imageResponse = {
+  headers: { "content-type": "image/gif" },
+  body: new TextDecoder().decode(Buffer.from(fixtureGif, "base64")),
+};
+const imagePath = "/file-upload/thumb-id/hello%20world.gif";
 const imageAddress = "https://chat.example.org/tenant" + imagePath;
+const originalImagePath = "/file-upload/original-id/hello%20world.gif";
+const originalImageAddress = "https://chat.example.org/tenant" + originalImagePath;
 const photo = {
   _id: "photo",
   rid: "one",
   ts: 400,
   u: user,
-  file: { _id: "original-id", name: "hello world.png", type: "image/png" },
+  file: { _id: "original-id", name: "hello world.gif", type: "image/gif" },
   attachments: [
     {
       type: "file",
-      title: "hello world.png",
+      title: "hello world.gif",
+      title_link: originalImagePath,
+      title_link_download: true,
       image_url: imagePath,
       image_preview: png,
-      image_type: "image/png",
+      image_type: "image/gif",
+      image_size: 3912,
       image_dimensions: { width: 960, height: 480 },
     },
   ],
@@ -443,6 +456,7 @@ test("stages an attachment only after Send and confirms it in the same room", as
 
 test("image attachments prefer the server thumbnail and keep encrypted files private", async () => {
   const image = decodeMessage(photo).images![0];
+  expect(image).toMatchObject({ downloadUrl: originalImagePath, size: 3912 });
   expect([image.url, image.width, image.height, image.preview]).toEqual([
     imagePath,
     360,
@@ -450,9 +464,12 @@ test("image attachments prefer the server thumbnail and keep encrypted files pri
     "data:image/png;base64," + png,
   ]);
   expect(decodeMessage({ ...photo, t: "e2e" }).images).toBe(undefined);
-  expect(decodeMessage({ ...photo, attachments: [] }).images![0].url).toBe(
-    "/file-upload/original-id/hello%20world.png",
-  );
+  expect(decodeMessage({ ...photo, attachments: [] }).images![0].url).toBe(originalImagePath);
+  const nonDownloadable = decodeMessage({
+    ...photo,
+    attachments: [{ ...photo.attachments[0], title_link_download: false }],
+  }).images![0];
+  expect(nonDownloadable.downloadUrl).toBe(null);
   const small = decodeMessage({
     ...photo,
     attachments: [
@@ -549,8 +566,10 @@ test("collapsed or manual images wait for consent and stop loading on room chang
   await login(app);
   await app.waitFor("id:image-toggle");
   expect(app.shows("id:image-frame")).toBe(false);
+  expect(app.shows("id:image-download")).toBe(true);
   await app.press("id:image-toggle");
   await app.waitFor("id:image-load");
+  expect(app.shows("id:image-download")).toBe(true);
   expect(app.texts()).toContain(en.image.load);
   expect(app.requests().every((r) => r.url.startsWith(base))).toBe(true);
   await app.setViewport(620, 540);
@@ -563,6 +582,46 @@ test("collapsed or manual images wait for consent and stop loading on room chang
   await app.press("id:room-two");
   expect(app.shows("id:image-frame")).toBe(false);
   expect(app.requests().filter((r) => r.url === imageAddress)).toHaveLength(1);
+});
+
+test("image header downloads the original while the thumbnail is collapsed", async () => {
+  const bytes = Buffer.from(fixtureGif, "base64");
+  const app = await signedIn({
+    network: {
+      ...routes,
+      [v1 + "me"]: { body: { ...user, settings: { preferences: { collapseMediaByDefault: true } } } },
+      [v1 + "rooms.history?*"]: { body: { messages: [photo] } },
+      [imageAddress]: imageResponse,
+      [originalImageAddress]: imageResponse,
+    },
+  });
+  const savedImage = () =>
+    (JSON.parse(app.storage()["downloadsHistory:v1"] ?? "[]") as DownloadItem[]).find(
+      (entry) => entry.name === photo.file.name && entry.status === "completed",
+    );
+  await app.waitFor("id:image-download");
+  expect(app.texts()).toContain("(3.8 KB)");
+  expect(app.shows("id:image-frame")).toBe(false);
+  try {
+    await app.press("id:image-download");
+    await app.waitUntil(() => !!savedImage()?.path);
+    expect(app.shows("id:image-frame")).toBe(false);
+    expect(app.shows("id:image-lightbox")).toBe(false);
+    const requests = app.requests().filter((request) => request.url.includes("/file-upload/"));
+    expect(requests.map((request) => request.url)).toEqual([originalImageAddress]);
+    expect(Object.values(requests[0].headers)).toContain("fixture-only");
+    expect(Object.values(requests[0].headers)).toContain("me");
+    expect(savedImage()!.size).toBe(bytes.byteLength);
+    expect(Buffer.from(await readFile(savedImage()!.path!)).toString("base64")).toBe(fixtureGif);
+
+    await app.press("id:image-toggle");
+    await app.waitFor("id:image-open");
+    await app.press("id:image-open");
+    await app.waitFor("id:image-lightbox");
+  } finally {
+    const path = savedImage()?.path;
+    if (path) await unlink(path).catch(() => {});
+  }
 });
 
 test("external and unsupported images retain the filename without any file request", async () => {
@@ -585,7 +644,7 @@ test("external and unsupported images retain the filename without any file reque
     },
   });
   await login(app);
-  await app.waitFor("text:hello world.png");
+  await app.waitFor("text:" + photo.file.name);
   expect(app.texts()).toContain("test.svg");
   expect(app.shows("id:image-frame")).toBe(false);
   expect(app.requests().every((r) => r.url.startsWith(base))).toBe(true);
@@ -1086,6 +1145,7 @@ test("empty text, whitespace and empty formatting never submit or change the com
 
 test("rich toolbar sends Rocket.Chat marks and blocks from visible text", async () => {
   const { app, sent } = await richChat();
+  expect(app.shows("id:insert-timestamp")).toBe(false);
   const cases = [
     ["bold", "*Hello*"],
     ["italic", "_Hello_"],
@@ -1109,6 +1169,12 @@ test("rich toolbar sends Rocket.Chat marks and blocks from visible text", async 
     expect(sent.at(-1)).toBe(wire);
   }
   expect(sent).toHaveLength(cases.length);
+
+  const sql = "```sql\nSELECT name FROM projects;\n```";
+  await app.paste("id:composer", { text: sql });
+  await app.press("id:send");
+  await app.waitUntil(() => sent.length === cases.length + 1);
+  expect(sent.at(-1)).toBe(sql);
 });
 
 test("keeps formatted drafts when changing rooms and restores them after editing a message", async () => {
@@ -1155,7 +1221,12 @@ test("links use selected text, reject unsafe URLs and open only on activation", 
   await app.press("id:send");
   await app.waitFor("text:Guide");
   expect(sent).toEqual(["[Guide](https://example.org/guide)"]);
-  expect(app.spanStyle("text:Guide")).toMatchObject({ color: "#115ad1ff", underline: true });
+  expect(app.spanStyle("text:Guide")).toMatchObject({
+    fontSize: 14,
+    lineHeight: 20,
+    color: "#115ad1ff",
+    underline: true,
+  });
   await app.setColorScheme("dark");
   expect(app.spanStyle("text:Guide")).toMatchObject({ color: "#739edeff", underline: true });
   expect(app.openedUrls()).toHaveLength(0);
@@ -1179,6 +1250,14 @@ test("room history renders native blocks and preserves literal content without f
     "list",
     "codeBlock",
   ]);
+  for (const [language, code] of [
+    ["sql", "SELECT name FROM projects WHERE id = 42;"],
+    ["javascript", 'const name = "Rocket.Chat";'],
+  ]) {
+    const fenced = "```" + language + "\n" + code + "\n```";
+    expect(displayMessage(fenced).blocks).toEqual([{ type: "codeBlock", language, code, wrap: true }]);
+    expect(messageSource(messageDocument(fenced))).toBe(fenced);
+  }
   const image = "![photo](https://example.org/pixel)";
   expect(messageSource(messageDocument(image))).toBe(image);
   expect(webLink("javascript:alert(1)")).toBe(undefined);
@@ -2175,6 +2254,48 @@ test("persists desktop notification and preview toggles in preferences", async (
   expect(restarted.layout("id:notifications-preview")!.clipped).toBe(false);
 });
 
+test("tests system notifications independently of message notification preferences", async () => {
+  let permission: NotificationPermission = "denied";
+  let permissionRequests = 0;
+  const shown: ShowNotificationOptions[] = [];
+  const app = await signedIn({
+    storage: { notifications: "off", notificationsPreview: "off" },
+    modules: {
+      nsh: {
+        "Notifications.permission": () => permission,
+        "Notifications.requestPermission": () => {
+          permissionRequests++;
+          permission = "granted";
+          return permission;
+        },
+        "Notifications.show": (notification: ShowNotificationOptions) => {
+          shown.push(notification);
+          return true;
+        },
+      },
+    },
+  });
+  await preferences(app);
+  await app.type("id:settings-search", zh.notifications.test);
+  await app.press("id:notifications-test");
+  await app.waitFor("text:" + zh.notifications.testFailed);
+  expect(shown).toHaveLength(0);
+  expect(permissionRequests).toBe(0);
+
+  permission = "default";
+  await app.press("id:notifications-test");
+  await app.waitFor("text:" + zh.notifications.testSent);
+  expect(permissionRequests).toBe(1);
+  expect(shown).toEqual([
+    {
+      id: "desktop-notification-test",
+      title: zh.notifications.test,
+      body: zh.notifications.testBody,
+    },
+  ]);
+  expect(app.storage()).toMatchObject({ notifications: "off", notificationsPreview: "off" });
+});
+
 test("fetches authenticated same-origin avatars for other users and direct messages", async () => {
   const pngBytes = Buffer.from(png, "base64");
   const app = await desktop({
@@ -2408,10 +2529,7 @@ test("renders file attachments with authenticated download, oversize protection 
           body: "%PDF-1.4\n",
         };
       },
-      [imageAddress]: {
-        headers: { "content-type": "image/png" },
-        body: Buffer.from(png, "base64"),
-      },
+      [imageAddress]: imageResponse,
     },
   });
   await login(app);
@@ -2441,15 +2559,29 @@ test("renders file attachments with authenticated download, oversize protection 
     if (savedFile) await unlink(savedFile).catch(() => {});
   }
 
-  // Loaded image opens lightbox with zoom controls and closes cleanly
+  // The lightbox uses the entire window and follows its size while open.
+  const checkPreviewSize = (width: number, height: number) => {
+    expect(app.layout("id:image-lightbox")).toMatchObject({ x: 0, y: 0, width, height });
+    const toolbar = app.layout("id:image-lightbox-toolbar")!;
+    expect(toolbar).toMatchObject({ x: 0, y: 0, width });
+    const image = app.layout("id:image-lightbox-preview")!;
+    expect(image).toMatchObject({ x: 14, y: toolbar.height + 14, width: width - 28 });
+    expect(image.y + image.height).toBe(height - 14);
+  };
   await app.waitFor("id:image-open");
   await app.press("id:image-open");
   await app.waitFor("id:image-lightbox");
+  checkPreviewSize(1170, 780);
   expect(app.texts()).toContain("100%");
   await app.press("id:image-zoom-in");
   expect(app.texts()).toContain("125%");
+  await app.setViewport(1440, 920);
+  expect(app.texts()).toContain("125%");
   await app.press("id:image-zoom-out");
   expect(app.texts()).toContain("100%");
+  checkPreviewSize(1440, 920);
+  await app.setViewport(620, 475);
+  checkPreviewSize(620, 475);
   await app.press("id:image-lightbox-close");
   expect(app.shows("id:image-lightbox")).toBe(false);
 });
@@ -2893,13 +3025,15 @@ test("runs server-side full-text search with pagination and opens member list an
   expect(createdDms).toEqual(["bob"]);
 });
 
-test("previews mentioned users on hover in chat and thread replies", async () => {
+test("shows display names for mentions and previews the right users in chat and threads", async () => {
   const bob = { _id: "u-bob", username: "bob", name: "Bob Li" };
+  const shi = { _id: "u-shi", username: "heshihai", name: "何诗海" };
   let dmCreated = false;
   const app = await signedIn({
     clock: {},
     network: {
       ...routes,
+      [v1 + "me"]: { body: { ...user, name: "张超" } },
       [v1 + "rooms.get"]: () => ({
         body: {
           update: [
@@ -2921,9 +3055,13 @@ test("previews mentioned users on hover in chat and thread replies", async () =>
                 {
                   _id: "m1",
                   rid: "one",
-                  msg: "Hi @bob @all @here #Lobby",
+                  msg: "Hi @bob @heshihai @sample @all @here #Lobby",
                   ts: 100,
                   u: user,
+                  mentions: [
+                    { ...bob, type: "user" },
+                    { ...shi, type: "user" },
+                  ],
                   tcount: 1,
                   tlm: 150,
                 },
@@ -2931,9 +3069,15 @@ test("previews mentioned users on hover in chat and thread replies", async () =>
         },
       }),
       [v1 + "chat.getThreadMessages?*"]: {
-        body: { messages: [{ _id: "tr1", rid: "one", tmid: "m1", msg: "Thanks @bob", ts: 150, u: user }] },
+        body: {
+          messages: [
+            { _id: "tr1", rid: "one", tmid: "m1", msg: "Thanks @bob", ts: 150, u: user, mentions: [bob] },
+          ],
+        },
       },
-      [v1 + "rooms.roles?*"]: { body: { roles: [{ u: bob, roles: ["leader"] }] } },
+      [v1 + "rooms.roles?*"]: {
+        body: { roles: [{ u: { _id: bob._id, username: bob.username }, roles: ["leader"] }] },
+      },
       [v1 + "users.info?username=bob"]: {
         body: { user: { ...bob, status: "online", bio: "Backend engineer", utcOffset: 0 } },
       },
@@ -2950,7 +3094,10 @@ test("previews mentioned users on hover in chat and thread replies", async () =>
   });
   const card = "id:mention-user-card";
   const requests = () => app.requests().filter((req) => req.url.includes("users.info?"));
-  await app.waitFor("id:mention-user-bob");
+  await app.waitFor("id:mention-user-bob >> text:@Bob Li");
+  expect(app.shows("id:mention-user-heshihai >> text:@何诗海")).toBe(true);
+  expect(app.shows("id:mention-user-sample >> text:@张超")).toBe(true);
+  expect(app.shows("id:mention-user-bob >> text:@bob")).toBe(false);
   for (const mention of ["user-all", "user-here", "channel-Lobby"]) {
     await app.hover("id:mention-" + mention);
     await app.wait(450);
@@ -2988,13 +3135,75 @@ test("previews mentioned users on hover in chat and thread replies", async () =>
   await app.waitFor("id:user-card");
   await app.press("id:user-card-close");
   await app.press("id:thread-summary-m1");
-  await app.waitFor("id:thread-reply-tr1");
-  await app.hover("id:thread-reply-tr1 >> id:mention-user-bob");
+  const threadMention = "id:thread-reply-tr1 >> id:mention-user-bob";
+  await app.waitFor(threadMention + " >> text:@Bob Li");
+  await app.hover(threadMention);
   await app.waitFor("id:mention-user-dm");
   await app.press("id:mention-user-dm");
   await app.waitFor("text:Private conversation");
   expect(requests()).toHaveLength(1);
   expect(app.shows(card)).toBe(false);
+});
+
+test("shows every message header and preserves short upward scrolls in the timeline", async () => {
+  const sender = { _id: "u2", username: "alice", name: "Alice" };
+  const started = Date.parse("2024-06-15T12:30:15Z");
+  const history = Array.from({ length: 40 }, (_, i) => ({
+    _id: "wheel-" + i,
+    rid: "one",
+    msg: "Message " + i,
+    ts: started + i * 1000,
+    u: sender,
+  }));
+  const app = await signedIn({
+    clock: {},
+    locale: "en",
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: () => ({ body: { messages: history } }),
+      [v1 + "chat.syncMessages?*"]: { body: { result: { updated: [], deleted: [] } } },
+      "https://chat.example.org/tenant/avatar/alice?*": {
+        headers: { "content-type": "image/png" },
+        body: Buffer.from(png, "base64"),
+      },
+    },
+  });
+  await app.waitFor("id:message-wheel-39");
+  expect(app.spanStyle("id:message-wheel-39 >> text:Message 39")).toMatchObject({
+    fontSize: 14,
+    lineHeight: 20,
+  });
+  for (const id of ["wheel-37", "wheel-38"]) {
+    await app.waitFor("id:message-" + id + " >> id:avatar-image");
+    expect(app.shows("id:author-" + id)).toBe(true);
+    expect(app.shows("id:message-time-" + id)).toBe(true);
+  }
+  expect(app.texts().some((s) => /^\d{1,2}:30(?:\s+[AP]M)?$/.test(s))).toBe(true);
+  await app.hover("id:message-time-wheel-38");
+  await app.waitUntil(() => app.texts().some((s) => s.includes("2024") && /:\d{2}:53\b/.test(s)));
+
+  history.push({ ...history[39], _id: "at-bottom", msg: "Arrived at the bottom", ts: started + 40_000 });
+  await app.press("id:refresh");
+  await app.waitFor("id:message-at-bottom");
+  expect(app.layout("id:message-at-bottom")?.clipped).toBe(false);
+
+  const position = () => app.layout("id:message-wheel-38")!.y;
+  for (const id of ["wheel-35", "wheel-37", "wheel-36"]) {
+    const row = "id:message-" + id;
+    const before = position();
+    const height = app.layout(row)!.height;
+    await app.wheel(row, { y: -5 });
+    await app.hover(row);
+    await app.wait(180);
+    expect(Math.abs(position() - (before + 5))).toBeLessThan(1);
+    expect(app.layout(row)!.height).toBe(height);
+  }
+
+  const readingPosition = position();
+  history.push({ ...history[39], _id: "while-reading", msg: "Arrived while reading", ts: started + 41_000 });
+  await app.press("id:refresh");
+  await app.waitFor("id:message-while-reading");
+  expect(Math.abs(position() - readingPosition)).toBeLessThan(1);
 });
 
 test("preserves unread messages outside the timeline viewport and clears the banner once read", async () => {
@@ -3997,8 +4206,11 @@ test("dismisses stacked overlays LIFO on Escape and blocks unsafe E2EE uploads a
 
 test("keeps long team titles and topics on one line and opens the team information drawer", async () => {
   const name = "非常长的 Rocket.Chat 团队名称".repeat(6);
-  const wiki = "https://wiki.example.org/projects/overview";
-  const topic = "团队手册 " + wiki + " " + "这是要在团队信息中完整显示的长话题。".repeat(8);
+  const handbook = "https://docs.example.org/handbook";
+  const prototype = "http://share.intranet/团队文件夹/产品设计/YCPrediction/原型设计/";
+  const wiki = "http://wiki.example.org/display/WEB3/web3";
+  const gitlab = "https://gitlab.intranet/web3?from=项目#讨论";
+  const topic = "项目 Wiki: " + wiki + "，项目 GitLab：" + gitlab + "。\n" + "团队完整话题。".repeat(20);
   const hidden: unknown[] = [];
   const left: unknown[] = [];
   let teamListed = true;
@@ -4016,7 +4228,8 @@ test("keeps long team titles and topics on one line and opens the team informati
                     fname: name,
                     t: "p",
                     topic,
-                    announcement: "项目公告 https://wiki.example.org/releases",
+                    description: "[团队手册](" + handbook + ")",
+                    announcement: "原型地址：" + prototype + "。",
                     teamId: "team-1",
                     teamMain: true,
                     avatarETag: "logo",
@@ -4081,8 +4294,19 @@ test("keeps long team titles and topics on one line and opens the team informati
   await app.waitFor("id:team-info-announcement");
   const topicField = app.layout("id:team-info-topic")!;
   expect(topicField.height).toBeGreaterThan(27);
-  await app.press("id:team-info-topic >> text:" + wiki);
-  expect(app.openedUrls()).toContain(wiki);
+  await app.setColorScheme("light");
+  expect(app.openedUrls()).toHaveLength(0);
+  for (const [field, label] of [
+    ["description", "团队手册"],
+    ["announcement", prototype],
+    ["topic", wiki],
+    ["topic", gitlab],
+  ]) {
+    const link = "id:team-info-" + field + " >> text:" + label;
+    expect(app.spanStyle(link)).toMatchObject({ color: "#115ad1ff", underline: true });
+    await app.press(link);
+  }
+  expect(app.openedUrls()).toEqual([handbook, prototype, wiki, gitlab]);
   await app.scroll("id:team-info-scroll", 350);
   await app.press("id:team-info-view-channels");
   await app.waitFor("id:team-room-planning");
@@ -4243,7 +4467,7 @@ test("supports room invite links, 2-step history prune, room delete, auto-transl
   await app.waitUntil(() => deletedRids.includes("one"));
 });
 
-test("supports Find Prev/Next, Jump-to-Date, Back-to-Latest, timestamp inserter, channel preview and offline sign-in", async () => {
+test("supports Find Prev/Next, Jump-to-Date, Back-to-Latest, channel preview and offline sign-in", async () => {
   const historyUrls: string[] = [];
   let joinedPublic = false;
 
@@ -4312,13 +4536,6 @@ test("supports Find Prev/Next, Jump-to-Date, Back-to-Latest, timestamp inserter,
   expect(historyUrls.some((u) => u.includes("latest=2024-06-16"))).toBe(true);
   await app.press("id:jump-latest");
   await app.waitUntil(() => !app.shows("id:jump-latest"));
-
-  // Timestamp inserter
-  await app.press("id:insert-timestamp");
-  await app.waitFor("id:timestamp-picker");
-  await app.press("id:ts-insert-utc");
-  await app.waitUntil(() => !app.shows("id:timestamp-picker"));
-  expect(app.value("id:composer")).toContain("UTC");
 
   // Public channel preview before joining (via Create new -> Browse channels)
   await app.press("id:new-room");
@@ -4617,8 +4834,9 @@ test("renders custom team/channel room icons, full Unicode emoji reactions, inli
   expect(app.texts()).toContain("@zhanglong");
   await app.waitFor("id:room-roles-m-react");
   expect(app.texts()).toContain("Moderator +2");
-  expect(app.shows("id:mention-user-all")).toBe(true);
-  expect(app.texts()).toContain("all");
+  expect(app.shows("id:mention-user-all >> text:@all")).toBe(true);
+  await app.hover("id:mention-user-all");
+  await app.waitFor("text:" + zh.mention.allTooltip);
 
   // Room avatars fetched for teams & channels on authenticated origin
   await app.waitUntil(

@@ -240,7 +240,8 @@ export function TeamInfoPanel(p: {
               <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>{item().label}</Text>
               <TextView
                 testID={"team-info-" + item().key}
-                document={displayMessage(item().text ?? "")}
+                document={displayMessage(item().text ?? "", { linkBareUrls: true })}
+                links="report"
                 onLinkPress={(e) => void openLink(e.url)}
                 selectable
                 styles={{

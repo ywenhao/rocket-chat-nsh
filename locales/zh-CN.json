@@ -153,6 +153,7 @@
     "others": "另外 %{count} 人"
   },
   "image": {
+    "download": "下载",
     "loading": "图片加载中…",
     "load": "点击加载图片",
     "retry": "加载失败，点击重试",
@@ -430,7 +431,11 @@
     "disabled": "已关闭通知",
     "previewOn": "显示正文预览",
     "previewOff": "隐藏正文预览",
-    "hiddenBody": "你收到了一条新消息"
+    "hiddenBody": "你收到了一条新消息",
+    "test": "测试桌面通知",
+    "testBody": "这是一条来自 Rocket Chat NSH 的测试通知。",
+    "testSent": "系统已接收测试通知。",
+    "testFailed": "无法发送测试通知，请检查系统通知设置。"
   },
   "error": {
     "exportSize": "文件超过 8 MiB，请分批下载。",
@@ -810,9 +815,6 @@
     "jumpDate": "按日期跳转（YYYY-MM-DD）",
     "jumpLatest": "回到最新消息",
     "jumpRoot": "定位主会话原消息",
-    "timestamp": "插入时间戳",
-    "insertNow": "插入当前时间",
-    "insertUtc": "插入 UTC 时间",
     "translate": "翻译消息",
     "showOriginal": "查看原文",
     "autoTranslate": "房间自动翻译",

@@ -34,7 +34,12 @@ function formatShortTime(ts?: number) {
   return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-function ThreadBody(p: { text: string; w: Workspace; openUser?: (username: string) => void }) {
+function ThreadBody(p: {
+  text: string;
+  mentions?: Message["mentions"];
+  w: Workspace;
+  openUser?: (username: string) => void;
+}) {
   async function open(url: string) {
     const safe = webLink(url);
     if (!safe) return;
@@ -46,7 +51,9 @@ function ThreadBody(p: { text: string; w: Workspace; openUser?: (username: strin
       document={displayMessage(p.text)}
       links="report"
       onLinkPress={(e) => void open(e.url)}
-      renderCustom={(node) => <MessageInline node={node} w={p.w} openUser={p.openUser} />}
+      renderCustom={(node) => (
+        <MessageInline node={node} mentions={p.mentions} w={p.w} openUser={p.openUser} />
+      )}
       selectable
       styles={{
         root: { fontSize: 13, lineHeight: 20, color: c().text },
@@ -54,6 +61,13 @@ function ThreadBody(p: { text: string; w: Workspace; openUser?: (username: strin
         strong: { fontWeight: 700 },
         link: linkStyle(),
         code: { color: c().codeText, backgroundColor: c().code, fontFamily: "monospace" },
+        codeBlock: {
+          backgroundColor: c().paper,
+          borderColor: c().border,
+          borderRadius: 2,
+          marginVertical: 3,
+        },
+        codeBlockCode: { color: c().codeText, fontFamily: "monospace" },
       }}
     />
   );
@@ -161,6 +175,7 @@ function ThreadReplyRow(p: {
         <If when={p.reply.text || (!p.reply.images?.length && !p.reply.files?.length)}>
           <ThreadBody
             text={p.reply.text || p.reply.attachment || t("message.system")}
+            mentions={p.reply.mentions}
             w={p.w}
             openUser={p.openUser}
           />
@@ -733,6 +748,7 @@ export function ThreadPanel(p: {
                 </View>
                 <ThreadBody
                   text={root().text || root().attachment || t("message.system")}
+                  mentions={root().mentions}
                   w={p.w}
                   openUser={p.openUser}
                 />

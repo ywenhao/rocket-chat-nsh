@@ -1,4 +1,4 @@
-import { cleanup, Clipboard, computed, effect, Image, signal, Text, View, windowSize } from "nsh";
+import { cleanup, Clipboard, computed, effect, Image, signal, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
 import { isAvailable as desktopAvailable, openPath, revealPath } from "nsh/desktop";
 import { t } from "nsh/i18n";
@@ -87,28 +87,18 @@ function ImageRequest(p: {
   client: Client;
   retry: () => void;
   preview: (src: string) => void;
-  onFetched: (src: string) => void;
 }) {
   const abort = new AbortController();
   const src = signal("");
   const state = signal<"loading" | "ready" | "failed">("loading");
-  cleanup(() => {
-    abort.abort();
-    p.onFetched("");
-  });
+  cleanup(() => abort.abort());
   const fail = () => {
-    if (!abort.signal.aborted) {
-      state.set("failed");
-      p.onFetched("");
-    }
+    if (!abort.signal.aborted) state.set("failed");
   };
   void p.client
     .image(p.image.url, abort.signal)
     .then((data) => {
-      if (!abort.signal.aborted) {
-        src.set(data);
-        p.onFetched(data);
-      }
+      if (!abort.signal.aborted) src.set(data);
     })
     .catch(fail);
   return (
@@ -121,17 +111,11 @@ function ImageRequest(p: {
       </If>
       <If when={src()}>
         <View
+          testID="image-open"
           role="button"
           accessibilityLabel={p.image.alt || p.image.title}
-          onPress={() => {
-            if (state() === "ready" && src()) p.preview(src());
-          }}
-          style={{
-            ...fill,
-            cursor: "pointer",
-            opacity: state() === "ready" ? 1 : 0,
-            ...transformTransition(180),
-          }}
+          onPress={() => p.preview(src())}
+          style={{ ...fill, cursor: "pointer" }}
         >
           <Image
             testID="image-content"
@@ -139,7 +123,12 @@ function ImageRequest(p: {
             src={src()}
             onLoad={() => state.set("ready")}
             onError={fail}
-            style={{ ...fill, objectFit: "contain" }}
+            style={{
+              ...fill,
+              objectFit: "contain",
+              opacity: state() === "ready" ? 1 : 0,
+              ...transformTransition(180),
+            }}
           />
         </View>
       </If>
@@ -149,6 +138,7 @@ function ImageRequest(p: {
           role="progressbar"
           accessibilityLabel={t("image.loading")}
           style={{
+            pointerEvents: "none",
             flexDirection: "row",
             alignItems: "center",
             gap: 7,
@@ -187,7 +177,6 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
       (p.w.me.preferences?.collapseMediaByDefault ?? p.w.policy().collapseMediaByDefault)
     );
   const attempt = signal(0);
-  const fetchedSrc = signal("");
   const lightbox = signal("");
   const lightboxTitle = signal("");
   const lightboxUrl = signal("");
@@ -198,7 +187,6 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
   const imageCopied = signal(false);
   let copyTimer: number | undefined;
   let stepAbort: AbortController | undefined;
-  let saveInFlight = false;
   const gallery = () => {
     const all: AttachmentImage[] = [];
     for (const m of p.w.items()) {
@@ -210,6 +198,7 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
     const url = lightboxUrl();
     return url ? gallery().findIndex((i) => i.url === url) : -1;
   };
+  const currentImage = () => gallery().find((image) => image.url === lightboxUrl()) ?? p.image;
   const closeLightbox = () => {
     stepAbort?.abort();
     lightbox.set("");
@@ -279,10 +268,8 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
     }
   }
 
-  async function downloadImage(saveAs = false) {
-    if (saveInFlight) return;
-    saveInFlight = true;
-    saveAbort?.abort();
+  async function downloadImage(image: AttachmentImage, saveAs = false) {
+    if (saveAbort) return;
     const controller = new AbortController();
     saveAbort = controller;
     if (alive) {
@@ -290,17 +277,18 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
       savedPath.set("");
       saveError.set(null);
     }
-    const all = gallery();
-    const active = all.find((i) => i.url === lightboxUrl()) ?? p.image;
-    const name = active.title || "image.png";
+    const name = image.title || "image.png";
+    const link = image.downloadUrl;
+    const source = typeof link === "string" && imageURL(p.w.client.base, link) ? link : image.url;
     const dlId = beginDownload({
       name,
       workspace: p.w.name,
+      size: image.size,
       cancel: () => controller.abort(),
-      retry: () => void downloadImage(saveAs),
+      retry: () => void downloadImage(image, saveAs),
     });
     try {
-      const bytes = await p.w.client.downloadFile(active.url, controller.signal);
+      const bytes = await p.w.client.downloadFile(source, controller.signal);
       const path = saveAs
         ? await saveBytesWithPicker(safeFileName(name), bytes)
         : await saveAttachment(name, bytes, controller.signal);
@@ -309,14 +297,17 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
         return;
       }
       finishDownload(dlId, path, bytes.byteLength);
-      if (alive && saveAbort === controller) savedPath.set(path);
+      if (alive && lightboxUrl() === image.url) savedPath.set(path);
     } catch (e) {
       const err = reason(e);
       failDownload(dlId, err.key, controller.signal.aborted);
-      if (alive && saveAbort === controller && !controller.signal.aborted) saveError.set(err);
+      if (alive && !controller.signal.aborted) {
+        if (lightboxUrl() === image.url) saveError.set(err);
+        else p.w.error.set(err);
+      }
     } finally {
-      if (saveAbort === controller) saveInFlight = false;
-      if (alive && saveAbort === controller) saving.set(false);
+      saveAbort = undefined;
+      if (alive) saving.set(false);
     }
   }
 
@@ -332,7 +323,7 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
       <If when={p.image.description}>
         <Text style={{ color: c().text, fontSize: 14 }}>{p.image.description}</Text>
       </If>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%" }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 4, maxWidth: "100%" }}>
         <View
           testID="image-toggle"
           role="button"
@@ -344,22 +335,32 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
             alignItems: "center",
             gap: 5,
             flexShrink: 1,
+            minWidth: 0,
             cursor: "pointer",
           }}
         >
-          <View style={{ rotate: open() ? "90deg" : "0deg", ...springTransform() }}>
-            <Icon name="right" size={14} color={c().muted} />
-          </View>
           <Text style={{ color: c().muted, fontSize: 13, numberOfLines: 1, flexShrink: 1 }}>
             {p.image.title || t("message.attachment")}
           </Text>
+          <If when={formatBytes(p.image.size)}>
+            {(size) => (
+              <Text style={{ color: c().muted, fontSize: 13, flexShrink: 0 }}>{"(" + size() + ")"}</Text>
+            )}
+          </If>
+          <View style={{ rotate: open() ? "90deg" : "0deg", ...springTransform() }}>
+            <Icon name="right" size={12} color={c().muted} />
+          </View>
         </View>
-        <If when={open() && fetchedSrc()}>
+        <If when={p.image.downloadUrl !== null}>
           <Tool
-            id="image-open"
-            label={t("image.expand")}
-            icon="image"
-            action={() => openLightbox(fetchedSrc())}
+            id="image-download"
+            label={t(saving() ? "file.downloading" : "image.download")}
+            icon="cloudDownload"
+            size={14}
+            buttonSize={20}
+            color={c().muted}
+            disabled={saving()}
+            action={() => void downloadImage(p.image)}
           />
         </If>
       </View>
@@ -381,15 +382,7 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
         >
           <If when={auto() || attempt() > 0} else={<LoadButton load={load} />}>
             <Each of={[attempt()]} key={(id) => id}>
-              {() => (
-                <ImageRequest
-                  client={p.w.client}
-                  image={p.image}
-                  retry={load}
-                  preview={openLightbox}
-                  onFetched={(data) => fetchedSrc.set(data)}
-                />
-              )}
+              {() => <ImageRequest client={p.w.client} image={p.image} retry={load} preview={openLightbox} />}
             </Each>
           </If>
         </View>
@@ -407,16 +400,15 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
               }}
               backdropStyle={{ backgroundColor: "#0b1220b0" }}
               style={{
-                margin: "auto",
-                width: Math.min(860, windowSize().width - 36),
-                height: Math.min(640, windowSize().height - 36),
+                width: "100%",
+                height: "100%",
                 backgroundColor: c().paper,
-                borderRadius: 12,
                 overflow: "hidden",
                 ...dlg.style,
               }}
             >
               <View
+                testID="image-lightbox-toolbar"
                 style={{
                   minHeight: 48,
                   paddingHorizontal: 14,
@@ -430,6 +422,7 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
                 }}
               >
                 <View
+                  desktop={{ windowDrag: true }}
                   style={{ flexDirection: "row", alignItems: "center", gap: 8, flexGrow: 1, minWidth: 120 }}
                 >
                   <Text
@@ -494,14 +487,14 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
                     primary
                     disabled={saving()}
                     label={saving() ? t("file.downloading") : t("file.save")}
-                    action={() => void downloadImage(false)}
+                    action={() => void downloadImage(currentImage())}
                   />
                   <If when={desktopAvailable}>
                     <Action
                       id="image-save-as"
                       disabled={saving()}
                       label={t("extra.saveAs")}
-                      action={() => void downloadImage(true)}
+                      action={() => void downloadImage(currentImage(), true)}
                     />
                   </If>
                 </View>
@@ -509,6 +502,7 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
               <View
                 style={{
                   flex: 1,
+                  minHeight: 0,
                   alignItems: "center",
                   justifyContent: "center",
                   padding: 14,
@@ -516,10 +510,11 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
                 }}
               >
                 <Image
+                  testID="image-lightbox-preview"
                   src={lightbox()}
                   style={{
-                    width: Math.min(780, windowSize().width - 80),
-                    height: Math.min(500, windowSize().height - 140),
+                    width: "100%",
+                    height: "100%",
                     scale: zoom(),
                     objectFit: "contain",
                     ...springTransform(),

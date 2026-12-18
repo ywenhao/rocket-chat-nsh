@@ -255,24 +255,48 @@ function wrapMarks(
   return out;
 }
 
+function linkifyDisplayText(value: string): TextViewInline[] {
+  const spans: TextViewInline[] = [];
+  let offset = 0;
+  // Stop at prose punctuation and allow balanced parentheses in paths and brackets around IPv6 hosts.
+  const urls =
+    /\bhttps?:\/\/(?:[^\s<>"'`()[\]（）【】《》“”‘’，。；：！？、…]+|\([^()\s<>]*\)|（[^（）\s<>]*）|\[[0-9a-f:.]+\])+/gi;
+  for (const match of value.matchAll(urls)) {
+    const url = webLink(match[0].replace(/[.,;:!?]+$/, ""));
+    if (!url) continue;
+    if (match.index > offset) {
+      spans.push({ type: "text", text: shortnameToUnicode(value.slice(offset, match.index)) });
+    }
+    spans.push({ type: "link", url, content: [{ type: "text", text: url }] });
+    offset = match.index + url.length;
+  }
+  if (offset < value.length) spans.push({ type: "text", text: shortnameToUnicode(value.slice(offset)) });
+  return spans;
+}
+
 function displayAstInlines(
   nodes: Inlines[],
+  linkBareUrls: boolean,
   marks: readonly ("bold" | "italic" | "strike" | { link: string })[] = [],
 ): TextViewInline[] {
   const out: TextViewInline[] = [];
   for (const node of nodes) {
     switch (node.type) {
       case "PLAIN_TEXT":
-        if (node.value) out.push(wrapMarks({ type: "text", text: shortnameToUnicode(node.value) }, marks));
+        if (linkBareUrls) {
+          out.push(...linkifyDisplayText(node.value).map((span) => wrapMarks(span, marks)));
+        } else if (node.value) {
+          out.push(wrapMarks({ type: "text", text: shortnameToUnicode(node.value) }, marks));
+        }
         break;
       case "BOLD":
-        out.push(...displayAstInlines(node.value, [...marks, "bold"]));
+        out.push(...displayAstInlines(node.value, linkBareUrls, [...marks, "bold"]));
         break;
       case "ITALIC":
-        out.push(...displayAstInlines(node.value, [...marks, "italic"]));
+        out.push(...displayAstInlines(node.value, linkBareUrls, [...marks, "italic"]));
         break;
       case "STRIKE":
-        out.push(...displayAstInlines(node.value, [...marks, "strike"]));
+        out.push(...displayAstInlines(node.value, linkBareUrls, [...marks, "strike"]));
         break;
       case "INLINE_CODE":
         out.push(wrapMarks({ type: "code", code: node.value.value }, marks));
@@ -281,8 +305,17 @@ function displayAstInlines(
         const { src, label } = node.value;
         const href = webLink(src.value);
         const children = Array.isArray(label) ? label : [label];
-        if (href) out.push(...displayAstInlines(children, [...marks, { link: href }]));
-        else out.push(...displayAstInlines(children, marks));
+        if (
+          linkBareUrls &&
+          children.length === 1 &&
+          children[0].type === "PLAIN_TEXT" &&
+          children[0].value === src.value &&
+          /^https?:\/\//i.test(src.value)
+        ) {
+          out.push(...linkifyDisplayText(src.value).map((span) => wrapMarks(span, marks)));
+        } else {
+          out.push(...displayAstInlines(children, false, href ? [...marks, { link: href }] : marks));
+        }
         break;
       }
       case "MENTION_USER": {
@@ -340,20 +373,23 @@ function joinDisplayParagraphs(blocks: TextViewBlock[]): TextViewBlock[] {
   return result;
 }
 
-function displayAstBlock(node: Root[number]): TextViewBlock {
+function displayAstBlock(node: Root[number], linkBareUrls: boolean): TextViewBlock {
   switch (node.type) {
     case "PARAGRAPH":
     case "BIG_EMOJI":
-      return { type: "paragraph", content: displayAstInlines(node.value) };
+      return { type: "paragraph", content: displayAstInlines(node.value, linkBareUrls) };
     case "LINE_BREAK":
       return { type: "paragraph", content: [] };
     case "QUOTE":
-      return { type: "blockquote", children: joinDisplayParagraphs(node.value.map(displayAstBlock)) };
+      return {
+        type: "blockquote",
+        children: joinDisplayParagraphs(node.value.map((block) => displayAstBlock(block, linkBareUrls))),
+      };
     case "HEADING":
       return {
         type: "heading",
         level: node.level as 1 | 2 | 3 | 4,
-        content: displayAstInlines(node.value),
+        content: displayAstInlines(node.value, linkBareUrls),
       };
     case "CODE":
       return {
@@ -370,8 +406,8 @@ function displayAstBlock(node: Root[number]): TextViewBlock {
         start: node.type === "ORDERED_LIST" ? (node.value[0]?.number ?? 1) : 1,
         items: node.value.map((item) => ({
           children: [
-            { type: "paragraph", content: displayAstInlines(item.value) },
-            ...(item.nested ?? []).map(displayAstBlock),
+            { type: "paragraph", content: displayAstInlines(item.value, linkBareUrls) },
+            ...(item.nested ?? []).map((block) => displayAstBlock(block, linkBareUrls)),
           ],
         })),
       };
@@ -380,12 +416,19 @@ function displayAstBlock(node: Root[number]): TextViewBlock {
   }
 }
 
-export function displayMessage(source: string): TextViewDocument {
+export function displayMessage(source: string, { linkBareUrls = false } = {}): TextViewDocument {
   try {
-    const blocks = parse(source, { colors: false, emoticons: false }).map(displayAstBlock);
+    const blocks = parse(source, { colors: false, emoticons: false }).map((block) =>
+      displayAstBlock(block, linkBareUrls),
+    );
     if (blocks.length) return { blocks: joinDisplayParagraphs(blocks) };
   } catch {
     // Fall back to safe plain-text block conversion for malformed or unsupported AST nodes.
+  }
+  if (linkBareUrls) {
+    return {
+      blocks: source.split(/\r?\n/).map((line) => ({ type: "paragraph", content: linkifyDisplayText(line) })),
+    };
   }
   return { blocks: (messageDocument(source).content ?? []).map(displayBlock) };
 }

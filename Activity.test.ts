@@ -603,7 +603,19 @@ test("builds, sanitizes and bounds offline workspace cache without storing encry
   };
   const secretRoom: Room = { ...plainRoom, id: "r2", name: "vault", encrypted: true };
   const msgs: Message[] = [
-    { id: "m1", rid: "r1", uid: "u1", author: "Alice", text: "cached hello", time: 100, updated: 100 },
+    decodeMessage({
+      _id: "m1",
+      rid: "r1",
+      u: { _id: "u1", name: "Alice" },
+      msg: "cached hello @bob",
+      ts: 100,
+      mentions: [
+        { _id: "u2", username: "bob", name: "Bob Li", type: "user" },
+        { _id: "t1", username: "design", name: "Design team", type: "team" },
+        { _id: "all", username: "all" },
+        null,
+      ],
+    }),
     {
       id: "m2",
       rid: "r1",
@@ -625,6 +637,7 @@ test("builds, sanitizes and bounds offline workspace cache without storing encry
   expect(restored?.rooms.map((r) => r.id)).toEqual(["r1", "r2"]);
   expect(restored?.rooms[0]).toMatchObject(plainRoom);
   expect(restored?.messages.r1?.map((m) => m.id)).toEqual(["m1"]);
+  expect(restored?.messages.r1?.[0].mentions).toEqual([{ username: "bob", name: "Bob Li" }]);
   expect(restored?.messages.r2).toBe(undefined);
   expect(parseWorkspaceCache("{broken json")).toBe(null);
 });

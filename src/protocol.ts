@@ -289,6 +289,7 @@ export interface Message {
   urls?: MessageUrlPreview[];
   richAttachments?: MessageRichAttachment[];
   username?: string;
+  mentions?: { username: string; name: string }[];
   tmid?: string;
   tlm?: number;
   replies?: string[];
@@ -637,6 +638,7 @@ interface WireMessage {
   editedAt?: Stamp;
   editedBy?: { username?: string };
   u?: { _id: string; name?: string; username?: string };
+  mentions?: unknown;
   bot?: unknown;
   file?: WireFile;
   attachments?: WireAttachment[];
@@ -742,6 +744,20 @@ function decodeRichAttachments(
   return out.length ? out : undefined;
 }
 
+export function decodeUserMentions(raw: unknown): Message["mentions"] {
+  if (!Array.isArray(raw)) return undefined;
+  const mentions: NonNullable<Message["mentions"]> = [];
+  for (const item of raw) {
+    if (item?.type === "team" || typeof item?.username !== "string" || typeof item.name !== "string") {
+      continue;
+    }
+    const username = item.username.trim();
+    const name = item.name.trim();
+    if (username && name && name !== username) mentions.push({ username, name });
+  }
+  return mentions.length ? mentions : undefined;
+}
+
 export function decodeMessage(m: WireMessage): Message {
   const images = m.t === "e2e" ? undefined : messageImages(m.file, m.attachments);
   const files = m.t === "e2e" ? undefined : messageFiles(m.file, m.attachments);
@@ -770,6 +786,7 @@ export function decodeMessage(m: WireMessage): Message {
     author: m.u?.name || m.u?.username || "",
     uid: m.u?._id || "",
     username: m.u?.username,
+    mentions: m.t === "e2e" ? undefined : decodeUserMentions(m.mentions),
     bot: !!m.bot,
     tmid: m.tmid,
     tlm: m.tlm ? timestamp(m.tlm) : undefined,

@@ -34,6 +34,8 @@ export interface WireAttachment {
 export interface AttachmentImage {
   title: string;
   url: string;
+  downloadUrl?: string | null;
+  size?: number;
   width: number;
   height: number;
   preview?: string;
@@ -83,9 +85,17 @@ export function messageImages(file?: WireFile, attachments?: WireAttachment[]) {
         (item.image_type && !imageType(item.image_type))
       )
         continue;
+      const title = item.title || file?.name || "";
       images.push({
-        title: item.title || file?.name || "",
+        title,
         url: item.image_url,
+        downloadUrl:
+          item.title_link_download === false
+            ? null
+            : typeof item.title_link === "string"
+              ? item.title_link
+              : undefined,
+        size: item.image_size ?? (file?.name === title ? file?.size : undefined),
         ...imageSize(item.image_dimensions),
         preview: previewData(item.image_preview),
         alt: item.image_alt,
@@ -98,6 +108,7 @@ export function messageImages(file?: WireFile, attachments?: WireAttachment[]) {
     images.push({
       title: file.name,
       url: "/file-upload/" + encodeURIComponent(file._id) + "/" + encodeURIComponent(file.name),
+      size: file.size,
       ...imageSize(),
     });
   }

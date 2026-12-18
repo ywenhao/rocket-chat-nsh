@@ -153,6 +153,7 @@
     "others": "%{count} others"
   },
   "image": {
+    "download": "Download",
     "loading": "Loading image…",
     "load": "Click to load image",
     "retry": "Load failed. Click to retry",
@@ -430,7 +431,11 @@
     "disabled": "Notifications off",
     "previewOn": "Show message preview",
     "previewOff": "Hide message preview",
-    "hiddenBody": "You have a new message"
+    "hiddenBody": "You have a new message",
+    "test": "Test desktop notification",
+    "testBody": "This is a test notification from Rocket Chat NSH.",
+    "testSent": "The system accepted the test notification.",
+    "testFailed": "Could not send the test notification. Check your system notification settings."
   },
   "error": {
     "exportSize": "File exceeds 8 MiB. Download fewer messages at a time.",
@@ -810,9 +815,6 @@
     "jumpDate": "Jump to date (YYYY-MM-DD)",
     "jumpLatest": "Back to latest",
     "jumpRoot": "Jump to root message",
-    "timestamp": "Insert timestamp",
-    "insertNow": "Insert local time",
-    "insertUtc": "Insert UTC time",
     "translate": "Translate",
     "showOriginal": "Show original",
     "autoTranslate": "Auto-translate room",

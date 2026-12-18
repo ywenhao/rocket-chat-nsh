@@ -1,5 +1,5 @@
 import { Storage } from "nsh";
-import type { Message, Room } from "./protocol";
+import { decodeUserMentions, type Message, type Room } from "./protocol";
 
 const CACHE_PREFIX = "rocket-chat-nsh.cache.v1.";
 const INDEX_KEY = "rocket-chat-nsh.cache.v1.index";
@@ -78,6 +78,7 @@ function sanitizeMessage(raw: unknown, rid: string): Message | null {
     author: typeof m.author === "string" ? m.author : "",
     uid: typeof m.uid === "string" ? m.uid : "",
     username: typeof m.username === "string" ? m.username : undefined,
+    mentions: decodeUserMentions(m.mentions),
     text: typeof m.text === "string" ? m.text : "",
     placeholder: m.placeholder === "message.system" ? "message.system" : undefined,
     time: typeof m.time === "number" && Number.isFinite(m.time) ? m.time : 0,

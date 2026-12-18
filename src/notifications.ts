@@ -94,6 +94,19 @@ export function setupNotifications(options: {
     }
   }
 
+  async function sendTestNotification() {
+    if (!(await ensurePermission()) || !alive) return false;
+    try {
+      return await Notifications.show({
+        id: "desktop-notification-test",
+        title: t("notifications.test"),
+        body: t("notifications.testBody"),
+      });
+    } catch {
+      return false;
+    }
+  }
+
   function remember(id: string, target: NotificationTarget) {
     if (recentSet.has(id)) return false;
     recentSet.add(id);
@@ -224,6 +237,7 @@ export function setupNotifications(options: {
       void Storage.setItem("notificationsPreview", next ? "on" : "off").catch(() => {});
     },
     notify,
+    sendTestNotification,
     clearWorkspace,
     clearRoom,
     ensurePermission,

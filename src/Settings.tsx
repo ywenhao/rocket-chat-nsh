@@ -49,6 +49,8 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
   const cleared = signal(false);
   const launchLogin = signal<boolean | null>(null);
   const launchBusy = signal(false);
+  const notificationTestBusy = signal(false);
+  const notificationTestResult = signal<boolean | null>(null);
   const srvPrefs = signal<ServerUserPreferences | null>(null);
   const srvPrefsBusy = signal(false);
   const srvPrefsSaved = signal(false);
@@ -57,6 +59,17 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
   cleanup(() => {
     alive = false;
   });
+
+  async function testNotification() {
+    if (notificationTestBusy()) return;
+    notificationTestBusy.set(true);
+    notificationTestResult.set(null);
+    const sent = await p.notifications.sendTestNotification();
+    if (alive) {
+      notificationTestResult.set(sent);
+      notificationTestBusy.set(false);
+    }
+  }
 
   async function loadServerPrefs() {
     if (srvPrefsBusy()) return;
@@ -169,7 +182,11 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
           </RadioGroup>
         </View>
       </If>
-      <If when={matches("notification desktop 通知 提醒 " + t("notifications.title"))}>
+      <If
+        when={matches(
+          "notification desktop 通知 提醒 " + t("notifications.title") + " " + t("notifications.test"),
+        )}
+      >
         <View style={{ alignItems: "flex-start", gap: 10 }}>
           <Text style={label()}>{t("notifications.title")}</Text>
           <View style={{ ...row, flexWrap: "wrap", gap: 8 }}>
@@ -188,6 +205,22 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
               />
             </If>
           </View>
+          <Action
+            id="notifications-test"
+            primary
+            disabled={notificationTestBusy()}
+            label={t("notifications.test")}
+            action={() => void testNotification()}
+          />
+          <If when={notificationTestResult() !== null}>
+            <Text
+              testID="notifications-test-result"
+              accessibilityLiveRegion="polite"
+              style={{ fontSize: 12, color: notificationTestResult() ? c().infoText : c().accent }}
+            >
+              {t(notificationTestResult() ? "notifications.testSent" : "notifications.testFailed")}
+            </Text>
+          </If>
         </View>
       </If>
       <If when={matches("idle away auto 空闲 自动离开 " + t("idle.title"))}>

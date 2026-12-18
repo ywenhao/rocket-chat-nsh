@@ -93,7 +93,6 @@ import {
   colorTransition,
   hoverBarMotion,
   playPop,
-  popoverMotion,
   pressTransition,
   TypingDots,
 } from "./motion";
@@ -181,7 +180,6 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
   const address = signal("");
   const remoteSuggestions = signal<SuggestionItem[]>([]);
   const suggestionIndex = signal(0);
-  const tsOpen = signal(false);
   const locked = () => !w.canPost() || w.sending();
   const disabled = () => locked() || linking() || (!w.outgoing() && !w.file() && !w.extraFiles().length);
   const revision = signal(0);
@@ -232,10 +230,6 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
       }
       if (picker()) {
         picker.set(false);
-        return true;
-      }
-      if (tsOpen()) {
-        tsOpen.set(false);
         return true;
       }
       p.hide();
@@ -555,7 +549,6 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
     const current = editor.getAttributes("link") as { href?: string } | null;
     address.set(current?.href ?? "");
     picker.set(false);
-    tsOpen.set(false);
     linking.set(true);
   }
   function closeLink() {
@@ -563,11 +556,6 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
     editor.focus();
   }
   useDismiss(() => linking(), closeLink, 10);
-  useDismiss(
-    () => tsOpen(),
-    () => tsOpen.set(false),
-    10,
-  );
   function applyLink() {
     const href = webLink(address().trim());
     if (!href || locked()) return;
@@ -992,52 +980,6 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
             </If>
           </View>
         </If>
-        <If when={tsOpen()}>
-          {() => {
-            const m = popoverMotion();
-            return (
-              <View
-                testID="timestamp-picker"
-                style={{
-                  flexDirection: "row",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  gap: 8,
-                  paddingHorizontal: 10,
-                  paddingVertical: 6,
-                  borderTopWidth: 1,
-                  borderTopColor: c().border,
-                  backgroundColor: c().panel,
-                  ...m.style,
-                }}
-              >
-                <Action
-                  id="ts-insert-local"
-                  label={t("extra.insertNow")}
-                  action={() => {
-                    const now = new Date();
-                    editor.insertContent(now.toLocaleString() + " ", "text");
-                    tsOpen.set(false);
-                    editor.focus();
-                  }}
-                />
-                <Action
-                  id="ts-insert-utc"
-                  label={t("extra.insertUtc")}
-                  action={() => {
-                    editor.insertContent(
-                      new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC ",
-                      "text",
-                    );
-                    tsOpen.set(false);
-                    editor.focus();
-                  }}
-                />
-                <Tool icon="close" label={t("message.cancel")} action={() => tsOpen.set(false)} />
-              </View>
-            );
-          }}
-        </If>
         <View
           style={{
             height: 39,
@@ -1052,26 +994,11 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
             w={w}
             open={picker()}
             disabled={locked() || linking()}
-            onOpenChange={(open) => {
-              picker.set(open);
-              if (open) tsOpen.set(false);
-            }}
+            onOpenChange={(open) => picker.set(open)}
             insert={(text) => {
               editor.insertContent(text, "text");
               sync(true);
               editor.focus();
-            }}
-          />
-          <Tool
-            icon="calendar"
-            id="insert-timestamp"
-            label={t("extra.timestamp")}
-            active={tsOpen()}
-            disabled={locked() || linking()}
-            action={() => {
-              const next = !tsOpen();
-              tsOpen.set(next);
-              if (next) picker.set(false);
             }}
           />
           <View style={{ backgroundColor: c().line, marginHorizontal: 6, width: 1, height: 18 }} />
@@ -1136,7 +1063,12 @@ function Composer(p: { w: Workspace; room: Room; hide: () => void }) {
   );
 }
 
-function Body(p: { text: string; w: Workspace; openUser?: (username: string) => void }) {
+function Body(p: {
+  text: string;
+  mentions?: Message["mentions"];
+  w: Workspace;
+  openUser?: (username: string) => void;
+}) {
   const document = computed(() => displayMessage(p.text));
   async function open(url: string) {
     if (!webLink(url)) return;
@@ -1148,15 +1080,22 @@ function Body(p: { text: string; w: Workspace; openUser?: (username: string) => 
       document={document()}
       links="report"
       onLinkPress={(e) => void open(e.url)}
-      renderCustom={(node) => <MessageInline node={node} w={p.w} openUser={p.openUser} />}
+      renderCustom={(node) => (
+        <MessageInline node={node} mentions={p.mentions} w={p.w} openUser={p.openUser} />
+      )}
       selectable
       styles={{
-        root: { fontSize: 15, lineHeight: 23, color: c().text },
-        paragraph: { marginVertical: 0, color: c().text, lineHeight: 23 },
+        root: { fontSize: 14, lineHeight: 20, color: c().text },
+        paragraph: { marginVertical: 0, color: c().text, lineHeight: 20 },
         strong: { fontWeight: 700 },
         link: linkStyle(),
         code: { color: c().codeText, backgroundColor: c().code, fontFamily: "monospace" },
-        codeBlock: { backgroundColor: c().code, borderColor: c().border, borderRadius: 6, marginVertical: 3 },
+        codeBlock: {
+          backgroundColor: c().paper,
+          borderColor: c().border,
+          borderRadius: 2,
+          marginVertical: 3,
+        },
         codeBlockCode: { color: c().codeText, fontFamily: "monospace" },
         blockquote: { borderLeftColor: c().line, borderLeftWidth: 3, paddingLeft: 10, marginVertical: 2 },
         list: { marginVertical: 0 },
@@ -1333,7 +1272,6 @@ function Row(p: {
   selected: boolean;
   highlighted: boolean;
   firstUnread: boolean;
-  grouped?: boolean;
   dateLabel?: string;
   toggle: () => void;
   jump: (id: string) => void;
@@ -1345,6 +1283,10 @@ function Row(p: {
   onDiscuss: (message: Message) => void;
 }) {
   const author = () => authorLabel(p.message, p.w);
+  const messageTime = () =>
+    p.message.time
+      ? new Date(p.message.time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+      : "";
   const images = computed(() => {
     const base = p.w.client.base;
     return p.message.images ? p.message.images.filter((image) => imageURL(base, image.url)) : [];
@@ -1639,10 +1581,11 @@ function Row(p: {
               {displayText() || author()}
             </Text>
             <Text
+              testID={"message-time-" + p.message.id}
               style={{ fontSize: 11, color: c().muted }}
               tooltip={<Tip text={new Date(p.message.time).toLocaleString()} />}
             >
-              {timeLabel(p.message.time)}
+              {messageTime()}
             </Text>
           </View>
         }
@@ -1687,117 +1630,100 @@ function Row(p: {
               </If>
             </View>
           </If>
-          <If
-            when={!p.grouped}
-            else={
-              <View style={{ width: 37, alignItems: "flex-end", paddingTop: 3 }}>
-                <If when={hover()}>
-                  <Text
-                    style={{ fontSize: 10, color: c().muted }}
-                    tooltip={<Tip text={new Date(p.message.time).toLocaleString()} />}
-                  >
-                    {timeLabel(p.message.time)}
-                  </Text>
-                </If>
-              </View>
-            }
+          <View
+            role={p.message.username ? "button" : undefined}
+            onPress={p.message.username ? () => p.openUser(p.message.username!) : undefined}
+            style={{ cursor: p.message.username ? "pointer" : "default" }}
           >
-            <View
-              role={p.message.username ? "button" : undefined}
-              onPress={p.message.username ? () => p.openUser(p.message.username!) : undefined}
-              style={{ cursor: p.message.username ? "pointer" : "default" }}
-            >
-              <Avatar
-                name={author()}
-                size={37}
-                square
-                src={p.message.uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(p.message.username)}
-              />
-            </View>
-          </If>
+            <Avatar
+              name={author()}
+              size={37}
+              square
+              src={p.message.uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(p.message.username)}
+            />
+          </View>
           <View style={{ flex: 1, gap: 3, minWidth: 0 }} selectable>
-            <If when={!p.grouped}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                <View
-                  role={p.message.username ? "button" : undefined}
-                  testID={p.message.username ? "author-" + p.message.id : undefined}
-                  onPress={p.message.username ? () => p.openUser(p.message.username!) : undefined}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 5,
-                    cursor: p.message.username ? "pointer" : "default",
-                    flexShrink: 1,
-                  }}
-                >
-                  <Text
-                    style={{
-                      fontSize: 15,
-                      fontWeight: 700,
-                      numberOfLines: 1,
-                      color: mine() ? c().accent : c().ink,
-                    }}
-                  >
-                    {author()}
-                  </Text>
-                  <If when={p.message.username && p.message.username !== author()}>
-                    <Text style={{ fontSize: 13, color: c().muted, numberOfLines: 1 }}>
-                      {"@" + p.message.username}
-                    </Text>
-                  </If>
-                </View>
-                <If when={p.w.workspaceRolesOf(p.message.uid).length > 0}>
-                  {() => {
-                    const roles = () => p.w.workspaceRolesOf(p.message.uid);
-                    return (
-                      <RoleBadge
-                        testID={"workspace-roles-" + p.message.id}
-                        roles={roles()}
-                        label={t("message.workspaceRoles", { roles: roles().join(", ") })}
-                      />
-                    );
-                  }}
-                </If>
-                <If when={p.w.roomRolesOf(p.message.uid).length > 0}>
-                  {() => {
-                    const roles = () => p.w.roomRolesOf(p.message.uid);
-                    return (
-                      <RoleBadge
-                        testID={"room-roles-" + p.message.id}
-                        roles={roles()}
-                        label={t("message.roomRoles", { roles: roles().join(", ") })}
-                      />
-                    );
-                  }}
-                </If>
-                <If when={p.message.bot}>
-                  <RoleBadge roles={[t("message.bot")]} label={t("message.bot")} />
-                </If>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <View
+                role={p.message.username ? "button" : undefined}
+                testID={p.message.username ? "author-" + p.message.id : undefined}
+                onPress={p.message.username ? () => p.openUser(p.message.username!) : undefined}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 5,
+                  cursor: p.message.username ? "pointer" : "default",
+                  flexShrink: 1,
+                }}
+              >
                 <Text
-                  style={{ fontSize: 12, color: c().muted }}
-                  tooltip={
-                    <Tip
-                      text={
-                        new Date(p.message.time).toLocaleString() +
-                        (p.message.edited
-                          ? " · " +
-                            t("message.editedDetail", {
-                              time: new Date(p.message.editedAt ?? p.message.updated).toLocaleString(),
-                              user: p.message.editedBy ? "@" + p.message.editedBy : author(),
-                            })
-                          : "")
-                      }
-                    />
-                  }
+                  style={{
+                    fontSize: 15,
+                    fontWeight: 700,
+                    numberOfLines: 1,
+                    color: mine() ? c().accent : c().ink,
+                  }}
                 >
-                  {timeLabel(p.message.time) +
-                    (p.message.decrypted ? " · 🔒" : "") +
-                    (p.message.edited ? " · " + t("message.edited") : "") +
-                    (p.message.pinned ? " · " + t("message.pinned") : "") +
-                    (starred() ? " · " + t("message.starred") : "")}
+                  {author()}
                 </Text>
+                <If when={p.message.username && p.message.username !== author()}>
+                  <Text style={{ fontSize: 13, color: c().muted, numberOfLines: 1 }}>
+                    {"@" + p.message.username}
+                  </Text>
+                </If>
               </View>
-            </If>
+              <If when={p.w.workspaceRolesOf(p.message.uid).length > 0}>
+                {() => {
+                  const roles = () => p.w.workspaceRolesOf(p.message.uid);
+                  return (
+                    <RoleBadge
+                      testID={"workspace-roles-" + p.message.id}
+                      roles={roles()}
+                      label={t("message.workspaceRoles", { roles: roles().join(", ") })}
+                    />
+                  );
+                }}
+              </If>
+              <If when={p.w.roomRolesOf(p.message.uid).length > 0}>
+                {() => {
+                  const roles = () => p.w.roomRolesOf(p.message.uid);
+                  return (
+                    <RoleBadge
+                      testID={"room-roles-" + p.message.id}
+                      roles={roles()}
+                      label={t("message.roomRoles", { roles: roles().join(", ") })}
+                    />
+                  );
+                }}
+              </If>
+              <If when={p.message.bot}>
+                <RoleBadge roles={[t("message.bot")]} label={t("message.bot")} />
+              </If>
+              <Text
+                testID={"message-time-" + p.message.id}
+                style={{ fontSize: 12, color: c().muted }}
+                tooltip={
+                  <Tip
+                    text={
+                      new Date(p.message.time).toLocaleString() +
+                      (p.message.edited
+                        ? " · " +
+                          t("message.editedDetail", {
+                            time: new Date(p.message.editedAt ?? p.message.updated).toLocaleString(),
+                            user: p.message.editedBy ? "@" + p.message.editedBy : author(),
+                          })
+                        : "")
+                    }
+                  />
+                }
+              >
+                {messageTime() +
+                  (p.message.decrypted ? " · 🔒" : "") +
+                  (p.message.edited ? " · " + t("message.edited") : "") +
+                  (p.message.pinned ? " · " + t("message.pinned") : "") +
+                  (starred() ? " · " + t("message.starred") : "")}
+              </Text>
+            </View>
             <If when={p.message.tmid}>
               {(parentId) => (
                 <View
@@ -1865,30 +1791,7 @@ function Row(p: {
               )}
             </Each>
             <If when={displayText()}>
-              <Body text={displayText()} w={p.w} openUser={p.openUser} />
-            </If>
-            <If when={p.grouped && (p.message.edited || p.message.pinned || starred())}>
-              <Text
-                style={{ fontSize: 11, color: c().muted }}
-                tooltip={
-                  p.message.edited ? (
-                    <Tip
-                      text={t("message.editedDetail", {
-                        time: new Date(p.message.editedAt ?? p.message.updated).toLocaleString(),
-                        user: p.message.editedBy ? "@" + p.message.editedBy : author(),
-                      })}
-                    />
-                  ) : undefined
-                }
-              >
-                {[
-                  p.message.edited ? t("message.edited") : "",
-                  p.message.pinned ? t("message.pinned") : "",
-                  starred() ? t("message.starred") : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </Text>
+              <Body text={displayText()} mentions={p.message.mentions} w={p.w} openUser={p.openUser} />
             </If>
             <If when={p.message.drid}>
               {(drid) => (
@@ -3625,7 +3528,7 @@ export function Chat(p: {
             estimatedItemSize={74}
             initialScrollAtEnd
             contentStyle={{ paddingVertical: 8 }}
-            maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 96, animated: false }}
+            maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 0, animated: false }}
             onViewableItemsChange={({ viewableItems }) => {
               visibleMessages.set(new Set(viewableItems.map(({ key }) => key)));
             }}
@@ -3648,22 +3551,14 @@ export function Chat(p: {
             }
           >
             {(item, index) => {
-              const prev = () => (index() > 0 ? filtered()[index() - 1] : undefined);
               const showDate = () => {
                 const cur = item().time;
                 if (!cur) return undefined;
-                const pTime = prev()?.time;
+                const pTime = filtered()[index() - 1]?.time;
                 if (!pTime || new Date(cur).toDateString() !== new Date(pTime).toDateString()) {
                   return formatDateDivider(cur);
                 }
                 return undefined;
-              };
-              const isGrouped = () => {
-                const pMsg = prev();
-                if (!pMsg || showDate() || firstUnreadId() === item().id) return false;
-                if (!item().uid || item().uid !== pMsg.uid) return false;
-                if (item().systemType || pMsg.systemType) return false;
-                return Math.abs(item().time - pMsg.time) < 5 * 60_000;
               };
               return (
                 <Row
@@ -3675,7 +3570,6 @@ export function Chat(p: {
                   selected={selecting() && selection.ids().has(item().id)}
                   highlighted={highlighted() === item().id}
                   firstUnread={firstUnreadId() === item().id}
-                  grouped={isGrouped()}
                   dateLabel={showDate()}
                   toggle={() => selection.toggle(item().id)}
                   jump={jumpTo}

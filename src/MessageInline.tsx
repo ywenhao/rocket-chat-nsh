@@ -3,7 +3,7 @@ import { HoverCard, type TextViewCustomNode } from "nsh/base";
 import { t } from "nsh/i18n";
 import { noticeText, type Notice } from "./language";
 import { useDismiss } from "./overlay";
-import { reason, type UserProfileInfo } from "./protocol";
+import { reason, type Message, type UserProfileInfo } from "./protocol";
 import { linkStyle, palette as c } from "./theme";
 import { Avatar, Icon, MentionBadge, PresenceDot, RoleBadge, userLocalTime } from "./ui";
 import type { Workspace } from "./workspace";
@@ -13,6 +13,7 @@ const detailRow = { flexDirection: "row", alignItems: "center", gap: 6, minHeigh
 function MentionProfile(p: {
   w: Workspace;
   username: string;
+  displayName?: string;
   openProfile?: (username: string) => void;
   close: () => void;
 }) {
@@ -20,7 +21,7 @@ function MentionProfile(p: {
   const error = signal<Notice | null>(null);
   const startingDm = signal(false);
   const username = () => info()?.username ?? p.username;
-  const name = () => info()?.name ?? p.w.displayNameOf(p.username) ?? p.username;
+  const name = () => info()?.name ?? p.displayName ?? p.username;
   const presence = () => p.w.peerPresenceByUsername(username()) ?? info();
   const roles = () => p.w.roomRolesOf(info()?.id ?? "");
   const isSelf = () => username().toLowerCase() === p.w.me.profile.username.toLowerCase();
@@ -148,6 +149,7 @@ function MentionProfile(p: {
 
 export function MessageInline(p: {
   node: TextViewCustomNode;
+  mentions?: Message["mentions"];
   w: Workspace;
   openUser?: (username: string) => void;
 }) {
@@ -173,6 +175,12 @@ export function MessageInline(p: {
     );
   }
 
+  const mention = () => p.mentions?.find(({ username }) => username.replace(/^@/, "") === value);
+  const username = () => mention()?.username ?? value;
+  const displayName = () => {
+    if (username() === p.w.me.profile.username) return p.w.me.name;
+    return mention()?.name ?? p.w.displayNameOf(username());
+  };
   const open = signal(false);
   const close = () => open.set(false);
   useDismiss(open, close, 18);
@@ -202,15 +210,17 @@ export function MessageInline(p: {
         <MentionBadge
           kind="user"
           value={value}
+          displayName={displayName()}
           selfUsername={p.w.me.profile.username}
           showTooltip={false}
-          onPress={p.openUser ? () => openProfile(value) : undefined}
+          onPress={p.openUser ? () => openProfile(username()) : undefined}
         />
       }
     >
       <MentionProfile
         w={p.w}
-        username={value}
+        username={username()}
+        displayName={displayName()}
         openProfile={p.openUser ? openProfile : undefined}
         close={close}
       />
