@@ -34,15 +34,15 @@
     "oxlint-tsgolint": "7.0.2009",
     "typescript": "7.1.2"
   },
-  "engines": {
-    "node": ">=24"
-  },
   "devEngines": {
     "runtime": {
       "name": "node",
       "version": "26.15.1",
       "onFail": "download"
     }
+  },
+  "engines": {
+    "node": ">=24"
   },
   "packageManager": "pnpm@12.29.0"
 }
