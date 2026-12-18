@@ -118,7 +118,6 @@ export interface VideoConferenceItem {
   rid: string;
   status: number;
   providerName: string;
-  url?: string;
   createdAt: number;
 }
 export interface DirectoryItem {
@@ -2496,7 +2495,6 @@ export class Client {
         rid?: string;
         status?: number;
         providerName?: string;
-        url?: string;
         createdAt?: Stamp;
       }[];
     }>("v1/video-conference.list?roomId=" + encodeURIComponent(roomId) + "&count=20");
@@ -2506,25 +2504,9 @@ export class Client {
           rid: item.rid || roomId,
           status: typeof item.status === "number" ? item.status : 0,
           providerName: item.providerName || "Video",
-          url: item.url,
           createdAt: item.createdAt ? timestamp(item.createdAt) : 0,
         }))
       : [];
-  }
-
-  async startVideoConference(roomId: string): Promise<{ callId: string; url?: string }> {
-    const res = await this.request<{ data?: { callId?: string; url?: string } }>(
-      "v1/video-conference.start",
-      {
-        roomId,
-      },
-    );
-    return { callId: res.data?.callId || "", url: res.data?.url };
-  }
-
-  async joinVideoConference(callId: string): Promise<string> {
-    const res = await this.request<{ url?: string }>("v1/video-conference.join", { callId });
-    return res.url || "";
   }
 
   // Omnichannel Livechat Agent

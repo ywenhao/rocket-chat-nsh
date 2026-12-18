@@ -3824,7 +3824,7 @@ test("routes known deep links directly and prompts confirmation for unknown host
   expect(app.value("id:server")).toBe("https://team.example.net");
 });
 
-test("supports room files, mentions, discussions, video conference, room settings and hide room", async () => {
+test("supports room files, mentions, discussions, meeting history, room settings and hide room", async () => {
   const notifCalls: Record<string, unknown>[] = [];
   const roomSaveCalls: Record<string, unknown>[] = [];
   const hiddenRooms: string[] = [];
@@ -3867,9 +3867,13 @@ test("supports room files, mentions, discussions, video conference, room setting
         subsList.push({ rid: "disc1", roles: ["owner"] });
         return { body: { discussion: disc } };
       },
-      [v1 + "video-conference.list?*"]: { body: { data: [] } },
-      ["POST " + v1 + "video-conference.start"]: { body: { data: { callId: "call-1" } } },
-      ["POST " + v1 + "video-conference.join"]: { body: { url: "https://meet.example.org/call-1" } },
+      [v1 + "video-conference.list?*"]: {
+        body: {
+          data: [
+            { _id: "call-1", providerName: "Jitsi", url: "https://meet.example.org/call-1", createdAt: 100 },
+          ],
+        },
+      },
       ["POST " + v1 + "rooms.saveNotification"]: (req) => {
         notifCalls.push(JSON.parse(req.body!));
         return { body: { success: true } };
@@ -3900,11 +3904,20 @@ test("supports room files, mentions, discussions, video conference, room setting
   await app.waitFor("text:Ping @sample");
   await app.press("id:mentions-close");
 
-  // Video Conference panel (featured icon left of divider in header toolbar)
+  // Meeting history displays server records without launching their conference URL.
   await app.press("id:room-videoconf");
-  await app.waitFor("id:videoconf-panel");
-  await app.press("id:call-start");
-  await app.waitFor("id:call-open-browser");
+  await app.waitFor("id:videoconf-panel >> text:Jitsi");
+  expect(app.texts()).toContain(zh.call.title);
+  expect(app.shows("id:call-start")).toBe(false);
+  expect(app.shows("id:videoconf-panel >> text:加入")).toBe(false);
+  expect(app.texts()).not.toContain("https://meet.example.org/call-1");
+  expect(app.openedUrls()).toHaveLength(0);
+  expect(
+    app
+      .requests()
+      .filter((req) => req.url.includes("video-conference."))
+      .map((req) => req.url),
+  ).toEqual([v1 + "video-conference.list?roomId=one&count=20"]);
   await app.press("id:call-close");
 
   // Room Settings & Notifications (inside room More menu)

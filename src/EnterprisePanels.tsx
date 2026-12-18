@@ -1,4 +1,4 @@
-import { cleanup, Clipboard, effect, openUrl, Scroll, signal, Text, View, windowSize } from "nsh";
+import { cleanup, Clipboard, effect, Scroll, signal, Text, View, windowSize } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { openPath, revealPath } from "nsh/desktop";
 import { t } from "nsh/i18n";
@@ -28,7 +28,6 @@ import {
   type RoomFileItem,
   type VideoConferenceItem,
 } from "./protocol";
-import { webLink } from "./richText";
 import { palette as c } from "./theme";
 import { Action, Avatar, Icon, Tool } from "./ui";
 import type { Workspace } from "./workspace";
@@ -1207,7 +1206,6 @@ export function VideoConfPanel(p: { w: Workspace; room: Room; close: () => void 
   const calls = signal<VideoConferenceItem[]>([]);
   const loading = signal(false);
   const error = signal<Notice | null>(null);
-  const pendingUrl = signal("");
   let alive = true;
   cleanup(() => {
     alive = false;
@@ -1227,28 +1225,6 @@ export function VideoConfPanel(p: { w: Workspace; room: Room; close: () => void 
   }
 
   void load();
-
-  async function startCall() {
-    error.set(null);
-    try {
-      const created = await p.w.client.startVideoConference(p.room.id);
-      const url = created.url || (created.callId ? await p.w.client.joinVideoConference(created.callId) : "");
-      if (alive && url) pendingUrl.set(url);
-      void load();
-    } catch (e) {
-      if (alive) error.set(reason(e));
-    }
-  }
-
-  async function joinCall(id: string) {
-    error.set(null);
-    try {
-      const url = await p.w.client.joinVideoConference(id);
-      if (alive && url) pendingUrl.set(url);
-    } catch (e) {
-      if (alive) error.set(reason(e));
-    }
-  }
 
   const enter = panelMotion();
   return (
@@ -1277,30 +1253,9 @@ export function VideoConfPanel(p: { w: Workspace; room: Room; close: () => void 
       >
         <Icon name="chat" color={c().ink} />
         <Text style={{ flex: 1, fontSize: 15, fontWeight: 700, color: c().ink }}>{t("call.title")}</Text>
-        <Action id="call-start" primary label={t("call.start")} action={() => void startCall()} />
         <Tool id="call-close" icon="close" label={t("message.cancel")} action={p.close} />
       </View>
       <Scroll style={{ flex: 1 }} contentStyle={{ padding: 12, gap: 10 }}>
-        <If when={pendingUrl()}>
-          <View style={{ padding: 10, borderRadius: 8, backgroundColor: c().info, gap: 6 }}>
-            <Text style={{ fontSize: 12, color: c().infoText }}>{t("call.confirmExternal")}</Text>
-            <Text style={{ fontSize: 11, color: c().infoText, numberOfLines: 2 }}>{pendingUrl()}</Text>
-            <View style={row}>
-              <Action
-                id="call-open-browser"
-                primary
-                label={t("call.openBrowser")}
-                action={() => {
-                  const url = webLink(pendingUrl());
-                  pendingUrl.set("");
-                  if (url) void openUrl(url).catch(() => {});
-                  else if (alive) error.set({ key: "error.openLink" });
-                }}
-              />
-              <Action label={t("message.cancel")} action={() => pendingUrl.set("")} />
-            </View>
-          </View>
-        </If>
         <If when={error()}>
           <Text style={{ fontSize: 13, color: c().accent }}>{noticeText(error())}</Text>
         </If>
@@ -1314,7 +1269,6 @@ export function VideoConfPanel(p: { w: Workspace; room: Room; close: () => void 
           {(call) => (
             <View
               style={{
-                ...row,
                 padding: 10,
                 borderRadius: 8,
                 borderWidth: 1,
@@ -1322,13 +1276,12 @@ export function VideoConfPanel(p: { w: Workspace; room: Room; close: () => void 
                 backgroundColor: c().panel,
               }}
             >
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>{call().providerName}</Text>
+              <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>{call().providerName}</Text>
+              <If when={call().createdAt}>
                 <Text style={{ fontSize: 11, color: c().muted }}>
-                  {call().createdAt ? new Date(call().createdAt).toLocaleString() : ""}
+                  {new Date(call().createdAt).toLocaleString()}
                 </Text>
-              </View>
-              <Action label={t("call.join")} action={() => void joinCall(call().id)} />
+              </If>
             </View>
           )}
         </Each>

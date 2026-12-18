@@ -693,12 +693,8 @@
     "unmute": "Unmute"
   },
   "call": {
-    "title": "Video Conference",
-    "start": "Start call",
-    "join": "Join",
-    "empty": "No conferences yet.",
-    "confirmExternal": "Open external conference link in your system browser:",
-    "openBrowser": "Open in browser"
+    "title": "Meeting history",
+    "empty": "No meetings recorded."
   },
   "e2e": {
     "title": "End-to-End Encryption (E2EE)",

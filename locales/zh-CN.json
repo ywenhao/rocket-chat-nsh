@@ -693,12 +693,8 @@
     "unmute": "取消禁言"
   },
   "call": {
-    "title": "视频会议",
-    "start": "发起会议",
-    "join": "加入",
-    "empty": "暂无会议记录。",
-    "confirmExternal": "将在系统浏览器中打开外部会议链接：",
-    "openBrowser": "在浏览器中打开"
+    "title": "会议记录",
+    "empty": "暂无会议记录。"
   },
   "e2e": {
     "title": "端到端加密（E2EE）",
