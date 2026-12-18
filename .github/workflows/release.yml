@@ -53,7 +53,8 @@ jobs:
     needs: quality
     name: Package · ${{ matrix.label }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # A cold NSH runner build can take longer on Intel macOS.
+    timeout-minutes: ${{ matrix.label == 'macos-x64' && 90 || 45 }}
     strategy:
       fail-fast: false
       matrix:
