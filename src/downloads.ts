@@ -1,5 +1,7 @@
 import { signal, Storage } from "nsh";
+import { saveAttachment } from "./export";
 import { logEvent } from "./logger";
+import { reason } from "./protocol";
 
 export type DownloadStatus = "downloading" | "completed" | "failed" | "cancelled" | "interrupted";
 
@@ -8,6 +10,7 @@ export interface DownloadItem {
   name: string;
   workspace: string;
   size?: number;
+  received?: number;
   mime?: string;
   status: DownloadStatus;
   path?: string;
@@ -108,8 +111,40 @@ export function beginDownload(input: {
   }
   items.set(updated);
   persist(updated);
-  logEvent("info", "files", `Started download: ${input.name}`, input.workspace);
+  logEvent("info", "files", "Started download", input.workspace);
   return id;
+}
+
+export function trackDownload(id: string) {
+  let last = 0;
+  return (received: number, total?: number) => {
+    if (Date.now() - last < 100 && received !== total) return;
+    last = Date.now();
+    items.update((list) =>
+      list.map((entry) =>
+        entry.id === id && entry.status === "downloading"
+          ? { ...entry, received, size: total ?? entry.size }
+          : entry,
+      ),
+    );
+  };
+}
+export function transferProgress(list: readonly DownloadItem[]) {
+  let known = 0,
+    received = 0,
+    unknown = 0,
+    active = 0;
+  for (const item of list) {
+    if (item.status !== "downloading") continue;
+    active++;
+    if (!item.size || !Number.isFinite(item.size) || item.size <= 0) {
+      unknown++;
+      continue;
+    }
+    known += item.size;
+    received += Math.min(item.size, Math.max(0, item.received ?? 0));
+  }
+  return { active, unknown, percent: known ? Math.floor((received / known) * 100) : null };
 }
 
 export function finishDownload(id: string, path: string, size?: number) {
@@ -130,7 +165,7 @@ export function finishDownload(id: string, path: string, size?: number) {
   items.set(updated);
   persist(updated);
   const done = updated.find((item) => item.id === id);
-  if (done) logEvent("info", "files", `Saved ${done.name}`, done.workspace);
+  if (done) logEvent("info", "files", "Saved download", done.workspace);
 }
 
 export function failDownload(id: string, error: string, cancelled = false) {
@@ -146,9 +181,32 @@ export function failDownload(id: string, error: string, cancelled = false) {
     logEvent(
       cancelled ? "info" : "warn",
       "files",
-      `${status}: ${entry.name}${error ? ` (${error})` : ""}`,
+      `Download ${status}${error.startsWith("error.") ? ` (${error})` : ""}`,
       entry.workspace,
     );
+  }
+}
+
+export async function downloadToFile(
+  input: Parameters<typeof beginDownload>[0],
+  signal: AbortSignal,
+  load: (progress: ReturnType<typeof trackDownload>) => Promise<Uint8Array>,
+) {
+  let id: string | undefined;
+  try {
+    const saved = await saveAttachment(
+      input.name,
+      () => {
+        id = beginDownload(input);
+        return load(trackDownload(id));
+      },
+      signal,
+    );
+    if (saved && id) finishDownload(id, saved.path, saved.size);
+    return saved?.path ?? null;
+  } catch (error) {
+    if (id) failDownload(id, reason(error).key, signal.aborted);
+    throw error;
   }
 }
 
@@ -162,6 +220,17 @@ export function canRetryDownload(id: string): boolean {
 
 export function retryDownload(id: string) {
   retryHandlers.get(id)?.();
+}
+
+export function stopDownloads() {
+  for (const cancel of cancelHandlers.values()) cancel();
+  cancelHandlers.clear();
+  retryHandlers.clear();
+  const snapshot = items().map((item) =>
+    item.status === "downloading" ? { ...item, status: "interrupted" as const } : item,
+  );
+  items.set(snapshot);
+  return Storage.setItem(storageKey, JSON.stringify(snapshot.slice(0, maxHistory))).catch(() => {});
 }
 
 export function clearDownloadHistory() {

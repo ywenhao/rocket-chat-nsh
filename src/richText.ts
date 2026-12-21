@@ -350,7 +350,14 @@ function displayAstInlines(
       }
       case "EMOJI": {
         const glyph = node.value ? reactionGlyph(":" + node.shortCode + ":") : node.unicode;
-        if (glyph) out.push(wrapMarks({ type: "text", text: glyph }, marks));
+        if (node.value && glyph === ":" + node.shortCode + ":")
+          out.push(
+            wrapMarks(
+              { type: "custom", name: "emoji", text: glyph, attributes: { value: node.shortCode } },
+              marks,
+            ),
+          );
+        else if (glyph) out.push(wrapMarks({ type: "text", text: glyph }, marks));
         break;
       }
       default:
@@ -396,7 +403,23 @@ function displayAstBlock(node: Root[number], linkBareUrls: boolean): TextViewBlo
         type: "codeBlock",
         code: node.value.map((line) => line.value.value).join("\n"),
         language: typeof node.language === "string" && /^[\w.+#-]+$/.test(node.language) ? node.language : "",
-        wrap: true,
+        wrap: !node.value.some((line) => line.value.value.length > 95),
+      };
+    case "TASKS":
+      return {
+        type: "list",
+        items: node.value.map((item) => ({
+          checked: item.status,
+          children: [{ type: "paragraph", content: displayAstInlines(item.value, linkBareUrls) }],
+        })),
+      };
+    case "TABLE":
+      return {
+        type: "table",
+        head: node.value.header.map((cell) => ({ content: displayAstInlines(cell.value, linkBareUrls) })),
+        rows: node.value.rows.map((row) =>
+          row.value.map((cell) => ({ content: displayAstInlines(cell.value, linkBareUrls) })),
+        ),
       };
     case "ORDERED_LIST":
     case "UNORDERED_LIST":
@@ -431,4 +454,42 @@ export function displayMessage(source: string, { linkBareUrls = false } = {}): T
     };
   }
   return { blocks: (messageDocument(source).content ?? []).map(displayBlock) };
+}
+
+export function taskUpdate(source: string, index: number, checked: boolean) {
+  if (!Number.isSafeInteger(index) || index < 0) return;
+  function taskStates(input: string) {
+    const states: boolean[] = [];
+    function read(blocks: TextViewBlock[]) {
+      for (const block of blocks) {
+        if (block.type === "blockquote") read(block.children);
+        if (block.type === "list")
+          for (const item of block.items) {
+            if (typeof item.checked === "boolean") states.push(item.checked);
+            read(item.children);
+          }
+      }
+    }
+    read(displayMessage(input).blocks);
+    return states;
+  }
+  const states = taskStates(source);
+  if (states[index] === undefined || states[index] === checked) return;
+  let inCode = false,
+    count = 0;
+  const updated = source.replace(/^([^\r\n]*)/gm, (line) => {
+    if (/^\s*(?:>\s*)*```/.test(line)) {
+      inCode = !inCode;
+      return line;
+    }
+    if (inCode) return line;
+    return line.replace(/^(\s*(?:>\s*)*-\s+\[)[ x](\])/, (full, left, right) =>
+      count++ === index ? left + (checked ? "x" : " ") + right : full,
+    );
+  });
+  if (count !== states.length || updated === source) return;
+  const after = taskStates(updated);
+  if (after.length !== states.length || after.some((v, i) => v !== (i === index ? checked : states[i])))
+    return;
+  return updated;
 }

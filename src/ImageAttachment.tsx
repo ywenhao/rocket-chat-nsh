@@ -1,17 +1,15 @@
 import { cleanup, Clipboard, computed, effect, Image, signal, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
-import { isAvailable as desktopAvailable, openPath, revealPath } from "nsh/desktop";
+import { openPath, revealPath } from "nsh/desktop";
 import { t } from "nsh/i18n";
-import { saveBytesWithPicker } from "./desktop";
 import { DocumentViewerDialog } from "./DesktopDialogs";
-import { beginDownload, failDownload, finishDownload } from "./downloads";
+import { downloadToFile } from "./downloads";
 import { saveAttachment } from "./export";
 import {
   formatBytes,
   imageType,
   imageURL,
   maxAttachmentBytes,
-  safeFileName,
   type AttachmentFile,
   type AttachmentImage,
 } from "./images";
@@ -268,7 +266,7 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
     }
   }
 
-  async function downloadImage(image: AttachmentImage, saveAs = false) {
+  async function downloadImage(image: AttachmentImage) {
     if (saveAbort) return;
     const controller = new AbortController();
     saveAbort = controller;
@@ -280,27 +278,21 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
     const name = image.title || "image.png";
     const link = image.downloadUrl;
     const source = typeof link === "string" && imageURL(p.w.client.base, link) ? link : image.url;
-    const dlId = beginDownload({
-      name,
-      workspace: p.w.name,
-      size: image.size,
-      cancel: () => controller.abort(),
-      retry: () => void downloadImage(image, saveAs),
-    });
     try {
-      const bytes = await p.w.client.downloadFile(source, controller.signal);
-      const path = saveAs
-        ? await saveBytesWithPicker(safeFileName(name), bytes)
-        : await saveAttachment(name, bytes, controller.signal);
-      if (controller.signal.aborted || !path) {
-        failDownload(dlId, "", true);
-        return;
-      }
-      finishDownload(dlId, path, bytes.byteLength);
-      if (alive && lightboxUrl() === image.url) savedPath.set(path);
+      const path = await downloadToFile(
+        {
+          name,
+          workspace: p.w.name,
+          size: image.size,
+          cancel: () => controller.abort(),
+          retry: () => void downloadImage(image),
+        },
+        controller.signal,
+        (progress) => p.w.client.downloadFile(source, controller.signal, progress),
+      );
+      if (path && alive && lightboxUrl() === image.url) savedPath.set(path);
     } catch (e) {
       const err = reason(e);
-      failDownload(dlId, err.key, controller.signal.aborted);
       if (alive && !controller.signal.aborted) {
         if (lightboxUrl() === image.url) saveError.set(err);
         else p.w.error.set(err);
@@ -486,17 +478,9 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
                     id="image-save"
                     primary
                     disabled={saving()}
-                    label={saving() ? t("file.downloading") : t("file.save")}
+                    label={saving() ? t("file.downloading") : t("extra.saveAs")}
                     action={() => void downloadImage(currentImage())}
                   />
-                  <If when={desktopAvailable}>
-                    <Action
-                      id="image-save-as"
-                      disabled={saving()}
-                      label={t("extra.saveAs")}
-                      action={() => void downloadImage(currentImage(), true)}
-                    />
-                  </If>
                 </View>
               </View>
               <View
@@ -605,22 +589,23 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
       error.set(null);
     }
     const name = p.file.title || "attachment";
-    const dlId = beginDownload({
-      name,
-      workspace: p.w.name,
-      size: p.file.size,
-      mime: p.file.type,
-      cancel: () => controller.abort(),
-      retry: () => void download(),
-    });
     try {
-      const bytes = await p.w.client.downloadFile(p.file.url, controller.signal);
-      const path = await saveAttachment(name, bytes, controller.signal);
-      finishDownload(dlId, path, bytes.byteLength);
-      if (alive && abort === controller) saved.set(path);
+      const source = p.file.url;
+      const path = await downloadToFile(
+        {
+          name,
+          workspace: p.w.name,
+          size: p.file.size,
+          mime: p.file.type,
+          cancel: () => controller.abort(),
+          retry: () => void download(),
+        },
+        controller.signal,
+        (progress) => p.w.client.downloadFile(source, controller.signal, progress),
+      );
+      if (path && alive && abort === controller) saved.set(path);
     } catch (e) {
       const err = reason(e);
-      failDownload(dlId, err.key, controller.signal.aborted);
       if (alive && abort === controller && !controller.signal.aborted) error.set(err);
     } finally {
       if (abort === controller) downloadInFlight = false;
@@ -751,18 +736,15 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
           title={p.file.title || t("message.attachment")}
           content={previewText() ?? ""}
           markdown={isMarkdownFile(p.file.title || "", p.file.type)}
-          save={async () => {
-            const bytes = await p.w.client.downloadFile(p.file.url, new AbortController().signal);
-            return saveAttachment(p.file.title || "attachment", bytes, new AbortController().signal);
+          save={async (signal) => {
+            const url = p.file.url;
+            const result = await saveAttachment(
+              p.file.title || "attachment",
+              () => p.w.client.downloadFile(url, signal),
+              signal,
+            );
+            return result?.path ?? null;
           }}
-          saveAs={
-            desktopAvailable
-              ? async () => {
-                  const bytes = await p.w.client.downloadFile(p.file.url, new AbortController().signal);
-                  return saveBytesWithPicker(safeFileName(p.file.title || "attachment"), bytes);
-                }
-              : undefined
-          }
           close={() => previewText.set(null)}
         />
       </If>

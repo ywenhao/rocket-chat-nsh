@@ -1,4 +1,4 @@
-import { Storage } from "nsh";
+import { readAccountData, writeAccountData } from "./accountStorage";
 
 export interface QueuedMessage {
   id: string;
@@ -20,7 +20,7 @@ function keyFor(workspaceKey: string): string {
 
 export async function loadQueuedMessages(workspaceKey: string): Promise<QueuedMessage[]> {
   try {
-    const raw = await Storage.getItem(keyFor(workspaceKey));
+    const raw = await readAccountData(keyFor(workspaceKey));
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
@@ -53,12 +53,12 @@ export function saveQueuedMessages(
 ) {
   const safe = list.filter((item) => !encryptedRooms.has(item.rid)).slice(-maxQueued);
   if (!safe.length) {
-    void Storage.removeItem(keyFor(workspaceKey)).catch(() => {});
+    void writeAccountData(keyFor(workspaceKey), null);
     return;
   }
-  void Storage.setItem(keyFor(workspaceKey), JSON.stringify(safe)).catch(() => {});
+  void writeAccountData(keyFor(workspaceKey), JSON.stringify(safe));
 }
 
 export function clearQueuedMessages(workspaceKey: string) {
-  void Storage.removeItem(keyFor(workspaceKey)).catch(() => {});
+  void writeAccountData(keyFor(workspaceKey), null);
 }

@@ -19,25 +19,36 @@ import {
 import { Application, isAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { AccountMenu, type AccountPage } from "./src/AccountMenu";
+import { flushAccountData } from "./src/accountStorage";
 import { clearWorkspaceCache } from "./src/cache";
 import { extractDeepLinkFromArgs, parseDeepLink, type DeepLinkTarget } from "./src/deeplink";
 import {
   initDesktopPreferences,
+  workspaceNavigation,
   requestWindowAttention,
   setupApplicationMenu,
   setupWindowPlacement,
 } from "./src/desktop";
 import { DeepLinkConfirmDialog, DiagnosticsDialog, DownloadsDialog } from "./src/DesktopDialogs";
-import { hydrateDownloads } from "./src/downloads";
+import { flushPreferences, prepareLocalStore } from "./src/preferences";
+import { hydrateDownloads, stopDownloads } from "./src/downloads";
 import { clearWorkspaceDrafts } from "./src/drafts";
 import { AdminConsoleDialog, DirectoryDialog } from "./src/EnterprisePanels";
 import { setupIdle } from "./src/idle";
 import { animateLayout } from "./src/motion";
 import { Settings } from "./src/Settings";
 import { noticeText, useLanguage, type Notice } from "./src/language";
-import { logEvent, sanitizeLogText } from "./src/logger";
+import { logEvent, sanitizeLogText, setupLogHistory, flushLogHistory } from "./src/logger";
 import { Chat } from "./src/Chat";
-import { groupSidebarRooms, HomeView, Sidebar, SignIn, TabStrip, Toolbar } from "./src/Navigation";
+import {
+  groupSidebarRooms,
+  HomeView,
+  Sidebar,
+  SignIn,
+  TabStrip,
+  Toolbar,
+  WorkspaceRail,
+} from "./src/Navigation";
 import { setupNotifications } from "./src/notifications";
 import { dismissTopOverlay, hasOpenDialog } from "./src/overlay";
 import { reason, RequestError, type Message, type SpotlightResult } from "./src/protocol";
@@ -53,20 +64,27 @@ import { Workspace, type WorkspaceHooks } from "./src/workspace";
 function App() {
   const selectLanguage = useLanguage();
   const theme = useAppearance();
-  initDesktopPreferences();
+  const started = Date.now();
+  setupLogHistory();
+  const preferencesReady = Promise.all([initDesktopPreferences(), selectLanguage.ready, theme.ready]);
   setupWindowPlacement();
   hydrateDownloads();
   const spaces = signal<Workspace[]>([]);
   const current = signal<Workspace | null>(null);
   const restoring = signal(true);
+  const restoreError = signal(false);
+  const pendingAccounts = signal(false);
   const adding = signal(false);
   const loginInitial = signal("");
-  const signingIn = () => adding() || (!restoring() && !current());
+  const signingIn = () => adding() || (!restoring() && !current() && !pendingAccounts());
   const account = signal(false);
   const showHome = signal(false);
   const creatingRoom = signal(false);
+  const invitation = signal("");
+  let waitingInvitation: DeepLinkTarget | null = null;
   const roomDialogTab = signal<RoomDialogTab>("dm");
-  function openCreateRoom(tab: RoomDialogTab = "dm") {
+  function openCreateRoom(tab: RoomDialogTab = "dm", token = "") {
+    invitation.set(token);
     roomDialogTab.set(tab);
     creatingRoom.set(true);
   }
@@ -87,7 +105,7 @@ function App() {
   const roomTool = signal<RoomTool>(null);
   const workspaceSearch = signal<string | null>(null);
   const showWorkspaceSearch = signal(false);
-  const searchHit = signal<Message | null>(null);
+  const searchHit = signal<Pick<Message, "rid" | "id" | "tmid"> | null>(null);
   const page = signal<AccountPage | null>(null);
   const modalOpen = () =>
     hasOpenDialog() ||
@@ -170,7 +188,9 @@ function App() {
           (r.slug?.toLowerCase().includes(q) ?? false),
       );
   });
-  const orderedRooms = computed(() => groupSidebarRooms(rooms()).flatMap((g) => g.rooms));
+  const orderedRooms = computed(() =>
+    groupSidebarRooms(rooms(), current()?.groups(), !!query().trim()).flatMap((g) => g.rooms),
+  );
   const searchTargets = computed(() => {
     const out: { key: string; kind: "room" | "user" | "sroom"; value: string }[] = orderedRooms().map(
       (r) => ({
@@ -280,6 +300,10 @@ function App() {
   }
 
   let retained: SavedSession[] = [];
+  let launchLink: DeepLinkTarget | null = null;
+  const expiredAccount = signal<{ base: string; uid: string; username: string; roomId?: string } | null>(
+    null,
+  );
   let mounted = true;
   function saveState() {
     if (restoring()) return;
@@ -290,24 +314,45 @@ function App() {
       if (!record) continue;
       const key = record.base + "|" + record.uid;
       seen.add(key);
+      record.notifications = notifications.savedTargets(w.key);
       active.push(record);
     }
     for (const item of retained) {
       const key = item.base + "|" + item.uid;
       if (!seen.has(key)) active.push(item);
     }
-    return persistSessions(active, current()?.key);
+    return persistSessions(active, current()?.key).catch(() => {
+      if (mounted) warning.set({ key: "error.saveLocal" });
+    });
   }
   async function saveBeforeRestart() {
     await Promise.all([saveState(), ...spaces().map((workspace) => workspace.flushDrafts())]);
+    await Promise.all([flushLogHistory(), flushAccountData(), flushPreferences()]);
   }
   const idle = setupIdle(spaces);
   const hooks: WorkspaceHooks = {
     onNotification: (workspace, item) => {
-      requestWindowAttention();
-      void notifications.notify(workspace, item);
+      void notifications.notify(workspace, item).then((shown) => {
+        if (shown) requestWindowAttention();
+      });
     },
     onSessionChange: () => saveState(),
+    onExpired: (workspace) => {
+      if (!mounted || !spaces().includes(workspace)) return;
+      const active = current() === workspace && !adding();
+      expiredAccount.set({
+        base: workspace.client.base,
+        uid: workspace.me.id,
+        username: workspace.me.profile.username,
+        roomId: workspace.selected(),
+      });
+      removeWorkspace(workspace);
+      warning.set({ key: "error.sessionExpired" });
+      if (active) openLogin(workspace.client.base);
+    },
+    onDismissNotifications: (workspace, rid, ids) => {
+      if (spaces().includes(workspace)) notifications.clearRoom(workspace.key, rid, ids);
+    },
     onManualStatusChange: (workspace) => idle.noteManualStatus(workspace.key),
   };
 
@@ -329,62 +374,100 @@ function App() {
       query.set("");
       showSidebar.set(null);
     });
+    workspace?.activateHistory();
     if (persist && workspace) void saveState();
   }
   function add(workspace: Workspace) {
     workspace.attachHooks(hooks);
+    const previous = expiredAccount();
+    if (previous?.base === workspace.client.base && previous.uid === workspace.me.id) {
+      if (previous.roomId) workspace.select(previous.roomId, false);
+      expiredAccount.set(null);
+      warning.set(null);
+    }
     retained = retained.filter((item) => item.base + "|" + item.uid !== workspace.key);
+    pendingAccounts.set(retained.length > 0);
     const old = spaces().find((w) => w.key === workspace.key);
     if (old) {
+      notifications.clearWorkspace(old.key);
       old.close();
       void old.client.logout().catch(() => {});
     }
     spaces.update((list) => [...list.filter((w) => w !== old), workspace]);
     activate(workspace);
+    const invite = waitingInvitation;
+    waitingInvitation = null;
+    if (invite?.base === workspace.client.base && invite.invitation)
+      openCreateRoom("browse", invite.invitation);
     void notifications.ensurePermission();
   }
   function removeWorkspace(w: Workspace) {
+    if (!spaces().includes(w)) return;
     w.close();
     notifications.clearWorkspace(w.key);
-    void clearWorkspaceCache(w.key);
-    clearWorkspaceDrafts(w.key);
-    clearQueuedMessages(w.key);
+    if (w.status() !== "expired") {
+      void clearWorkspaceCache(w.key);
+      clearWorkspaceDrafts(w.key);
+      clearQueuedMessages(w.key);
+    }
     retained = retained.filter((item) => item.base + "|" + item.uid !== w.key);
     const remaining = spaces().filter((other) => other !== w);
     spaces.set(remaining);
     if (current() === w) activate(remaining[0] ?? null, false);
     void saveState();
-    void w.client.logout().catch(() => warning.set({ key: "error.logout" }));
+    if (w.status() !== "expired") void w.client.logout().catch(() => warning.set({ key: "error.logout" }));
   }
   function logout() {
     const w = current();
     if (w) removeWorkspace(w);
   }
-  function moveWorkspace(w: Workspace, delta: -1 | 1) {
+  function moveWorkspace(w: Workspace, delta: number) {
     const list = spaces().slice();
     const idx = list.indexOf(w);
     const next = idx + delta;
-    if (idx < 0 || next < 0 || next >= list.length) return;
+    if (idx < 0 || next < 0 || next >= list.length || !delta) return;
     animateLayout();
-    [list[idx], list[next]] = [list[next], list[idx]];
+    list.splice(idx, 1);
+    list.splice(next, 0, w);
     spaces.set(list);
     void saveState();
   }
   function handleDeepLink(target: DeepLinkTarget, confirmed = false) {
+    if (restoring()) {
+      launchLink = target;
+      return;
+    }
     logEvent("info", "deeplink", `Received deep link for ${target.base}`);
     tray.show();
-    const matched = spaces().find((w) => w.client.base === target.base);
-    if (matched) {
-      activate(matched);
-      if (target.rid && matched.rooms().some((r) => r.id === target.rid)) {
-        choose(target.rid);
-      } else if (target.roomPath) {
-        const slug = target.roomPath.split("/").pop()?.toLowerCase() ?? "";
-        const byName = matched
-          .rooms()
-          .find((r) => r.slug?.toLowerCase() === slug || r.name.toLowerCase() === slug);
-        if (byName) choose(byName.id);
+    const candidates = spaces().filter((w) => w.client.base === target.base);
+    const active = current();
+    if (active && candidates.includes(active))
+      candidates.sort((a, b) => Number(b === active) - Number(a === active));
+    if (target.kind === "invite" && target.invitation && candidates.length) {
+      activate(candidates[0]);
+      openCreateRoom("browse", target.invitation);
+      return;
+    }
+    const slug = target.roomPath?.split("/").pop()?.toLowerCase();
+    for (const workspace of candidates) {
+      const room = workspace
+        .rooms()
+        .find(
+          (r) =>
+            r.id === target.rid ||
+            (slug && (r.slug?.toLowerCase() === slug || r.name.toLowerCase() === slug)),
+        );
+      if (room) {
+        batch(() => {
+          activate(workspace);
+          choose(room.id);
+          if (target.msgId) searchHit.set({ rid: room.id, id: target.msgId });
+        });
+        return;
       }
+    }
+    if (candidates.length) {
+      activate(candidates[0]);
       return;
     }
     if (!confirmed) {
@@ -392,6 +475,7 @@ function App() {
       return;
     }
     openLogin(target.base);
+    if (target.kind === "invite") waitingInvitation = target;
   }
   function choose(id?: string) {
     const active = current();
@@ -401,7 +485,6 @@ function App() {
     showWorkspaceSearch.set(false);
     searchHit.set(null);
     active.select(id);
-    notifications.clearRoom(active.key, id);
     query.set("");
     if (narrow()) showSidebar.set(false);
   }
@@ -436,6 +519,7 @@ function App() {
     choose(list[(index + by + list.length) % list.length]?.id);
   }
   function openLogin(initial = "") {
+    waitingInvitation = null;
     batch(() => {
       showHome.set(false);
       roomTool.set(null);
@@ -458,71 +542,169 @@ function App() {
     adding: signingIn,
     settingsOpen: () => !!page(),
     inForeground: () => !!tray.inForeground(),
+    saveTargets: () => void saveState(),
     openTarget: (target) => {
       const workspace = spaces().find((w) => w.key === target.workspaceKey);
       if (!workspace) return;
       tray.show();
-      activate(workspace);
-      if (target.rid) choose(target.rid);
-      if (target.tmid) {
-        const root = workspace.items().find((m) => m.id === target.tmid);
-        if (root) {
-          roomTool.set("threads");
-          void workspace.openThread(root);
+      batch(() => {
+        activate(workspace);
+        choose(target.rid);
+        if (target.messageId || target.tmid) {
+          searchHit.set({
+            rid: target.rid,
+            id: target.messageId || target.tmid!,
+            tmid: target.messageId ? target.tmid : undefined,
+          });
         }
-      }
+      });
     },
   });
-  void loadSessions()
-    .then(async (store) => {
-      if (!mounted || !store.sessions.length) return;
-      retained = [...store.sessions];
-      const restored: Workspace[] = [];
-      const keep: SavedSession[] = [];
-      let expired = false;
-      const results = await Promise.allSettled(store.sessions.map((item) => Workspace.resume(item, hooks)));
-      if (!mounted) {
-        for (const res of results) if (res.status === "fulfilled") res.value.close();
-        return;
-      }
-      results.forEach((res, index) => {
-        const saved = store.sessions[index];
-        if (res.status === "fulfilled") restored.push(res.value);
-        else if (res.reason instanceof RequestError && res.reason.status === 401) expired = true;
-        else keep.push(saved);
-      });
-      retained = keep;
-      const existing = new Set(spaces().map((w) => w.key));
-      const added: Workspace[] = [];
-      for (const w of restored) {
-        if (existing.has(w.key)) w.close();
-        else added.push(w);
-      }
-      batch(() => {
-        if (added.length) {
-          const wasEmpty = !current() && !adding();
-          spaces.update((list) => [...added, ...list]);
-          if (wasEmpty) {
-            const target = added.find((w) => w.key === store.active) ?? added[0];
-            activate(target, false);
+  const retryingAccounts = signal(false);
+  let retryTimer: number | undefined;
+  let failures = 0;
+  let preferredAccount: string | undefined;
+  function resumeWorkspaces() {
+    if (!mounted || retryingAccounts()) return;
+    clearTimeout(retryTimer);
+    const retry = retained.length > 0;
+    retryingAccounts.set(true);
+    if (!current()) restoring.set(true);
+    restoreError.set(false);
+    const attempt = Date.now();
+    const timeout = setTimeout(() => {
+      if (mounted && restoring()) logEvent("warn", "app", "Workspace restoration is taking over 15 seconds");
+    }, 15000);
+    void preferencesReady
+      .then(() =>
+        retry ? { sessions: [...retained], active: current()?.key ?? preferredAccount } : loadSessions(),
+      )
+      .then(async (store) => {
+        preferredAccount = store.active;
+        logEvent(
+          "info",
+          "app",
+          "Read " + store.sessions.length + " saved sessions in " + (Date.now() - attempt) + " ms",
+        );
+        const connected = new Set(spaces().map((w) => w.key));
+        store.sessions = store.sessions.filter((saved) => !connected.has(saved.base + "|" + saved.uid));
+        if (!mounted || !store.sessions.length) return;
+        retained = [...store.sessions];
+        const restored: Workspace[] = [];
+        const keep: SavedSession[] = [];
+        let expired = false;
+        const results = await Promise.allSettled(
+          store.sessions.map((item) => Workspace.resume(item, hooks, true)),
+        );
+        if (!mounted) {
+          for (const res of results) if (res.status === "fulfilled") res.value.close();
+          return;
+        }
+        results.forEach((res, index) => {
+          const saved = store.sessions[index];
+          if (retry && !retained.includes(saved)) {
+            if (res.status === "fulfilled") res.value.close();
+            return;
+          }
+          if (res.status === "fulfilled" && res.value.status() !== "expired") {
+            restored.push(res.value);
+          } else if (
+            res.status === "fulfilled" ||
+            (res.reason instanceof RequestError && res.reason.status === 401)
+          ) {
+            expired = true;
+            notifications.discard(saved.notifications ?? []);
+            expiredAccount.set({
+              base: saved.base,
+              uid: saved.uid,
+              username: saved.username,
+              roomId: saved.roomId,
+            });
+          } else keep.push(saved);
+        });
+        retained = keep;
+        pendingAccounts.set(keep.length > 0);
+        if (keep.length) {
+          failures++;
+          logEvent(
+            "warn",
+            "network",
+            "Temporary workspace failures: " + keep.length + " (attempt " + failures + ")",
+          );
+          if (failures <= 2)
+            retryTimer = setTimeout(
+              () => {
+                if (mounted && retained.length && pendingAccounts() && !adding() && network().kind !== "none")
+                  resumeWorkspaces();
+              },
+              failures === 1 ? 3000 : 10000,
+            );
+          else
+            logEvent(
+              "warn",
+              "app",
+              "Automatic account restoration paused until explicit retry or a network change",
+            );
+        } else failures = 0;
+        const existing = new Set(spaces().map((w) => w.key));
+        const added: Workspace[] = [];
+        for (const w of restored) {
+          if (existing.has(w.key)) w.close();
+          else {
+            const saved = store.sessions.find((s) => s.uid === w.me.id && s.base === w.client.base);
+            if (saved?.mailUnsubscribed) w.mailUnsubscribed.set(saved.mailUnsubscribed);
+            notifications.restore(w, saved?.notifications ?? []);
+            added.push(w);
           }
         }
-        if (expired) {
-          warning.set({ key: "error.sessionExpired" });
+        batch(() => {
+          if (added.length) {
+            const wasEmpty = !current() && !adding();
+            spaces.update((list) => [...list, ...added]);
+            if (wasEmpty) {
+              const target = added.find((w) => w.key === store.active) ?? added[0];
+              activate(target, false);
+            }
+          }
+          if (expired) {
+            warning.set({ key: "error.sessionExpired" });
+            if (!current() && !adding()) loginInitial.set(expiredAccount()?.base ?? "");
+          }
+          restoring.set(false);
+          notifications.finishRestore();
+        });
+        if (expired || connected.size) void saveState();
+      })
+      .catch(() => {
+        if (!mounted) return;
+        if (current()) warning.set({ key: "error.restoreFailed" });
+        else restoreError.set(true);
+        logEvent("error", "app", "Could not read saved sessions");
+      })
+      .finally(() => {
+        clearTimeout(timeout);
+        retryingAccounts.set(false);
+        if (!mounted || restoreError()) return;
+        logEvent(
+          "info",
+          "app",
+          "Restored " + spaces().length + " workspaces in " + (Date.now() - attempt) + " ms",
+        );
+        if (restoring()) {
+          restoring.set(false);
+          notifications.finishRestore();
         }
-        restoring.set(false);
+        if (launchLink) {
+          handleDeepLink(launchLink);
+          launchLink = null;
+        }
       });
-      if (expired) void saveState();
-    })
-    .finally(() => {
-      if (mounted && restoring()) restoring.set(false);
-    });
+  }
+
   effect(() => {
     const active = current();
     if (!active) return;
-    if (tray.inForeground() && !signingIn() && !page()) {
-      notifications.clearRoom(active.key, active.selected());
-    } else active.activity.stopTyping();
+    if (!tray.inForeground() || signingIn() || page()) active.activity.stopTyping();
   });
   cleanup(
     keymap.bind("mod+k", () => {
@@ -531,6 +713,16 @@ function App() {
       search?.focus();
     }),
   );
+  for (const direction of [-1, 1]) {
+    cleanup(
+      keymap.bind(direction > 0 ? "ctrl+tab" : "ctrl+shift+tab", () => {
+        const list = spaces(),
+          active = current();
+        if (!active || list.length < 2 || signingIn() || modalOpen()) return;
+        activate(list[(list.indexOf(active) + direction + list.length) % list.length]);
+      }),
+    );
+  }
   setupApplicationMenu({
     workspaces: () =>
       spaces().map((w) => ({
@@ -569,7 +761,25 @@ function App() {
         if (target) handleDeepLink(target);
       })
     : () => {};
-  const stopQuit = isAvailable ? Application.on("quit", () => saveState()) : () => {};
+  let shuttingDown: Promise<void> | undefined;
+  function shutdown() {
+    if (shuttingDown) return shuttingDown;
+    mounted = false;
+    clearTimeout(retryTimer);
+    while (reconnectTimers.length) clearTimeout(reconnectTimers.pop());
+    idle.stop();
+    tray.stop();
+    const downloads = stopDownloads();
+    const save = saveBeforeRestart();
+    const caches = spaces().map((w) => w.flushSnapshot());
+    for (const workspace of spaces()) workspace.close();
+    shuttingDown = Promise.allSettled([save, downloads, ...caches]).then(() => {});
+    return shuttingDown;
+  }
+  const stopQuit = isAvailable ? Application.on("quit", shutdown) : () => {};
+
+  logEvent("info", "app", "Desktop listeners ready after " + (Date.now() - started) + " ms");
+  resumeWorkspaces();
 
   // Stagger-reconnect all workspaces & flush pending outbox when network returns or system wakes
   let wasOffline = false;
@@ -590,7 +800,13 @@ function App() {
   effect(() => {
     const state = network();
     const offline = state.kind === "none";
-    if (wasOffline && !offline) staggerReconnect("network-online");
+    if (wasOffline && !offline) {
+      staggerReconnect("network-online");
+      if (retained.length && !adding()) {
+        failures = 0;
+        resumeWorkspaces();
+      }
+    }
     wasOffline = offline;
   });
   effect(() => {
@@ -603,6 +819,7 @@ function App() {
   });
 
   cleanup(() => {
+    clearTimeout(retryTimer);
     while (reconnectTimers.length) clearTimeout(reconnectTimers.pop());
     stopUrlScheme();
     stopSecondInstance();
@@ -638,6 +855,7 @@ function App() {
             openLogin();
           }
         }}
+        downloads={() => showDownloads.set(true)}
         move={moveWorkspace}
         remove={removeWorkspace}
       />
@@ -653,7 +871,53 @@ function App() {
           }}
         >
           <Icon name="chat" size={42} color={c().accent} />
-          <Text style={{ fontSize: 14, color: c().muted }}>{t("login.signingIn")}</Text>
+          <Text style={{ fontSize: 14, color: c().muted }}>
+            {t(restoreError() ? "error.restoreFailed" : "login.signingIn")}
+          </Text>
+          <If when={restoreError()}>
+            <Action id="retry-initialization" label={t("login.retryRestore")} action={resumeWorkspaces} />
+          </If>
+        </View>
+      </If>
+      <If when={pendingAccounts() && !restoring() && !retryingAccounts()}>
+        <View
+          style={{
+            flexDirection: "row",
+            paddingHorizontal: 12,
+            alignItems: "center",
+            backgroundColor: c().tint,
+          }}
+        >
+          <Text style={{ fontSize: 13, color: c().ink, flex: 1 }}>{t("login.restoreFailed")}</Text>
+          <Action
+            id="retry-accounts"
+            label={t("login.retryRestore")}
+            action={() => {
+              failures = 0;
+              resumeWorkspaces();
+            }}
+          />
+          <Action
+            id="restore-logs"
+            label={t("menu.diagnostics")}
+            action={() => {
+              diagnosticsTab.set("logs");
+              showDiagnostics.set(true);
+            }}
+          />
+          <If
+            when={!current()}
+            else={<Tool icon="close" label={t("nav.closeAlert")} action={() => pendingAccounts.set(false)} />}
+          >
+            <Action
+              id="restore-login"
+              label={t("nav.add")}
+              action={() => {
+                pendingAccounts.set(false);
+                openLogin();
+              }}
+            />
+          </If>
         </View>
       </If>
       <If when={signingIn()}>
@@ -676,6 +940,7 @@ function App() {
           theme={theme}
           selectLanguage={selectLanguage}
           initial={loginInitial()}
+          initialUsername={expiredAccount()?.base === loginInitial() ? expiredAccount()?.username : undefined}
           cancel={
             current()
               ? () => {
@@ -731,7 +996,11 @@ function App() {
               <RoomDialog
                 w={active()}
                 initialTab={roomDialogTab()}
-                close={() => creatingRoom.set(false)}
+                invitation={invitation()}
+                close={() => {
+                  creatingRoom.set(false);
+                  invitation.set("");
+                }}
                 openRoom={choose}
               />
             </If>
@@ -739,6 +1008,10 @@ function App() {
               <Settings
                 w={active()}
                 page={page()!}
+                login={() => openLogin(active().client.base)}
+                discardHistories={() => {
+                  for (const w of spaces()) w.discardCachedHistory();
+                }}
                 navigate={navigate}
                 close={() => page.set(null)}
                 theme={theme}
@@ -775,6 +1048,14 @@ function App() {
               <AdminConsoleDialog w={active()} close={() => showAdmin.set(false)} />
             </If>
             <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
+              <If when={workspaceNavigation() === "rail" && !narrow()}>
+                <WorkspaceRail
+                  spaces={spaces()}
+                  current={active()}
+                  activate={activate}
+                  add={() => openLogin()}
+                />
+              </If>
               <If when={visible()}>
                 <Sidebar
                   workspace={active()}
@@ -804,6 +1085,27 @@ function App() {
                     >
                       {alertText()}
                     </Text>
+                    <If when={warning()?.key === "error.sessionExpired" ? expiredAccount() : null}>
+                      {(expired) => (
+                        <Action
+                          id="alert-sign-in"
+                          label={t("login.signIn")}
+                          action={() => openLogin(expired().base)}
+                        />
+                      )}
+                    </If>
+                    <If
+                      when={
+                        !warning() &&
+                        (active().error()?.key === "error.network" || active().error()?.key === "error.http")
+                      }
+                    >
+                      <Action
+                        id="alert-retry"
+                        label={t("login.retryRestore")}
+                        action={() => active().reconnect()}
+                      />
+                    </If>
                     <Action
                       id="alert-copy-diag"
                       label={t("extra.copyDiag")}
@@ -830,6 +1132,18 @@ function App() {
                 <If when={!showHome() && !active().room()}>
                   <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 14 }}>
                     <Text style={{ color: c().muted }}>{t("nav.empty")}</Text>
+                    <Action
+                      id="empty-directory"
+                      primary
+                      label={t("directory.title")}
+                      action={() => showDirectory.set(true)}
+                    />
+                    <Action id="empty-dm" label={t("createNew.direct")} action={() => openCreateRoom("dm")} />
+                    <Action
+                      id="empty-channel"
+                      label={t("createNew.channel")}
+                      action={() => openCreateRoom("create")}
+                    />
                     <Action label={t("nav.refresh")} action={() => void active().refresh()} />
                   </View>
                 </If>
@@ -928,4 +1242,38 @@ function RootApp() {
     </ErrorBoundary>
   );
 }
-mount(RootApp);
+function Bootstrap() {
+  const ready = signal(false),
+    error = signal(false);
+  const prepare = () => {
+    error.set(false);
+    void prepareLocalStore()
+      .then(() => ready.set(true))
+      .catch(() => error.set(true));
+  };
+  prepare();
+  return (
+    <If
+      when={ready()}
+      else={
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: c().paper,
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 10,
+          }}
+        >
+          <If when={error()}>
+            <Text style={{ color: c().ink }}>{t("error.restoreFailed")}</Text>
+            <Action id="startup-retry" label={t("login.retryRestore")} action={prepare} />
+          </If>
+        </View>
+      }
+    >
+      <RootApp />
+    </If>
+  );
+}
+mount(Bootstrap);

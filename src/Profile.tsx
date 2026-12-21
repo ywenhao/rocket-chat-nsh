@@ -200,11 +200,200 @@ function AvatarEditor(p: { w: Workspace; busy: boolean; setBusy: (value: boolean
   );
 }
 
+function Authenticator(p: { w: Workspace }) {
+  const enabled = signal(p.w.me.totpEnabled === true);
+  const operation = signal<"start" | "verify" | "regenerate" | "disable" | "remaining" | null>(null);
+  const secret = signal("");
+  const token = signal("");
+  const challenge = signal<VerificationMethod | null>(null);
+  const proof = signal("");
+  const codes = signal<string[]>([]);
+  const remaining = signal<number | null>(null);
+  const busy = signal(false);
+  const notice = signal<Notice | null>(null);
+  let alive = true;
+  function reset() {
+    secret.set("");
+    token.set("");
+    proof.set("");
+    codes.set([]);
+    challenge.set(null);
+    operation.set(null);
+    notice.set(null);
+  }
+  cleanup(() => {
+    alive = false;
+    reset();
+  });
+
+  async function submit() {
+    const mode = operation();
+    if (!mode || busy()) return;
+    const method = challenge();
+    const verification = method
+      ? { method, code: method === "password" ? proof() : proof().trim() }
+      : undefined;
+    if (method && !verification?.code) return;
+    busy.set(true);
+    notice.set(null);
+    try {
+      if (mode === "start") {
+        const key = await p.w.client.beginTotp(verification);
+        if (!alive) return;
+        secret.set(key);
+        operation.set("verify");
+      } else if (mode === "remaining") {
+        const count = await p.w.client.totpCodesRemaining();
+        if (!alive) return;
+        remaining.set(count);
+        operation.set(null);
+      } else if (mode === "disable") {
+        await p.w.client.disableTotp(token());
+        if (!alive) return;
+        enabled.set(false);
+        remaining.set(null);
+        reset();
+      } else {
+        const recovery = await p.w.client.confirmTotp(token(), mode === "regenerate", verification);
+        if (!alive) return;
+        enabled.set(true);
+        reset();
+        codes.set(recovery);
+        remaining.set(recovery.length);
+      }
+      challenge.set(null);
+      if (mode === "disable" || mode === "verify") void p.w.refreshProfile().catch(() => {});
+    } catch (e) {
+      if (!alive) return;
+      if (e instanceof RequestError && e.challenge) challenge.set(e.challenge);
+      else if (mode === "start" || mode === "remaining") operation.set(null);
+      notice.set(reason(e));
+    } finally {
+      proof.set("");
+      busy.set(false);
+    }
+  }
+  return (
+    <View style={{ gap: 8 }}>
+      <If when={!operation() && !codes().length}>
+        <If when={!enabled()}>
+          <Action
+            id="totp-start"
+            label={t("security.addTotp")}
+            disabled={busy()}
+            action={() => {
+              operation.set("start");
+              void submit();
+            }}
+          />
+        </If>
+        <If when={enabled()}>
+          <View style={{ ...row, flexWrap: "wrap" }}>
+            <Action
+              id="totp-remaining"
+              label={t("security.countCodes")}
+              disabled={busy()}
+              action={() => {
+                operation.set("remaining");
+                void submit();
+              }}
+            />
+            <Action
+              id="totp-regenerate"
+              label={t("security.regenerate")}
+              disabled={busy()}
+              action={() => operation.set("regenerate")}
+            />
+            <Action
+              id="totp-disable"
+              label={t("security.disableTotp")}
+              disabled={busy()}
+              action={() => operation.set("disable")}
+            />
+          </View>
+          <If when={remaining() !== null}>
+            <Text style={hint()}>{t("security.remaining", { count: remaining() ?? 0 })}</Text>
+          </If>
+        </If>
+      </If>
+      <If when={!!secret()}>
+        <Text style={hint()}>{t("security.enterSecret")}</Text>
+        <View selectable>
+          <Text testID="totp-secret" style={{ fontSize: 14, color: c().ink }}>
+            {secret()}
+          </Text>
+        </View>
+      </If>
+      <If when={operation() === "regenerate"}>
+        <Text style={hint()}>{t("security.replaceCodes")}</Text>
+      </If>
+      <If when={operation() && operation() !== "remaining"}>
+        <If when={operation() !== "start"}>
+          <View style={row}>
+            <Field
+              id="totp-code"
+              label={t("account.totp")}
+              secret
+              value={token()}
+              locked={busy()}
+              change={(value) => token.set(value)}
+              submit={submit}
+            />
+          </View>
+        </If>
+        <If when={challenge()}>
+          <View style={row}>
+            <Field
+              id="totp-verify"
+              value={proof()}
+              secret
+              locked={busy()}
+              label={
+                challenge() === "password"
+                  ? t("account.password")
+                  : challenge() === "email"
+                    ? t("account.emailCode")
+                    : t("account.totp")
+              }
+              change={(value) => proof.set(value)}
+              submit={submit}
+            />
+          </View>
+        </If>
+        <View style={row}>
+          <Action
+            id="totp-confirm"
+            primary
+            label={t("security.confirm")}
+            disabled={busy() || (operation() !== "start" && !token().trim()) || (!!challenge() && !proof())}
+            action={() => void submit()}
+          />
+          <Action id="totp-cancel" label={t("message.cancel")} action={reset} disabled={busy()} />
+        </View>
+      </If>
+      <If when={codes().length > 0}>
+        <Text style={hint()}>{t("security.keepCodes")}</Text>
+        <View selectable style={{ backgroundColor: c().panel, borderRadius: 6, padding: 10 }}>
+          <Text testID="totp-codes" style={{ fontSize: 14, color: c().ink }}>
+            {codes().join("\n")}
+          </Text>
+        </View>
+        <Action id="totp-done" label={t("security.savedCodes")} action={reset} />
+      </If>
+      <If when={notice()}>
+        <Text style={{ color: c().accent, fontSize: 12 }}>{noticeText(notice())}</Text>
+      </If>
+    </View>
+  );
+}
+
 export function AccountForm(p: { w: Workspace; security: boolean }) {
   const w = p.w;
   // Untouched fields follow the server when an avatar change or reconnect
   // refreshes the profile while this form is open.
   const edits = signal<Partial<Profile>>({});
+  const original = new Map<keyof Profile, string>();
+  const conflicts = signal<(keyof Profile)[]>([]);
   const password = signal("");
   const confirm = signal("");
   const code = signal("");
@@ -256,6 +445,7 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
     locked() ||
     busy() ||
     !!invalid() ||
+    !!conflicts().length ||
     (p.security ? !password() || password() !== confirm() : !Object.keys(changes()).length) ||
     (!!method() && !(method() === "password" ? code() : code().trim()));
 
@@ -275,6 +465,25 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
     busy.set(true);
     edited();
     try {
+      if (!p.security) {
+        await w.recheckProfilePolicy();
+        if (!active) return;
+        const changed = fields.filter((key) => key in data);
+        if (locked() || changed.some(readonly)) {
+          cancelVerification();
+          error.set({ key: "error.forbidden" });
+          return;
+        }
+        const stale = changed.filter(
+          (key) =>
+            original.get(key) !== w.me.profile[key] && edits()[key]?.trim() !== w.me.profile[key].trim(),
+        );
+        if (stale.length) {
+          cancelVerification();
+          conflicts.set(stale);
+          return;
+        }
+      }
       await w.client.updateInfo(
         data,
         verification
@@ -290,7 +499,11 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
       if (!p.security) {
         try {
           await w.refreshProfile();
-          if (active) edits.set({});
+          if (active) {
+            original.clear();
+            conflicts.set([]);
+            edits.set({});
+          }
         } catch {
           if (active) error.set({ key: "error.profileRefresh" });
           return;
@@ -318,6 +531,7 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
       value={edits()[key] ?? w.me.profile[key]}
       change={(value) => {
         edited();
+        if (!original.has(key)) original.set(key, w.me.profile[key]);
         edits.update((prev) => ({ ...prev, [key]: value }));
       }}
       locked={busy() || readonly(key)}
@@ -400,6 +614,39 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
             {field("email")}
           </View>
           <View style={row}>{field("bio")}</View>
+          <If when={conflicts().length > 0}>
+            <Text style={{ color: c().accent, fontSize: 13 }}>{t("account.conflict")}</Text>
+            <Each of={conflicts()}>
+              {(key) => (
+                <Text style={hint()}>
+                  {t(`account.${key()}`)} · {w.me.profile[key()]}
+                </Text>
+              )}
+            </Each>
+            <View style={row}>
+              <Action
+                id="profile-use-server"
+                label={t("account.useServer")}
+                action={() => {
+                  const next = { ...edits() };
+                  for (const key of conflicts()) {
+                    delete next[key];
+                    original.delete(key);
+                  }
+                  edits.set(next);
+                  conflicts.set([]);
+                }}
+              />
+              <Action
+                id="profile-keep-local"
+                label={t("account.keepLocal")}
+                action={() => {
+                  for (const key of conflicts()) original.set(key, w.me.profile[key]);
+                  conflicts.set([]);
+                }}
+              />
+            </View>
+          </If>
         </If>
         <If when={!method() && p.security}>
           <If when={!locked()}>
@@ -477,6 +724,14 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
           </View>
           <View style={{ gap: 8 }}>
             <Text style={{ color: c().ink, fontWeight: 600, fontSize: 13 }}>{t("security.twoFactor")}</Text>
+            <If
+              when={
+                w.policy().TwoFactorAuthentication_Enabled !== false &&
+                w.policy().TwoFactorAuthentication_By_TOTP_Enabled !== false
+              }
+            >
+              <Authenticator w={w} />
+            </If>
             <View style={{ ...row, flexWrap: "wrap" }}>
               <Action
                 id="security-email2fa-on"

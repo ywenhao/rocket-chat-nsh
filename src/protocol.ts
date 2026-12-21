@@ -1,3 +1,6 @@
+import { authorizedCallback, parseAuthorization, type Authorization } from "./authorization";
+import { ManagementApi, safeSetting } from "./management";
+import { evaluateServerCompatibility } from "./updater";
 import type { ErrorKey, Notice } from "./language";
 import type { EncryptedContent } from "./e2e";
 import { maxDownloadBytes, type RoomExport } from "./export";
@@ -9,6 +12,7 @@ import {
   messageImages,
   readBinary,
   readImage,
+  validUploadName,
   type AttachmentFile,
   type AttachmentImage,
   type WireAttachment,
@@ -57,7 +61,13 @@ export interface Room {
   suggestedE2EKey?: string;
   oldRoomKeys?: { E2EKey?: string; e2eKeyId?: string }[];
   livechat?: boolean;
+  federated?: boolean;
+  unreadThreads?: string[];
   visitorToken?: string;
+  visitorId?: string;
+  onHold?: boolean;
+  agent?: string;
+  department?: string;
 }
 export interface RoomFileItem {
   id: string;
@@ -83,6 +93,8 @@ export interface SlashCommandItem {
   description?: string;
 }
 export interface CustomEmojiItem {
+  id?: string;
+  version?: string;
   name: string;
   aliases: string[];
   extension: string;
@@ -129,7 +141,52 @@ export interface DirectoryItem {
   private?: boolean;
   type: "users" | "channels" | "teams";
 }
+export interface RegistrationField {
+  key: string;
+  label: string;
+  required: boolean;
+  options: string[];
+  min: number;
+  max: number;
+}
+export function registrationFields(raw: unknown): RegistrationField[] {
+  if (typeof raw !== "string" || !raw.trim()) return [];
+  try {
+    const fields: unknown = JSON.parse(raw);
+    if (!fields || typeof fields !== "object" || Array.isArray(fields)) return [];
+    const result: RegistrationField[] = [];
+    for (const [key, metadata] of Object.entries(fields)) {
+      if (
+        !key ||
+        ["__proto__", "constructor", "prototype"].includes(key) ||
+        !metadata ||
+        typeof metadata !== "object"
+      )
+        continue;
+      const spec = metadata as Record<string, unknown>;
+      const options =
+        spec.type === "select" && Array.isArray(spec.options)
+          ? spec.options.filter((s): s is string => typeof s === "string")
+          : [];
+      result.push({
+        key,
+        label: typeof spec.label === "string" ? spec.label : key,
+        required: spec.required === true,
+        options,
+        min: typeof spec.minLength === "number" ? spec.minLength : 0,
+        max: typeof spec.maxLength === "number" && spec.maxLength > 0 ? spec.maxLength : 0,
+      });
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
 export interface PublicWorkspaceMeta {
+  customFields: RegistrationField[];
+  approval: boolean;
+  verification: boolean;
+  ldap: boolean;
   siteName: string;
   registrationForm: string;
   terms: string;
@@ -157,7 +214,16 @@ export interface ModerationReportItem {
   count: number;
   lastMessage: string;
 }
+import {
+  previewDefaults,
+  parseFeatures,
+  validOption,
+  type ConfigId,
+  type SiteOption,
+  type FeatureValue,
+} from "./features";
 export interface ServerUserPreferences {
+  featuresPreview?: FeatureValue[];
   autoImageLoad: boolean;
   collapseMediaByDefault: boolean;
   desktopNotifications: string;
@@ -169,8 +235,14 @@ export interface CannedResponseItem {
   id: string;
   shortcut: string;
   text: string;
+  scope?: "user" | "department" | "global";
+  departmentId?: string;
+  tags?: string[];
 }
 export interface LivechatInquiry {
+  slaId?: string;
+  priorityId?: string;
+  due?: number;
   id: string;
   rid: string;
   name: string;
@@ -234,7 +306,13 @@ export interface MessageUrlPreview {
   description?: string;
   image?: string;
 }
+export type MessageAction = { label: string } & (
+  | { kind: "link"; url: string }
+  | { kind: "send" | "reply"; message: string }
+  | { kind: "quote"; id: string }
+);
 export interface MessageRichAttachment {
+  actions?: MessageAction[];
   color?: string;
   authorName?: string;
   title?: string;
@@ -288,7 +366,7 @@ export interface Message {
   urls?: MessageUrlPreview[];
   richAttachments?: MessageRichAttachment[];
   username?: string;
-  mentions?: { username: string; name: string }[];
+  mentions?: { username: string; name: string; teamId?: string }[];
   tmid?: string;
   tlm?: number;
   replies?: string[];
@@ -345,7 +423,7 @@ export function messageQuotes(message: Pick<Message, "attachments">): MessageQuo
 }
 
 export function stripLeadingQuote(text: string) {
-  return text.replace(/^\[\s*\]\([^)]+\?msg=[^)]+\)\s*/u, "");
+  return text.replace(/^(?:\[\s*\]\([^)]+\?msg=[^)]+\)\s*)+/u, "");
 }
 export const presences = ["online", "away", "busy", "offline"] as const;
 export type Presence = (typeof presences)[number];
@@ -376,6 +454,55 @@ export function decodeLoggedUserStatus(value: unknown) {
   return status || text !== undefined ? { id, username, status, text } : undefined;
 }
 
+export function catchupNotification(
+  room: Room,
+  me: Identity,
+  changes: Message[],
+  since: number,
+  removed: ReadonlySet<string>,
+): IncomingNotification | undefined {
+  const mode =
+    room.desktopNotifications && room.desktopNotifications !== "default"
+      ? room.desktopNotifications
+      : me.preferences?.desktopNotifications;
+  if (
+    !since ||
+    room.muted ||
+    mode === "nothing" ||
+    (!room.unread && !room.alert && !room.unreadThreads?.length)
+  )
+    return;
+  let newest: Message | undefined;
+  for (const m of changes) {
+    if (
+      !m.id ||
+      m.rid !== room.id ||
+      m.uid === me.id ||
+      removed.has(m.id) ||
+      m.edited ||
+      (m.systemType && m.systemType !== "e2e") ||
+      m.time <= Math.max(since, room.lastSeen ?? 0, newest?.time ?? 0)
+    )
+      continue;
+    const mention = m.mentions?.some(
+      (u) => u.username === me.profile.username || u.username === "here" || u.username === "all",
+    );
+    const thread = m.tmid && room.unreadThreads?.includes(m.tmid);
+    if (!mention && !thread && mode !== "all" && (mode === "mentions" || room.section !== "direct")) continue;
+    newest = m;
+  }
+  if (!newest) return;
+  return {
+    id: newest.id,
+    rid: room.id,
+    tmid: newest.tmid,
+    title: room.name,
+    senderId: newest.uid,
+    senderName: newest.author,
+    body: room.encrypted ? "" : newest.text,
+    encrypted: room.encrypted,
+  };
+}
 export function decodeNotification(value: unknown): IncomingNotification | undefined {
   if (!value || typeof value !== "object") return;
   const item = value as {
@@ -432,10 +559,18 @@ export interface Identity {
   statusText: string;
   avatarETag?: string;
   hasPassword?: boolean;
+  requirePasswordChange?: boolean;
+  totpEnabled?: boolean;
   roles?: string[];
-  preferences?: { autoImageLoad?: boolean; collapseMediaByDefault?: boolean };
+  preferences?: {
+    featuresPreview?: FeatureValue[] | string;
+    autoImageLoad?: boolean;
+    collapseMediaByDefault?: boolean;
+    desktopNotifications?: string;
+  };
 }
 const accountSettings = [
+  "AllowFeaturePreview",
   "AllowUserAvatarChange",
   "AllowUserProfileChange",
   "AllowRealNameChange",
@@ -446,6 +581,8 @@ const accountSettings = [
   "RequireNameForSignUp",
   "AllowUserStatusMessageChange",
   "AllowInvisibleStatusOption",
+  "TwoFactorAuthentication_Enabled",
+  "TwoFactorAuthentication_By_TOTP_Enabled",
 ] as const;
 const displaySettings = {
   useRealName: "UI_Use_Real_Name",
@@ -453,22 +590,32 @@ const displaySettings = {
   collapseMediaByDefault: "Accounts_Default_User_Preferences_collapseMediaByDefault",
 } as const;
 const messageBoolSettings = [
+  "Troubleshoot_Disable_Teams_Mention",
   "Message_AllowEditing",
   "Message_AllowDeleting",
+  "Message_ShowDeletedStatus",
+  "FileUpload_Enabled",
+  "FileUpload_Enabled_Direct",
   "Message_AllowPinning",
   "Message_AllowStarring",
 ] as const;
 const messageNumberSettings = [
+  "FileUpload_MaxFileSize",
   "Message_AllowEditing_BlockEditInMinutes",
   "Message_AllowDeleting_BlockDeleteInMinutes",
 ] as const;
+const mediaSettings = ["FileUpload_MediaTypeBlackList", "FileUpload_MediaTypeWhiteList"] as const;
 export type AccountPolicy = Partial<
   Record<
     (typeof accountSettings)[number] | keyof typeof displaySettings | (typeof messageBoolSettings)[number],
     boolean
   > &
+    Record<(typeof mediaSettings)[number], string> &
     Record<(typeof messageNumberSettings)[number], number> & {
       Site_Name: string;
+      featureDefaults: FeatureValue[];
+      brandIcon: string;
+      brandColor: string;
     }
 >;
 export type VerificationMethod = "password" | "totp" | "email";
@@ -500,14 +647,20 @@ interface ServerRoom {
   encrypted?: boolean;
   e2eKeyId?: string;
   ro?: boolean;
+  federated?: boolean;
   archived?: boolean;
   lm?: Stamp;
   lastMessage?: { msg?: string; t?: string; ts?: Stamp };
   uids?: string[];
-  v?: { token?: string };
+  v?: { token?: string; _id?: string };
+  onHold?: boolean;
+  servedBy?: { username?: string; name?: string };
+  departmentId?: string;
 }
 interface Subscription extends Partial<ServerRoom> {
   rid: string;
+  status?: string;
+  inviter?: { username?: string };
   roles?: string[];
   open?: boolean;
   f?: boolean;
@@ -515,6 +668,9 @@ interface Subscription extends Partial<ServerRoom> {
   userMentions?: number;
   groupMentions?: number;
   alert?: boolean;
+  tunread?: string[];
+  tunreadUser?: string[];
+  tunreadGroup?: string[];
   unreadAlert?: string;
   hideUnreadStatus?: boolean;
   hideMentionStatus?: boolean;
@@ -548,7 +704,8 @@ export function roomIndex(rooms: ServerRoom[], subs: Subscription[], myUid?: str
   const visible: Room[] = [];
   for (const sub of subs) {
     const room = index.get(sub.rid);
-    if (!room || sub.open === false || room.archived) continue;
+    if (!room || sub.open === false || room.archived || sub.status === "BANNED" || sub.status === "INVITED")
+      continue;
     const dm = room.t === "d";
     const peer = dm && sub.name && !sub.name.includes(",") ? sub.name : undefined;
     const uids = Array.isArray(room.uids)
@@ -615,7 +772,19 @@ export function roomIndex(rooms: ServerRoom[], subs: Subscription[], myUid?: str
             : undefined,
       oldRoomKeys: Array.isArray(sub.oldRoomKeys) ? sub.oldRoomKeys : undefined,
       livechat: room.t === "l",
+      federated: room.federated === true,
+      unreadThreads: [
+        ...new Set(
+          [sub.tunread, sub.tunreadUser, sub.tunreadGroup].flatMap((ids) =>
+            Array.isArray(ids) ? ids.filter((id) => typeof id === "string" && id) : [],
+          ),
+        ),
+      ],
       visitorToken: room.v?.token,
+      visitorId: room.v?._id,
+      onHold: room.onHold ?? sub.onHold,
+      agent: room.servedBy?.username || room.servedBy?.name,
+      department: room.departmentId,
     });
   }
   return visible;
@@ -671,7 +840,8 @@ function safeHttpUrl(raw: unknown): string | undefined {
   if (typeof raw !== "string" || !raw.trim()) return undefined;
   try {
     const parsed = new URL(raw.trim());
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.toString();
+    if (!parsed.username && !parsed.password && (parsed.protocol === "http:" || parsed.protocol === "https:"))
+      return parsed.toString();
   } catch {
     return undefined;
   }
@@ -726,7 +896,31 @@ function decodeRichAttachments(
           )
           .map((f) => ({ title: f.title, value: f.value, short: !!f.short }))
       : [];
-    if (!title && !text && !fields.length) continue;
+    const actions: MessageAction[] = [];
+    if (Array.isArray(item.actions))
+      for (const action of item.actions) {
+        if (action?.type !== "button" || typeof action.text !== "string" || !action.text.trim()) continue;
+        const label = action.text.trim();
+        if (action.url) {
+          const url = safeHttpUrl(action.url);
+          if (url) actions.push({ label, kind: "link", url });
+          continue;
+        }
+        if (!action.msg_in_chat_window) continue;
+        if (
+          action.msg_processing_type === "respondWithQuotedMessage" &&
+          typeof action.msgId === "string" &&
+          action.msgId
+        ) {
+          actions.push({ label, kind: "quote", id: action.msgId });
+        } else if (typeof action.msg === "string" && action.msg.trim()) {
+          if (action.msg_processing_type === "respondWithMessage")
+            actions.push({ label, kind: "reply", message: action.msg.trim() });
+          else if (!action.msg_processing_type || action.msg_processing_type === "sendMessage")
+            actions.push({ label, kind: "send", message: action.msg.trim() });
+        }
+      }
+    if (!title && !text && !fields.length && !actions.length) continue;
     const color =
       typeof item.color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(item.color.trim())
         ? item.color.trim()
@@ -738,6 +932,7 @@ function decodeRichAttachments(
       titleLink: safeHttpUrl(item.title_link),
       text: text || undefined,
       fields: fields.length ? fields : undefined,
+      actions: actions.length ? actions : undefined,
     });
   }
   return out.length ? out : undefined;
@@ -747,7 +942,18 @@ export function decodeUserMentions(raw: unknown): Message["mentions"] {
   if (!Array.isArray(raw)) return undefined;
   const mentions: NonNullable<Message["mentions"]> = [];
   for (const item of raw) {
-    if (item?.type === "team" || typeof item?.username !== "string" || typeof item.name !== "string") {
+    if (item?.type === "team" || item?.teamId) {
+      const teamId = item.teamId ?? item._id;
+      if (
+        typeof teamId === "string" &&
+        teamId &&
+        typeof item.name === "string" &&
+        /^[\p{L}\p{M}\p{N}_.-]+$/u.test(item.name)
+      )
+        mentions.push({ username: item.name, name: item.name, teamId });
+      continue;
+    }
+    if (typeof item?.username !== "string" || typeof item.name !== "string") {
       continue;
     }
     const username = item.username.trim();
@@ -862,11 +1068,58 @@ export function workspaceURL(input: string) {
   return url.href.replace(/\/+$/, "");
 }
 
+export function inviteLink(raw: string) {
+  try {
+    const url = new URL(raw);
+    if (url.username || url.password || url.hash) return null;
+    let base = "",
+      token = "";
+    if (
+      (url.origin === "https://go.rocket.chat" && url.pathname === "/invite") ||
+      (url.protocol === "rocketchat:" && url.hostname === "invite")
+    ) {
+      const host = url.searchParams.get("host") || "";
+      const path = url.searchParams.get("path") || "";
+      const parts = /^(.*?)(?:^|\/)invite\/([a-zA-Z0-9_-]{1,256})$/.exec(path);
+      if (
+        !parts ||
+        !host ||
+        url.searchParams.getAll("host").length !== 1 ||
+        url.searchParams.getAll("path").length !== 1
+      )
+        return null;
+      const site = workspaceURL(
+        !host.includes("://") && url.searchParams.get("secure") === "no" ? "http://" + host : host,
+      );
+      base = parts[1] ? workspaceURL(site + "/" + parts[1].replace(/^\//, "")) : site;
+      token = parts[2];
+    } else {
+      const match = /^(.*)\/invite\/([a-zA-Z0-9_-]{1,256})$/.exec(url.pathname);
+      if (!match || url.search || !["http:", "https:"].includes(url.protocol)) return null;
+      base = workspaceURL(url.origin + match[1]);
+      token = match[2];
+    }
+    return { base, token };
+  } catch {
+    return null;
+  }
+}
+export class WorkspaceDestination extends Error {
+  constructor(readonly base: string) {
+    super("Confirm workspace destination");
+  }
+}
+export function shortNameTarget(input: string) {
+  const match = /^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(\/[^?#]*)?$/i.exec(input.trim());
+  if (!match || /^(localhost|[0-9]+)$/i.test(match[1])) return null;
+  return workspaceURL("https://" + match[1] + ".rocket.chat" + (match[2] || ""));
+}
 export class RequestError extends Error {
   constructor(
     public status: number,
     readonly key: ErrorKey,
     readonly challenge?: VerificationMethod,
+    readonly retryAfterMs?: number,
   ) {
     super(key);
   }
@@ -879,12 +1132,16 @@ export function reason(error: unknown, room?: string): Notice {
 }
 
 function errorKey(status: number, code?: string): ErrorKey {
+  if (code === "error-user-registration-secret" || code === "error-user-registration-custom-field")
+    return "error.registration";
+  if (code === "error-user-lacks-message-impersonate-permission") return "error.hookActor";
   if (code === "error-action-not-allowed") return "error.forbidden";
   if (code === "error-invalid-dates") return "error.exportDates";
   if (code === "error-invalid-recipient") return "error.exportRecipient";
   if (code === "restricted-workspace") return "error.restricted";
   if (code === "totp-required") return "error.twoFactor";
-  if (code === "totp-invalid" || code === "error-invalid-password") return "error.verification";
+  if (code === "totp-invalid" || code === "invalid-totp" || code === "error-invalid-password")
+    return "error.verification";
   if (code === "totp-max-attempts") return "error.rateLimit";
   if (
     code === "error-not-allowed" ||
@@ -899,12 +1156,27 @@ function errorKey(status: number, code?: string): ErrorKey {
   if (code === "error-invalid-email" || code === "error-email-already-in-use") return "error.email";
   if (code === "error-duplicate-channel-name") return "error.channelDuplicate";
   if (code === "error-invalid-room-name") return "error.channelName";
-  if (code === "error-you-are-last-owner") return "error.lastOwner";
+  if (
+    code &&
+    ["error-you-are-last-owner", "error-remove-last-owner", "last-owner-can-not-be-removed"].includes(code)
+  )
+    return "error.lastOwner";
   if (code === "error-code-required" || code === "error-code-invalid") return "error.joinCode";
   if (status === 401) return "error.unauthorized";
   if (status === 403) return "error.forbidden";
   if (status === 429) return "error.rateLimit";
   return "error.http";
+}
+
+function retryDelay(headers: Headers) {
+  const after = headers.get("Retry-After");
+  if (after) {
+    const delay = Number.isFinite(Number(after)) ? Number(after) * 1000 : Date.parse(after) - Date.now();
+    if (delay > 0) return delay;
+  }
+  const reset = Number(headers.get("X-RateLimit-Reset"));
+  const deadline = reset < 1e12 ? reset * 1000 : reset;
+  return deadline > Date.now() ? deadline - Date.now() : 5000;
 }
 
 interface ResponseBody {
@@ -918,6 +1190,23 @@ export class Client {
   private token = "";
   private uid = "";
   private abort = new AbortController();
+  private grants = new AbortController();
+  invalidateGrants() {
+    this.grants.abort();
+    this.grants = new AbortController();
+  }
+  onUnauthorized?: () => void;
+  readonly management = new ManagementApi(
+    <T>(path: string, data?: object, cancel?: AbortSignal, method?: "DELETE" | "PUT") =>
+      this.request<T>(
+        "v1/" + path,
+        data,
+        undefined,
+        method,
+        undefined,
+        cancel ? AbortSignal.any([this.grants.signal, cancel]) : this.grants.signal,
+      ),
+  );
   constructor(readonly base: string) {}
 
   static fromSession(base: string, uid: string, token: string) {
@@ -947,6 +1236,7 @@ export class Client {
   }
 
   dispose() {
+    this.onUnauthorized = undefined;
     this.abort.abort();
   }
 
@@ -954,9 +1244,18 @@ export class Client {
     path: string,
     data?: object,
     verification?: Verification,
-    methodOverride?: "GET" | "POST" | "DELETE",
+    methodOverride?: "GET" | "POST" | "DELETE" | "PUT",
     onHeaders?: (headers: Headers) => void,
+    cancel?: AbortSignal,
   ): Promise<T> {
+    // Privileged reads outside ManagementApi also belong to this grant snapshot.
+    if (
+      /^(?:v1\/(?:statistics|users\.list|rooms\.(?:adminRooms|bannedUsers)|settings|moderation\.[^?]+|invites\.list|livechat\/[^?]+|canned-responses|audit\.[^?]+))(?:\?|$)/.test(
+        path,
+      ) &&
+      !data
+    )
+      cancel = cancel ? AbortSignal.any([this.grants.signal, cancel]) : this.grants.signal;
     const headers = this.authHeaders();
     if (verification) {
       headers["X-2FA-Method"] = verification.method;
@@ -973,20 +1272,30 @@ export class Client {
     let text: string;
     try {
       // Explicit sign-out runs after the workspace has cancelled its other requests.
-      const timeout = AbortSignal.timeout(upload ? 90000 : 15000);
+      const timeout = AbortSignal.timeout(
+        upload || path === "v1/uploadImportFile" || path === "v1/getImportFileData" ? 90000 : 15000,
+      );
       response = await fetch(this.base + "/api/" + path, {
         headers,
         redirect: "error",
         method: methodOverride ?? (data ? "POST" : "GET"),
         body: upload ? data : data ? JSON.stringify(data) : undefined,
-        signal: path === "v1/logout" ? timeout : AbortSignal.any([this.abort.signal, timeout]),
+        signal:
+          path === "v1/logout"
+            ? timeout
+            : AbortSignal.any(cancel ? [this.abort.signal, timeout, cancel] : [this.abort.signal, timeout]),
       });
       onHeaders?.(response.headers);
       text = await response.text();
     } catch {
       throw new RequestError(0, "error.network");
     }
+    if (cancel?.aborted) throw new RequestError(403, "error.forbidden");
     if (path === "v1/logout" && response.ok && !text) return undefined as T;
+    // A failed second-factor challenge can also be a 401. Verify the session separately.
+    if (response.status === 401 && this.token && path !== "v1/me" && path !== "v1/logout" && !verification) {
+      this.onUnauthorized?.();
+    }
     let body: ResponseBody & T;
     try {
       body = JSON.parse(text);
@@ -1008,15 +1317,70 @@ export class Client {
         response.status,
         errorKey(response.status, typeof code === "string" ? code : undefined),
         challenge,
+        response.status === 429 ? retryDelay(response.headers) : undefined,
       );
     }
     return body;
   }
 
-  async login(user: string, password: string, code?: string): Promise<Identity> {
-    const info = await this.request<{ version: string }>("info");
-    if (!info.version) throw new RequestError(0, "error.unknownWorkspace");
+  async probe(input: string) {
+    const url = this.base + "/api/info";
+    let response: Response;
+    const fallback = shortNameTarget(input);
+    try {
+      // No authentication headers, cookies or automatic redirects on discovery.
+      response = await fetch(url, {
+        redirect: "manual",
+        signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(15000)]),
+      });
+    } catch {
+      if (fallback && !this.abort.signal.aborted) throw new WorkspaceDestination(fallback);
+      throw new RequestError(0, "error.network");
+    }
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers.get("location");
+      if (!location) throw new RequestError(0, "error.unsafeAddress");
+      const target = new URL(location, url);
+      if (
+        (this.base.startsWith("https:") && target.protocol !== "https:") ||
+        !/\/api\/info\/?$/.test(target.pathname)
+      )
+        throw new RequestError(0, "error.unsafeAddress");
+      target.pathname = target.pathname.replace(/\/api\/info\/?$/, "");
+      const proposed = workspaceURL(target.href);
+      if (proposed === this.base) throw new RequestError(0, "error.unknownWorkspace");
+      throw new WorkspaceDestination(proposed);
+    }
+    const info = (await response.json().catch(() => null)) as {
+      version?: string;
+      success?: boolean;
+      minimumClientVersions?: { desktop?: string };
+    } | null;
+    if (!response.ok || info?.success === false || typeof info?.version !== "string" || !info.version) {
+      if (fallback && ![401, 403, 429].includes(response.status)) throw new WorkspaceDestination(fallback);
+      throw new RequestError(response.status, "error.unknownWorkspace");
+    }
+    const major = /^v?(\d+)\.\d+/.exec(info.version);
+    if (
+      !major ||
+      Number(major[1]) < 2 ||
+      evaluateServerCompatibility(info.version, info.minimumClientVersions?.desktop).status ===
+        "clientOutdated"
+    )
+      throw new RequestError(0, "error.unsupportedSite");
+  }
+
+  async login(user: string, password: string, code?: string, input = this.base): Promise<Identity> {
+    await this.probe(input);
     const payload = code?.trim() ? { user, password, code: code.trim() } : { user, password };
+    return this.signIn(payload);
+  }
+
+  async loginWithLink(token: string) {
+    await this.probe(this.base);
+    return this.signIn({ loginToken: token });
+  }
+  private async signIn(payload: object) {
     const { data } = await this.request<{ data: { userId: string; authToken: string } }>("v1/login", payload);
     if (!data?.authToken || !data.userId) throw new RequestError(0, "error.noToken");
     this.uid = data.userId;
@@ -1026,6 +1390,82 @@ export class Client {
 
   sendLoginEmailCode(emailOrUsername: string) {
     return this.request("v1/users.2fa.sendEmailCode", { emailOrUsername: emailOrUsername.trim() });
+  }
+
+  async unsubscribeMail(link: { _id: string; createdAt: string }, signal: AbortSignal) {
+    if (link._id !== this.uid || !/^\d{10,15}$/.test(link.createdAt))
+      throw new RequestError(403, "error.forbidden");
+    return this.request("v1/mailer.unsubscribe", link, undefined, undefined, undefined, signal);
+  }
+
+  async checkAuthorization(input: string, signal: AbortSignal) {
+    const request = parseAuthorization(input, this.base);
+    if (!request || !this.uid || !this.token) throw new RequestError(400, "error.forbidden");
+    const { oauthApp: app } = await this.request<{
+      oauthApp?: { _id: string; clientId: string; name: string; active: boolean; redirectUri: string };
+    }>(
+      "v1/oauth-apps.get?clientId=" + encodeURIComponent(request.clientId),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      signal,
+    );
+    if (
+      !app?.active ||
+      !app.name?.trim() ||
+      !app._id ||
+      app.clientId !== request.clientId ||
+      typeof app.redirectUri !== "string" ||
+      !app.redirectUri.split(",").includes(request.redirect)
+    )
+      throw new RequestError(403, "error.forbidden");
+    return { ...request, id: app._id, name: app.name, account: this.uid };
+  }
+
+  async authorizeApplication(
+    grant: Authorization & { id: string; name: string; account: string },
+    cancel: AbortSignal,
+  ) {
+    const endpoint = this.base + "/oauth/authorize?" + grant.query;
+    const checked = await this.checkAuthorization(endpoint, cancel);
+    if (
+      checked.id !== grant.id ||
+      checked.name !== grant.name ||
+      checked.account !== grant.account ||
+      checked.clientId !== grant.clientId ||
+      checked.redirect !== grant.redirect ||
+      checked.scope !== grant.scope ||
+      checked.state !== grant.state ||
+      checked.query !== grant.query
+    )
+      throw new RequestError(403, "error.forbidden");
+    const body = new URLSearchParams(checked.query);
+    body.set("allow", "yes");
+    body.set("access_token", this.token);
+    let response: Response;
+    try {
+      response = await fetch(endpoint, {
+        method: "POST",
+        redirect: "manual",
+        credentials: "omit",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: body.toString(),
+        signal: AbortSignal.any([this.abort.signal, cancel, AbortSignal.timeout(15000)]),
+      });
+    } catch {
+      throw new RequestError(0, "error.network");
+    }
+    const location =
+      response.status === 302 && authorizedCallback(checked, response.headers.get("location") ?? "");
+    if (
+      !location ||
+      location.includes(encodeURIComponent(this.token)) ||
+      cancel.aborted ||
+      this.abort.signal.aborted
+    )
+      throw new RequestError(response.status, "error.invalidResponse");
+    return location;
   }
 
   async oauthProviders(): Promise<OAuthProvider[]> {
@@ -1060,11 +1500,12 @@ export class Client {
         status?: string;
         statusText?: string;
         statusDefault?: string;
-        services?: { password?: { exists?: boolean } };
+        requirePasswordChange?: boolean;
+        services?: { password?: { exists?: boolean }; totp?: { enabled?: boolean } };
         settings?: { preferences?: Identity["preferences"] };
       }
     >("v1/me");
-    if (me._id !== this.uid) throw new RequestError(0, "error.account");
+    if (me._id !== this.uid) throw new RequestError(401, "error.account");
     const status = me.status ?? me.statusDefault;
     return {
       id: this.uid,
@@ -1080,7 +1521,9 @@ export class Client {
       avatarETag: me.avatarETag,
       presence: presences.find((p) => p === status) ?? "online",
       statusText: me.statusText ?? "",
+      requirePasswordChange: me.requirePasswordChange === true,
       hasPassword: me.services?.password?.exists,
+      totpEnabled: me.services?.totp?.enabled,
       preferences: me.settings?.preferences,
     };
   }
@@ -1088,15 +1531,34 @@ export class Client {
   async policy(): Promise<AccountPolicy> {
     const ids: string[] = [
       "Site_Name",
+      "Assets_favicon_32",
+      "Assets_favicon_192",
+      "theme-color-primary-color",
+      previewDefaults,
       ...accountSettings.map((key) => "Accounts_" + key),
       ...Object.values(displaySettings),
       ...messageBoolSettings,
       ...messageNumberSettings,
+      ...mediaSettings,
     ];
     const { settings } = await this.request<{ settings: { _id: string; value: unknown }[] }>(
       "v1/settings.public?_id=" + ids.join(",") + "&count=" + ids.length,
     );
     const result: AccountPolicy = {};
+    const features = settings.find((item) => item._id === previewDefaults);
+    if (features) result.featureDefaults = parseFeatures(features.value);
+    const brand = settings.find((item) => item._id === "theme-color-primary-color")?.value;
+    if (typeof brand === "string" && /^#[0-9a-f]{6}$/i.test(brand)) result.brandColor = brand;
+    for (const id of ["Assets_favicon_32", "Assets_favicon_192"]) {
+      const asset = settings.find((item) => item._id === id)?.value as
+        | { url?: unknown; defaultUrl?: unknown }
+        | undefined;
+      const url = asset?.url || asset?.defaultUrl;
+      if (typeof url === "string" && url) {
+        result.brandIcon = url;
+        break;
+      }
+    }
     const siteName = settings.find((setting) => setting._id === "Site_Name")?.value;
     if (typeof siteName === "string" && siteName.trim()) result.Site_Name = siteName.trim();
     for (const key of accountSettings) {
@@ -1110,6 +1572,10 @@ export class Client {
     for (const key of messageBoolSettings) {
       const value = settings.find((setting) => setting._id === key)?.value;
       if (typeof value === "boolean") result[key] = value;
+    }
+    for (const key of mediaSettings) {
+      const value = settings.find((setting) => setting._id === key)?.value;
+      if (typeof value === "string") result[key] = value;
     }
     for (const key of messageNumberSettings) {
       const value = settings.find((setting) => setting._id === key)?.value;
@@ -1127,6 +1593,9 @@ export class Client {
       return found && Array.isArray(found.roles) ? found.roles : undefined;
     };
     return {
+      grants: new Map(
+        update.filter((entry) => Array.isArray(entry.roles)).map((entry) => [entry._id, entry.roles]),
+      ),
       mail: optionalRoles("mail-messages") ?? [],
       pdf: optionalRoles("export-messages-as-pdf") ?? [],
       edit: optionalRoles("edit-message"),
@@ -1138,6 +1607,22 @@ export class Client {
       postReadonly: optionalRoles("post-readonly"),
       cleanHistory: optionalRoles("clean-channel-history"),
     };
+  }
+
+  async mentionTeams(name: string) {
+    if (!name.trim()) return [];
+    const { teams } = await this.request<{ teams: { _id: string; name: string }[] }>(
+      "v1/teams.autocomplete?name=" + encodeURIComponent(name.trim()),
+    );
+    return teams
+      .filter(
+        (t) =>
+          t._id &&
+          typeof t.name === "string" &&
+          /^[\p{L}\p{M}\p{N}_.-]+$/u.test(t.name) &&
+          !/^(all|here)$/i.test(t.name),
+      )
+      .slice(0, 4);
   }
 
   async exportRecipients(term: string) {
@@ -1205,6 +1690,36 @@ export class Client {
     return channel._id;
   }
 
+  async joinByName(name: string, joinCode?: string) {
+    const roomName = name.trim().replace(/^#/, "");
+    if (!roomName || /[\\/?#]/.test(roomName)) throw new RequestError(400, "error.invalidInvite");
+    const { room } = await this.request<{ room?: { _id?: string } }>("v1/rooms.join", {
+      roomName,
+      ...(joinCode ? { joinCode } : {}),
+    });
+    if (!room?._id) throw new RequestError(0, "error.pendingRoom");
+    return room._id;
+  }
+  async joinByInvitation(input: string) {
+    let token = input.trim();
+    const link = inviteLink(token);
+    if (link?.base === this.base) token = link.token;
+    if (!/^[A-Za-z\d_-]{1,256}$/.test(token)) throw new RequestError(400, "error.invalidInvite");
+    const valid = await this.request<{ valid: boolean }>("v1/validateInviteToken", { token });
+    if (valid.valid !== true) throw new RequestError(400, "error.invalidInvite");
+    const result = await this.request<{ room?: { rid?: string } }>("v1/useInviteToken", { token });
+    if (!result.room?.rid) throw new RequestError(0, "error.pendingRoom");
+    return result.room.rid;
+  }
+  async pendingInvitations() {
+    const { update } = await this.request<{ update: Subscription[] }>("v1/subscriptions.get");
+    return update
+      .filter((s) => s.status === "INVITED" && !!s.inviter && s.rid)
+      .map((s) => ({ rid: s.rid, name: s.fname || s.name || s.rid, inviter: s.inviter?.username }));
+  }
+  respondToInvitation(roomId: string, accept: boolean) {
+    return this.request("v1/rooms.invite", { roomId, action: accept ? "accept" : "reject" });
+  }
   async joinChannel(roomId: string, joinCode?: string): Promise<string> {
     const body = joinCode?.trim() ? { roomId, joinCode: joinCode.trim() } : { roomId };
     const { channel } = await this.request<{ channel?: { _id?: string } }>("v1/channels.join", body);
@@ -1232,6 +1747,10 @@ export class Client {
       .filter((r) => typeof r?.name === "string" && r.name)
       .slice(0, 6)
       .map((r) => ({ id: r._id, name: r.name!, label: r.fname || r.name!, private: r.t === "p" }));
+  }
+
+  readThread(tmid: string) {
+    return this.request("v1/chat.readThread", { tmid });
   }
 
   async threadsList(rid: string, count = 50, offset = 0) {
@@ -1367,8 +1886,8 @@ export class Client {
     return { members, total, hasMore: offset + members.length < total && members.length >= count };
   }
 
-  async userInfo(username: string): Promise<UserProfileInfo> {
-    const params = new URLSearchParams({ username: username.trim() });
+  async userInfo(username: string, byId = false): Promise<UserProfileInfo> {
+    const params = new URLSearchParams(byId ? { userId: username.trim() } : { username: username.trim() });
     const { user } = await this.request<{
       user?: {
         _id: string;
@@ -1475,7 +1994,7 @@ export class Client {
     return Array.isArray(result.missing) ? result.missing : [];
   }
 
-  setStatus(change: { status: Presence } | { message: string }) {
+  setStatus(change: { status: Presence } | { message: string; expiresAt?: string }) {
     return this.request("v1/users.setStatus", change);
   }
 
@@ -1573,32 +2092,91 @@ export class Client {
     return readImage(response, maxAvatarSize).catch(() => "");
   }
 
+  private async attachmentResponse(initial: string, cancel: AbortSignal) {
+    // The first URL was reconstructed from our own /file-upload/ route. A signed
+    // object-storage URL is a separate, unauthenticated request, even on the same host.
+    let target = initial;
+    let renewed = false;
+    for (let hop = 0; hop < 6; hop++) {
+      const original = target === initial;
+      const response = await fetch(target, {
+        redirect: "manual",
+        headers: original ? this.mediaHeaders() : {},
+        signal: cancel,
+      });
+      if (!original && !renewed && [401, 403, 410].includes(response.status)) {
+        await response.body?.cancel();
+        renewed = true;
+        target = initial;
+        continue;
+      }
+      if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+      await response.body?.cancel();
+      const location = response.headers.get("location");
+      if (!location) break;
+      const next = new URL(location, target);
+      if (
+        next.protocol !== "https:" ||
+        next.username ||
+        next.password ||
+        next.hash ||
+        next.href === initial ||
+        next.href.includes(this.token) ||
+        /[?&](?:rc_token|authToken|X-Auth-Token|rc_uid)=/i.test(next.search)
+      )
+        break;
+      target = next.href;
+    }
+    throw new RequestError(0, "error.forbidden");
+  }
+
+  async workspaceIcon(path: string) {
+    if (!path || /[\\\r\n]/.test(path) || path.startsWith("//")) return "";
+    const url = new URL(path.replace(/^\//, ""), this.base + "/");
+    if (
+      !url.href.startsWith(this.base + "/") ||
+      url.username ||
+      url.password ||
+      !/\/(?:images\/logo|assets)\//.test(url.pathname)
+    )
+      return "";
+    const response = await fetch(url.href, {
+      redirect: "error",
+      signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(8000)]),
+    });
+    return readImage(response, 256 * 1024);
+  }
+
   async image(source: string, signal: AbortSignal) {
     const url = imageURL(this.base, source);
     if (!url || !this.token) throw new Error("Invalid image URL");
-    const response = await fetch(url, {
-      headers: this.mediaHeaders(),
-      redirect: "error",
-      signal: AbortSignal.any([this.abort.signal, signal, AbortSignal.timeout(30000)]),
-    });
-    return readImage(response);
+    return readImage(
+      await this.attachmentResponse(
+        url,
+        AbortSignal.any([this.abort.signal, signal, AbortSignal.timeout(30000)]),
+      ),
+    );
   }
 
-  async downloadFile(source: string, signal: AbortSignal) {
+  async downloadFile(
+    source: string,
+    signal: AbortSignal,
+    progress?: (received: number, total?: number) => void,
+  ) {
     const url = imageURL(this.base, source);
     if (!url || !this.token) throw new RequestError(0, "error.forbidden");
     let response: Response;
     try {
-      response = await fetch(url, {
-        headers: this.mediaHeaders(),
-        redirect: "error",
-        signal: AbortSignal.any([this.abort.signal, signal, AbortSignal.timeout(60000)]),
-      });
-    } catch {
+      response = await this.attachmentResponse(
+        url,
+        AbortSignal.any([this.abort.signal, signal, AbortSignal.timeout(60000)]),
+      );
+    } catch (error) {
+      if (error instanceof RequestError) throw error;
       throw new RequestError(0, "error.network");
     }
     try {
-      return await readBinary(response, maxDownloadBytes);
+      return await readBinary(response, maxDownloadBytes, progress);
     } catch (error) {
       if (error instanceof Error && error.message === "TOO_LARGE") {
         throw new RequestError(0, "error.downloadSize");
@@ -1708,19 +2286,104 @@ export class Client {
     return decoded(updated, deletions.deleted);
   }
 
-  async upload(rid: string, file: File, msg: string, tmid?: string) {
+  // mediaConfirm creates a new message on every call, even with the same file ID.
+  // Keep the receipt with the staged File until the server acknowledges it.
+  private readonly pendingFiles = new WeakMap<
+    File,
+    { rid: string; tmid?: string; fileId: string; msg: string }
+  >();
+
+  private async confirmPostedFile(
+    file: File,
+    receipt: { rid: string; tmid?: string; fileId: string; msg: string },
+    signal?: AbortSignal,
+  ) {
+    const { rid, tmid, fileId } = receipt;
+    const params = new URLSearchParams(tmid ? { tmid, count: "50" } : { roomId: rid, count: "50" });
+    const path = tmid ? "v1/chat.getThreadMessages?" : "v1/rooms.history?";
+    for (let page = 0; page < 10; page++) {
+      if (signal?.aborted) break;
+      const recent = await this.request<{ messages: WireMessage[]; total?: number }>(
+        path + params.toString(),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        signal,
+      ).catch(() => null);
+      if (!recent?.messages?.length) break;
+      const posted = recent.messages.find(
+        (m) => m._id && m.rid === rid && m.tmid === tmid && m.u?._id === this.uid && m.file?._id === fileId,
+      );
+      if (posted) {
+        this.pendingFiles.delete(file);
+        return decodeMessage(posted);
+      }
+      if (recent.messages.length < 50) break;
+      if (tmid) {
+        const offset = (page + 1) * 50;
+        if (recent.total !== undefined && offset >= recent.total) break;
+        params.set("offset", String(offset));
+      } else {
+        const oldest = Math.min(...recent.messages.map((m) => timestamp(m.ts)));
+        if (!Number.isFinite(oldest) || oldest <= 0) break;
+        params.set("latest", new Date(oldest).toISOString());
+        params.set("inclusive", "false");
+      }
+    }
+    throw new RequestError(0, "error.uploadUnconfirmed");
+  }
+
+  async upload(
+    rid: string,
+    file: File,
+    msg: string,
+    tmid?: string,
+    options: { name?: string; description?: string; signal?: AbortSignal } = {},
+  ) {
+    const pending = this.pendingFiles.get(file);
+    if (pending && pending.rid === rid && pending.tmid === tmid) {
+      const posted = await this.confirmPostedFile(file, pending, options.signal);
+      return { ...posted, recoveredDraft: pending.msg !== msg };
+    }
     const body = new FormData();
-    body.append("file", file, file.name);
+    const fileName = (options.name ?? file.name).trim();
+    if (!validUploadName(fileName)) {
+      throw new RequestError(0, "error.invalidFileName");
+    }
+    body.append("file", file, fileName);
     const room = encodeURIComponent(rid);
-    const staged = await this.request<{ file: { _id: string } }>("v1/rooms.media/" + room, body);
-    if (!staged.file?._id) throw new RequestError(0, "error.noFileId");
-    const result = await this.request<{ message: WireMessage }>(
-      "v1/rooms.mediaConfirm/" + room + "/" + encodeURIComponent(staged.file._id),
-      tmid ? { msg, tmid } : { msg },
+    const staged = await this.request<{ file: { _id: string } }>(
+      "v1/rooms.media/" + room,
+      body,
+      undefined,
+      undefined,
+      undefined,
+      options.signal,
     );
-    if (result.message?.rid !== rid || !result.message._id)
-      throw new RequestError(0, "error.uploadUnconfirmed");
-    return decodeMessage(result.message);
+    const fileId = staged.file?._id;
+    if (!fileId) throw new RequestError(0, "error.noFileId");
+    if (options.signal?.aborted) throw new RequestError(0, "error.network");
+    const metadata = {
+      msg,
+      tmid,
+      fileName,
+      description: options.description?.trim() || undefined,
+    };
+    // Confirmation publishes the message. Do not interrupt a commit in progress.
+    try {
+      const result = await this.request<{ message: WireMessage }>(
+        "v1/rooms.mediaConfirm/" + room + "/" + encodeURIComponent(fileId),
+        metadata,
+      );
+      if (result.message?.rid === rid && result.message._id && result.message.tmid === tmid)
+        return decodeMessage(result.message);
+    } catch (error) {
+      if (!(error instanceof RequestError) || (error.status >= 400 && error.status < 500)) throw error;
+    }
+    const receipt = { rid, tmid, fileId, msg };
+    this.pendingFiles.set(file, receipt);
+    return this.confirmPostedFile(file, receipt, options.signal);
   }
 
   async send(rid: string, id: string, text: string, thread?: { tmid: string; tshow?: boolean }) {
@@ -1781,6 +2444,10 @@ export class Client {
     const ids = [
       "Site_Name",
       "Accounts_RegistrationForm",
+      "Accounts_ManuallyApproveNewUsers",
+      "Accounts_EmailVerification",
+      "Accounts_CustomFields",
+      "LDAP_Enable",
       "Layout_Terms_of_Service",
       "Layout_Privacy_Policy",
       "Layout_Legal_Notice",
@@ -1800,10 +2467,14 @@ export class Client {
     }
     return {
       siteName: typeof map.get("Site_Name") === "string" ? (map.get("Site_Name") as string) : "",
+      approval: map.get("Accounts_ManuallyApproveNewUsers") === true,
+      verification: map.get("Accounts_EmailVerification") === true,
+      ldap: map.get("LDAP_Enable") === true,
+      customFields: registrationFields(map.get("Accounts_CustomFields")),
       registrationForm:
         typeof map.get("Accounts_RegistrationForm") === "string"
           ? (map.get("Accounts_RegistrationForm") as string)
-          : "Disabled",
+          : "",
       terms:
         typeof map.get("Layout_Terms_of_Service") === "string"
           ? (map.get("Layout_Terms_of_Service") as string)
@@ -1822,8 +2493,19 @@ export class Client {
     };
   }
 
-  registerUser(data: { name: string; username: string; email: string; pass: string }) {
-    return this.request("v1/users.register", data);
+  registerUser(data: {
+    name: string;
+    username: string;
+    email: string;
+    pass: string;
+    secret?: string;
+    reason?: string;
+    customFields?: Record<string, string>;
+  }) {
+    return this.request<{ user?: { active?: boolean; emails?: { verified?: boolean }[] } }>(
+      "v1/users.register",
+      data,
+    );
   }
 
   forgotPassword(email: string) {
@@ -1931,9 +2613,19 @@ export class Client {
   }
 
   async getUserPreferences(): Promise<ServerUserPreferences> {
-    const res = await this.request<{ preferences?: Record<string, unknown> }>("v1/users.getPreferences");
-    const p = res.preferences ?? {};
+    let p: Record<string, unknown>;
+    try {
+      const res = await this.request<{ preferences?: Record<string, unknown> }>("v1/users.getPreferences");
+      p = res.preferences ?? {};
+    } catch (e) {
+      // Rocket.Chat 9.1 returns 400 for a new account with no user.settings.
+      if (!(e instanceof RequestError) || e.status !== 400) throw e;
+      const me = await this.me();
+      if (!me.preferences) throw e;
+      p = me.preferences;
+    }
     return {
+      featuresPreview: parseFeatures(p.featuresPreview),
       autoImageLoad: p.autoImageLoad !== false,
       collapseMediaByDefault: p.collapseMediaByDefault === true,
       desktopNotifications: typeof p.desktopNotifications === "string" ? p.desktopNotifications : "all",
@@ -1944,6 +2636,24 @@ export class Client {
     };
   }
 
+  async siteOption(id: ConfigId, signal: AbortSignal) {
+    const result = await this.request<SiteOption>(
+      "v1/settings/" + encodeURIComponent(id),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      signal,
+    );
+    if (result._id !== id || !["string", "boolean", "number"].includes(typeof result.value))
+      throw new RequestError(400, "error.invalidResponse");
+    return { _id: id, value: result.value };
+  }
+  saveSiteOptions(changes: SiteOption[], signal: AbortSignal, verification?: Verification) {
+    if (!changes.length || changes.some((item) => !validOption(item)))
+      throw new RequestError(400, "error.invalidResponse");
+    return this.request("v1/settings", { settings: changes }, verification, undefined, undefined, signal);
+  }
   setUserPreferences(data: Partial<ServerUserPreferences>) {
     return this.request("v1/users.setPreferences", { userId: this.uid, data });
   }
@@ -1967,16 +2677,20 @@ export class Client {
     return this.request("v1/livechat/room.forward", { roomId, userId, clientAction: true });
   }
 
-  async cannedResponses(text = ""): Promise<CannedResponseItem[]> {
+  async cannedResponses(text = "", shortcut = "", cancel?: AbortSignal): Promise<CannedResponseItem[]> {
     const params = new URLSearchParams({ count: "25" });
     if (text.trim()) params.set("text", text.trim());
+    if (shortcut.trim()) params.set("shortcut", shortcut.trim());
     const res = await this.request<{
-      cannedResponses?: { _id: string; shortcut?: string; text?: string }[];
-    }>("v1/canned-responses?" + params.toString());
+      cannedResponses?: ({ _id: string } & Partial<CannedResponseItem>)[];
+    }>("v1/canned-responses?" + params.toString(), undefined, undefined, undefined, undefined, cancel);
     return Array.isArray(res.cannedResponses)
       ? res.cannedResponses.map((c) => ({
           id: c._id,
           shortcut: c.shortcut || "",
+          scope: c.scope,
+          departmentId: c.departmentId,
+          tags: c.tags,
           text: c.text || "",
         }))
       : [];
@@ -2067,16 +2781,72 @@ export class Client {
     return this.request(mute ? "v1/rooms.muteUser" : "v1/rooms.unmuteUser", { roomId, username });
   }
 
-  setMemberRole(
-    room: Pick<Room, "id" | "private" | "livechat">,
+  async setMemberRole(
+    room: Pick<Room, "id" | "private" | "livechat" | "teamId" | "teamMain">,
     userId: string,
-    role: "moderator" | "owner",
+    role: "moderator" | "owner" | "leader",
     add: boolean,
   ) {
     if (room.livechat) return Promise.reject(new RequestError(400, "error.forbidden"));
+    if (room.teamMain && room.teamId) {
+      const list = await this.roomRoles(room.id);
+      const current = list.find((entry) => entry.uid === userId)?.roles ?? [];
+      if (
+        role === "owner" &&
+        !add &&
+        !list.some((entry) => entry.uid !== userId && entry.roles.includes("owner"))
+      )
+        throw new RequestError(400, "error.lastOwner");
+      const roles = add ? [...new Set([...current, role])] : current.filter((item) => item !== role);
+      return this.request("v1/teams.updateMember", { teamId: room.teamId, member: { userId, roles } });
+    }
     const prefix = room.private ? "v1/groups." : "v1/channels.";
-    const action = (add ? "add" : "remove") + (role === "owner" ? "Owner" : "Moderator");
+    const action = (add ? "add" : "remove") + role[0].toUpperCase() + role.slice(1);
     return this.request(prefix + action, { roomId: room.id, userId });
+  }
+
+  async transferOwnership(room: Room, recipient: string) {
+    if (!this.uid || this.uid === recipient || room.livechat || room.section === "direct")
+      throw new RequestError(403, "error.forbidden");
+    const owners = async () =>
+      new Set(
+        (await this.roomRoles(room.id))
+          .filter((entry) => entry.roles.includes("owner"))
+          .map((entry) => entry.uid),
+      );
+    const current = await owners();
+    if (!current.has(this.uid)) throw new RequestError(403, "error.forbidden");
+    if (!current.has(recipient)) await this.setMemberRole(room, recipient, "owner", true);
+    const confirmed = await owners();
+    if (!confirmed.has(recipient)) throw new RequestError(409, "error.transferIncomplete");
+    if (confirmed.has(this.uid)) await this.setMemberRole(room, this.uid, "owner", false);
+    const after = await owners();
+    if (!after.has(recipient) || after.has(this.uid)) throw new RequestError(409, "error.transferIncomplete");
+  }
+
+  reportUser(userId: string, description: string) {
+    return this.request("v1/moderation.reportUser", { userId, description: description.trim() });
+  }
+
+  setBanned(roomId: string, userId: string, ban: boolean) {
+    return this.request(ban ? "v1/rooms.banUser" : "v1/rooms.unbanUser", { roomId, userId });
+  }
+
+  async bannedUsers(roomId: string, offset = 0) {
+    const params = new URLSearchParams({ roomId, offset: String(offset), count: "25" });
+    const { bannedUsers, total } = await this.request<{
+      bannedUsers: { _id: string; username: string; name?: string }[];
+      total: number;
+    }>("v1/rooms.bannedUsers?" + params.toString());
+    if (!Array.isArray(bannedUsers)) throw new RequestError(0, "error.invalidResponse");
+    const members = bannedUsers.map((u): RoomMember => ({
+      id: u._id,
+      username: u.username,
+      name: u.name || u.username,
+      status: "offline",
+      statusText: "",
+    }));
+    return { members, hasMore: members.length > 0 && offset + members.length < total };
   }
 
   blockUser(rid: string, blocked: string, block: boolean) {
@@ -2267,11 +3037,30 @@ export class Client {
     return res.team?.roomId || "";
   }
 
+  convertTeam(room: Room) {
+    if (room.teamMain && room.teamId)
+      return this.request("v1/teams.convertToChannel", { teamId: room.teamId, roomsToRemove: [] });
+    if (room.section !== "channels" || room.livechat || room.teamId || room.prid)
+      return Promise.reject(new RequestError(0, "error.forbidden"));
+    return room.private
+      ? this.request("v1/groups.convertToTeam", { roomId: room.id })
+      : this.request("v1/channels.convertToTeam", { channelId: room.id });
+  }
+  setDefaultTeamRoom(roomId: string, isDefault: boolean) {
+    return this.request("v1/teams.updateRoom", { roomId, isDefault });
+  }
   async teamRooms(teamId: string, filter = "") {
     const params = new URLSearchParams({ teamId, count: "50" });
     if (filter.trim()) params.set("filter", filter.trim());
     const res = await this.request<{
-      rooms?: { _id: string; name?: string; fname?: string; t?: string; topic?: string }[];
+      rooms?: {
+        _id: string;
+        name?: string;
+        fname?: string;
+        t?: string;
+        topic?: string;
+        teamDefault?: boolean;
+      }[];
     }>("v1/teams.listRooms?" + params.toString());
     return Array.isArray(res.rooms)
       ? res.rooms.map((r) => ({
@@ -2279,6 +3068,7 @@ export class Client {
           name: r.fname || r.name || r._id,
           private: r.t === "p",
           topic: r.topic || "",
+          automatic: !!r.teamDefault,
         }))
       : [];
   }
@@ -2322,17 +3112,27 @@ export class Client {
     });
   }
 
-  async customEmojis(): Promise<CustomEmojiItem[]> {
+  async customEmojis(cancel?: AbortSignal): Promise<CustomEmojiItem[]> {
     const res = await this.request<{
-      emojis?: { update?: { name?: string; aliases?: string[]; extension?: string }[] };
-    }>("v1/emoji-custom.list");
+      emojis?: {
+        update?: {
+          _id?: string;
+          _updatedAt?: string;
+          name?: string;
+          aliases?: string[];
+          extension?: string;
+        }[];
+      };
+    }>("v1/emoji-custom.list", undefined, undefined, undefined, undefined, cancel);
     const list = res.emojis?.update;
     return Array.isArray(list)
       ? list
           .filter((e) => typeof e?.name === "string" && e.name)
           .map((e) => ({
+            id: e._id,
+            version: typeof e._updatedAt === "string" ? e._updatedAt : undefined,
             name: e.name!,
-            aliases: Array.isArray(e.aliases) ? e.aliases : [],
+            aliases: Array.isArray(e.aliases) ? e.aliases.filter((a) => typeof a === "string") : [],
             extension: e.extension || "png",
           }))
       : [];
@@ -2423,6 +3223,37 @@ export class Client {
   }
 
   // Account Security: Sessions, PATs, Email 2FA
+  async beginTotp(verification?: Verification) {
+    const result = await this.request<{ secret: string }>("v1/users.enableTotp", {}, verification);
+    if (typeof result.secret !== "string" || !result.secret)
+      throw new RequestError(0, "error.invalidResponse");
+    return result.secret;
+  }
+
+  async confirmTotp(code: string, regenerate: boolean, verification?: Verification) {
+    const path = regenerate ? "v1/users.regenerateTotpCodes" : "v1/users.validateTotp";
+    const result = await this.request<{ codes: string[] }>(path, { code: code.trim() }, verification);
+    if (
+      !Array.isArray(result.codes) ||
+      !result.codes.length ||
+      !result.codes.every((s) => typeof s === "string" && s)
+    ) {
+      throw new RequestError(0, "error.invalidResponse");
+    }
+    return result.codes;
+  }
+
+  async disableTotp(code: string) {
+    const result = await this.request<{ disabled: boolean }>("v1/users.disableTotp", { code: code.trim() });
+    if (!result.disabled) throw new RequestError(400, "error.verification");
+  }
+
+  async totpCodesRemaining() {
+    const { remaining } = await this.request<{ remaining: number }>("v1/users.totpCodesRemaining");
+    if (!Number.isSafeInteger(remaining) || remaining < 0) throw new RequestError(0, "error.invalidResponse");
+    return remaining;
+  }
+
   async listSessions(offset = 0, count = 25): Promise<SessionDevice[]> {
     const res = await this.request<{
       sessions?: {
@@ -2516,13 +3347,28 @@ export class Client {
 
   async queuedInquiries(): Promise<LivechatInquiry[]> {
     const res = await this.request<{
-      inquiries?: { _id: string; rid?: string; name?: string; message?: string; ts?: Stamp }[];
+      inquiries?: {
+        _id: string;
+        rid?: string;
+        name?: string;
+        message?: string;
+        ts?: Stamp;
+        priorityId?: string;
+        slaId?: string;
+        estimatedWaitingTimeQueue?: number;
+      }[];
     }>("v1/livechat/inquiries.queuedForUser?count=25");
     return Array.isArray(res.inquiries)
       ? res.inquiries.map((q) => ({
           id: q._id,
           rid: q.rid || "",
           name: q.name || "Visitor",
+          slaId: q.slaId,
+          priorityId: q.priorityId,
+          due:
+            q.slaId && q.ts && q.estimatedWaitingTimeQueue && q.estimatedWaitingTimeQueue > 0
+              ? timestamp(q.ts) + q.estimatedWaitingTimeQueue * 60000
+              : undefined,
           message: q.message || "",
           ts: q.ts ? timestamp(q.ts) : 0,
         }))
@@ -2533,8 +3379,12 @@ export class Client {
     return this.request("v1/livechat/inquiries.take", { inquiryId });
   }
 
-  closeLivechatRoom(rid: string, comment = "") {
-    return this.request("v1/livechat/room.closeByUser", { rid, ...(comment ? { comment } : {}) });
+  closeLivechatRoom(rid: string, comment = "", tags: string[] = []) {
+    return this.request("v1/livechat/room.closeByUser", {
+      rid,
+      ...(comment ? { comment } : {}),
+      ...(tags.length ? { tags } : {}),
+    });
   }
 
   // Admin Overview (role-gated)
@@ -2620,7 +3470,7 @@ export class Client {
       ? res.settings.map((s) => ({
           id: s._id,
           type: s.type || "",
-          value: typeof s.value === "string" ? s.value : JSON.stringify(s.value ?? ""),
+          value: safeSetting(s._id, s.value, s.type),
         }))
       : [];
     return q ? mapped.filter((s) => s.id.toLowerCase().includes(q)) : mapped;
@@ -2642,13 +3492,14 @@ export class Client {
 
 export type Status = "connecting" | "connected" | "reconnecting" | "limited" | "expired";
 interface ChatEvents {
-  status: (status: Status) => void;
+  status: (status: Status, cause?: "network" | "server") => void;
   activity: (args: unknown) => void;
   threadActivity?: (tmid: string, args: unknown) => void;
   presence: (status?: Presence, text?: string) => void;
   authenticated: () => void;
   message: (message: Message) => void;
   deletedMessage?: (id: string) => void;
+  deletedBatch?: (event: MessageDeletion) => void;
   threadMessage?: (message: Message) => void;
   notification?: (notification: IncomingNotification) => void;
   avatarUpdated?: (username: string) => void;
@@ -2656,10 +3507,79 @@ interface ChatEvents {
   peerPresence?: (change: { id?: string; username?: string; status?: Presence; text?: string }) => void;
   ready: () => void;
   refreshRooms: () => void;
+  membershipRemoved?: (rid: string) => void;
+  accessChanged?: (rid?: string, badgesOnly?: boolean) => void;
+  nameChanged?: (uid: string, name: string, username?: string) => void;
+  statusOptionsChanged?: () => void;
+}
+
+export function withoutAttachments(message: Message): Message {
+  const attachments = message.attachments?.filter(
+    (item) => item.type !== "file" && !item.image_url && !item.title_link_download,
+  );
+  return {
+    ...message,
+    images: undefined,
+    files: undefined,
+    attachment: undefined,
+    attachments: attachments?.length ? attachments : undefined,
+  };
+}
+
+export interface MessageDeletion {
+  rid: string;
+  ids?: Set<string>;
+  matches: (message: Message) => boolean;
+  filesOnly: boolean;
+  showDeletedStatus: boolean;
+}
+
+export function decodeDeletion(rid: string, data: unknown): MessageDeletion | undefined {
+  if (!data || typeof data !== "object" || !rid) return;
+  const value = data as Record<string, unknown>;
+  if (value.rid !== undefined && value.rid !== rid) return;
+  if (value.users !== undefined && !Array.isArray(value.users)) return;
+  const users = new Set(Array.isArray(value.users) ? value.users : []);
+  let ids: Set<string> | undefined;
+  const limits: { op: string; time: number }[] = [];
+  if (value.ids !== undefined) {
+    if (!Array.isArray(value.ids)) return;
+    ids = new Set(value.ids.filter((id): id is string => typeof id === "string" && !!id));
+    if (!ids.size) return;
+  } else {
+    if (!value.ts || typeof value.ts !== "object") return;
+    for (const [op, date] of Object.entries(value.ts)) {
+      if (!["$gt", "$gte", "$lt", "$lte"].includes(op)) return;
+      const raw = typeof date === "object" ? date?.$date : date;
+      const time = typeof raw === "string" ? Date.parse(raw) : raw;
+      if (!Number.isFinite(time)) return;
+      limits.push({ op, time });
+    }
+    if (!limits.length) return;
+  }
+  return {
+    rid,
+    ids,
+    filesOnly: value.filesOnly === true,
+    showDeletedStatus: value.showDeletedStatus === true,
+    matches(message) {
+      if (message.rid !== rid || (ids && !ids.has(message.id))) return false;
+      if (value.excludePinned && message.pinned) return false;
+      if (value.ignoreDiscussion && message.drid) return false;
+      if (users.size && !users.has(message.username)) return false;
+      return limits.every(({ op, time }) => {
+        if (op === "$gt") return message.time > time;
+        if (op === "$gte") return message.time >= time;
+        if (op === "$lt") return message.time < time;
+        return message.time <= time;
+      });
+    },
+  };
 }
 
 interface Frame {
   msg: string;
+  session?: string;
   id?: string;
   result?: { id?: string };
   error?: unknown;
@@ -2681,6 +3601,8 @@ export class LiveConnection {
   private roomSub = "";
   private activitySub = "";
   private deleteSub = "";
+  private bulkDeleteSub = "";
+  private sessionId = "";
   private readonly watchedPresence = new Set<string>();
 
   constructor(
@@ -2700,10 +3622,12 @@ export class LiveConnection {
     if (this.roomSub) this.write({ msg: "unsub", id: this.roomSub });
     if (this.activitySub) this.write({ msg: "unsub", id: this.activitySub });
     if (this.deleteSub) this.write({ msg: "unsub", id: this.deleteSub });
+    if (this.bulkDeleteSub) this.write({ msg: "unsub", id: this.bulkDeleteSub });
     this.rid = rid;
     this.roomSub = "";
     this.activitySub = "";
     this.deleteSub = "";
+    this.bulkDeleteSub = "";
     if (!rid || !this.authenticated) return;
     this.roomSub = "room-" + ++this.sequence;
     this.write({ msg: "sub", name: "stream-room-messages", id: this.roomSub, params: [rid, false] });
@@ -2720,6 +3644,13 @@ export class LiveConnection {
       name: "stream-notify-room",
       id: this.deleteSub,
       params: [rid + "/deleteMessage", false],
+    });
+    this.bulkDeleteSub = "bulk-" + ++this.sequence;
+    this.write({
+      msg: "sub",
+      name: "stream-notify-room",
+      id: this.bulkDeleteSub,
+      params: [rid + "/deleteMessageBulk", false],
     });
   }
 
@@ -2751,13 +3682,18 @@ export class LiveConnection {
     });
   }
 
+  private retryDelay() {
+    const maxDelay = Math.min(30000, 1500 * 2 ** this.attempt++);
+    return Math.round(maxDelay * (0.8 + 0.2 * Math.random()));
+  }
+
   private connect() {
     this.events.status(this.attempt ? "reconnecting" : "connecting");
     const retry = () => {
       this.disconnect();
       if (this.stopped) return;
-      this.timer = setTimeout(() => this.connect(), Math.min(30000, 1200 * 2 ** this.attempt++));
-      this.events.status("reconnecting");
+      this.timer = setTimeout(() => this.connect(), this.retryDelay());
+      this.events.status("reconnecting", "network");
     };
     let socket: WebSocket;
     try {
@@ -2821,8 +3757,10 @@ export class LiveConnection {
 
   private receive(f: Frame) {
     if (f.msg === "ping") this.write({ msg: "pong", id: f.id });
-    if (f.msg === "connected")
+    if (f.msg === "connected") {
+      this.sessionId = f.session ?? "";
       this.write({ msg: "method", method: "login", id: "login", params: [{ resume: this.token }] });
+    }
     if (f.msg === "result" && f.id === "login") {
       if (f.error) {
         if (this.isAuthExpiredError(f.error)) {
@@ -2831,8 +3769,8 @@ export class LiveConnection {
         } else {
           this.disconnect();
           if (!this.stopped) {
-            this.timer = setTimeout(() => this.connect(), Math.min(30000, 1200 * 2 ** this.attempt++));
-            this.events.status("reconnecting");
+            this.timer = setTimeout(() => this.connect(), this.retryDelay());
+            this.events.status("reconnecting", "server");
           }
         }
         return;
@@ -2877,6 +3815,20 @@ export class LiveConnection {
       });
       this.write({
         msg: "sub",
+        name: "stream-notify-user",
+        id: "logout",
+        params: [this.uid + "/force_logout", false],
+      });
+      for (const topic of [
+        "roles-change",
+        "permissions-changed",
+        "Users:NameChanged",
+        "updateCustomUserStatus",
+        "deleteCustomUserStatus",
+      ])
+        this.write({ msg: "sub", name: "stream-notify-logged", id: topic, params: [topic, false] });
+      this.write({
+        msg: "sub",
         name: "stream-notify-logged",
         id: "avatars",
         params: ["updateAvatar", false],
@@ -2897,6 +3849,23 @@ export class LiveConnection {
     if (f.msg === "nosub" && f.id === this.roomSub && f.error) this.events.status("limited");
     if (f.msg !== "changed") return;
     const fields = f.fields;
+    if (f.collection === "stream-notify-user" && fields?.eventName === this.uid + "/force_logout") {
+      const target = fields.args?.[0];
+      if (target == null || target === "" || target === this.sessionId) {
+        this.stop();
+        this.events.status("expired");
+      }
+      return;
+    }
+    if (
+      this.bulkDeleteSub &&
+      f.collection === "stream-notify-room" &&
+      fields?.eventName === this.rid + "/deleteMessageBulk"
+    ) {
+      const deletion = decodeDeletion(this.rid, fields.args?.[0]);
+      if (deletion) this.events.deletedBatch?.(deletion);
+      return;
+    }
     if (
       this.activitySub &&
       f.collection === "stream-notify-room" &&
@@ -2944,7 +3913,39 @@ export class LiveConnection {
       (fields?.eventName === this.uid + "/subscriptions-changed" ||
         fields?.eventName === this.uid + "/rooms-changed")
     ) {
+      const value = fields.args?.[1] as
+        | { rid?: unknown; status?: unknown; u?: { _id?: unknown } }
+        | undefined;
+      if (
+        fields.eventName === this.uid + "/subscriptions-changed" &&
+        typeof value?.rid === "string" &&
+        (fields.args?.[0] === "removed" || value.status === "BANNED") &&
+        (!value.u?._id || value.u._id === this.uid)
+      )
+        this.events.membershipRemoved?.(value.rid);
       this.events.refreshRooms();
+    }
+    if (f.collection === "stream-notify-logged" && fields?.eventName === "Users:NameChanged") {
+      const user = fields.args?.[0] as { _id?: unknown; name?: unknown; username?: unknown } | undefined;
+      if (typeof user?._id === "string" && user._id && typeof user.name === "string")
+        this.events.nameChanged?.(
+          user._id,
+          user.name,
+          typeof user.username === "string" ? user.username : undefined,
+        );
+    }
+    if (
+      f.collection === "stream-notify-logged" &&
+      (fields?.eventName === "updateCustomUserStatus" || fields?.eventName === "deleteCustomUserStatus")
+    )
+      this.events.statusOptionsChanged?.();
+    if (f.collection === "stream-notify-logged" && fields?.eventName === "permissions-changed")
+      this.events.accessChanged?.();
+    if (f.collection === "stream-notify-logged" && fields?.eventName === "roles-change") {
+      const role = fields.args?.[0] as { scope?: unknown; u?: { _id?: unknown } } | undefined;
+      const scope = typeof role?.scope === "string" ? role.scope : undefined;
+      if (role?.u?._id === this.uid) this.events.accessChanged?.(scope);
+      else if (scope && scope === this.rid) this.events.accessChanged?.(scope, true);
     }
     if (f.collection === "stream-notify-user" && fields?.eventName === this.uid + "/notification") {
       const incoming = decodeNotification(fields.args?.[0]);
@@ -2978,10 +3979,12 @@ export class LiveConnection {
     clearInterval(this.heartbeat);
     const socket = this.socket;
     this.socket = undefined;
+    this.sessionId = "";
     this.authenticated = false;
     this.roomSub = "";
     this.activitySub = "";
     this.deleteSub = "";
+    this.bulkDeleteSub = "";
     if (socket) {
       socket.onopen = null;
       socket.onmessage = null;
@@ -2992,6 +3995,7 @@ export class LiveConnection {
   }
 
   reconnect() {
+    if (this.stopped || !this.token) return;
     clearTimeout(this.timer);
     this.disconnect();
     this.stopped = false;

@@ -1,11 +1,10 @@
-import { writeFile } from "fs/promises";
+import { savePreference } from "./preferences";
 import { cleanup, effect, setFontScale, signal, Storage } from "nsh";
 import {
   Application,
   currentWindow,
   isAvailable,
   Menu,
-  pickSavePath,
   type MenuItem,
   type WindowPlacement,
 } from "nsh/desktop";
@@ -18,6 +17,15 @@ export type SidebarSortBy = "activity" | "alphabetical";
 export const fontScales = [0.9, 1, 1.1, 1.25] as const;
 type FontScaleOption = (typeof fontScales)[number];
 
+export const navigationModes = ["tabs", "rail", "hidden"] as const;
+const navigationKey = "workspaceNavigation";
+let navigationTouched = false;
+export const workspaceNavigation = signal<(typeof navigationModes)[number]>("tabs");
+export function setWorkspaceNavigation(next: (typeof navigationModes)[number]) {
+  navigationTouched = true;
+  workspaceNavigation.set(next);
+  savePreference(navigationKey, next);
+}
 const placementKey = "windowPlacement:v1";
 const densityKey = "messageDensity";
 const fontScaleKey = "fontScale";
@@ -53,8 +61,8 @@ export function sidebarViewMode(): SidebarViewMode {
 export function setSidebarViewMode(next: SidebarViewMode) {
   sidebarTouched = true;
   viewMode.set(next);
-  void Storage.setItem(sidebarViewKey, next).catch(() => {});
-  void Storage.setItem(sidebarExtendedKey, next === "extended" ? "1" : "0").catch(() => {});
+  savePreference(sidebarViewKey, next);
+  savePreference(sidebarExtendedKey, next === "extended" ? "1" : "0");
 }
 
 export function sidebarExtended(): boolean {
@@ -72,7 +80,7 @@ export function sidebarHideAvatars(): boolean {
 export function setSidebarHideAvatars(next: boolean) {
   hideAvatarsTouched = true;
   hideAvatars.set(next);
-  void Storage.setItem(sidebarHideAvatarsKey, next ? "1" : "0").catch(() => {});
+  savePreference(sidebarHideAvatarsKey, next ? "1" : "0");
 }
 
 export function sidebarSortBy(): SidebarSortBy {
@@ -82,7 +90,7 @@ export function sidebarSortBy(): SidebarSortBy {
 export function setSidebarSortBy(next: SidebarSortBy) {
   sortByTouched = true;
   sortBy.set(next);
-  void Storage.setItem(sidebarSortKey, next).catch(() => {});
+  savePreference(sidebarSortKey, next);
 }
 
 export function sidebarGroupUnread(): boolean {
@@ -92,7 +100,7 @@ export function sidebarGroupUnread(): boolean {
 export function setSidebarGroupUnread(next: boolean) {
   groupUnreadTouched = true;
   groupUnread.set(next);
-  void Storage.setItem(sidebarGroupUnreadKey, next ? "1" : "0").catch(() => {});
+  savePreference(sidebarGroupUnreadKey, next ? "1" : "0");
 }
 
 export function sidebarGroupFavorites(): boolean {
@@ -102,7 +110,7 @@ export function sidebarGroupFavorites(): boolean {
 export function setSidebarGroupFavorites(next: boolean) {
   groupFavoritesTouched = true;
   groupFavorites.set(next);
-  void Storage.setItem(sidebarGroupFavoritesKey, next ? "1" : "0").catch(() => {});
+  savePreference(sidebarGroupFavoritesKey, next ? "1" : "0");
 }
 
 export function sidebarGroupTypes(): boolean {
@@ -112,15 +120,7 @@ export function sidebarGroupTypes(): boolean {
 export function setSidebarGroupTypes(next: boolean) {
   groupTypesTouched = true;
   groupTypes.set(next);
-  void Storage.setItem(sidebarGroupTypesKey, next ? "1" : "0").catch(() => {});
-}
-
-export async function saveBytesWithPicker(suggestedName: string, bytes: Uint8Array): Promise<string | null> {
-  if (!isAvailable) return null;
-  const chosen = await pickSavePath({ fileName: suggestedName });
-  if (!chosen) return null;
-  await writeFile(chosen, bytes);
-  return chosen;
+  savePreference(sidebarGroupTypesKey, next ? "1" : "0");
 }
 
 export function messageDensity(): MessageDensity {
@@ -130,7 +130,7 @@ export function messageDensity(): MessageDensity {
 export function setMessageDensity(next: MessageDensity) {
   densityTouched = true;
   density.set(next);
-  void Storage.setItem(densityKey, next).catch(() => {});
+  savePreference(densityKey, next);
 }
 
 export function currentFontScale(): FontScaleOption {
@@ -145,82 +145,95 @@ export function updateFontScale(next: FontScaleOption) {
   } catch {
     // headless or unsupported platform
   }
-  void Storage.setItem(fontScaleKey, String(next)).catch(() => {});
+  savePreference(fontScaleKey, String(next));
 }
 
 export function initDesktopPreferences() {
-  void Storage.getItem(densityKey)
-    .then((saved) => {
-      if (!densityTouched && (saved === "compact" || saved === "comfortable")) density.set(saved);
-    })
-    .catch(() => {});
-  void Storage.getItem(sidebarViewKey)
-    .then((saved) => {
-      if (sidebarTouched) return;
-      if (saved === "extended" || saved === "medium" || saved === "condensed") {
-        viewMode.set(saved);
-        return;
-      }
-      return Storage.getItem(sidebarExtendedKey).then((legacy) => {
-        if (!sidebarTouched && legacy === "1") viewMode.set("extended");
-      });
-    })
-    .catch(() => {});
-  void Storage.getItem(sidebarHideAvatarsKey)
-    .then((saved) => {
-      if (!hideAvatarsTouched && (saved === "1" || saved === "0")) hideAvatars.set(saved === "1");
-    })
-    .catch(() => {});
-  void Storage.getItem(sidebarSortKey)
-    .then((saved) => {
-      if (!sortByTouched && (saved === "activity" || saved === "alphabetical")) sortBy.set(saved);
-    })
-    .catch(() => {});
-  void Storage.getItem(sidebarGroupUnreadKey)
-    .then((saved) => {
-      if (!groupUnreadTouched && (saved === "1" || saved === "0")) groupUnread.set(saved === "1");
-    })
-    .catch(() => {});
-  void Storage.getItem(sidebarGroupFavoritesKey)
-    .then((saved) => {
-      if (!groupFavoritesTouched && (saved === "1" || saved === "0")) groupFavorites.set(saved === "1");
-    })
-    .catch(() => {});
-  void Storage.getItem(sidebarGroupTypesKey)
-    .then((saved) => {
-      if (!groupTypesTouched && (saved === "1" || saved === "0")) groupTypes.set(saved === "1");
-    })
-    .catch(() => {});
-  void Storage.getItem(fontScaleKey)
-    .then((saved) => {
-      if (fontScaleTouched) return;
-      const value = Number(saved);
-      const valid = fontScales.find((v) => v === value);
-      if (valid) {
-        fontScale.set(valid);
-        if (valid !== 1) {
-          try {
-            setFontScale(valid);
-          } catch {
-            // ignore
+  return Promise.all([
+    Storage.getItem(navigationKey)
+      .then((value) => {
+        if (!navigationTouched && (value === "tabs" || value === "hidden" || value === "rail"))
+          workspaceNavigation.set(value);
+      })
+      .catch(() => {}),
+    Storage.getItem(densityKey)
+      .then((saved) => {
+        if (!densityTouched && (saved === "compact" || saved === "comfortable")) density.set(saved);
+      })
+      .catch(() => {}),
+    Storage.getItem(sidebarViewKey)
+      .then((saved) => {
+        if (sidebarTouched) return;
+        if (saved === "extended" || saved === "medium" || saved === "condensed") {
+          viewMode.set(saved);
+          return;
+        }
+        return Storage.getItem(sidebarExtendedKey).then((legacy) => {
+          if (!sidebarTouched && legacy === "1") viewMode.set("extended");
+        });
+      })
+      .catch(() => {}),
+    Storage.getItem(sidebarHideAvatarsKey)
+      .then((saved) => {
+        if (!hideAvatarsTouched && (saved === "1" || saved === "0")) hideAvatars.set(saved === "1");
+      })
+      .catch(() => {}),
+    Storage.getItem(sidebarSortKey)
+      .then((saved) => {
+        if (!sortByTouched && (saved === "activity" || saved === "alphabetical")) sortBy.set(saved);
+      })
+      .catch(() => {}),
+    Storage.getItem(sidebarGroupUnreadKey)
+      .then((saved) => {
+        if (!groupUnreadTouched && (saved === "1" || saved === "0")) groupUnread.set(saved === "1");
+      })
+      .catch(() => {}),
+    Storage.getItem(sidebarGroupFavoritesKey)
+      .then((saved) => {
+        if (!groupFavoritesTouched && (saved === "1" || saved === "0")) groupFavorites.set(saved === "1");
+      })
+      .catch(() => {}),
+    Storage.getItem(sidebarGroupTypesKey)
+      .then((saved) => {
+        if (!groupTypesTouched && (saved === "1" || saved === "0")) groupTypes.set(saved === "1");
+      })
+      .catch(() => {}),
+    Storage.getItem(fontScaleKey)
+      .then((saved) => {
+        if (fontScaleTouched) return;
+        const value = Number(saved);
+        const valid = fontScales.find((v) => v === value);
+        if (valid) {
+          fontScale.set(valid);
+          if (valid !== 1) {
+            try {
+              setFontScale(valid);
+            } catch {
+              // ignore
+            }
           }
         }
-      }
-    })
-    .catch(() => {});
+      })
+      .catch(() => {}),
+  ]);
 }
 
-function parsePlacement(raw: string | null): WindowPlacement | null {
+export function parsePlacement(raw: string | null): WindowPlacement | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object") return null;
     const p = parsed as Record<string, unknown>;
-    const mode = p.mode === "normal" || p.mode === "maximized" || p.mode === "fullScreen" ? p.mode : null;
-    const bounds = p.bounds as Record<string, unknown> | undefined;
-    if (!mode || !bounds || typeof bounds !== "object") return null;
-    const origin = bounds.origin as Record<string, unknown> | undefined;
-    const size = bounds.size as Record<string, unknown> | undefined;
+    const mode =
+      p.mode === "fullScreen" || p.mode === "maximized"
+        ? p.mode
+        : p.maximized === true
+          ? "maximized"
+          : "normal";
+    const bounds = (p.bounds ?? p) as Record<string, unknown>;
+    if (!bounds || typeof bounds !== "object") return null;
+    const origin = (bounds.origin ?? bounds) as Record<string, unknown>;
+    const size = (bounds.size ?? bounds) as Record<string, unknown>;
     if (!origin || !size || typeof origin !== "object" || typeof size !== "object") return null;
     const { x, y } = origin;
     const { width, height } = size;
@@ -233,6 +246,10 @@ function parsePlacement(raw: string | null): WindowPlacement | null {
       !Number.isFinite(y) ||
       !Number.isFinite(width) ||
       !Number.isFinite(height) ||
+      Math.abs(x) > 65536 ||
+      Math.abs(y) > 65536 ||
+      width > 32768 ||
+      height > 32768 ||
       width < 620 ||
       height < 475
     ) {
@@ -249,6 +266,7 @@ export function setupWindowPlacement() {
   const win = currentWindow();
   let active = true;
   void Storage.getItem(placementKey)
+    .then((raw) => raw ?? Storage.getItem("windowPlacement"))
     .then((raw) => {
       if (!active) return;
       const saved = parsePlacement(raw);
@@ -275,10 +293,10 @@ export function setupWindowPlacement() {
   const stopQuit = Application.on("quit", () => {
     clearTimeout(timer);
     const state = win.state();
-    if (state?.placement) {
-      void Storage.setItem(placementKey, JSON.stringify(state.placement)).catch(() => {});
-    }
-    logEvent("info", "app", "Application quit cleanup finished");
+    logEvent("info", "app", "Saving window placement on exit");
+    return state?.placement
+      ? Storage.setItem(placementKey, JSON.stringify(state.placement)).catch(() => {})
+      : undefined;
   });
   cleanup(() => {
     active = false;
@@ -291,6 +309,7 @@ export function setupWindowPlacement() {
 
 export function resetWindowPlacement() {
   void Storage.removeItem(placementKey).catch(() => {});
+  void Storage.removeItem("windowPlacement").catch(() => {});
   if (!isAvailable) return;
   try {
     const win = currentWindow();

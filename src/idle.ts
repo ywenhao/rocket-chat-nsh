@@ -1,3 +1,4 @@
+import { savePreference } from "./preferences";
 import { cleanup, signal, Storage, type Accessor } from "nsh";
 import type { Presence } from "./protocol";
 
@@ -124,19 +125,21 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
     if (alive) void tracker.check();
   }, 15_000);
 
-  cleanup(() => {
+  function stop() {
     alive = false;
     clearInterval(timer);
-  });
+  }
+  cleanup(stop);
 
   function setMinutes(next: AutoAwayMinutes) {
     picked = true;
     minutes.set(next);
     tracker.setMinutes(next);
-    void Storage.setItem(STORAGE_KEY, String(next)).catch(() => {});
+    savePreference(STORAGE_KEY, String(next));
   }
 
   return {
+    stop,
     minutes,
     setMinutes,
     touch: () => tracker.touch(),

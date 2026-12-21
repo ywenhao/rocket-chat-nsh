@@ -1,7 +1,8 @@
-import { workspaceURL } from "./protocol";
+import { workspaceURL, inviteLink } from "./protocol";
 
 export interface DeepLinkTarget {
-  kind: "room" | "auth";
+  kind: "room" | "auth" | "invite";
+  invitation?: string;
   action?: string;
   base: string;
   rid?: string;
@@ -48,8 +49,16 @@ export function parseDeepLink(raw: string): DeepLinkTarget | null {
     return null;
   }
 
+  if (action === "invite") {
+    const link = inviteLink(input);
+    return link ? { kind: "invite", base: link.base, invitation: link.token, rawUrl: "" } : null;
+  }
   const hostParam = params.get("host") ?? "";
-  const base = normalizeHost(hostParam);
+  const base = normalizeHost(
+    hostParam && params.get("secure") === "no" && !hostParam.includes("://")
+      ? "http://" + hostParam
+      : hostParam,
+  );
   if (!base) return null;
 
   if (action === "auth") {

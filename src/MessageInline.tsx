@@ -1,11 +1,12 @@
-import { cleanup, signal, Text, View, windowSize } from "nsh";
+import { cleanup, Image, signal, Text, View, windowSize } from "nsh";
 import { HoverCard, type TextViewCustomNode } from "nsh/base";
 import { t } from "nsh/i18n";
 import { noticeText, type Notice } from "./language";
 import { useDismiss } from "./overlay";
 import { reason, type Message, type UserProfileInfo } from "./protocol";
 import { linkStyle, palette as c } from "./theme";
-import { Avatar, Icon, MentionBadge, PresenceDot, RoleBadge, userLocalTime } from "./ui";
+import { customEmojiUrl } from "./reactions";
+import { Avatar, Icon, Tip, MentionBadge, PresenceDot, RoleBadge, userLocalTime } from "./ui";
 import type { Workspace } from "./workspace";
 
 const detailRow = { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 20 } as const;
@@ -153,6 +154,30 @@ export function MessageInline(p: {
   w: Workspace;
   openUser?: (username: string) => void;
 }) {
+  if (p.node.name === "emoji") {
+    void p.w.loadCustomEmojis();
+    const failed = signal("");
+    const url = () => customEmojiUrl(p.w.client.base, p.node.text ?? "", p.w.customEmojis());
+    return (
+      <If
+        when={url() && url() !== failed() ? url() : undefined}
+        else={<Text style={{ color: c().text }}>{p.node.text ?? ""}</Text>}
+      >
+        {(src) => (
+          <View
+            testID={"inline-emoji-" + p.node.attributes?.value}
+            tooltip={<Tip text={p.node.text ?? ""} />}
+          >
+            <Image
+              src={src()}
+              onError={() => failed.set(src())}
+              style={{ width: 19, height: 19, objectFit: "contain" }}
+            />
+          </View>
+        )}
+      </If>
+    );
+  }
   if (p.node.name !== "mention") return <Text style={{ color: c().text }}>{p.node.text ?? ""}</Text>;
   const kind = p.node.attributes?.kind === "channel" ? "channel" : "user";
   const value = p.node.attributes?.value ?? "";
@@ -177,6 +202,19 @@ export function MessageInline(p: {
 
   const mention = () => p.mentions?.find(({ username }) => username.replace(/^@/, "") === value);
   const username = () => mention()?.username ?? value;
+  if (mention()?.teamId) {
+    return (
+      <MentionBadge
+        kind="user"
+        value={value}
+        selfUsername={p.w.me.profile.username}
+        onPress={() => {
+          const team = p.w.rooms().find((r) => r.teamMain && r.teamId === mention()?.teamId);
+          if (team) p.w.select(team.id);
+        }}
+      />
+    );
+  }
   const displayName = () => {
     if (username() === p.w.me.profile.username) return p.w.me.name;
     return mention()?.name ?? p.w.displayNameOf(username());

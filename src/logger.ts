@@ -1,4 +1,4 @@
-import { signal } from "nsh";
+import { cleanup, signal, Storage } from "nsh";
 
 export type LogLevel = "info" | "warn" | "error";
 export type LogCategory = "app" | "network" | "ddp" | "files" | "e2e" | "deeplink";
@@ -18,6 +18,16 @@ const entries = signal<LogEntry[]>([]);
 let nextId = 1;
 
 const sensitivePatterns: [RegExp, string][] = [
+  [/(\/(?:login-token|saml|reset-password|invite)\/)[^?\s#/"']+/gi, "$1[REDACTED]"],
+  [/(\/(?:mailer\/unsubscribe)\/)[^\s?#]+/gi, "$1[REDACTED]"],
+  [
+    /([?&](?:X-Amz-Signature|X-Amz-Credential|X-Goog-Signature|sig|signature|secret|access_token|refresh_token|auth|ticket|key|otp|totp)=)[^&\s#]*/gi,
+    "$1[REDACTED]",
+  ],
+  [
+    /(\b(?:passphrase|password|secret|authToken|resumeToken|access_token|refresh_token|private_key|apiKey)\s*[:=]\s*)[^\s,;&]+/gi,
+    "$1[REDACTED]",
+  ],
   [/(\bauthorization\s*[:=]\s*)(?:(?:Bearer|Basic|Digest)\s+)?[^\s,;'"&]+/gi, "$1[REDACTED]"],
   [/(\b(?:cookie|set-cookie)\s*[:=]\s*)[^\r\n]+/gi, "$1[REDACTED]"],
   [/(\b(?:x-auth-token|rc_token|x-2fa-code)\s*[:=]\s*)([^\s,;'"&]+)/gi, "$1[REDACTED]"],
@@ -40,6 +50,7 @@ export function sanitizeLogText(text: string): string {
 export function logEvent(level: LogLevel, category: LogCategory, message: string, workspace?: string) {
   const cleanMessage = sanitizeLogText(message);
   const cleanWorkspace = workspace ? sanitizeLogText(workspace) : undefined;
+  queueLogWrite();
   const current = entries();
   const last = current[current.length - 1];
   if (
@@ -74,7 +85,9 @@ export function logEntries(): LogEntry[] {
 }
 
 export function clearLogs() {
+  ++logGeneration;
   entries.set([]);
+  void flushLogHistory();
 }
 
 export function filterLogs(
@@ -103,4 +116,81 @@ export function formatLogsText(list: readonly LogEntry[]): string {
       return `${ts} [${item.level.toUpperCase()}] [${item.category}]${ws} ${item.message}${repeat}`;
     })
     .join("\n");
+}
+
+const logStorageKey = "diagnosticHistory:v1";
+const maxAge = 7 * 24 * 60 * 60 * 1000;
+let capturing = false;
+let logGeneration = 0;
+let timer: number | undefined;
+let saved: Promise<void> = Promise.resolve();
+export function parseLogHistory(raw: string | null, now = Date.now()): LogEntry[] {
+  if (!raw) return [];
+  try {
+    const data: unknown = JSON.parse(raw);
+    if (!Array.isArray(data)) return [];
+    const rows: LogEntry[] = [];
+    for (const line of data.slice(-maxEntries)) {
+      if (!line || typeof line !== "object") continue;
+      const item = line as LogEntry;
+      if (
+        !["error", "warn", "info"].includes(item.level) ||
+        !["app", "network", "ddp", "files", "e2e", "deeplink"].includes(item.category) ||
+        typeof item.message !== "string" ||
+        !Number.isSafeInteger(item.time) ||
+        item.time < now - maxAge ||
+        item.time > now
+      )
+        continue;
+      rows.push({
+        id: nextId++,
+        time: item.time,
+        level: item.level,
+        category: item.category,
+        message: sanitizeLogText(item.message),
+        workspace: typeof item.workspace === "string" ? sanitizeLogText(item.workspace) : undefined,
+        count: Number.isSafeInteger(item.count) && item.count > 0 ? item.count : 1,
+      });
+    }
+    return rows;
+  } catch {
+    return [];
+  }
+}
+function queueLogWrite() {
+  if (!capturing || timer !== undefined) return;
+  timer = setTimeout(() => void flushLogHistory(), 1500);
+}
+export function flushLogHistory() {
+  clearTimeout(timer);
+  timer = undefined;
+  if (!capturing) return saved;
+  const now = Date.now();
+  const recent = entries().filter((item) => now - item.time <= maxAge);
+  let payload = JSON.stringify(recent);
+  while (Buffer.byteLength(payload) > 96 * 1024 && recent.length) {
+    recent.splice(0, Math.max(1, Math.floor(recent.length / 8)));
+    payload = JSON.stringify(recent);
+  }
+  saved = saved
+    .then(() => (recent.length ? Storage.setItem(logStorageKey, payload) : Storage.removeItem(logStorageKey)))
+    .catch(() => {});
+  return saved;
+}
+export function setupLogHistory() {
+  const generation = ++logGeneration;
+  capturing = true;
+  void Storage.getItem(logStorageKey)
+    .then((raw) => {
+      if (!capturing || generation !== logGeneration) return;
+      const history = parseLogHistory(raw);
+      entries.update((list) => [...history, ...list].slice(-maxEntries));
+      if (raw) queueLogWrite();
+    })
+    .catch(() => {});
+  cleanup(() => {
+    ++logGeneration;
+    void flushLogHistory();
+    capturing = false;
+  });
 }

@@ -190,6 +190,7 @@ function UserPicker(p: {
 export function RoomDialog(p: {
   w: Workspace;
   initialTab?: RoomDialogTab;
+  invitation?: string;
   close: () => void;
   openRoom: (id: string) => void;
 }) {
@@ -217,6 +218,52 @@ export function RoomDialog(p: {
   const loadingDir = signal(false);
   const joinCodeFor = signal<string | null>(null);
   const joinCode = signal("");
+  const joiningDirectly = signal(!!p.invitation),
+    byInvitation = signal(true),
+    directValue = signal(p.invitation || ""),
+    directCode = signal("");
+  const invites = signal<{ rid: string; name: string; inviter?: string }[]>([]);
+  effect(() => {
+    if (tab() !== "browse") return;
+    let current = true;
+    void p.w.client
+      .pendingInvitations()
+      .then((list) => {
+        if (current) invites.set(list);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  });
+  async function joinDirect(invitation?: { rid: string; accept: boolean }) {
+    if (busy() || (!invitation && !directValue().trim())) return;
+    busy.set(true);
+    error.set(null);
+    try {
+      let id = "";
+      if (invitation) {
+        await p.w.client.respondToInvitation(invitation.rid, invitation.accept);
+        if (!alive) return;
+        invites.set(invites().filter((item) => item.rid !== invitation.rid));
+        if (!invitation.accept) return;
+        id = invitation.rid;
+      } else
+        id = byInvitation()
+          ? await p.w.client.joinByInvitation(directValue())
+          : await p.w.client.joinByName(directValue(), directCode().trim());
+      if (!alive) return;
+      await p.w.refreshRooms();
+      if (!alive) return;
+      if (!p.w.rooms().some((r) => r.id === id)) throw new RequestError(0, "error.pendingRoom");
+      p.openRoom(id);
+      p.close();
+    } catch (e) {
+      if (alive) error.set(reason(e));
+    } finally {
+      if (alive) busy.set(false);
+    }
+  }
   const previewRoom = signal<{ id: string; name: string; messages: Message[] } | null>(null);
   const loadingPreview = signal(false);
 
@@ -583,6 +630,91 @@ export function RoomDialog(p: {
               style={field()}
               focusStyle={{ borderColor: c().accent }}
             />
+            <Each of={invites()} key={(item) => item.rid}>
+              {(item) => (
+                <View style={row}>
+                  <Text style={{ fontSize: 13, color: c().ink, flex: 1 }}>
+                    {item().name} · @{item().inviter}
+                  </Text>
+                  <Action
+                    id={"invite-accept-" + item().rid}
+                    label={t("rooms.accept")}
+                    disabled={busy()}
+                    action={() => void joinDirect({ rid: item().rid, accept: true })}
+                  />
+                  <Action
+                    id={"invite-decline-" + item().rid}
+                    label={t("rooms.decline")}
+                    disabled={busy()}
+                    action={() => void joinDirect({ rid: item().rid, accept: false })}
+                  />
+                </View>
+              )}
+            </Each>
+            <Action
+              id="join-direct"
+              label={t("rooms.joinDirect")}
+              disabled={busy()}
+              action={() => joiningDirectly.set(!joiningDirectly())}
+            />
+            <If when={joiningDirectly()}>
+              <View style={{ gap: 8 }}>
+                <View style={row}>
+                  <Action
+                    id="direct-invite"
+                    primary={byInvitation()}
+                    disabled={busy()}
+                    label={t("rooms.inviteMode")}
+                    action={() => {
+                      byInvitation.set(true);
+                      directValue.set("");
+                      directCode.set("");
+                    }}
+                  />
+                  <Action
+                    id="direct-room"
+                    primary={!byInvitation()}
+                    disabled={busy()}
+                    label={t("rooms.byName")}
+                    action={() => {
+                      byInvitation.set(false);
+                      directValue.set("");
+                      directCode.set("");
+                    }}
+                  />
+                </View>
+                <Input
+                  testID="direct-value"
+                  masked={byInvitation()}
+                  autoComplete="off"
+                  autoCorrect={false}
+                  placeholder={t(byInvitation() ? "rooms.inviteMode" : "rooms.byName")}
+                  value={directValue()}
+                  onChange={({ value }) => directValue.set(value)}
+                  readonly={busy()}
+                  style={field()}
+                />
+                <If when={!byInvitation()}>
+                  <Input
+                    testID="direct-code"
+                    masked
+                    autoComplete="off"
+                    value={directCode()}
+                    placeholder={t("rooms.joinCode")}
+                    onChange={({ value }) => directCode.set(value)}
+                    readonly={busy()}
+                    style={field()}
+                  />
+                </If>
+                <Action
+                  id="direct-join-submit"
+                  primary
+                  label={t("rooms.join")}
+                  disabled={busy() || !directValue().trim()}
+                  action={() => void joinDirect()}
+                />
+              </View>
+            </If>
             <If when={joinCodeFor()}>
               {(rid) => (
                 <View style={{ ...row, padding: 10, borderRadius: 8, backgroundColor: c().panel }}>

@@ -1,3 +1,4 @@
+import { localStamp } from "./language";
 import { OffscreenCanvas } from "nsh";
 import { t } from "nsh/i18n";
 import {
@@ -193,7 +194,7 @@ export async function exportPDF(
       (message.uid === me.id ? me.name : message.uid) ||
       t("message.systemAuthor");
     const replies = message.tcount ? "   ·   " + t("export.replies", { count: message.tcount }) : "";
-    await paragraph(author + "     " + new Date(message.time).toLocaleString() + replies, x, true);
+    await paragraph(author + "     " + localStamp(message.time) + replies, x, true);
     if (message.text) await paragraph(message.text, x);
     for (const image of message.images ?? []) {
       try {

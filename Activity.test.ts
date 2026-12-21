@@ -1,4 +1,7 @@
 import { expect, test } from "nsh/test";
+import { parsePlacement } from "./src/desktop";
+import { parseLogHistory } from "./src/logger";
+import { inviteLink } from "./src/protocol";
 import { setLocale } from "nsh/i18n";
 import { activityText, decodeActivity, RoomActivity } from "./src/activity";
 import { buildWorkspaceCache, parseWorkspaceCache, serializeWorkspaceCache } from "./src/cache";
@@ -473,6 +476,9 @@ test("parses saved sessions, downloadable files and message quotes safely", () =
   });
   expect(messageQuotes(quoted)).toEqual([{ id: "m1", author: "Bob", text: "Original note" }]);
   expect(stripLeadingQuote(quoted.text)).toBe("Agreed!");
+  expect(
+    stripLeadingQuote("[ ](https://chat/channel/A?msg=1) [ ](https://chat/channel/A?msg=2) Agreed!"),
+  ).toBe("Agreed!");
 });
 
 test("decodes, toggles and renders emoji reactions cleanly", () => {
@@ -551,6 +557,13 @@ test("enforces edit, delete, pin, star permissions, time limits and copy fallbac
     Message_AllowStarring: true,
   };
   expect(canEditMessage(me, room, freshMine, policy, perms, now)).toBe(true);
+  const deadline = freshMine.time + 5 * 60_000;
+  expect(canEditMessage(me, room, freshMine, policy, perms, deadline - 1)).toBe(true);
+  expect(canEditMessage(me, room, freshMine, policy, perms, deadline)).toBe(false);
+  expect(canEditMessage(me, room, freshMine, policy, perms, deadline + 1)).toBe(false);
+  expect(canDeleteMessage(me, room, freshMine, policy, perms, deadline - 1)).toBe(true);
+  expect(canDeleteMessage(me, room, freshMine, policy, perms, deadline)).toBe(true);
+  expect(canDeleteMessage(me, room, freshMine, policy, perms, deadline + 30_000)).toBe(false);
   expect(canEditMessage(me, room, oldMine, policy, perms, now)).toBe(false);
   expect(canEditMessage(me, room, otherMsg, policy, perms, now)).toBe(false);
   expect(canDeleteMessage(me, room, freshMine, policy, perms, now)).toBe(true);
@@ -564,6 +577,9 @@ test("enforces edit, delete, pin, star permissions, time limits and copy fallbac
   expect(canPostInRoom(me, roRoom, perms)).toBe(false);
   expect(canPostInRoom(admin, roRoom, perms)).toBe(true);
   expect(canEditMessage(admin, roRoom, otherMsg, policy, perms, now)).toBe(true);
+  expect(canEditMessage(admin, { ...room, federated: true }, otherMsg, policy, perms, now)).toBe(false);
+  expect(canDeleteMessage(admin, { ...room, federated: true }, otherMsg, policy, perms, now)).toBe(false);
+  expect(canDeleteMessage(admin, { ...room, livechat: true }, otherMsg, policy, perms, now)).toBe(false);
   expect(canDeleteMessage(admin, roRoom, oldMine, policy, perms, now)).toBe(true);
   expect(canPinMessage(admin, room, otherMsg, policy, perms)).toBe(true);
 
@@ -703,12 +719,18 @@ test("transitions online workspaces to away on idle while preserving manual busy
   expect(onlineState).toBe("offline");
 });
 
-test("routes real-time DDP deleteMessage frames to deletedMessage listener", () => {
+test("routes DDP deletions only to the selected room and honors device-specific force logout", () => {
   const deleted: string[] = [];
+  const statuses: string[] = [];
+  const subscribed: string[] = [];
+  const roleEvents: string[] = [];
   const socket = {
     readyState: 1,
     onmessage: (_event: { data: string }) => {},
-    send: () => {},
+    send: (data: string) => {
+      const frame = JSON.parse(data);
+      if (frame.msg === "sub") subscribed.push(frame.params[0]);
+    },
     close: () => {},
   };
   const original = Reflect.get(globalThis, "WebSocket");
@@ -718,17 +740,23 @@ test("routes real-time DDP deleteMessage frames to deletedMessage listener", () 
   let live: LiveConnection | undefined;
   try {
     live = new LiveConnection("https://chat.example.org", "u1", "tok", {
-      status: () => {},
+      status: (status) => statuses.push(status),
       activity: () => {},
       presence: () => {},
       authenticated: () => {},
       message: () => {},
       deletedMessage: (id) => deleted.push(id),
+      deletedBatch: (event) => deleted.push(...(event.ids ?? [])),
+      accessChanged: (scope, badgesOnly) =>
+        roleEvents.push((scope ?? "global") + (badgesOnly ? ":badges" : "")),
       ready: () => {},
       refreshRooms: () => {},
     });
+    socket.onmessage({ data: JSON.stringify({ msg: "connected", session: "current" }) });
     socket.onmessage({ data: JSON.stringify({ msg: "result", id: "login", result: { id: "u1" } }) });
     live.select("r1");
+    expect(subscribed).toContain("u1/force_logout");
+    expect(subscribed).toContain("r1/deleteMessageBulk");
     socket.onmessage({
       data: JSON.stringify({
         msg: "changed",
@@ -736,7 +764,27 @@ test("routes real-time DDP deleteMessage frames to deletedMessage listener", () 
         fields: { eventName: "r1/deleteMessage", args: [{ _id: "gone-1" }] },
       }),
     });
-    expect(deleted).toEqual(["gone-1"]);
+    const emit = (collection: string, eventName: string, arg: unknown) =>
+      socket.onmessage({
+        data: JSON.stringify({ msg: "changed", collection, fields: { eventName, args: [arg] } }),
+      });
+    emit("stream-notify-room", "r1/deleteMessageBulk", { rid: "r2", ids: ["wrong"] });
+    emit("stream-notify-room", "r1/deleteMessageBulk", { rid: "r1", ids: ["gone-2", "gone-3", "gone-2"] });
+    emit("stream-notify-logged", "roles-change", { scope: "r1", u: { _id: "peer" } });
+    emit("stream-notify-logged", "roles-change", { scope: "r2", u: { _id: "peer" } });
+    emit("stream-notify-logged", "roles-change", { scope: "r2", u: { _id: "u1" } });
+    emit("stream-notify-logged", "permissions-changed", {});
+    expect(roleEvents).toEqual(["r1:badges", "r2", "global"]);
+    live.select("r2");
+    emit("stream-notify-room", "r1/deleteMessageBulk", { rid: "r1", ids: ["late"] });
+    expect(deleted).toEqual(["gone-1", "gone-2", "gone-3"]);
+    emit("stream-notify-user", "u1/force_logout", "another");
+    emit("stream-notify-user", "u2/force_logout", "current");
+    expect(statuses.at(-1)).toBe("connected");
+    emit("stream-notify-user", "u1/force_logout", "current");
+    expect(statuses.at(-1)).toBe("expired");
+    live.reconnect();
+    expect(statuses.at(-1)).toBe("expired");
   } finally {
     live?.stop();
     Reflect.set(globalThis, "WebSocket", original);
@@ -1490,4 +1538,30 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
       fields: [{ title: "Branch", value: "main", short: true }],
     },
   ]);
+});
+
+test("workspaces validate official invites and migrate bounded window placements and private logs", () => {
+  expect(
+    inviteLink("https://go.rocket.chat/invite?host=chat.example%3A8080&path=invite%2Fabc&secure=no"),
+  ).toEqual({ base: "http://chat.example:8080", token: "abc" });
+  expect(inviteLink("https://chat.example/team/invite/code")).toEqual({
+    base: "https://chat.example/team",
+    token: "code",
+  });
+  expect(inviteLink("https://chat.example/tenant/invite/code?token=private")).toBe(null);
+  expect(inviteLink("rocketchat://invite?host=chat.example&path=invite%2Fone&path=invite%2Ftwo")).toBe(null);
+  expect(parsePlacement(JSON.stringify({ width: 800, height: 600, x: 5, y: 10, maximized: true }))).toEqual({
+    mode: "maximized",
+    bounds: { origin: { x: 5, y: 10 }, size: { width: 800, height: 600 } },
+  });
+  expect(parsePlacement(JSON.stringify({ width: 800, height: 600, x: 1e12, y: 10 }))).toBe(null);
+  const line = {
+    time: Date.now(),
+    category: "network",
+    level: "info",
+    message: "https://storage.test/?sig=secretValue",
+  };
+  const logs = parseLogHistory(JSON.stringify([{ ...line, time: 1 }, line, { ...line, level: "invalid" }]));
+  expect(logs).toHaveLength(1);
+  expect(logs[0].message).not.toContain("secretValue");
 });

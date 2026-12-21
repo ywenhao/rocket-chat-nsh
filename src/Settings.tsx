@@ -3,9 +3,13 @@ import { Dialog, Input, Radio, RadioGroup } from "nsh/base";
 import { Application, isAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import type { AccountPage } from "./AccountMenu";
+import { preferenceError, requestLocalReset } from "./preferences";
 import { clearAllCaches } from "./cache";
 import {
   currentFontScale,
+  navigationModes,
+  workspaceNavigation,
+  setWorkspaceNavigation,
   fontScales,
   messageDensity,
   resetWindowPlacement,
@@ -18,6 +22,9 @@ import { autoAwayOptions, type setupIdle } from "./idle";
 import { noticeText, type Language, type Notice } from "./language";
 import { colorTransition, dialogMotion } from "./motion";
 import { useMountDismiss } from "./overlay";
+import { mergedFeatures, previewNames } from "./features";
+import { AuthorizationPanel } from "./AuthorizationPanel";
+import { mailRequest } from "./accountLinks";
 import { AccountForm } from "./Profile";
 import { reason, type ServerUserPreferences } from "./protocol";
 import { palette as c, type Theme } from "./theme";
@@ -34,6 +41,8 @@ interface PreferencesProps {
   idle: ReturnType<typeof setupIdle>;
   openDownloads?: () => void;
   openDiagnostics?: () => void;
+  login: () => void;
+  discardHistories: () => void;
   openAdmin?: () => void;
 }
 
@@ -45,13 +54,176 @@ const pages = [
   { page: "preferences", icon: "preferences" },
 ] as const;
 
+function SidebarGroups(p: { w: Workspace }) {
+  const name = signal(""),
+    editing = signal(""),
+    removing = signal("");
+  const invalid = () =>
+    !name().trim() ||
+    p.w
+      .groups()
+      .some((group) => group.id !== editing() && group.name.toLowerCase() === name().trim().toLowerCase());
+  function reset() {
+    name.set("");
+    editing.set("");
+    removing.set("");
+  }
+  function save() {
+    if (invalid()) return;
+    if (editing())
+      p.w.setGroups(p.w.groups().map((g) => (g.id === editing() ? { ...g, name: name().trim() } : g)));
+    else p.w.setGroups([...p.w.groups(), { id: crypto.randomUUID(), name: name().trim(), roomIds: [] }]);
+    reset();
+  }
+  return (
+    <View style={{ gap: 8 }}>
+      <Text style={label()}>{t("sidebar.groups")}</Text>
+      <Text style={{ color: c().muted, fontSize: 12 }}>{t("sidebar.groupsHint")}</Text>
+      <View style={row}>
+        <Input
+          testID="custom-group-name"
+          placeholder={t("sidebar.groupName")}
+          maxLength={64}
+          value={name()}
+          onChange={({ value }) => name.set(value)}
+          onSubmit={save}
+          style={{
+            height: 34,
+            flex: 1,
+            minWidth: 0,
+            fontSize: 13,
+            color: c().ink,
+            backgroundColor: c().paper,
+            borderRadius: 6,
+            borderColor: c().line,
+            borderWidth: 1,
+            paddingHorizontal: 8,
+          }}
+        />
+        <Action
+          id="custom-group-save"
+          primary
+          disabled={invalid()}
+          label={t(editing() ? "admin.save" : "admin.add")}
+          action={save}
+        />
+        <If when={editing()}>
+          <Action label={t("message.cancel")} action={reset} />
+        </If>
+      </View>
+      <Each of={p.w.groups()} key={(group) => group.id}>
+        {(group) => (
+          <View style={{ gap: 6 }}>
+            <View
+              style={row}
+              testID={"custom-group-" + group().name}
+              dragValue={{ groupId: group().id }}
+              canDrop={(value) =>
+                !!value && typeof value === "object" && "groupId" in value && value.groupId !== group().id
+              }
+              onDrop={({ value }) => {
+                if (
+                  value &&
+                  typeof value === "object" &&
+                  "groupId" in value &&
+                  typeof value.groupId === "string"
+                )
+                  p.w.moveGroup(value.groupId, group().id);
+              }}
+            >
+              <Text style={{ flex: 1, color: c().ink, fontSize: 14, numberOfLines: 1 }}>
+                ≡ {group().name}
+              </Text>
+              <Action
+                id={"group-rename-" + group().name}
+                label={t("sidebar.rename")}
+                action={() => {
+                  reset();
+                  editing.set(group().id);
+                  name.set(group().name);
+                }}
+              />
+              <Action
+                id={"group-remove-" + group().name}
+                label={t("admin.remove")}
+                action={() => removing.set(group().id)}
+              />
+            </View>
+            <If when={removing() === group().id}>
+              <View style={{ ...row, flexWrap: "wrap" }}>
+                <Action
+                  id="group-confirm-remove"
+                  label={t("sidebar.removeGroup")}
+                  action={() => {
+                    p.w.setGroups(p.w.groups().filter((g) => g.id !== group().id));
+                    reset();
+                  }}
+                />
+                <Action label={t("message.cancel")} action={reset} />
+              </View>
+            </If>
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+}
+
 function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
+  const mailURL = signal(""),
+    mailBusy = signal(false),
+    mailError = signal<Notice | null>(null);
+  const mailToken = () => mailRequest(mailURL(), p.w.client.base, p.w.me.id);
+  const cancelMail = new AbortController();
+  cleanup(() => cancelMail.abort());
+  async function unsubscribe() {
+    const target = mailToken();
+    if (!target || mailBusy() || p.w.mailUnsubscribed() === target.createdAt) return;
+    mailBusy.set(true);
+    mailError.set(null);
+    try {
+      await p.w.unsubscribe(target, cancelMail.signal);
+    } catch (error) {
+      if (alive) mailError.set(reason(error));
+    } finally {
+      if (alive) mailBusy.set(false);
+    }
+  }
   const cleared = signal(false);
+  const clearing = signal(false),
+    confirmClear = signal(false);
+  async function clearHistory(all: boolean) {
+    if (clearing()) return;
+    cleared.set(false);
+    clearing.set(true);
+    confirmClear.set(false);
+    if (all) p.discardHistories();
+    const ok = await (all ? clearAllCaches() : p.w.clearOfflineCache());
+    if (!alive) return;
+    clearing.set(false);
+    cleared.set(ok);
+    if (!ok) preferenceError.set(true);
+  }
+  const resetting = signal(false),
+    confirmReset = signal(false);
+  function resetLocal() {
+    if (!confirmReset() || resetting()) return;
+    resetting.set(true);
+    void requestLocalReset().catch(() => {
+      if (alive) {
+        resetting.set(false);
+        preferenceError.set(true);
+      }
+    });
+  }
   const launchLogin = signal<boolean | null>(null);
   const launchBusy = signal(false);
   const notificationTestBusy = signal(false);
   const notificationTestResult = signal<boolean | null>(null);
   const srvPrefs = signal<ServerUserPreferences | null>(null);
+  let original: ServerUserPreferences | undefined;
+  const featureValues = () =>
+    mergedFeatures(p.w.policy().featureDefaults ?? [], srvPrefs()?.featuresPreview ?? []);
   const srvPrefsBusy = signal(false);
   const srvPrefsSaved = signal(false);
   const srvPrefsErr = signal<Notice | null>(null);
@@ -78,7 +250,10 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
     srvPrefsSaved.set(false);
     try {
       const prefs = await p.w.client.getUserPreferences();
-      if (alive) srvPrefs.set(prefs);
+      if (alive) {
+        original = prefs;
+        srvPrefs.set(prefs);
+      }
     } catch (e) {
       if (alive) srvPrefsErr.set(reason(e));
     } finally {
@@ -93,9 +268,25 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
     srvPrefsErr.set(null);
     srvPrefsSaved.set(false);
     try {
-      await p.w.client.setUserPreferences(cur);
+      const changed: Partial<ServerUserPreferences> = {};
+      if (cur.autoImageLoad !== original?.autoImageLoad) changed.autoImageLoad = cur.autoImageLoad;
+      if (cur.collapseMediaByDefault !== original?.collapseMediaByDefault)
+        changed.collapseMediaByDefault = cur.collapseMediaByDefault;
+      if (cur.featuresPreview !== original?.featuresPreview) {
+        const latest = await p.w.client.policy();
+        if (!alive) return;
+        if (!latest.AllowFeaturePreview) {
+          srvPrefsErr.set({ key: "error.forbidden" });
+          return;
+        }
+        changed.featuresPreview = cur.featuresPreview;
+      }
+      if (Object.keys(changed).length) await p.w.client.setUserPreferences(changed);
       await p.w.refreshProfile().catch(() => {});
-      if (alive) srvPrefsSaved.set(true);
+      if (alive) {
+        original = cur;
+        srvPrefsSaved.set(true);
+      }
     } catch (e) {
       if (alive) srvPrefsErr.set(reason(e));
     } finally {
@@ -269,6 +460,27 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
           </RadioGroup>
         </View>
       </If>
+      <If
+        when={matches(
+          "workspace navigation tabs sidebar 工作区 导航 侧栏 标签 隐藏 " + t("workspace.navigation"),
+        )}
+      >
+        <View style={{ gap: 8 }}>
+          <Text style={label()}>{t("workspace.navigation")}</Text>
+          <View style={{ ...row, flexWrap: "wrap" }}>
+            <Each of={navigationModes}>
+              {(mode) => (
+                <Action
+                  id={"navigation-" + mode()}
+                  primary={workspaceNavigation() === mode()}
+                  label={t(`workspace.${mode()}`)}
+                  action={() => setWorkspaceNavigation(mode())}
+                />
+              )}
+            </Each>
+          </View>
+        </View>
+      </If>
       <If when={matches("density compact comfortable font scale 密度 字体 缩放 " + t("prefs.density"))}>
         <View style={{ alignItems: "flex-start", gap: 10 }}>
           <Text style={label()}>{t("prefs.density")}</Text>
@@ -317,6 +529,27 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
       >
         <View style={{ alignItems: "flex-start", gap: 10 }}>
           <Text style={label()}>{t("idle.cache")}</Text>
+          <If when={preferenceError()}>
+            <Text style={{ color: c().accent }}>{t("error.saveLocal")}</Text>
+          </If>
+          <If when={confirmReset()}>
+            <Text style={{ fontSize: 13, color: c().text }}>{t("prefs.resetWarning")}</Text>
+            <View style={{ ...row, flexWrap: "wrap" }}>
+              <Action
+                id="app-reset-confirm"
+                primary
+                disabled={resetting()}
+                label={t("prefs.resetRestart")}
+                action={resetLocal}
+              />
+              <Action
+                id="app-reset-cancel"
+                disabled={resetting()}
+                label={t("message.cancel")}
+                action={() => confirmReset.set(false)}
+              />
+            </View>
+          </If>
           <View style={{ ...row, flexWrap: "wrap", gap: 8 }}>
             <If when={launchLogin() !== null}>
               <Action
@@ -327,23 +560,42 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
                 action={() => void toggleLaunchAtLogin()}
               />
             </If>
+            <Action
+              id="app-reset"
+              label={t("prefs.resetLocal")}
+              disabled={resetting()}
+              action={() => confirmReset.set(true)}
+            />
             <Action id="reset-window" label={t("prefs.resetWindow")} action={resetWindowPlacement} />
             <Action
               id="clear-cache"
               label={t("idle.clearCache")}
-              action={() => {
-                void clearAllCaches().then(() => {
-                  if (alive) cleared.set(true);
-                });
-              }}
+              disabled={clearing()}
+              action={() => void clearHistory(false)}
             />
+            <Action
+              id="clear-cache-all"
+              disabled={clearing()}
+              label={t("idle.clearAll")}
+              action={() => confirmClear.set(true)}
+            />
+            <If when={confirmClear()}>
+              <Text style={label()}>{t("idle.clearWarning")}</Text>
+              <Action
+                id="clear-cache-confirm"
+                primary
+                label={t("security.confirm")}
+                action={() => void clearHistory(true)}
+              />
+              <Action label={t("message.cancel")} action={() => confirmClear.set(false)} />
+            </If>
             <If when={p.openDownloads}>
               {(open) => <Action id="settings-downloads" label={t("menu.downloads")} action={open()} />}
             </If>
             <If when={p.openDiagnostics}>
               {(open) => <Action id="settings-diagnostics" label={t("menu.diagnostics")} action={open()} />}
             </If>
-            <If when={p.openAdmin && (p.w.isAdmin() || p.w.isLivechatAgent())}>
+            <If when={p.openAdmin && p.w.canOpenConsole()}>
               <Action id="settings-admin" label={t("admin.title")} action={() => p.openAdmin!()} />
             </If>
             <If when={cleared()}>
@@ -352,7 +604,69 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
           </View>
         </View>
       </If>
-      <If when={matches("server sync preferences image media 服务端 偏好 同步")}>
+      <If when={matches("sidebar folders groups 侧栏 分组 " + t("sidebar.groups"))}>
+        <SidebarGroups w={p.w} />
+      </If>
+      <If when={matches("oauth authorize 应用 授权 " + t("prefs.oauthTitle"))}>
+        <AuthorizationPanel w={p.w} login={p.login} />
+      </If>
+      <If when={matches("unsubscribe mail announcement 退订 邮件 " + t("prefs.unsubscribe"))}>
+        <View style={{ gap: 6 }}>
+          <Text style={label()}>{t("prefs.unsubscribe")}</Text>
+          <Input
+            testID="unsubscribe-link"
+            value={mailURL()}
+            masked
+            readonly={mailBusy()}
+            onChange={(e) => {
+              mailURL.set(e.value);
+              mailError.set(null);
+            }}
+            placeholder={t("prefs.unsubscribeLink")}
+            accessibilityLabel={t("prefs.unsubscribeLink")}
+            style={{
+              color: c().text,
+              paddingHorizontal: 8,
+              borderRadius: 7,
+              borderWidth: 1,
+              borderColor: c().line,
+              height: 34,
+            }}
+          />
+          <If when={mailURL().trim() && !mailToken()}>
+            <Text style={{ color: c().accent }}>{t("prefs.wrongLink")}</Text>
+          </If>
+          <If when={mailToken()}>
+            {(request) => (
+              <If
+                when={request().createdAt !== p.w.mailUnsubscribed()}
+                else={
+                  <Text testID="unsubscribe-done" style={{ color: c().muted }}>
+                    {t("prefs.unsubscribed")}
+                  </Text>
+                }
+              >
+                <Text style={{ color: c().text, fontSize: 13 }}>
+                  {t("prefs.unsubscribeHint", { site: p.w.client.base, name: p.w.me.profile.username })}
+                </Text>
+                <View style={row}>
+                  <Action
+                    id="unsubscribe-confirm"
+                    disabled={mailBusy()}
+                    label={t("security.confirm")}
+                    action={() => void unsubscribe()}
+                  />
+                  <Action disabled={mailBusy()} label={t("message.cancel")} action={() => mailURL.set("")} />
+                </View>
+              </If>
+            )}
+          </If>
+          <If when={mailError()}>
+            <Text style={{ color: c().accent }}>{noticeText(mailError())}</Text>
+          </If>
+        </View>
+      </If>
+      <If when={matches("server sync preferences image media preview 服务端 偏好 同步 预览功能")}>
         <View style={{ alignItems: "flex-start", gap: 10 }}>
           <Text style={label()}>{t("extra.serverPrefs")}</Text>
           <View style={{ ...row, flexWrap: "wrap", gap: 8 }}>
@@ -379,6 +693,28 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
                       srvPrefs.set({ ...sp(), collapseMediaByDefault: !sp().collapseMediaByDefault })
                     }
                   />
+                  <If when={p.w.policy().AllowFeaturePreview}>
+                    <Text style={{ fontSize: 12, color: c().muted }}>{t("admin.featureExplanation")}</Text>
+                    <Each of={previewNames}>
+                      {(item) => (
+                        <Action
+                          id={"preview-" + item()}
+                          label={t(`admin.${item()}`)}
+                          disabled={srvPrefsBusy()}
+                          primary={featureValues().some((v) => v.name === item() && v.value)}
+                          action={() => {
+                            srvPrefsSaved.set(false);
+                            srvPrefs.set({
+                              ...sp(),
+                              featuresPreview: featureValues().map((v) =>
+                                v.name === item() ? { ...v, value: !v.value } : v,
+                              ),
+                            });
+                          }}
+                        />
+                      )}
+                    </Each>
+                  </If>
                   <Action
                     id="server-prefs-save"
                     primary
@@ -407,14 +743,19 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
 function CustomStatus(p: { w: Workspace; close: () => void }) {
   const w = p.w;
   const text = signal(w.statusText());
+  const duration = signal(0);
+  const unchanged = () => text().trim() === w.statusText() && (!text().trim() || !duration());
   let active = true;
   cleanup(() => {
     active = false;
   });
   void w.loadCustomStatuses();
   async function save() {
-    if (text().trim() === w.statusText() || w.changingStatus()) return;
-    if ((await w.changeStatus({ message: text().trim() })) && active) p.close();
+    if (unchanged() || w.changingStatus()) return;
+    const message = text().trim();
+    const expiresAt =
+      duration() && message ? new Date(Date.now() + duration() * 60000).toISOString() : undefined;
+    if ((await w.changeStatus({ message, expiresAt })) && active) p.close();
   }
   return (
     <Scroll style={{ flexShrink: 1 }} contentStyle={{ padding: 22, gap: 16 }}>
@@ -440,6 +781,28 @@ function CustomStatus(p: { w: Workspace; close: () => void }) {
         }}
         focusStyle={{ borderColor: c().accent }}
       />
+      <If when={!!text().trim()}>
+        <Text style={label()}>{t("presence.clearAfter")}</Text>
+        <View style={{ ...row, flexWrap: "wrap" }}>
+          <Each of={[0, 30, 60, 240, 1440]}>
+            {(minutes) => (
+              <Action
+                id={"status-expiry-" + minutes()}
+                primary={duration() === minutes()}
+                disabled={w.changingStatus()}
+                label={
+                  minutes() === 0
+                    ? t("presence.never")
+                    : minutes() === 30
+                      ? t("presence.halfHour")
+                      : t("presence.hours", { count: minutes() / 60 })
+                }
+                action={() => duration.set(minutes())}
+              />
+            )}
+          </Each>
+        </View>
+      </If>
       <If when={w.customStatuses().length > 0}>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
           <Each of={w.customStatuses()} key={(s) => s.id}>
@@ -471,7 +834,7 @@ function CustomStatus(p: { w: Workspace; close: () => void }) {
           primary
           label={w.changingStatus() ? t("account.saving") : t("account.save")}
           action={save}
-          disabled={text().trim() === w.statusText() || w.changingStatus()}
+          disabled={unchanged() || w.changingStatus()}
         />
       </View>
     </Scroll>
@@ -625,6 +988,8 @@ export function Settings(
             openDownloads={p.openDownloads}
             openDiagnostics={p.openDiagnostics}
             openAdmin={p.openAdmin}
+            login={p.login}
+            discardHistories={p.discardHistories}
           />
         </If>
         <If when={p.page === "profile"}>

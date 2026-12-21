@@ -68,7 +68,7 @@ export function searchPickerEmojis(query: string, limit?: number): readonly Pick
 export function customEmojiUrl(
   base: string,
   shortcode: string,
-  list: readonly { name: string; aliases: string[]; extension: string }[],
+  list: readonly { name: string; aliases: string[]; extension: string; version?: string }[],
 ): string | undefined {
   if (!base || !list.length) return undefined;
   const target = stripColons(shortcode).toLowerCase();
@@ -77,8 +77,11 @@ export function customEmojiUrl(
     (item) =>
       item.name.toLowerCase() === target || item.aliases.some((alias) => alias.toLowerCase() === target),
   );
-  if (!match?.extension) return undefined;
-  return `${base.replace(/\/+$/, "")}/emoji-custom/${encodeURIComponent(match.name)}.${encodeURIComponent(match.extension)}`;
+  if (!match?.extension || !/^[a-z0-9]+$/i.test(match.extension)) return undefined;
+  return (
+    `${base.replace(/\/+$/, "")}/emoji-custom/${encodeURIComponent(match.name)}.${encodeURIComponent(match.extension)}` +
+    (match.version ? "?_dc=" + encodeURIComponent(match.version) : "")
+  );
 }
 
 export function decodeReactions(value: unknown): ReactionMap | undefined {

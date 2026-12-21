@@ -52,6 +52,11 @@ function sanitizeRoom(raw: unknown): Room | null {
     hideUnreadStatus: !!r.hideUnreadStatus,
     hideMentionStatus: !!r.hideMentionStatus,
     muted: !!r.muted,
+    federated: !!r.federated,
+    livechat: !!r.livechat,
+    unreadThreads: Array.isArray(r.unreadThreads)
+      ? r.unreadThreads.filter((id) => typeof id === "string")
+      : undefined,
     alert: !!r.alert,
     lastSeen: typeof r.lastSeen === "number" && Number.isFinite(r.lastSeen) ? r.lastSeen : undefined,
     lastMessageTime:
@@ -85,6 +90,7 @@ function sanitizeMessage(raw: unknown, rid: string): Message | null {
     time: typeof m.time === "number" && Number.isFinite(m.time) ? m.time : 0,
     updated: typeof m.updated === "number" && Number.isFinite(m.updated) ? m.updated : 0,
     edited: !!m.edited,
+    systemType: typeof m.systemType === "string" ? m.systemType : undefined,
     attachment: typeof m.attachment === "string" ? m.attachment : undefined,
     images: Array.isArray(m.images) ? m.images : undefined,
     files: Array.isArray(m.files) ? m.files : undefined,
@@ -257,6 +263,7 @@ function enqueueCacheOp(fn: () => Promise<void>): Promise<void> {
 }
 
 export async function loadWorkspaceCache(workspaceKey: string): Promise<WorkspaceCache | null> {
+  await cacheQueue;
   const raw = await Storage.getItem(cacheKey(workspaceKey)).catch(() => null);
   return parseWorkspaceCache(raw);
 }
@@ -278,29 +285,35 @@ export async function saveWorkspaceCache(workspaceKey: string, cache: WorkspaceC
   });
 }
 
-export async function clearWorkspaceCache(workspaceKey: string): Promise<void> {
+export async function clearWorkspaceCache(workspaceKey: string): Promise<boolean> {
   workspaceEpochs.set(workspaceKey, (workspaceEpochs.get(workspaceKey) ?? 0) + 1);
   return enqueueCacheOp(async () => {
-    await Storage.removeItem(cacheKey(workspaceKey)).catch(() => {});
+    await Storage.removeItem(cacheKey(workspaceKey));
     const index = await readIndex();
     if (index.includes(workspaceKey)) {
       await Storage.setItem(INDEX_KEY, JSON.stringify(index.filter((k) => k !== workspaceKey))).catch(
         () => {},
       );
     }
-  });
+  }).then(
+    () => true,
+    () => false,
+  );
 }
 
-export async function clearAllCaches(): Promise<void> {
+export async function clearAllCaches(): Promise<boolean> {
   for (const key of workspaceEpochs.keys()) {
     workspaceEpochs.set(key, (workspaceEpochs.get(key) ?? 0) + 1);
   }
   return enqueueCacheOp(async () => {
-    const index = await readIndex();
-    for (const key of index) {
-      workspaceEpochs.set(key, (workspaceEpochs.get(key) ?? 0) + 1);
+    const keys = (await Storage.keys()).filter((key) => key.startsWith(CACHE_PREFIX));
+    for (const key of keys) {
+      const workspace = key.slice(CACHE_PREFIX.length);
+      workspaceEpochs.set(workspace, (workspaceEpochs.get(workspace) ?? 0) + 1);
+      await Storage.removeItem(key);
     }
-    await Promise.all(index.map((key) => Storage.removeItem(cacheKey(key)).catch(() => {})));
-    await Storage.removeItem(INDEX_KEY).catch(() => {});
-  });
+  }).then(
+    () => true,
+    () => false,
+  );
 }

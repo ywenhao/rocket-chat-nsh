@@ -1,6 +1,7 @@
 import type { AccountPolicy, Identity, Message, Room } from "./protocol";
 
 export interface WorkspacePermissions {
+  grants?: ReadonlyMap<string, readonly string[]>;
   mail: string[];
   pdf: string[];
   edit?: string[];
@@ -20,8 +21,9 @@ function hasRoomRole(me: Identity, room: Room, allowed?: readonly string[]) {
 }
 
 function withinTimeLimit(messageTime: number, minutes: number | undefined, now: number) {
-  if (!minutes || minutes <= 0 || !messageTime) return true;
-  return now - messageTime <= minutes * 60_000;
+  if (!minutes || minutes <= 0) return true;
+  // Rocket.Chat 9.1 rounds elapsed minutes for deletion and truncates for editing.
+  return messageTime > 0 && Math.round((now - messageTime) / 60_000) <= minutes;
 }
 
 function isSystemMessage(message: Message): boolean {
@@ -55,15 +57,17 @@ export function canEditMessage(
     message.attachment !== undefined
   )
     return false;
-  if (policy.Message_AllowEditing === false) return false;
   if (!canPostInRoom(me, room, perms)) return false;
   const mine = message.uid === me.id;
-  const canEditAny = hasRoomRole(me, room, perms?.edit);
-  if (!mine && !canEditAny) return false;
-  if (!hasRoomRole(me, room, perms?.bypassTimeLimit)) {
-    if (!withinTimeLimit(message.time, policy.Message_AllowEditing_BlockEditInMinutes, now)) return false;
-  }
-  return true;
+  if (room.federated && !mine) return false;
+  if ((!mine || policy.Message_AllowEditing === false) && !hasRoomRole(me, room, perms?.edit)) return false;
+  const minutes = policy.Message_AllowEditing_BlockEditInMinutes;
+  return (
+    !minutes ||
+    minutes <= 0 ||
+    hasRoomRole(me, room, perms?.bypassTimeLimit) ||
+    (message.time > 0 && now - message.time < minutes * 60_000)
+  );
 }
 
 export function canDeleteMessage(
@@ -76,6 +80,7 @@ export function canDeleteMessage(
   e2eReady = false,
 ) {
   if (!room || (room.encrypted && !e2eReady) || isSystemMessage(message)) return false;
+  if (room.livechat || (room.federated && message.uid !== me.id)) return false;
   const force = hasRoomRole(me, room, perms?.forceDelete);
   if (force) return true;
   if (policy.Message_AllowDeleting === false) return false;

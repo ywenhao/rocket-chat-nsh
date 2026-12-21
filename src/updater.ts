@@ -1,3 +1,4 @@
+import { savePreference } from "./preferences";
 import { locale, Storage } from "nsh";
 import { checkForUpdate, shellInfo } from "nsh/updater";
 import { logEvent } from "./logger";
@@ -113,7 +114,7 @@ export async function loadUpdateChannel(): Promise<UpdateChannel> {
 }
 
 export function saveUpdateChannel(channel: UpdateChannel) {
-  void Storage.setItem(channelKey, channel).catch(() => {});
+  savePreference(channelKey, channel);
 }
 
 export async function skippedUpdateVersion(): Promise<string> {

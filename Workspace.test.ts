@@ -1,7 +1,15 @@
 import { expect, test } from "nsh/test";
-import { Client, RequestError, type Message, type Room } from "./src/protocol";
+import {
+  Client,
+  decodeDeletion,
+  RequestError,
+  catchupNotification,
+  type Message,
+  type Room,
+} from "./src/protocol";
 import { messageDocument } from "./src/richText";
 import { Workspace } from "./src/workspace";
+import { notificationRoutes } from "./src/notifications";
 
 const room: Room = {
   id: "general",
@@ -59,6 +67,27 @@ test("live presence wins over a late snapshot and an omitted offline peer", asyn
   };
   await w.refreshRooms(true);
   expect(w.peerPresenceByUsername("bob")).toEqual({ status: "online", statusText: "Available" });
+  w.close();
+});
+
+test("manual presence coalesces intermediate choices and skips them on sign-out", async () => {
+  const w = workspace();
+  const sent: string[] = [];
+  let finish!: () => void;
+  w.client.setStatus = async (change) => {
+    if ("status" in change) sent.push(change.status);
+    if (sent.length === 1)
+      await new Promise<void>((done) => {
+        finish = done;
+      });
+  };
+  const first = w.changeStatus({ status: "away" });
+  const second = w.changeStatus({ status: "offline" });
+  const last = w.changeStatus({ status: "busy" });
+  finish();
+  expect(await Promise.all([first, second, last])).toEqual([true, false, true]);
+  expect(sent).toEqual(["away", "busy"]);
+  expect(w.presence()).toBe("busy");
   w.close();
 });
 
@@ -158,6 +187,35 @@ test("hiding the selected room cannot recreate a purged draft or quote", async (
   w.close();
 });
 
+test("bulk deletion respects the interval, exclusions and attachment-only updates", () => {
+  const w = workspace();
+  const file = { ...root, id: "file", attachment: "old.txt", username: "alice", time: 12 };
+  const pinned = { ...file, id: "pinned", pinned: true };
+  const discussion = { ...file, id: "discussion", drid: "topic" };
+  const other = { ...file, id: "other", username: "bob" };
+  w.items.set([root, file, pinned, discussion, other]);
+  expect(decodeDeletion(room.id, { ts: {} })).toBe(undefined);
+  expect(decodeDeletion(room.id, { ts: { $gt: "bad" } })).toBe(undefined);
+  const range = {
+    ts: { $gte: { $date: 12 }, $lt: 100 },
+    users: ["alice"],
+    ignoreDiscussion: true,
+    excludePinned: true,
+  };
+  w.applyDeletion(decodeDeletion(room.id, { ...range, filesOnly: true })!);
+  expect(w.items()[1].attachment).toBe(undefined);
+  expect(w.items()[1].text).toBe(root.text);
+  expect(w.items()[2].attachment).toBe("old.txt");
+  w.quote(file);
+  w.applyDeletion(decodeDeletion(room.id, range)!);
+  expect(w.items().map((message) => message.id)).toEqual(["root", "pinned", "discussion", "other"]);
+  expect(w.quoting()).toBe(null);
+  w.applyDeletion(decodeDeletion(room.id, { ids: ["pinned"], ts: { $lt: 0 }, showDeletedStatus: true })!);
+  expect(w.items()[1]).toMatchObject({ systemType: "rm", text: "" });
+  expect(w.items()[1].attachment).toBe(undefined);
+  w.close();
+});
+
 test("editing rights are checked again at submission", async () => {
   const w = workspace();
   let edits = 0;
@@ -249,6 +307,23 @@ test("uploading a thread file clears its caption and leaves the new thread alone
   w.close();
 });
 
+test("a read thread clears only that thread after server confirmation", async () => {
+  const w = workspace({ ...room, unreadThreads: ["root", "other"] });
+  const reads: string[] = [];
+  w.client.readThread = async (id) => {
+    reads.push(id);
+  };
+  await Promise.all([w.markThreadRead("root"), w.markThreadRead("root")]);
+  expect(reads).toEqual(["root"]);
+  expect(w.room()?.unreadThreads).toEqual(["other"]);
+  w.client.readThread = async () => {
+    w.rooms.set([{ ...room, unreadThreads: ["another", "other"] }]);
+  };
+  await w.markThreadRead("other");
+  expect(w.room()?.unreadThreads).toEqual(["another", "other"]);
+  w.close();
+});
+
 test("a thread opened before a live reply arrives keeps that reply when history resolves", async () => {
   const w = workspace();
   w.client.threadMessages = async () => ({ messages: [], nextOffset: 0, hasMore: false });
@@ -280,5 +355,231 @@ test("locking an encrypted room clears decrypted quotes, threads and pending his
   expect(w.activeThread()).toBe(null);
   expect(w.threadList()).toEqual([]);
   expect(w.threadItems()).toEqual([]);
+  w.close();
+});
+
+test("reconciliation applies the latest eligible unread notice and ignores stale, muted and deleted changes", () => {
+  const w = workspace();
+  const a = { ...root, time: 150, uid: "other", id: "a" },
+    b = { ...a, id: "b", time: 160, mentions: [{ username: "alice", name: "Alice" }] };
+  const settings = { ...room, unread: 4, lastSeen: 124, desktopNotifications: "mentions" };
+  const changes = [a, b, { ...b, id: "e", time: 170, edited: true }, { ...b, id: "deleted", time: 180 }];
+  expect(catchupNotification(settings, w.me, changes, 100, new Set(["deleted"]))?.id).toBe("b");
+  expect(catchupNotification({ ...settings, muted: true }, w.me, [b], 100, new Set())).toBe(undefined);
+  expect(catchupNotification({ ...settings, lastSeen: 160 }, w.me, [b], 100, new Set())).toBe(undefined);
+  expect(
+    catchupNotification(
+      { ...settings, encrypted: true, unreadThreads: ["thread"] },
+      w.me,
+      [{ ...a, tmid: "thread" }],
+      100,
+      new Set(),
+    ),
+  ).toMatchObject({ id: "a", encrypted: true, body: "", tmid: "thread" });
+  w.close();
+});
+test("member name changes update the timeline, peer, threads and profile cache by user ID", async () => {
+  const w = workspace({ ...room, peerId: "peer", section: "direct", username: "bob" });
+  const item = { ...root, uid: "peer", username: "bob", author: "Old" };
+  w.items.set([item, root]);
+  w.threadItems.set([item]);
+  let fetches = 0;
+  w.client.userInfo = async () => ({
+    id: "peer",
+    username: "bob",
+    name: ++fetches === 1 ? "Old" : "New",
+    status: "online",
+    roles: [],
+    statusText: "",
+    bio: "",
+    nickname: "",
+    email: "",
+  });
+  await w.getUserProfile("bob");
+  w.recordName("peer", "New", "bob");
+  expect(w.room()?.name).toBe("New");
+  expect(w.items().map((m) => m.author)).toEqual(["New", "Alice"]);
+  expect(w.threadItems()[0].author).toBe("New");
+  expect((await w.getUserProfile("bob")).name).toBe("New");
+  w.close();
+});
+test("ownership cannot be relinquished until a new owner has been verified", async () => {
+  const w = workspace({ ...room, roles: ["owner"] });
+  const operations: string[] = [];
+  w.client.roomRoles = async () => [{ uid: "me", roles: ["owner"] }];
+  w.client.setMemberRole = async (_room, userId, _role, add) => {
+    operations.push(userId + "-" + add);
+  };
+  let failed = false;
+  try {
+    await w.client.transferOwnership(w.room()!, "bob");
+  } catch (e) {
+    failed = e instanceof RequestError && e.key === "error.transferIncomplete";
+  }
+  expect(failed).toBe(true);
+  expect(operations).toEqual(["bob-true"]);
+  w.close();
+});
+test("removed membership purges pending messages and history even when a history response is late", async () => {
+  const w = workspace();
+  w.items.set([root]);
+  w.outbox.set([{ id: "hold", text: "pending", rid: room.id, status: "failed", createdAt: 3 }]);
+  w.draft.set(messageDocument("secret"));
+  w.setGroups([{ id: "work", name: "Work", roomIds: [room.id] }]);
+  w.client.history = async () => ({ messages: [root], checkpoint: 1, previous: "" });
+  const loading = w.load();
+  w.removeMembership(room.id);
+  await loading;
+  expect(w.selected()).toBe("");
+  expect(w.draft()).toBe(null);
+  expect(w.groups()[0].roomIds).toEqual([]);
+  expect(w.outbox()).toEqual([]);
+  expect(w.items()).toEqual([]);
+  w.close();
+});
+
+test("batch forwarding rechecks access and never exposes protected sources or recalled messages", async () => {
+  const w = workspace();
+  const dest = { ...room, id: "dest", name: "Public" };
+  const second = { ...root, id: "second", time: 101 };
+  const messages = [root, second];
+  w.items.set(messages);
+  w.rooms.set([room, dest]);
+  w.client.me = async () => w.me;
+  w.client.workspacePermissions = async () => ({ mail: [], pdf: [] });
+  let sent = 0;
+  w.client.send = async () => {
+    sent++;
+    return root;
+  };
+  const send = () => w.forwardMessages(messages, [dest.id], new Map(), () => true);
+  for (const source of [
+    { ...room, private: true },
+    { ...room, encrypted: true },
+    { ...room, livechat: true },
+    { ...room, prid: "parent" },
+  ]) {
+    w.client.rooms = async () => [source, dest];
+    expect(await send()).toEqual([]);
+  }
+  for (const target of [
+    { ...dest, readonly: true },
+    { ...dest, encrypted: true },
+    { ...dest, livechat: true },
+  ]) {
+    w.client.rooms = async () => [room, target];
+    expect(await send()).toEqual([]);
+  }
+  w.client.rooms = async () => [room];
+  expect(await send()).toEqual([]);
+  w.client.rooms = async () => [room, dest];
+  const pending = send();
+  w.applyDeletion(decodeDeletion(room.id, { ids: [second.id] })!);
+  expect(await pending).toEqual([]);
+  expect(sent).toBe(0);
+  w.close();
+});
+
+test("an incomplete role refresh keeps stale grants blocked and a current refresh restores the controls", async () => {
+  const w = workspace({ ...room, roles: ["owner"] });
+  w.permissions.set({ mail: [], pdf: [], grants: new Map([["manage-user-status", ["owner"]]]) });
+  w.client.me = async () => w.me;
+  w.client.rooms = async () => [{ ...room, roles: ["moderator"] }];
+  let attempts = 0;
+  w.client.workspacePermissions = async () => {
+    attempts++;
+    if (attempts === 1) throw new RequestError(0, "error.network");
+    return { mail: [], pdf: [], grants: new Map([["manage-user-status", ["moderator"]]]) };
+  };
+  expect(w.allowed("manage-user-status", w.room())).toBe(true);
+  w.invalidateAccess();
+  expect(w.canEditRoom()).toBe(false);
+  expect(w.allowed("manage-user-status", w.room())).toBe(false);
+  await new Promise((done) => setTimeout(done, 400));
+  expect(attempts).toBe(1);
+  expect(w.accessChanging()).toBe(true);
+  await new Promise((done) => setTimeout(done, 500));
+  expect(w.allowed("manage-user-status", w.room())).toBe(true);
+  expect(w.accessChanging()).toBe(false);
+  w.close();
+});
+
+test("thread deletion chooses the next anchor and unfollow preserves a concurrent parent update", async () => {
+  const w = workspace();
+  const parent = { ...root, tcount: 3, replies: ["me", "another"] };
+  const replies = [1, 2, 3].map((i) => ({ ...root, id: "r" + i, time: 100 + i, tmid: parent.id }));
+  w.items.set([parent]);
+  w.activeThread.set(parent);
+  w.threadItems.set(replies);
+  w.rememberThreadPosition(parent.id, { messageId: "r2", time: 102, offset: 3 });
+  w.applyDeletion(decodeDeletion(room.id, { ids: ["r2"] })!);
+  expect(w.threadPosition(parent.id)?.messageId).toBe("r3");
+  expect(w.activeThread()?.tcount).toBe(2);
+  w.client.unfollowMessage = async () => ({ success: true });
+  const change = w.toggleFollowThread(w.activeThread()!);
+  w.activeThread.set({ ...parent, tcount: 50, text: "latest", replies: ["me", "another", "third"] });
+  await change;
+  expect(w.activeThread()?.tcount).toBe(50);
+  expect(w.activeThread()?.text).toBe("latest");
+  expect(w.activeThread()?.replies).toEqual(["another", "third"]);
+  w.close();
+});
+
+test("cold notification clicks wait for the right login, suppress duplicates and drop inaccessible rooms", () => {
+  const w = workspace({ ...room, unread: 3 });
+  const viewed: string[] = [],
+    closed: string[] = [];
+  let sessions: Workspace[] = [];
+  let writes = 0;
+  const router = notificationRoutes({
+    spaces: () => sessions,
+    close: (id) => closed.push(id),
+    openTarget: (t) => viewed.push(t.workspaceKey + "/" + t.messageId),
+    saveTargets: () => writes++,
+  });
+  const first = { rid: room.id, id: "rc-first", messageId: "reply", tmid: "parent" };
+  router.openNotification(first.id);
+  router.openNotification(first.id);
+  router.restore(w, [first, { ...first, id: "rc-no", rid: "gone" }]);
+  expect(viewed).toHaveLength(0);
+  sessions = [w];
+  router.finishRestore();
+  expect(viewed).toEqual([w.key + "/reply"]);
+  expect(router.savedTargets(w.key)).toBe(undefined);
+  expect(router.remember({ ...first, id: "rc-second", workspaceKey: w.key })).toBe(false);
+  router.openNotification(first.id);
+  expect(viewed).toHaveLength(1);
+  const another = { ...first, id: "rc-other", messageId: "next", workspaceKey: w.key };
+  expect(router.remember(another)).toBe(true);
+  router.clearRoom(w.key, room.id, new Set(["parent"]));
+  router.openNotification(another.id);
+  expect(viewed).toHaveLength(1);
+  expect(closed).toEqual(["rc-no", "rc-first", "rc-other"]);
+  expect(writes).toBe(2);
+  w.rooms.set([{ ...room, muted: true, unread: 5 }]);
+  router.restore(w, [{ ...first, id: "rc-muted" }]);
+  expect(closed.at(-1)).toBe("rc-muted");
+  w.close();
+});
+
+test("task edits deduplicate clicks and refuse to overwrite a remote change", async () => {
+  const w = workspace();
+  const original = { ...root, time: Date.now(), text: "- [ ] one\n- [ ] two" };
+  w.items.set([original]);
+  let current = original;
+  const edits: string[] = [];
+  w.client.getMessage = async () => current;
+  w.client.edit = async (rid, id, text) => {
+    edits.push(text);
+    return { ...current, rid, id, text };
+  };
+  await Promise.all([w.toggleTask(original, 1, true), w.toggleTask(original, 1, true)]);
+  expect(edits).toEqual(["- [ ] one\n- [x] two"]);
+  expect(w.items()[0].text).toBe(edits[0]);
+  current = { ...original, text: "- [ ] remote edition" };
+  await w.toggleTask(w.items()[0], 0, true);
+  expect(w.error()?.key).toBe("error.taskChanged");
+  expect(w.items()[0].text).toBe(current.text);
+  expect(edits.length).toBe(1);
   w.close();
 });

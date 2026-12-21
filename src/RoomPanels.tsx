@@ -16,7 +16,8 @@ import {
 } from "nsh";
 import { Dialog, Input, TextView } from "nsh/base";
 import { t } from "nsh/i18n";
-import { panelWidth } from "./ExportPanel";
+import { DateField, panelWidth } from "./ExportPanel";
+import { validDates } from "./export";
 import { noticeText, type Notice } from "./language";
 import { dialogMotion, panelMotion, pressTransition } from "./motion";
 import { useDismiss, useMountDismiss } from "./overlay";
@@ -25,6 +26,8 @@ import {
   reason,
   RequestError,
   type Message,
+  type MessageDeletion,
+  withoutAttachments,
   type Room,
   type RoomMember,
   type UserProfileInfo,
@@ -365,18 +368,36 @@ export function MembersPanel(p: {
   const moderating = signal(false);
   const hasMore = signal(false);
   const error = signal<Notice | null>(null);
-  const canManage = () => p.w.canEditRoom(p.room);
+  const fallback = () =>
+    !!(p.w.isAdmin() || p.room.roles?.some((role) => role === "owner" || role === "moderator"));
+  const roomGrant = (name: string, legacy = fallback()) =>
+    p.room.section !== "direct" && !p.room.livechat && p.w.allowed(name, p.room, legacy);
+  const anyRoom = () => (p.room.private ? "p" : "c");
+  const canInvite = () =>
+    roomGrant("add-user-to-joined-room") || roomGrant("add-user-to-any-" + anyRoom() + "-room", false);
+  const canKick = () =>
+    roomGrant("remove-user") || roomGrant("kick-user-from-any-" + anyRoom() + "-room", false);
+  const canMute = () => roomGrant("mute-user");
+  const canBan = () => roomGrant("ban-user");
+  const banned = signal(false);
+  const confirmBan = signal("");
+  const transfer = signal("");
+  const reporting = signal("");
+  const report = signal("");
+  const canAssign = (role: string) =>
+    roomGrant("set-" + role, p.w.isAdmin() || !!p.room.roles?.includes("owner"));
   let requestId = 0;
   let timer: number | undefined;
   let alive = true;
 
   async function inviteByUsername() {
     const target = inviteQuery().trim().replace(/^@/, "");
-    if (!target || inviting() || !canManage()) return;
+    if (!target || inviting() || !canInvite()) return;
     inviting.set(true);
     error.set(null);
     try {
       const info = await p.w.client.userInfo(target);
+      if (!alive || !canInvite()) return;
       await p.w.client.inviteUser(p.room, info.id);
       if (alive) {
         inviteQuery.set("");
@@ -395,7 +416,11 @@ export function MembersPanel(p: {
     error.set(null);
     try {
       await action();
-      if (alive) void fetchPage(true);
+      if (!alive) return;
+      confirmBan.set("");
+      transfer.set("");
+      await p.w.refreshMembership(p.room.id);
+      if (alive) await fetchPage(true);
     } catch (e) {
       if (alive) error.set(reason(e));
     } finally {
@@ -409,7 +434,9 @@ export function MembersPanel(p: {
     loading.set(true);
     error.set(null);
     try {
-      const res = await p.w.client.roomMembers(p.room, filter(), offset);
+      const res = banned()
+        ? await p.w.client.bannedUsers(p.room.id, offset)
+        : await p.w.client.roomMembers(p.room, filter(), offset);
       if (!alive || req !== requestId) return;
       members.set(reset ? res.members : [...members(), ...res.members]);
       hasMore.set(res.hasMore);
@@ -423,6 +450,12 @@ export function MembersPanel(p: {
   let initialLoad = true;
   effect(() => {
     filter();
+    if (banned() && !canBan()) {
+      ++requestId;
+      members.set([]);
+      confirmBan.set("");
+      banned.set(false);
+    }
     clearTimeout(timer);
     const delay = initialLoad ? 0 : 120;
     initialLoad = false;
@@ -437,55 +470,75 @@ export function MembersPanel(p: {
   return (
     <PanelShell testID="members-panel" title={t("room.members")} close={p.close}>
       <View style={{ padding: 10, gap: 8, borderBottomWidth: 1, borderBottomColor: c().border }}>
-        <Input
-          testID="members-filter"
-          value={filter()}
-          onChange={(e) => filter.set(e.value)}
-          placeholder={t("room.filterMembers")}
-          accessibilityLabel={t("room.filterMembers")}
-          style={{
-            height: 34,
-            borderWidth: 1,
-            borderColor: c().line,
-            borderRadius: 7,
-            paddingHorizontal: 10,
-            fontSize: 13,
-            color: c().ink,
-            placeholderColor: c().muted,
-            backgroundColor: c().paper,
-          }}
-        />
-        <If when={canManage()}>
-          <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
-            <Input
-              testID="members-invite-input"
-              value={inviteQuery()}
-              onChange={(e) => inviteQuery.set(e.value)}
-              onSubmit={() => void inviteByUsername()}
-              placeholder={t("members.inviteHint")}
-              accessibilityLabel={t("members.invite")}
-              style={{
-                flex: 1,
-                minWidth: 0,
-                height: 32,
-                borderWidth: 1,
-                borderColor: c().line,
-                borderRadius: 7,
-                paddingHorizontal: 10,
-                fontSize: 13,
-                color: c().ink,
-                placeholderColor: c().muted,
-                backgroundColor: c().paper,
-              }}
-            />
-            <Action
-              id="members-invite-submit"
-              primary
-              disabled={!inviteQuery().trim() || inviting()}
-              label={t("members.invite")}
-              action={() => void inviteByUsername()}
-            />
-          </View>
+        <If when={canBan()}>
+          <Action
+            id="members-banned"
+            primary={banned()}
+            label={t(banned() ? "room.members" : "members.banned")}
+            disabled={moderating()}
+            action={() => {
+              ++requestId;
+              members.set([]);
+              filter.set("");
+              hasMore.set(false);
+              confirmBan.set("");
+              reporting.set("");
+              report.set("");
+              banned.update((v) => !v);
+            }}
+          />
+        </If>
+        <If when={!banned()}>
+          <Input
+            testID="members-filter"
+            value={filter()}
+            onChange={(e) => filter.set(e.value)}
+            placeholder={t("room.filterMembers")}
+            accessibilityLabel={t("room.filterMembers")}
+            style={{
+              height: 34,
+              borderWidth: 1,
+              borderColor: c().line,
+              borderRadius: 7,
+              paddingHorizontal: 10,
+              fontSize: 13,
+              color: c().ink,
+              placeholderColor: c().muted,
+              backgroundColor: c().paper,
+            }}
+          />
+          <If when={canInvite()}>
+            <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
+              <Input
+                testID="members-invite-input"
+                value={inviteQuery()}
+                onChange={(e) => inviteQuery.set(e.value)}
+                onSubmit={() => void inviteByUsername()}
+                placeholder={t("members.inviteHint")}
+                accessibilityLabel={t("members.invite")}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  height: 32,
+                  borderWidth: 1,
+                  borderColor: c().line,
+                  borderRadius: 7,
+                  paddingHorizontal: 10,
+                  fontSize: 13,
+                  color: c().ink,
+                  placeholderColor: c().muted,
+                  backgroundColor: c().paper,
+                }}
+              />
+              <Action
+                id="members-invite-submit"
+                primary
+                disabled={!inviteQuery().trim() || inviting()}
+                label={t("members.invite")}
+                action={() => void inviteByUsername()}
+              />
+            </View>
+          </If>
         </If>
       </View>
       <Scroll style={{ flex: 1 }} contentStyle={{ padding: 10, gap: 6 }}>
@@ -522,6 +575,11 @@ export function MembersPanel(p: {
                     <Text style={{ fontSize: 14, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
                       {member().name}
                     </Text>
+                    <If when={member().id === p.w.me.id}>
+                      <Text testID="member-self" style={{ fontSize: 12, color: c().muted }}>
+                        {t("room.self")}
+                      </Text>
+                    </If>
                     <If when={p.w.roomRolesOf(member().id).length > 0}>
                       {() => {
                         const roles = () => p.w.roomRolesOf(member().id);
@@ -539,48 +597,197 @@ export function MembersPanel(p: {
                   </Text>
                 </View>
               </View>
-              <If when={canManage() && member().id !== p.w.me.id}>
-                {() => {
-                  const isMod = () => p.w.roomRolesOf(member().id).includes("Moderator");
-                  const isOwner = () => p.w.roomRolesOf(member().id).includes("Owner");
-                  const mutedUser = signal(false);
-                  return (
-                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              <If when={member().id !== p.w.me.id}>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                  <If when={canBan()}>
+                    <Action
+                      id={"member-ban-" + member().username}
+                      disabled={moderating()}
+                      label={t(banned() ? "members.unban" : "members.ban")}
+                      action={() => confirmBan.set(member().id)}
+                    />
+                  </If>
+                  <If when={!banned()}>
+                    <Action
+                      id={"member-report-" + member().username}
+                      disabled={moderating()}
+                      label={t("message.report")}
+                      action={() => {
+                        reporting.set(member().id);
+                        report.set("");
+                      }}
+                    />
+                  </If>
+                </View>
+                <If when={canBan() && confirmBan() === member().id}>
+                  <View style={{ flexDirection: "row", gap: 6 }}>
+                    <Action
+                      id="member-ban-confirm"
+                      primary
+                      label={t("security.confirm")}
+                      disabled={moderating()}
+                      action={() =>
+                        void moderate(() => p.w.client.setBanned(p.room.id, member().id, !banned()))
+                      }
+                    />
+                    <Action label={t("message.cancel")} action={() => confirmBan.set("")} />
+                  </View>
+                </If>
+                <If when={!banned() && reporting() === member().id}>
+                  <Input
+                    testID="member-report-reason"
+                    placeholder={t("message.reportReason")}
+                    value={report()}
+                    onChange={({ value }) => report.set(value)}
+                    style={{
+                      height: 34,
+                      color: c().ink,
+                      paddingHorizontal: 8,
+                      borderWidth: 1,
+                      borderColor: c().line,
+                      borderRadius: 6,
+                    }}
+                  />
+                  <View style={{ flexDirection: "row", gap: 6 }}>
+                    <Action
+                      id="member-report-submit"
+                      primary
+                      label={t("message.reportSubmit")}
+                      disabled={moderating() || !report().trim()}
+                      action={() =>
+                        void moderate(async () => {
+                          await p.w.client.reportUser(member().id, report());
+                          reporting.set("");
+                          report.set("");
+                        })
+                      }
+                    />
+                    <Action label={t("message.cancel")} action={() => reporting.set("")} />
+                  </View>
+                </If>
+              </If>
+              <If
+                when={
+                  !banned() &&
+                  canAssign("owner") &&
+                  p.room.roles?.includes("owner") &&
+                  member().id !== p.w.me.id &&
+                  (!p.room.teamMain || p.w.allowed("edit-team-member", p.room))
+                }
+              >
+                <View style={{ gap: 6 }}>
+                  <Action
+                    id={"member-transfer-" + member().username}
+                    disabled={moderating()}
+                    label={t("members.transfer")}
+                    action={() => transfer.set(member().id)}
+                  />
+                  <If when={transfer() === member().id}>
+                    <Text style={{ fontSize: 13, color: c().ink }}>
+                      {t("members.confirmTransfer", { user: member().username })}
+                    </Text>
+                    <View style={{ flexDirection: "row", gap: 6 }}>
                       <Action
-                        id={"member-mod-" + member().username}
+                        id="member-transfer-confirm"
+                        primary
                         disabled={moderating()}
-                        label={t(isMod() ? "extra.removeMod" : "extra.makeMod")}
-                        action={() =>
-                          void moderate(() =>
-                            p.w.client.setMemberRole(p.room, member().id, "moderator", !isMod()),
-                          )
-                        }
-                      />
-                      <Action
-                        id={"member-owner-" + member().username}
-                        disabled={moderating()}
-                        label={t(isOwner() ? "extra.removeOwner" : "extra.makeOwner")}
-                        action={() =>
-                          void moderate(() =>
-                            p.w.client.setMemberRole(p.room, member().id, "owner", !isOwner()),
-                          )
-                        }
-                      />
-                      <Action
-                        disabled={moderating()}
-                        label={t(mutedUser() ? "members.unmute" : "members.mute")}
+                        label={t("security.confirm")}
                         action={() =>
                           void moderate(async () => {
-                            await p.w.client.muteUser(p.room.id, member().username, !mutedUser());
-                            mutedUser.update((v) => !v);
+                            const room = p.room;
+                            try {
+                              await p.w.client.transferOwnership(room, member().id);
+                            } catch (e) {
+                              await p.w.refreshMembership(room.id);
+                              throw e;
+                            }
                           })
                         }
                       />
                       <Action
+                        label={t("message.cancel")}
                         disabled={moderating()}
-                        label={t("members.kick")}
-                        action={() => void moderate(() => p.w.client.kickUser(p.room, member().id))}
+                        action={() => transfer.set("")}
                       />
+                    </View>
+                  </If>
+                </View>
+              </If>
+              <If
+                when={
+                  !banned() &&
+                  member().id !== p.w.me.id &&
+                  (canMute() ||
+                    canKick() ||
+                    canAssign("leader") ||
+                    canAssign("moderator") ||
+                    canAssign("owner"))
+                }
+              >
+                {() => {
+                  const isMod = () => p.w.roomRolesOf(member().id).includes("Moderator");
+                  const isOwner = () => p.w.roomRolesOf(member().id).includes("Owner");
+                  const isLeader = () => p.w.roomRolesOf(member().id).includes("Leader");
+                  const mutedUser = signal(false);
+                  return (
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                      <If when={canAssign("leader")}>
+                        <Action
+                          id={"member-leader-" + member().username}
+                          disabled={moderating()}
+                          label={t(isLeader() ? "members.removeLeader" : "members.makeLeader")}
+                          action={() =>
+                            void moderate(() =>
+                              p.w.client.setMemberRole(p.room, member().id, "leader", !isLeader()),
+                            )
+                          }
+                        />
+                      </If>
+                      <If when={canAssign("moderator")}>
+                        <Action
+                          id={"member-mod-" + member().username}
+                          disabled={moderating()}
+                          label={t(isMod() ? "extra.removeMod" : "extra.makeMod")}
+                          action={() =>
+                            void moderate(() =>
+                              p.w.client.setMemberRole(p.room, member().id, "moderator", !isMod()),
+                            )
+                          }
+                        />
+                      </If>
+                      <If when={canAssign("owner")}>
+                        <Action
+                          id={"member-owner-" + member().username}
+                          disabled={moderating()}
+                          label={t(isOwner() ? "extra.removeOwner" : "extra.makeOwner")}
+                          action={() =>
+                            void moderate(() =>
+                              p.w.client.setMemberRole(p.room, member().id, "owner", !isOwner()),
+                            )
+                          }
+                        />
+                      </If>
+                      <If when={canMute()}>
+                        <Action
+                          id={"member-mute-" + member().username}
+                          disabled={moderating()}
+                          label={t(mutedUser() ? "members.unmute" : "members.mute")}
+                          action={() =>
+                            void moderate(async () => {
+                              await p.w.client.muteUser(p.room.id, member().username, !mutedUser());
+                              mutedUser.update((v) => !v);
+                            })
+                          }
+                        />
+                      </If>
+                      <If when={canKick()}>
+                        <Action
+                          disabled={moderating()}
+                          id={"member-kick-" + member().username}
+                          label={t("members.kick")}
+                          action={() => void moderate(() => p.w.client.kickUser(p.room, member().id))}
+                        />
+                      </If>
                     </View>
                   );
                 }}
@@ -745,7 +952,59 @@ export function ServerSearchPanel(p: {
   onJump: (message: Message) => void;
 }) {
   const query = signal(p.initialQuery);
+  const showFilters = signal(false);
+  const author = signal("");
+  const date = signal("");
+  const filename = signal("");
+  const kinds = ["link", "pinned", "starred"] as const;
+  const kind = signal<(typeof kinds)[number] | null>(null);
+  const filteredQuery = computed(() => {
+    const terms = [query().trim()];
+    const username = author().trim().replace(/^@/, "");
+    if (username) terms.push("from:" + username);
+    if (date()) terms.push("on:" + date().split("-").reverse().join("/"));
+    const file = filename().trim();
+    if (file) terms.push('file-title:"' + file + '"');
+    if (kind() === "link") terms.push("has:link");
+    if (kind() === "pinned") terms.push("is:pinned");
+    if (kind() === "starred") terms.push("has:star");
+    return terms.join(" ").trim();
+  });
+  const invalidFilter = computed(
+    () =>
+      !validDates(date(), "") ||
+      (!!author().trim() && !/^@?[a-z0-9._-]+$/i.test(author().trim())) ||
+      /["\r\n]/.test(filename()),
+  );
+  const filterStyle = () => ({
+    flex: 1,
+    minWidth: 0,
+    height: 32,
+    fontSize: 13,
+    borderWidth: 1,
+    borderColor: c().line,
+    borderRadius: 7,
+    paddingHorizontal: 8,
+    color: c().ink,
+    placeholderColor: c().muted,
+    backgroundColor: c().paper,
+  });
   const results = signal<Message[]>([]);
+  let deletions: MessageDeletion[] = [];
+  function applyRemoval(list: Message[], deletion: MessageDeletion) {
+    return list.flatMap((message) => {
+      if (!deletion.matches(message)) return [message];
+      if (!deletion.filesOnly || filename().trim() || !message.text.trim()) return [];
+      return [withoutAttachments(message)];
+    });
+  }
+  effect(() => {
+    const deletion = p.w.lastDeletion();
+    if (!deletion) return;
+    deletions.push(deletion);
+    if (deletions.length > 128) deletions.shift();
+    untracked(() => results.update((list) => applyRemoval(list, deletion)));
+  });
   const loading = signal(false);
   const hasMore = signal(false);
   const searched = signal(false);
@@ -772,11 +1031,25 @@ export function ServerSearchPanel(p: {
   let requestId = 0;
   let alive = true;
 
+  let submitted = "";
+  effect(() => {
+    if (filteredQuery() === submitted) return;
+    ++requestId;
+    loading.set(false);
+    results.set([]);
+    error.set(null);
+    hasMore.set(false);
+    searched.set(false);
+    resultsPosition = undefined;
+  });
+
   async function run(reset: boolean) {
-    const q = query().trim();
-    if (!q || unavailable() || (!reset && loading())) return;
+    const q = filteredQuery();
+    if (!q || invalidFilter() || unavailable() || (!reset && loading())) return;
     const req = ++requestId;
     if (reset) {
+      submitted = q;
+      deletions = [];
       pages = [...rooms().keys()].map((rid) => ({ rid, offset: 0 }));
       resultsPosition = undefined;
       results.set([]);
@@ -798,7 +1071,12 @@ export function ServerSearchPanel(p: {
             if (!isCurrent() || !rooms().has(cursor.rid)) return;
             const before = all.size;
             for (const message of page.messages) {
-              if (message.id && message.rid === cursor.rid && message.placeholder !== "message.encrypted") {
+              if (
+                message.id &&
+                message.rid === cursor.rid &&
+                message.systemType !== "rm" &&
+                message.placeholder !== "message.encrypted"
+              ) {
                 all.set(message.id, message);
               }
             }
@@ -818,7 +1096,7 @@ export function ServerSearchPanel(p: {
         }),
       );
       if (!isCurrent()) return;
-      const merged = [...all.values()];
+      const merged = deletions.reduce(applyRemoval, [...all.values()]);
       if (!p.room) merged.sort((a, b) => b.time - a.time || a.id.localeCompare(b.id));
       results.set(merged);
       if (rateLimited) {
@@ -878,18 +1156,7 @@ export function ServerSearchPanel(p: {
           <Input
             testID={inputId}
             value={query()}
-            onChange={(e) => {
-              if (e.value.trim() !== query().trim()) {
-                ++requestId;
-                loading.set(false);
-                results.set([]);
-                error.set(null);
-                hasMore.set(false);
-                searched.set(false);
-                resultsPosition = undefined;
-              }
-              query.set(e.value);
-            }}
+            onChange={(e) => query.set(e.value)}
             onSubmit={() => void run(true)}
             autoFocus
             placeholder={t(p.room ? "room.serverSearchHint" : "room.workspaceSearchHint")}
@@ -908,14 +1175,83 @@ export function ServerSearchPanel(p: {
               backgroundColor: c().paper,
             }}
           />
+          <Tool
+            id={panelId + "-filters"}
+            label={t("room.filters")}
+            icon="sort"
+            active={showFilters() || filteredQuery() !== query().trim()}
+            action={() => showFilters.update((value) => !value)}
+          />
           <Action
             id={p.room ? "server-search-go" : "workspace-search-go"}
             primary
             label={t("room.searchAction")}
-            disabled={!query().trim() || loading() || unavailable()}
+            disabled={!filteredQuery() || invalidFilter() || loading() || unavailable()}
             action={() => void run(true)}
           />
         </View>
+        <If when={showFilters()}>
+          <View style={{ padding: 10, gap: 8, borderBottomColor: c().border, borderBottomWidth: 1 }}>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <Input
+                testID={panelId + "-author"}
+                value={author()}
+                placeholder={t("room.searchAuthor")}
+                accessibilityLabel={t("room.searchAuthor")}
+                style={filterStyle()}
+                onChange={(e) => author.set(e.value)}
+                onSubmit={() => void run(true)}
+              />
+              <Input
+                testID={panelId + "-filename"}
+                value={filename()}
+                placeholder={t("composer.fileName")}
+                accessibilityLabel={t("composer.fileName")}
+                style={filterStyle()}
+                onChange={(e) => filename.set(e.value)}
+                onSubmit={() => void run(true)}
+              />
+            </View>
+            <DateField
+              id={panelId + "-date"}
+              label={t("room.searchDate")}
+              value={date}
+              placeholder="YYYY-MM-DD"
+              disabled={false}
+            />
+            <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+              <Each of={kinds}>
+                {(value) => (
+                  <Action
+                    id={panelId + "-" + value()}
+                    primary={kind() === value()}
+                    label={
+                      value() === "link"
+                        ? t("format.link")
+                        : value() === "starred"
+                          ? t("message.starred")
+                          : t("message.pinned")
+                    }
+                    action={() => kind.set(kind() === value() ? null : value())}
+                  />
+                )}
+              </Each>
+              <Action
+                id={panelId + "-reset"}
+                label={t("room.clearFilters")}
+                action={() => {
+                  author.set("");
+                  date.set("");
+                  filename.set("");
+                  kind.set(null);
+                }}
+              />
+            </View>
+            <If when={invalidFilter()}>
+              <Text style={{ color: c().accent, fontSize: 12 }}>{t("room.invalidFilter")}</Text>
+            </If>
+          </View>
+        </If>
         <List
           testID={panelId + "-results"}
           each={hits()}
@@ -1207,6 +1543,30 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
 export function ForwardDialog(p: { w: Workspace; message: Message; close: () => void }) {
   const filter = signal("");
   const chosen = signal<string[]>([]);
+  const selecting = signal(false),
+    messages = signal(new Set([p.message.id]));
+  const items = computed(() =>
+    p.w
+      .items()
+      .filter(
+        (m) => m.rid === p.message.rid && !m.systemType && !m.placeholder && !m.encryptedRaw && !m.decrypted,
+      ),
+  );
+  const selected = computed(() => items().filter((m) => messages().has(m.id)));
+  const limited = () => {
+    const room = p.w.room();
+    return (
+      !room ||
+      room.id !== p.message.rid ||
+      room.encrypted ||
+      room.private ||
+      room.section === "direct" ||
+      room.livechat ||
+      !!room.prid
+    );
+  };
+  const idsByRoom = new Map<string, string>();
+  const sentTo = signal<string[]>([]);
   const sending = signal(false);
   const status = signal("");
   let alive = true;
@@ -1218,7 +1578,14 @@ export function ForwardDialog(p: { w: Workspace; message: Message; close: () => 
   const targets = computed(() => {
     const q = filter().trim().toLowerCase();
     return p.w.rooms().filter((r) => {
-      if (r.encrypted || !canPostInRoom(p.w.me, r, p.w.permissions())) return false;
+      if (
+        limited() ||
+        r.livechat ||
+        sentTo().includes(r.id) ||
+        r.encrypted ||
+        !canPostInRoom(p.w.me, r, p.w.permissions())
+      )
+        return false;
       return !q || r.name.toLowerCase().includes(q);
     });
   });
@@ -1229,17 +1596,21 @@ export function ForwardDialog(p: { w: Workspace; message: Message; close: () => 
 
   async function submit() {
     const ids = chosen();
-    if (!ids.length || sending()) return;
+    if (!ids.length || sending() || limited() || !selected().length || selected().length !== messages().size)
+      return;
     sending.set(true);
     status.set("");
     try {
-      const res = await p.w.forwardMessage(p.message, ids);
+      const sent = await p.w.forwardMessages(selected(), ids, idsByRoom, () => alive);
       if (!alive) return;
-      if (res.failed === 0) {
-        p.close();
-      } else {
-        status.set(t("forward.partial", { sent: res.sent, failed: res.failed }));
+      if (sent.length === ids.length) p.close();
+      else {
+        sentTo.update((list) => [...list, ...sent]);
+        chosen.set(ids.filter((id) => !sent.includes(id)));
+        status.set(t("forward.partial", { sent: sent.length, failed: ids.length - sent.length }));
       }
+    } catch (e) {
+      if (alive) status.set(noticeText(reason(e)));
     } finally {
       if (alive) sending.set(false);
     }
@@ -1292,86 +1663,149 @@ export function ForwardDialog(p: { w: Workspace; message: Message; close: () => 
           }}
         >
           <Text style={{ fontSize: 13, color: c().text, numberOfLines: 2 }}>
-            {p.message.text || p.message.attachment || ""}
+            {selected().length === 1
+              ? selected()[0].text || selected()[0].attachment || ""
+              : t("forward.preview", { count: selected().length, room: p.w.room()?.name || "" })}
           </Text>
         </View>
-        <Input
-          testID="forward-filter"
-          value={filter()}
-          onChange={(e) => filter.set(e.value)}
-          placeholder={t("forward.filter")}
-          accessibilityLabel={t("forward.filter")}
-          style={{
-            height: 36,
-            borderWidth: 1,
-            borderColor: c().line,
-            borderRadius: 7,
-            paddingHorizontal: 10,
-            fontSize: 13,
-            color: c().ink,
-            placeholderColor: c().muted,
-          }}
-        />
-        <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ gap: 4 }}>
-          <Each of={targets()} key={(r) => r.id}>
-            {(r) => {
-              const selected = () => chosen().includes(r().id);
-              return (
-                <View
-                  role="checkbox"
-                  testID={"forward-room-" + r().id}
-                  accessibilityState={{ checked: selected() }}
-                  onPress={() => toggle(r().id)}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 10,
-                    paddingHorizontal: 10,
-                    paddingVertical: 8,
-                    borderRadius: 7,
-                    cursor: "pointer",
-                    backgroundColor: selected() ? c().tint : "transparent",
-                  }}
-                  hoverStyle={{ backgroundColor: selected() ? c().tint : c().hover }}
-                >
-                  <View
-                    style={{
-                      width: 16,
-                      height: 16,
-                      borderRadius: 4,
-                      borderWidth: 1,
-                      borderColor: selected() ? c().solid : c().line,
-                      backgroundColor: selected() ? c().solid : c().paper,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <If when={selected()}>
-                      <Icon name="check" size={12} color="#fff" />
-                    </If>
-                  </View>
-                  <Text style={{ flex: 1, fontSize: 14, color: c().ink, numberOfLines: 1 }}>{r().name}</Text>
-                </View>
-              );
-            }}
-          </Each>
-          <If when={targets().length === 0}>
-            <Text style={{ fontSize: 13, color: c().muted, padding: 10 }}>{t("forward.empty")}</Text>
-          </If>
-        </Scroll>
-        <If when={status()}>
-          <Text style={{ fontSize: 13, color: c().accent }}>{status()}</Text>
-        </If>
-        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-          <Action label={t("message.cancel")} action={p.close} />
+        <View style={{ flexDirection: "row", gap: 5, flexWrap: "wrap" }}>
           <Action
-            id="forward-submit"
-            primary
-            disabled={chosen().length === 0 || sending()}
-            label={t("forward.send")}
-            action={() => void submit()}
+            id="forward-choose"
+            primary={selecting()}
+            disabled={sending() || !!sentTo().length}
+            label={t(selecting() ? "security.confirm" : "forward.choose")}
+            action={() => selecting.set(!selecting())}
+          />
+          <Action
+            id="forward-quote"
+            disabled={!selected().length || sending() || !p.w.canPost() || p.w.sending()}
+            label={t("forward.quote")}
+            action={() => {
+              p.w.quoteBatch(selected());
+              p.close();
+            }}
           />
         </View>
+        <If when={selecting()}>
+          <Scroll style={{ flex: 1 }} contentStyle={{ gap: 4 }}>
+            <Each of={items()} key={(m) => m.id}>
+              {(item) => (
+                <View
+                  role="checkbox"
+                  accessibilityState={{ checked: messages().has(item().id) }}
+                  testID={"forward-message-" + item().id}
+                  style={{
+                    padding: 8,
+                    borderRadius: 6,
+                    cursor: "pointer",
+                    backgroundColor: messages().has(item().id) ? c().tint : c().panel,
+                  }}
+                  onPress={() => {
+                    if (sending()) return;
+                    const set = new Set(messages());
+                    if (!set.delete(item().id)) set.add(item().id);
+                    messages.set(set);
+                    idsByRoom.clear();
+                  }}
+                >
+                  <Text style={{ color: c().text, fontSize: 13, numberOfLines: 2 }}>
+                    {messages().has(item().id) ? "✓ " : ""}
+                    {item().author} · {item().text || item().attachment}
+                  </Text>
+                </View>
+              )}
+            </Each>
+          </Scroll>
+        </If>
+        <If when={!selecting() && limited()}>
+          <Text style={{ fontSize: 13, color: c().muted }}>{t("forward.restricted")}</Text>
+        </If>
+        <If when={!selecting() && !limited()}>
+          <Input
+            testID="forward-filter"
+            value={filter()}
+            onChange={(e) => filter.set(e.value)}
+            placeholder={t("forward.filter")}
+            accessibilityLabel={t("forward.filter")}
+            style={{
+              height: 36,
+              borderWidth: 1,
+              borderColor: c().line,
+              borderRadius: 7,
+              paddingHorizontal: 10,
+              fontSize: 13,
+              color: c().ink,
+              placeholderColor: c().muted,
+            }}
+          />
+          <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ gap: 4 }}>
+            <Each of={targets()} key={(r) => r.id}>
+              {(r) => {
+                const selected = () => chosen().includes(r().id);
+                return (
+                  <View
+                    role="checkbox"
+                    testID={"forward-room-" + r().id}
+                    accessibilityState={{ checked: selected() }}
+                    onPress={() => toggle(r().id)}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 10,
+                      paddingHorizontal: 10,
+                      paddingVertical: 8,
+                      borderRadius: 7,
+                      cursor: "pointer",
+                      backgroundColor: selected() ? c().tint : "transparent",
+                    }}
+                    hoverStyle={{ backgroundColor: selected() ? c().tint : c().hover }}
+                  >
+                    <View
+                      style={{
+                        width: 16,
+                        height: 16,
+                        borderRadius: 4,
+                        borderWidth: 1,
+                        borderColor: selected() ? c().solid : c().line,
+                        backgroundColor: selected() ? c().solid : c().paper,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <If when={selected()}>
+                        <Icon name="check" size={12} color="#fff" />
+                      </If>
+                    </View>
+                    <Text style={{ flex: 1, fontSize: 14, color: c().ink, numberOfLines: 1 }}>
+                      {r().name}
+                    </Text>
+                  </View>
+                );
+              }}
+            </Each>
+            <If when={targets().length === 0}>
+              <Text style={{ fontSize: 13, color: c().muted, padding: 10 }}>{t("forward.empty")}</Text>
+            </If>
+          </Scroll>
+          <If when={status()}>
+            <Text style={{ fontSize: 13, color: c().accent }}>{status()}</Text>
+          </If>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+            <Action label={t("message.cancel")} action={p.close} />
+            <Action
+              id="forward-submit"
+              primary
+              disabled={
+                chosen().length === 0 ||
+                sending() ||
+                !selected().length ||
+                selected().length !== messages().size
+              }
+              label={t("forward.send")}
+              action={() => void submit()}
+            />
+          </View>
+        </If>
       </View>
     </Dialog>
   );

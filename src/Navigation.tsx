@@ -1,10 +1,13 @@
+import { formatLocalTime } from "./language";
 import {
   batch,
   cleanup,
   Clipboard,
   computed,
   effect,
+  Image,
   network,
+  Picker,
   openUrl,
   platform,
   signal,
@@ -20,9 +23,11 @@ import {
 import { Dialog, Input, Popover } from "nsh/base";
 import { currentWindow, Menu } from "nsh/desktop";
 import { t } from "nsh/i18n";
-import { clearWorkspaceCache } from "./cache";
+import { parseLoginLink } from "./accountLinks";
+import { downloadItems, transferProgress } from "./downloads";
 import {
   setSidebarGroupFavorites,
+  workspaceNavigation,
   setSidebarGroupTypes,
   setSidebarGroupUnread,
   setSidebarHideAvatars,
@@ -55,6 +60,8 @@ import {
   Client,
   type OAuthProvider,
   type PublicWorkspaceMeta,
+  type VerificationMethod,
+  WorkspaceDestination,
   RequestError,
   type Room,
   type SpotlightResult,
@@ -62,8 +69,15 @@ import {
   reason,
   workspaceURL,
 } from "./protocol";
+import type { SidebarGroup } from "./sessions";
 import { unreadLabel } from "./tray";
-import { Workspace } from "./workspace";
+import { AccountSetupRequired, Workspace } from "./workspace";
+import {
+  parseWorkspaceAddresses,
+  saveWorkspaceAddresses,
+  workspaceAddresses,
+  type WorkspaceAddress,
+} from "./workspaceAddresses";
 
 export function roomIcon(room: Room): Glyph {
   return room.section === "teams"
@@ -77,18 +91,85 @@ export function roomIcon(room: Room): Glyph {
         : "hash";
 }
 
+const workspaceKeys = ["Home", "End", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"] as const;
+
+function workspaceFocus(spaces: () => Workspace[], activate: (w: Workspace) => void) {
+  const refs = new Map<Workspace, ViewRef>();
+  function bind(w: Workspace, view: ViewRef) {
+    refs.set(w, view);
+    cleanup(() => {
+      if (refs.get(w) === view) refs.delete(w);
+    });
+  }
+  function move(w: Workspace, key: string) {
+    const list = spaces();
+    const index = list.indexOf(w);
+    if (index < 0 || !workspaceKeys.some((name) => name === key)) return;
+    const step = key === "ArrowLeft" || key === "ArrowUp" ? -1 : 1;
+    const next =
+      key === "Home" ? 0 : key === "End" ? list.length - 1 : (index + step + list.length) % list.length;
+    const target = list[next];
+    if (!target || target === w) return;
+    activate(target);
+    queueMicrotask(() => {
+      const view = refs.get(target);
+      view?.focus();
+      view?.reveal({ horizontal: "nearest", vertical: "nearest", animated: false });
+    });
+  }
+  function select(w: Workspace) {
+    activate(w);
+    refs.get(w)?.focus();
+  }
+  return { bind, move, select };
+}
+
 export function TabStrip(p: {
   spaces: Workspace[];
   current: Workspace | null;
   adding: boolean;
   activate: (w: Workspace) => void;
   add: () => void;
-  move?: (w: Workspace, delta: -1 | 1) => void;
+  move?: (w: Workspace, delta: number) => void;
   remove?: (w: Workspace) => void;
+  downloads: () => void;
 }) {
   const win = currentWindow();
   const mode = () => win.state()?.mode ?? "normal";
   const controls = ["minimize", "maximize", "close"] as const;
+  const tabWidth = () => (windowSize().width < 850 ? 148 : 205);
+  const tabs = () => workspaceNavigation() === "tabs";
+  const keyboard = workspaceFocus(() => p.spaces, p.activate);
+  const transfers = computed(() => transferProgress(downloadItems()));
+  const transferText = () =>
+    [
+      transfers().percent === null
+        ? ""
+        : t("downloads.summary", { active: transfers().active, percent: transfers().percent ?? 0 }),
+      transfers().unknown ? t("downloads.unknown", { count: transfers().unknown }) : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  const overflow = () =>
+    p.spaces.length * (tabWidth() + 5) > windowSize().width - 288 - (downloadItems().length ? 96 : 0);
+  let strip: ScrollRef | undefined;
+  effect(() => {
+    const index = p.current ? p.spaces.indexOf(p.current) : -1;
+    if (index < 0) return;
+    const x = overflow() ? Math.max(0, (index + 0.5) * (tabWidth() + 5) - (windowSize().width - 288) / 2) : 0;
+    queueMicrotask(() => strip?.scrollTo({ x, animated: false }));
+  });
+  function listWorkspaces() {
+    void Menu.popup(
+      p.spaces.map((w) => ({
+        label: w.displayName() + " · @" + w.me.profile.username + " · " + w.client.base,
+        checked: p.current === w,
+        onSelect: () => {
+          if (p.spaces.includes(w)) p.activate(w);
+        },
+      })),
+    ).catch(() => {});
+  }
   return (
     <View
       testID="title-bar"
@@ -104,17 +185,36 @@ export function TabStrip(p: {
     >
       <Icon name="chat" color={c().accent} size={23} />
       <Scroll
+        ref={(ref) => {
+          strip = ref;
+        }}
         desktop={{ windowDrag: false }}
         horizontal
         scrollbar={false}
         style={{ flexShrink: 1, minWidth: 0 }}
         contentStyle={{ flexDirection: "row", gap: 5, alignItems: "center", paddingHorizontal: 5 }}
       >
-        <Each of={p.spaces}>
+        <Each of={tabs() ? p.spaces : []} key={(workspace) => workspace.key}>
           {(w) => (
             <View
               role="tab"
-              onPress={() => p.activate(w())}
+              focusable
+              ref={(ref) => keyboard.bind(w(), ref)}
+              captureKeys={workspaceKeys}
+              onKeyDown={(e) => {
+                if (!e.isComposing) keyboard.move(w(), e.key);
+              }}
+              focusStyle={{ borderWidth: 2, borderColor: c().accent }}
+              dragValue={{ workspace: w().key }}
+              canDrop={(value) =>
+                !!value && typeof value === "object" && "workspace" in value && value.workspace !== w().key
+              }
+              onDrop={({ value }) => {
+                if (!value || typeof value !== "object" || !("workspace" in value)) return;
+                const index = p.spaces.findIndex((space) => space.key === value.workspace);
+                if (index >= 0) p.move?.(p.spaces[index], p.spaces.indexOf(w()) - index);
+              }}
+              onPress={() => keyboard.select(w())}
               onContextMenu={(e) => {
                 const target = w();
                 const idx = p.spaces.indexOf(target);
@@ -125,7 +225,13 @@ export function TabStrip(p: {
                       onSelect: () => void Clipboard.writeText(target.client.base),
                     },
                     { label: t("workspace.reconnect"), onSelect: () => target.reconnect() },
-                    { label: t("idle.clearCache"), onSelect: () => void clearWorkspaceCache(target.key) },
+                    {
+                      label: t("idle.clearCache"),
+                      onSelect: () =>
+                        void target.clearOfflineCache().then((ok) => {
+                          if (!ok) target.error.set({ key: "error.saveLocal" });
+                        }),
+                    },
                     p.move &&
                       idx > 0 && { label: t("workspace.moveLeft"), onSelect: () => p.move!(target, -1) },
                     p.move &&
@@ -157,7 +263,7 @@ export function TabStrip(p: {
                 />
               }
               style={{
-                width: windowSize().width < 850 ? 148 : 205,
+                width: tabWidth(),
                 height: 32,
                 borderRadius: 6,
                 gap: 7,
@@ -170,7 +276,23 @@ export function TabStrip(p: {
               }}
               hoverStyle={{ backgroundColor: c().panel }}
             >
-              <Icon name="chat" color={w() === p.current ? c().accent : c().muted} size={17} />
+              <If
+                when={w().brandIcon()}
+                else={
+                  <Icon
+                    name="chat"
+                    color={w().policy().brandColor || (w() === p.current ? c().accent : c().muted)}
+                    size={17}
+                  />
+                }
+              >
+                <Image
+                  testID="workspace-icon"
+                  src={w().brandIcon()}
+                  style={{ width: 17, height: 17, objectFit: "contain" }}
+                  onError={() => w().brandIcon.set("")}
+                />
+              </If>
               <Text style={{ flex: 1, color: c().ink, fontWeight: 500, fontSize: 13, numberOfLines: 1 }}>
                 {(() => {
                   const title = w().displayName();
@@ -188,6 +310,9 @@ export function TabStrip(p: {
           )}
         </Each>
       </Scroll>
+      <If when={p.spaces.length > 0 && (!tabs() || overflow())}>
+        <Tool id="workspace-list" label={t("workspace.list")} icon="down" action={listWorkspaces} />
+      </If>
       <If when={p.spaces.length > 0}>
         <Tool
           id="add"
@@ -196,7 +321,67 @@ export function TabStrip(p: {
           action={p.add}
         />
       </If>
+      <If when={!p.adding && p.current && (p.current.canGoBack() || p.current.canGoForward())}>
+        <View desktop={{ windowDrag: false }} style={{ flexDirection: "row" }}>
+          <Tool
+            id="workspace-back"
+            icon="left"
+            disabled={!p.current?.canGoBack()}
+            label={t("workspace.back")}
+            action={() => p.current?.navigateHistory(-1)}
+          />
+          <Tool
+            id="workspace-forward"
+            icon="right"
+            disabled={!p.current?.canGoForward()}
+            label={t("workspace.forward")}
+            action={() => p.current?.navigateHistory(1)}
+          />
+        </View>
+      </If>
       <View testID="window-drag" style={{ flex: 1, minWidth: 48, height: "100%" }} />
+      <If when={downloadItems().length && !p.adding}>
+        <View
+          testID="transfer-summary"
+          desktop={{ windowDrag: false }}
+          role="button"
+          accessibilityLabel={t("downloads.recent")}
+          onPress={p.downloads}
+          tooltip={
+            <Tip
+              text={[
+                transferText(),
+                ...downloadItems()
+                  .slice(0, 3)
+                  .map((item) => item.name),
+              ]
+                .filter(Boolean)
+                .join("\n")}
+            />
+          }
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 5,
+            cursor: "pointer",
+            padding: 6,
+            borderRadius: 6,
+          }}
+          hoverStyle={{ backgroundColor: c().hover }}
+        >
+          <Icon name="download" color={c().accent} size={17} />
+          <If when={transfers().active}>
+            <Text style={{ color: c().ink, fontSize: 12 }}>
+              {[
+                transfers().percent === null ? "" : transfers().percent + "%",
+                transfers().unknown ? "? × " + transfers().unknown : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </Text>
+          </If>
+        </View>
+      </If>
       <View desktop={{ windowDrag: false }} style={{ flexDirection: "row", flexShrink: 0 }}>
         <Each of={controls}>
           {(control) => {
@@ -241,6 +426,75 @@ export function TabStrip(p: {
           }}
         </Each>
       </View>
+    </View>
+  );
+}
+
+export function WorkspaceRail(p: {
+  spaces: Workspace[];
+  current: Workspace;
+  activate: (workspace: Workspace) => void;
+  add: () => void;
+}) {
+  const keyboard = workspaceFocus(() => p.spaces, p.activate);
+  return (
+    <View
+      testID="workspace-rail"
+      style={{ width: 50, backgroundColor: c().bar, gap: 6, alignItems: "center", paddingVertical: 8 }}
+    >
+      <Scroll style={{ flex: 1, width: 50 }} contentStyle={{ gap: 6, alignItems: "center" }}>
+        <Each of={p.spaces} key={(w) => w.key}>
+          {(w) => (
+            <View
+              testID={"rail-" + w().me.name}
+              role="button"
+              focusable
+              ref={(ref) => keyboard.bind(w(), ref)}
+              captureKeys={workspaceKeys}
+              onKeyDown={(e) => {
+                if (!e.isComposing) keyboard.move(w(), e.key);
+              }}
+              focusStyle={{ borderWidth: 2, borderColor: c().accent }}
+              accessibilityState={{ selected: w() === p.current }}
+              accessibilityLabel={w().displayName() + " @" + w().me.profile.username}
+              tooltip={
+                <Tip text={w().displayName() + " · @" + w().me.profile.username + " · " + w().client.base} />
+              }
+              onPress={() => keyboard.select(w())}
+              style={{
+                width: 38,
+                height: 38,
+                backgroundColor: p.current === w() ? w().policy().brandColor || c().solid : c().railHover,
+                borderRadius: 10,
+                justifyContent: "center",
+                alignItems: "center",
+                cursor: "pointer",
+              }}
+            >
+              <If
+                when={w().brandIcon()}
+                else={
+                  <Text style={{ fontSize: 14, color: c().railText, fontWeight: 700 }}>
+                    {Array.from(w().displayName()).slice(0, 2).join("").toUpperCase()}
+                  </Text>
+                }
+              >
+                <Image
+                  src={w().brandIcon()}
+                  style={{ width: 27, height: 27, objectFit: "contain" }}
+                  onError={() => w().brandIcon.set("")}
+                />
+              </If>
+              <If when={!!w().unread()}>
+                <View style={{ position: "absolute", right: -3, top: -3 }}>
+                  <Badge count={w().unread()} />
+                </View>
+              </If>
+            </View>
+          )}
+        </Each>
+      </Scroll>
+      <Tool id="rail-add" icon="plus" label={t("nav.add")} action={p.add} />
     </View>
   );
 }
@@ -667,17 +921,32 @@ export function Toolbar(p: {
 const typedSections = ["teams", "channels", "direct"] as const;
 type SidebarSection = "unread" | "favorites" | "teams" | "channels" | "direct" | "conversations";
 
-export function groupSidebarRooms(rooms: Room[]): { section: SidebarSection; rooms: Room[] }[] {
+interface SidebarBlock {
+  section: SidebarSection | `custom/${string}`;
+  rooms: Room[];
+  group?: SidebarGroup;
+}
+export function groupSidebarRooms(
+  rooms: Room[],
+  custom: SidebarGroup[] = [],
+  searching = false,
+): SidebarBlock[] {
   const list = [...rooms];
   if (sidebarSortBy() === "alphabetical") {
     list.sort((a, b) => a.name.localeCompare(b.name));
   } else {
     list.sort((a, b) => (b.lastMessageTime ?? 0) - (a.lastMessageTime ?? 0));
   }
-  const out: { section: SidebarSection; rooms: Room[] }[] = [];
+  const out: SidebarBlock[] = [];
   const claimed = new Set<string>();
+  for (const group of custom) {
+    const ids = new Set(group.roomIds);
+    const matching = list.filter((room) => !claimed.has(room.id) && ids.has(room.id));
+    if (!searching || matching.length) out.push({ section: `custom/${group.id}`, rooms: matching, group });
+    for (const room of matching) claimed.add(room.id);
+  }
   if (sidebarGroupUnread()) {
-    const unread = list.filter((r) => r.unread > 0 || r.alert);
+    const unread = list.filter((r) => !claimed.has(r.id) && (r.unread > 0 || r.alert));
     if (unread.length) {
       out.push({ section: "unread", rooms: unread });
       for (const r of unread) claimed.add(r.id);
@@ -980,7 +1249,7 @@ export function Sidebar(p: {
   account: () => void;
 }) {
   const folded = signal<string[]>([]);
-  const groups = computed(() => groupSidebarRooms(p.rooms));
+  const groups = computed(() => groupSidebarRooms(p.rooms, p.workspace.groups(), !!p.query.trim()));
   let listRef: ScrollRef | undefined;
   const scrollY = signal(0);
   const viewportHeight = signal(0);
@@ -1070,6 +1339,15 @@ export function Sidebar(p: {
           onSelect: () => void Clipboard.writeText(roomUrl),
         },
         { type: "separator" },
+        ...p.workspace.groups().map((group) => ({
+          label: t("sidebar.move") + " · " + group.name,
+          checked: group.roomIds.includes(r.id),
+          onSelect: () => p.workspace.assignGroup(r.id, group.id),
+        })),
+        p.workspace.groups().some((group) => group.roomIds.includes(r.id)) && {
+          label: t("sidebar.ungroup"),
+          onSelect: () => p.workspace.assignGroup(r.id),
+        },
         { label: t("rooms.hide"), onSelect: () => void p.workspace.hideRoom(r) },
         {
           label: r.section === "direct" ? t("rooms.closeDm") : t("rooms.leave"),
@@ -1141,6 +1419,34 @@ export function Sidebar(p: {
                 >
                   <View
                     role="button"
+                    testID={group().group ? "sidebar-group-" + group().group!.name : undefined}
+                    canDrop={(value) =>
+                      !!group().group &&
+                      typeof value === "object" &&
+                      !!value &&
+                      "workspaceKey" in value &&
+                      value.workspaceKey === p.workspace.key &&
+                      ("roomId" in value || "groupId" in value)
+                    }
+                    onDrop={({ value }) => {
+                      if (
+                        !group().group ||
+                        !value ||
+                        typeof value !== "object" ||
+                        !("workspaceKey" in value) ||
+                        value.workspaceKey !== p.workspace.key
+                      )
+                        return;
+                      if ("roomId" in value && typeof value.roomId === "string")
+                        p.workspace.assignGroup(value.roomId, group().group!.id);
+                      if ("groupId" in value && typeof value.groupId === "string")
+                        p.workspace.moveGroup(value.groupId, group().group!.id);
+                    }}
+                    dragValue={
+                      group().group
+                        ? { groupId: group().group!.id, workspaceKey: p.workspace.key }
+                        : undefined
+                    }
                     accessibilityState={{ expanded: !closed() }}
                     onPress={toggle}
                     style={{
@@ -1152,8 +1458,16 @@ export function Sidebar(p: {
                       cursor: "pointer",
                     }}
                   >
-                    <Text style={{ fontSize: 12, fontWeight: 600, color: c().railMuted }}>
-                      {t(`section.${group().section}`)}
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 600,
+                        color: c().railMuted,
+                        flexShrink: 1,
+                        numberOfLines: 1,
+                      }}
+                    >
+                      {group().group?.name ?? t(`section.${group().section as SidebarSection}`)}
                     </Text>
                     <View style={{ rotate: closed() ? "0deg" : "90deg", ...springTransform() }}>
                       <Icon name="right" size={14} color={c().railMuted} />
@@ -1196,6 +1510,11 @@ export function Sidebar(p: {
                             onPress={() => p.choose(room().id)}
                             onMouseEnter={() => hovered.set(true)}
                             onMouseLeave={() => hovered.set(false)}
+                            dragValue={
+                              p.workspace.groups().length
+                                ? { roomId: room().id, workspaceKey: p.workspace.key }
+                                : undefined
+                            }
                             onContextMenu={(e) => openRoomMenu(room(), e.pagePosition)}
                             testID={"room-" + room().id}
                             accessibilityState={{ selected: active() }}
@@ -1276,12 +1595,7 @@ export function Sidebar(p: {
                                 <Text style={{ fontSize: 11, color: c().railMuted, numberOfLines: 1 }}>
                                   {[
                                     room().lastMessageText,
-                                    room().lastMessageTime
-                                      ? new Date(room().lastMessageTime!).toLocaleTimeString([], {
-                                          hour: "2-digit",
-                                          minute: "2-digit",
-                                        })
-                                      : "",
+                                    room().lastMessageTime ? formatLocalTime(room().lastMessageTime!) : "",
                                   ]
                                     .filter(Boolean)
                                     .join(" · ")}
@@ -1479,7 +1793,15 @@ export function Sidebar(p: {
             active={p.workspace.status() === "connecting" || p.workspace.status() === "reconnecting"}
           />
           <Text style={{ color: c().railText, fontSize: 12, numberOfLines: 1, flex: 1 }}>
-            {p.workspace.me.name + "  ·  " + t(`status.${p.workspace.status()}`)}
+            {p.workspace.me.name +
+              "  ·  " +
+              (p.workspace.disconnectCause()
+                ? t(
+                    p.workspace.disconnectCause() === "server"
+                      ? "error.serverRejected"
+                      : "error.reconnectFailed",
+                  )
+                : t(`status.${p.workspace.status()}`))}
           </Text>
         </View>
       </View>
@@ -1491,14 +1813,21 @@ export function SignIn(p: {
   theme: Theme;
   selectLanguage: (language: Language) => void;
   initial: string;
+  initialUsername?: string;
   connected: (w: Workspace) => void;
   cancel?: () => void;
 }) {
   const address = signal(p.initial);
+  const usingLink = signal(false),
+    oneTime = signal("");
   effect(() => {
-    if (p.initial) address.set(p.initial);
+    if (p.initial) {
+      address.set(p.initial);
+      oneTime.set("");
+      usingLink.set(false);
+    }
   });
-  const user = signal("");
+  const user = signal(p.initialUsername ?? "");
   const password = signal("");
   const twoFactor = signal<"totp" | "email" | null>(null);
   const code = signal("");
@@ -1511,6 +1840,19 @@ export function SignIn(p: {
   const authMode = signal<"login" | "register" | "forgot">("login");
   const regName = signal("");
   const regEmail = signal("");
+  const invite = signal(""),
+    regReason = signal("");
+  const custom = signal<Record<string, string>>({});
+  const destination = signal("");
+  const addresses = signal<WorkspaceAddress[]>([]),
+    preview = signal<WorkspaceAddress[]>([]);
+  let metadataRequest = 0;
+  const setup = signal<AccountSetupRequired | null>(null),
+    setupName = signal(""),
+    newPassword = signal(""),
+    confirmPassword = signal("");
+  const proof = signal(""),
+    method = signal<VerificationMethod | null>(null);
   const authInfo = signal("");
   const publicMeta = signal<PublicWorkspaceMeta | null>(null);
   const legalModal = signal<{ title: string; body: string } | null>(null);
@@ -1523,6 +1865,120 @@ export function SignIn(p: {
   let username: InputRef | undefined;
   let secret: InputRef | undefined;
   let cancelled = false;
+  void workspaceAddresses().then((entries) => {
+    if (!cancelled) addresses.set(entries);
+  });
+  function clearSetup() {
+    const pending = setup();
+    setup.set(null);
+    newPassword.set("");
+    confirmPassword.set("");
+    setupName.set("");
+    proof.set("");
+    method.set(null);
+    if (pending) void pending.client.logout().catch(() => {});
+  }
+  function changeAddress(value: string) {
+    ++metadataRequest;
+    oneTime.set("");
+    usingLink.set(false);
+    address.set(value);
+    ssoChecked.set(false);
+    ssoProviders.set([]);
+    ssoBase.set("");
+    publicMeta.set(null);
+    legalModal.set(null);
+    ssoLoading.set(false);
+    authInfo.set("");
+    error.set(null);
+    destination.set("");
+    invite.set("");
+    regReason.set("");
+    custom.set({});
+    password.set("");
+    code.set("");
+    twoFactor.set(null);
+  }
+  async function importAddresses() {
+    if (busy()) return;
+    busy.set(true);
+    error.set(null);
+    try {
+      const [item] = await Picker.pickFiles({
+        filters: [{ name: "JSON", extensions: ["json"] }],
+        maxSize: 1024 * 1024,
+      });
+      if (cancelled || !item) return;
+      if (!item.file) throw new RequestError(0, "error.fileRead");
+      const entries = parseWorkspaceAddresses(await item.file.text());
+      if (!entries.length) throw new RequestError(0, "error.addressImport");
+      if (!cancelled) preview.set(entries);
+    } catch (e) {
+      if (!cancelled) error.set(reason(e));
+    } finally {
+      if (!cancelled) busy.set(false);
+    }
+  }
+  async function saveAddresses(entries: WorkspaceAddress[]) {
+    if (busy()) return;
+    busy.set(true);
+    try {
+      const clean = parseWorkspaceAddresses(JSON.stringify(entries));
+      await saveWorkspaceAddresses(clean);
+      if (!cancelled) {
+        addresses.set(clean);
+        preview.set([]);
+      }
+    } catch {
+      if (!cancelled) error.set({ key: "error.saveLocal" });
+    } finally {
+      if (!cancelled) busy.set(false);
+    }
+  }
+  async function completeSetup() {
+    const pending = setup();
+    if (!pending || busy()) return;
+    const changePassword = pending.identity.requirePasswordChange;
+    if (changePassword && (!newPassword() || newPassword() !== confirmPassword()))
+      return error.set({ key: "error.passwordMismatch" });
+    if (!changePassword && !setupName().trim()) return;
+    const verification = method();
+    if (verification && !proof()) return;
+    busy.set(true);
+    error.set(null);
+    try {
+      await pending.client.updateInfo(
+        changePassword ? { newPassword: newPassword() } : { username: setupName().trim() },
+        verification ? { method: verification, code: proof() } : undefined,
+      );
+      if (cancelled) return;
+      const workspace = await Workspace.finishSetup(pending.client);
+      if (cancelled) {
+        workspace.close();
+        return;
+      }
+      setup.set(null);
+      clearSetup();
+      p.connected(workspace);
+    } catch (e) {
+      if (cancelled) return;
+      if (e instanceof AccountSetupRequired) {
+        setup.set(e);
+        method.set(null);
+        newPassword.set("");
+        confirmPassword.set("");
+      } else if (e instanceof RequestError && e.challenge) {
+        method.set(e.challenge);
+        if (verification) error.set(reason(e));
+      } else {
+        if (e instanceof RequestError && e.status === 401) clearSetup();
+        error.set(reason(e));
+      }
+      proof.set("");
+    } finally {
+      if (!cancelled) busy.set(false);
+    }
+  }
   useDismiss(
     () => !!legalModal(),
     () => legalModal.set(null),
@@ -1530,20 +1986,52 @@ export function SignIn(p: {
   );
   cleanup(() => {
     cancelled = true;
+    clearSetup();
     password.set("");
     code.set("");
+    oneTime.set("");
   });
   function switchAuthMode(next: "login" | "register" | "forgot") {
     batch(() => {
+      oneTime.set("");
+      usingLink.set(false);
       authMode.set(next);
+      password.set("");
+      invite.set("");
+      custom.set({});
+      regReason.set("");
+      destination.set("");
+      if (next === "register" && !publicMeta()) void checkSso();
       error.set(null);
       authInfo.set("");
     });
   }
   const disabled = () =>
-    busy() || !address().trim() || !user().trim() || !password() || (twoFactor() !== null && !code().trim());
+    busy() ||
+    !!destination() ||
+    !!setup() ||
+    !address().trim() ||
+    !user().trim() ||
+    !password() ||
+    (twoFactor() !== null && !code().trim());
   const registerDisabled = () =>
-    busy() || !address().trim() || !regName().trim() || !user().trim() || !regEmail().trim() || !password();
+    busy() ||
+    ssoLoading() ||
+    !address().trim() ||
+    !regName().trim() ||
+    !user().trim() ||
+    !regEmail().trim() ||
+    !password() ||
+    publicMeta()?.registrationForm === "Disabled" ||
+    (publicMeta()?.registrationForm === "Secret URL" && !invite().trim()) ||
+    !!publicMeta()?.customFields.some((field) => {
+      const value = custom()[field.key]?.trim() || "";
+      return (
+        (!value && field.required) ||
+        (!!value && (value.length < field.min || (!!field.max && value.length > field.max))) ||
+        (!!field.options.length && !field.options.includes(value))
+      );
+    });
   const forgotDisabled = () => busy() || !address().trim() || !regEmail().trim();
 
   function cancelTwoFactor() {
@@ -1556,8 +2044,38 @@ export function SignIn(p: {
     });
   }
 
+  async function submitLink() {
+    if (busy() || !usingLink() || !address().trim()) return;
+    const link = parseLoginLink(oneTime(), address());
+    if (!link) {
+      error.set({ key: "error.invalidLoginLink" });
+      return;
+    }
+    error.set(null);
+    busy.set(true);
+    oneTime.set("");
+    try {
+      const workspace = await Workspace.signInWithLink(address(), link);
+      if (cancelled) {
+        workspace.close();
+        await workspace.client.logout();
+        return;
+      }
+      p.connected(workspace);
+    } catch (e) {
+      if (!cancelled) {
+        if (e instanceof AccountSetupRequired) {
+          usingLink.set(false);
+          setup.set(e);
+        } else error.set(e instanceof WorkspaceDestination ? { key: "error.invalidLoginLink" } : reason(e));
+      }
+    } finally {
+      busy.set(false);
+    }
+  }
+
   async function login() {
-    if (disabled()) return;
+    if (disabled() || usingLink()) return;
     busy.set(true);
     error.set(null);
     let keepSecretFor2FA = false;
@@ -1581,7 +2099,9 @@ export function SignIn(p: {
       }
     } catch (e) {
       if (!cancelled) {
-        if (e instanceof RequestError && (e.challenge === "totp" || e.challenge === "email")) {
+        if (e instanceof WorkspaceDestination) destination.set(e.base);
+        else if (e instanceof AccountSetupRequired) setup.set(e);
+        else if (e instanceof RequestError && (e.challenge === "totp" || e.challenge === "email")) {
           keepSecretFor2FA = true;
           const alreadyPrompted = twoFactor() !== null;
           batch(() => {
@@ -1623,6 +2143,7 @@ export function SignIn(p: {
 
   async function checkSso() {
     if (ssoLoading() || !address().trim()) return;
+    const request = ++metadataRequest;
     ssoLoading.set(true);
     error.set(null);
     try {
@@ -1632,7 +2153,7 @@ export function SignIn(p: {
         client.oauthProviders().catch(() => []),
         client.publicSettings().catch(() => null),
       ]);
-      if (!cancelled) {
+      if (!cancelled && request === metadataRequest) {
         batch(() => {
           ssoBase.set(base);
           ssoProviders.set(list);
@@ -1643,33 +2164,44 @@ export function SignIn(p: {
     } catch (e) {
       if (!cancelled) error.set(reason(e));
     } finally {
-      if (!cancelled) ssoLoading.set(false);
+      if (!cancelled && request === metadataRequest) ssoLoading.set(false);
     }
   }
 
   async function submitRegister() {
-    if (
-      busy() ||
-      !address().trim() ||
-      !regName().trim() ||
-      !user().trim() ||
-      !regEmail().trim() ||
-      !password()
-    )
-      return;
+    if (registerDisabled()) return;
     busy.set(true);
     error.set(null);
     authInfo.set("");
     try {
       const client = new Client(workspaceURL(address()));
-      await client.registerUser({
+      const meta = publicMeta();
+      const result = await client.registerUser({
         name: regName().trim(),
         username: user().trim(),
         email: regEmail().trim(),
         pass: password(),
+        ...(invite().trim() ? { secret: invite().trim() } : {}),
+        ...(regReason().trim() ? { reason: regReason().trim() } : {}),
+        ...(meta?.customFields.length
+          ? {
+              customFields: Object.fromEntries(
+                meta.customFields.map((f) => [f.key, custom()[f.key]?.trim() || ""]),
+              ),
+            }
+          : {}),
       });
       if (!cancelled) {
-        authInfo.set(t("login.registered"));
+        const approve = result.user?.active === false || meta?.approval;
+        const verify = meta?.verification && !result.user?.emails?.some((mail) => mail.verified);
+        authInfo.set(
+          [approve ? t("login.approve") : "", verify ? t("login.verify") : ""].filter(Boolean).join(" ") ||
+            t("login.registered"),
+        );
+        invite.set("");
+        password.set("");
+        custom.set({});
+        regReason.set("");
         regName.set("");
         regEmail.set("");
         authMode.set("login");
@@ -1784,16 +2316,12 @@ export function SignIn(p: {
           <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("login.address")}</Text>
           <Input
             value={address()}
-            onChange={(e) => {
-              address.set(e.value);
-              ssoChecked.set(false);
-              ssoProviders.set([]);
-            }}
+            onChange={(e) => changeAddress(e.value)}
             testID="server"
             accessibilityLabel={t("login.address")}
             placeholder="https://chat.example.com"
             autoFocus
-            readonly={busy() || twoFactor() !== null}
+            readonly={busy() || twoFactor() !== null || !!setup()}
             autoCapitalize="none"
             autoCorrect={false}
             onSubmit={() => {
@@ -1803,7 +2331,157 @@ export function SignIn(p: {
             style={field()}
             focusStyle={{ borderColor: c().accent }}
           />
+          <If when={destination()}>
+            <Text style={{ fontSize: 13, color: c().ink }}>{t("login.siteChanged")}</Text>
+            <Text testID="destination-url" style={{ fontSize: 14, fontWeight: 600, color: c().ink }}>
+              {destination()}
+            </Text>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <Action
+                id="destination-confirm"
+                primary
+                label={t("login.confirmSite")}
+                action={() => changeAddress(destination())}
+              />
+              <Action label={t("message.cancel")} action={() => destination.set("")} />
+            </View>
+          </If>
+          <If when={setup()}>
+            {(pending) => (
+              <View style={{ gap: 8 }}>
+                <Text style={{ fontSize: 14, color: c().ink }}>
+                  {t(pending().identity.requirePasswordChange ? "login.changeRequired" : "login.userSetup")}
+                </Text>
+                <If
+                  when={pending().identity.requirePasswordChange}
+                  else={
+                    <Input
+                      testID="setup-name"
+                      placeholder={t("login.user")}
+                      value={setupName()}
+                      onChange={({ value }) => setupName.set(value)}
+                      readonly={busy()}
+                      style={field()}
+                    />
+                  }
+                >
+                  <Input
+                    testID="setup-password"
+                    masked
+                    autoComplete="off"
+                    placeholder={t("account.newPassword")}
+                    value={newPassword()}
+                    onChange={({ value }) => newPassword.set(value)}
+                    readonly={busy()}
+                    style={field()}
+                  />
+                  <Input
+                    testID="setup-confirm"
+                    masked
+                    autoComplete="off"
+                    placeholder={t("account.confirm")}
+                    value={confirmPassword()}
+                    onChange={({ value }) => confirmPassword.set(value)}
+                    readonly={busy()}
+                    style={field()}
+                  />
+                </If>
+                <If when={method()}>
+                  <Input
+                    testID="setup-proof"
+                    masked
+                    autoComplete="off"
+                    placeholder={t(method() === "password" ? "login.password" : "login.twoFactorCode")}
+                    value={proof()}
+                    onChange={({ value }) => proof.set(value)}
+                    readonly={busy()}
+                    style={field()}
+                  />
+                </If>
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <Action
+                    id="setup-finish"
+                    primary
+                    label={t("security.confirm")}
+                    disabled={busy()}
+                    action={() => void completeSetup()}
+                  />
+                  <Action
+                    id="setup-cancel"
+                    label={t("message.cancel")}
+                    disabled={busy()}
+                    action={() => {
+                      clearSetup();
+                      error.set(null);
+                    }}
+                  />
+                </View>
+              </View>
+            )}
+          </If>
           <If when={twoFactor() === null && authMode() === "register"}>
+            <If when={publicMeta()?.registrationForm === "Disabled"}>
+              <Text style={{ color: c().muted, fontSize: 13 }}>{t("login.registrationDisabled")}</Text>
+            </If>
+            <If when={publicMeta()?.registrationForm === "Secret URL" || !publicMeta()?.registrationForm}>
+              <Input
+                testID="register-invite"
+                masked
+                autoComplete="off"
+                placeholder={t("login.secret")}
+                value={invite()}
+                onChange={({ value }) => invite.set(value)}
+                readonly={busy()}
+                style={field()}
+              />
+            </If>
+            <If when={publicMeta()?.approval}>
+              <Input
+                testID="register-reason"
+                placeholder={t("login.reason")}
+                value={regReason()}
+                onChange={({ value }) => regReason.set(value)}
+                readonly={busy()}
+                style={field()}
+              />
+            </If>
+            <Each of={publicMeta()?.customFields || []} key={(f) => f.key}>
+              {(f) => (
+                <View style={{ gap: 6 }}>
+                  <Text style={{ color: c().text, fontSize: 13 }}>
+                    {f().label}
+                    {f().required ? " *" : ""}
+                  </Text>
+                  <If
+                    when={f().options.length}
+                    else={
+                      <Input
+                        testID={"register-custom-" + f().key}
+                        accessibilityLabel={f().label}
+                        readonly={busy()}
+                        value={custom()[f().key] || ""}
+                        onChange={({ value }) => custom.set({ ...custom(), [f().key]: value })}
+                        style={field()}
+                      />
+                    }
+                  >
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                      <Each of={f().options} key={(option) => option}>
+                        {(option) => (
+                          <Action
+                            id={"register-option-" + f().key + "-" + option()}
+                            disabled={busy()}
+                            primary={custom()[f().key] === option()}
+                            label={option()}
+                            action={() => custom.set({ ...custom(), [f().key]: option() })}
+                          />
+                        )}
+                      </Each>
+                    </View>
+                  </If>
+                </View>
+              )}
+            </Each>
             <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("account.name")}</Text>
             <Input
               testID="register-name"
@@ -1839,7 +2517,37 @@ export function SignIn(p: {
               style={field()}
             />
           </If>
-          <If when={twoFactor() === null && authMode() !== "forgot"}>
+          <If when={usingLink()}>
+            <Text style={{ fontSize: 13, color: c().text }}>{t("login.linkPrompt")}</Text>
+            <Input
+              testID="login-link-input"
+              masked
+              value={oneTime()}
+              onChange={(e) => oneTime.set(e.value)}
+              readonly={busy()}
+              autoCorrect={false}
+              autoCapitalize="none"
+              accessibilityLabel={t("login.loginLink")}
+              style={field()}
+            />
+            <Text style={{ fontSize: 13, color: c().text }}>{t("login.linkSite", { site: address() })}</Text>
+            <View style={{ flexDirection: "row", gap: 6 }}>
+              <Action
+                id="login-link-confirm"
+                primary
+                label={t("security.confirm")}
+                action={() => void submitLink()}
+                disabled={busy() || !oneTime().trim()}
+              />
+              <Action
+                id="login-link-cancel"
+                label={t("message.cancel")}
+                disabled={busy()}
+                action={() => switchAuthMode("login")}
+              />
+            </View>
+          </If>
+          <If when={!usingLink() && !setup() && twoFactor() === null && authMode() !== "forgot"}>
             <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("login.user")}</Text>
             <Input
               ref={(node) => {
@@ -1938,38 +2646,111 @@ export function SignIn(p: {
               {noticeText(error())}
             </Text>
           </If>
-          <If
-            when={authMode() === "login"}
-            else={
-              <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
-                <Action label={t("login.back")} disabled={busy()} action={() => switchAuthMode("login")} />
+          <If when={!setup() && !usingLink()}>
+            <If
+              when={authMode() === "login"}
+              else={
+                <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
+                  <Action label={t("login.back")} disabled={busy()} action={() => switchAuthMode("login")} />
+                  <Action
+                    id={authMode() === "register" ? "register-submit" : "forgot-submit"}
+                    primary
+                    disabled={authMode() === "register" ? registerDisabled() : forgotDisabled()}
+                    label={t(authMode() === "register" ? "login.register" : "login.sendReset")}
+                    action={() => void (authMode() === "register" ? submitRegister() : submitForgot())}
+                  />
+                </View>
+              }
+            >
+              <Action
+                id="connect"
+                primary
+                label={
+                  busy()
+                    ? t("login.signingIn")
+                    : twoFactor() !== null
+                      ? t("login.verifyLogin")
+                      : t("login.signIn")
+                }
+                disabled={disabled()}
+                action={login}
+              />
+            </If>
+          </If>
+          <If when={!usingLink() && !setup() && twoFactor() === null && authMode() === "login"}>
+            <If when={publicMeta()?.ldap}>
+              <Text style={{ color: c().muted, fontSize: 13 }}>{t("login.ldap")}</Text>
+            </If>
+            <If when={preview().length}>
+              <Each of={preview()} key={(entry) => entry.url}>
+                {(entry) => (
+                  <Text style={{ fontSize: 12, color: c().ink }}>
+                    {entry().title} · {entry().url}
+                  </Text>
+                )}
+              </Each>
+              <View style={{ flexDirection: "row", gap: 6 }}>
                 <Action
-                  id={authMode() === "register" ? "register-submit" : "forgot-submit"}
+                  id="addresses-save"
                   primary
-                  disabled={authMode() === "register" ? registerDisabled() : forgotDisabled()}
-                  label={t(authMode() === "register" ? "login.register" : "login.sendReset")}
-                  action={() => void (authMode() === "register" ? submitRegister() : submitForgot())}
+                  label={t("login.saveSites")}
+                  disabled={busy()}
+                  action={() => void saveAddresses([...addresses(), ...preview()])}
                 />
+                <Action label={t("message.cancel")} disabled={busy()} action={() => preview.set([])} />
               </View>
+            </If>
+            <Each of={addresses()} key={(entry) => entry.url}>
+              {(entry, index) => (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <View
+                    role="button"
+                    testID={"address-select-" + index()}
+                    onPress={() => {
+                      if (!busy()) changeAddress(entry().url);
+                    }}
+                    style={{ flex: 1, minWidth: 0, cursor: "pointer", padding: 6, borderRadius: 6 }}
+                    hoverStyle={{ backgroundColor: c().hover }}
+                  >
+                    <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
+                      {entry().title}
+                    </Text>
+                    <Text style={{ fontSize: 12, color: c().muted }}>{entry().url}</Text>
+                  </View>
+                  <Action
+                    id={"address-remove-" + index()}
+                    label={t("login.forgetSite")}
+                    disabled={busy()}
+                    action={() => void saveAddresses(addresses().filter((site) => site.url !== entry().url))}
+                  />
+                </View>
+              )}
+            </Each>
+            <View style={{ flexDirection: "row" }}>
+              <Action
+                id="addresses-import"
+                label={t("login.importSites")}
+                disabled={busy()}
+                action={() => void importAddresses()}
+              />
+            </View>
+          </If>
+          <If
+            when={
+              !usingLink() && !setup() && twoFactor() === null && authMode() === "login" && address().trim()
             }
           >
-            <Action
-              id="connect"
-              primary
-              label={
-                busy()
-                  ? t("login.signingIn")
-                  : twoFactor() !== null
-                    ? t("login.verifyLogin")
-                    : t("login.signIn")
-              }
-              disabled={disabled()}
-              action={login}
-            />
-          </If>
-          <If when={twoFactor() === null && authMode() === "login" && address().trim()}>
             <View style={{ gap: 8, paddingTop: 4 }}>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                <Action
+                  id="open-login-link"
+                  label={t("login.loginLink")}
+                  disabled={busy() || ssoLoading()}
+                  action={() => {
+                    switchAuthMode("login");
+                    usingLink.set(true);
+                  }}
+                />
                 <Action
                   id="check-sso"
                   label={t("login.checkSso")}

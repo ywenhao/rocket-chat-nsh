@@ -13,7 +13,7 @@ An unofficial desktop client for [Rocket.Chat](https://www.rocket.chat/). It dra
 
 ## Try it
 
-To run from source, install Node.js 24.x (24.15 or later), pnpm 12.29.0 and [NSH 0.10.0](https://github.com/longbridge/nsh/releases/tag/v0.10.0) for Linux, macOS or Windows. Run these commands in the repository root.
+Install pnpm 12.29.0 and [NSH 0.10.1](https://github.com/longbridge/nsh/releases/tag/v0.10.1) for Linux, macOS or Windows. Run these commands in the repository root. pnpm downloads Node.js 26.15.1 for project scripts if needed.
 
 ```sh
 nsh --version
@@ -23,12 +23,15 @@ nsh run
 
 On first launch the app opens directly to the **workspace sign-in** screen with no mock demo workspace.
 
-1. Enter a trusted Rocket.Chat base URL, including any deployment subpath, and sign in with your username or email and password (supports offline status detection, TOTP & email 2FA challenges, public registration, password recovery, workspace legal documents and external SSO/OAuth discovery; use **+** in the tab bar to add more workspaces or accounts, or right-click a workspace tab to copy URL, reconnect, clear cache, reorder or remove). Both HTTPS (default when scheme is omitted) and HTTP (e.g. intranet deployments) are supported.
-2. Switch workspaces in the tab bar, or open `rocketchat://` and `https://go.rocket.chat/` deep links (unknown hosts prompt for confirmation). Click **+** in the toolbar to start a 1:1 or group DM, create a public/private/read-only channel or team, or preview and join directory channels; click the Directory button to search channels, users and teams across the workspace. Use the sidebar **Unread only** filter and optional extended last-message/timestamp previews, star rooms to pin them to Favorites, or manage Room Files, Mentions, Discussions, Meeting History, Team Channels, Room Settings (invites, auto-translate, 2-step history prune, delete & notifications), Hide and Leave from Room Info.
-3. Press Enter to send and Shift+Enter to add a line. Type `@`, `#` or `/` for member, `@all`/`@here`, channel and slash-command autocomplete. Search workspace custom emojis and recent emojis in the picker. Attach one or more files up to 16 MiB via the paperclip, clipboard image paste or drag-and-drop. Failed network sends queue safely for lossless retry with the original message ID.
+1. Enter a trusted Rocket.Chat base URL, including any deployment subpath, and sign in with your username or email and password (supports offline status detection, TOTP & email 2FA challenges, public and invitation registration, required profile fields, first-login password changes, password recovery, workspace legal documents and external SSO/OAuth discovery; use **+** in the tab bar to add more workspaces or accounts, or right-click a workspace tab to copy URL, reconnect, clear cache, reorder or remove). Both HTTPS (default when scheme is omitted) and HTTP (e.g. intranet deployments) are supported.
+2. Switch workspaces in the tab bar or workspace sidebar, reorder them by dragging, import their addresses from JSON, or open `rocketchat://` and `https://go.rocket.chat/` deep links (unknown hosts prompt for confirmation). Click **+** in the toolbar to start a 1:1 or group DM, create a public/private/read-only channel or team, or preview and join directory channels; click the Directory button to search channels, users and teams across the workspace. Create and reorder sidebar groups, enable last-message and timestamp previews, star rooms to pin them to Favorites, or manage Room Files, Mentions, Discussions, Meeting History, Team Channels, Room Settings (invites, auto-translate, 2-step history prune, delete & notifications), Hide and Leave from Room Info.
+3. Press Enter to send and Shift+Enter to add a line. Type `@`, `#` or `/` for member, `@all`/`@here`, channel and slash-command autocomplete. Search workspace custom emojis and recent emojis in the picker. Attach files via the paperclip, clipboard image paste or drag-and-drop. Rename each file and add a description before sending. Site restrictions apply up to the client limit of 16 MiB per file. Failed unencrypted text sends can retry with the original message ID.
 4. Use **Search workspace messages** next to the room search to search unencrypted conversations in the current workspace sidebar. Open a result to jump to its message or thread reply, then reopen the panel to return to the same results. Use Ctrl+K to find a room and Ctrl+F to search loaded messages (with Prev/Next navigation, Jump-to-Date, Back-to-Latest and one-click Server Search across full history). On macOS use Command. Hover over a message to react, quote, reply in a thread or DM, start a discussion, translate inline, forward, star, pin, copy text or permalink, mark unread, inspect read receipts, report, edit or delete. Click any member or author to open their profile card (DM, ignore, block).
+
+   In **Forward**, select several messages to quote in their original order. Public channels can forward to other writable rooms. Private groups, direct messages, discussions and support chats keep multi-message quotes in the original conversation. Encrypted rooms use single-message replies.
+
 5. In encrypted rooms, initialize or unlock Rocket.Chat 9.1 E2EE (standard EJSON `$binary` keys interoperable with official clients, legacy v2 unwrap, 150-bit recovery passphrases, `RSA-2048-OAEP` room keys, `rc.v2.aes-sha2` / `rc.v1.aes-sha2` messages) to decrypt and send messages natively, and lock or reset keys from Account Security at any time.
-6. The interface uses NSH 0.10.0 native UI-thread animations (`src/motion.tsx`): crisp modal/panel/popover entrances, error-shake feedback on login & E2EE passphrase mismatch, spring zoom in the image lightbox, animated typing dots, pulsing reconnect indicator, loading shimmers, collapsible group layout animations and smooth wheel scrolling, all automatically honoring the system `reduceMotion` setting.
+6. The interface uses NSH 0.10.1 native UI-thread animations (`src/motion.tsx`): crisp modal/panel/popover entrances, error-shake feedback on login & E2EE passphrase mismatch, spring zoom in the image lightbox, animated typing dots, pulsing reconnect indicator, loading shimmers, collapsible group layout animations and smooth wheel scrolling, all automatically honoring the system `reduceMotion` setting.
 
 ## Rich text
 
@@ -44,7 +47,9 @@ In direct messages, groups and channels, the line below the composer shows who i
 
 Preview a selected image in the composer before sending. In the timeline, the client reserves space using the image dimensions and shows a [blurred preview while loading](docs/image-loading-en.png) when available. The [loaded image](docs/image-loaded-en.png) replaces it in place. Click the filename or its chevron to collapse or expand the image, or click a failed preview to retry. The client honors account and workspace preferences for automatic loading and collapsed media.
 
-Previews support PNG, JPEG, GIF and WebP served directly by the workspace, up to 16 MiB per preview. The client prefers server-generated thumbnails and skips external images, redirects and encrypted messages. Click the thumbnail for a full-window preview with zoom and save controls. Use **Download** next to the filename to save the image directly, including when the thumbnail is collapsed. Audio and video attachments play natively with `AudioPlayer` and `<Video>`. Markdown and plain-text attachments open in a native GFM viewer with a raw source toggle. Authenticated downloads go to the Downloads folder and appear in the Downloads Manager (up to 8 MiB per file, with safe filenames, collision handling, and Open and Show in folder actions).
+Previews support PNG, JPEG, GIF and WebP served directly by the workspace, up to 16 MiB per preview. The client prefers server-generated thumbnails and skips external images, redirects and encrypted messages. Click the thumbnail for a full-window preview with zoom and save controls. **Download** next to the filename works even when the thumbnail is collapsed. Audio and video attachments play natively with `AudioPlayer` and `<Video>`. Markdown and plain-text attachments open in a native GFM viewer with a raw source toggle.
+
+**Download** and **Save As** open the system save dialog with the filename filled in. Choose a folder and optionally rename the file. Confirming starts the download (up to 8 MiB per file). The Downloads Manager lets you copy the path, open files within your home folder, and show them in the file manager.
 
 ## Export messages
 
@@ -58,17 +63,17 @@ Open **… → Export messages** at the top right of a conversation. The [export
 
 **Select all loaded** covers the messages already in the timeline. During a search it selects the matching messages. Switching methods clears the selection. Close the panel to return to your draft. A successful email request confirms submission. Delivery depends on the workspace mail service.
 
-Downloads are saved unencrypted in `~/Downloads/Rocket Chat NSH` or `~/下载/Rocket Chat NSH` on Chinese Linux desktops. Open the saved file, reveal it in your file manager or copy the path from the confirmation. NSH 0.10 limits each write to 8 MiB. Select fewer messages if a file exceeds the limit. Encrypted rooms are excluded until this client supports decryption.
+Choose where to save the unencrypted JSON or PDF in the system save dialog. The client splits exports over the NSH write limit of 8 MiB into batches and prompts for each file. Cancelling stops subsequent batches. The export panel shows the saved paths and any ranges too large to write. Encrypted rooms are excluded from export.
 
 ## Presence and account
 
-Click your avatar to open the [account menu](docs/account.png). Choose **Online**, **Away**, **Busy** or **Offline**, or use **Custom status** to set or clear a message. The tray submenu and the avatar menu share the current workspace’s presence. Choosing Offline keeps the chat connection active.
+Click your avatar to open the [account menu](docs/account.png). Choose **Online**, **Away**, **Busy** or **Offline**, or use **Custom status** to set a message, choose when it expires or clear it. The tray submenu and the avatar menu share the current workspace’s presence. Choosing Offline keeps the chat connection active.
 
 **Profile** and **Preferences** open a [settings dialog](docs/preferences.png). The conversation and draft stay in place. Automatic read receipts pause while the dialog is open.
 
 - **Profile** lets you edit your name, username, nickname, email and bio. Preview a local image, enter an HTTPS image URL or reset the avatar. Choose **Save avatar** to apply the change. Local PNG, JPEG, GIF and WebP images can be up to 8 MiB, subject to workspace limits.
-- **Security** lets you change your password (with current password digest, TOTP or email challenge), unlock/lock/reset E2EE keys, toggle Email 2FA, inspect/revoke active sessions and create/revoke Personal Access Tokens.
-- **Preferences** includes search filtering, language, appearance, message density (comfortable/compact), extended sidebar preview, font scaling, tray indicators, desktop notifications, idle auto-away, Launch at Login, window placement reset, offline cache clearing, server account preference sync (`users.getPreferences` / `setPreferences`), plus quick access to the **Downloads Manager**, **Diagnostics & Updates** (sanitized logs, server compatibility, in-app updates) and the role-gated **Admin & Omnichannel Console** (overview, users, rooms, settings, invites, moderation reports, and livechat agent controls). **Sign out** in the avatar menu ends the current account session.
+- **Security** lets you change your password (with current password digest, TOTP or email challenge), unlock/lock/reset E2EE keys, manage email and authenticator two-factor authentication and recovery codes, inspect/revoke active sessions and create/revoke Personal Access Tokens.
+- **Preferences** includes search filtering, language, appearance, message density (comfortable/compact), extended sidebar preview, font scaling, tray indicators, desktop notifications, idle auto-away, Launch at Login, window placement reset, offline cache clearing, server account preference sync (`users.getPreferences` / `setPreferences`), plus quick access to the **Downloads Manager**, **Diagnostics & Updates** (sanitized logs, server compatibility, in-app updates) and the role-gated **Admin & Omnichannel Console** for users, rooms, permissions, data imports, email, moderation, contacts, conversations and canned replies. Audit and device management require the corresponding site licenses and permissions. **Sign out** in the avatar menu ends the current account session.
 
 Install the first updater-enabled release from GitHub Releases. In **Diagnostics & Updates → About & Updates**, choose **Check for updates**, then **Download update** and **Install and restart** for stable releases. Pre-releases and installations that NSH cannot replace use the GitHub release page for manual download.
 
@@ -97,7 +102,7 @@ Hover over the icon in the first three modes for the full unread total. The sett
 
 This implementation targets the Rocket.Chat 9.1 API. Workspace session tokens, last selected room, window placement, non-encrypted room/thread drafts, failed outgoing send queue and a bounded per-workspace cache of non-encrypted messages are stored in app-private storage (passwords, E2EE private keys and encrypted room content are never persisted to disk; offline restarts open cached rooms read-only until reconnected, and expired 401 tokens or **Sign out** clear credentials and local data immediately). Rocket.Chat 9.1 E2EE text messaging (`rc.v2.aes-sha2` / `rc.v1.aes-sha2`) works natively via WebCrypto. Encrypted attachments, native meeting participation and screen sharing, SIP calling, and Outlook EWS calendar sync remain pending. [Feature checklist and verification log](TODO.md)
 
-The app saves your last reading position separately for each room and account. After a restart, it loads the surrounding history when needed. On reconnect it catches up added, edited and deleted messages across multiple pages and refreshes unread counts for background rooms.
+The app deduplicates desktop alerts and stores their destinations per account so a notification can reopen the right conversation. It clears dismissed targets when messages are read, edited or deleted. The app saves your last reading position separately for each room and account. After a restart, it loads the surrounding history when needed. On reconnect it catches up added, edited and deleted messages across multiple pages and refreshes unread counts for background rooms.
 
 On Linux, the stock NSH development host loads GTK 4 and WebKitGTK 6 libraries even for a native-only interface. Fedora provides them as `gtk4`, `webkitgtk6.0` and `javascriptcoregtk6.0`. A trimmed Linux runner built by NSH with GTK development packages can omit the web engine. App code lives in TS and TSX files.
 
@@ -112,14 +117,14 @@ pnpm test
 pnpm build
 ```
 
-| Command                             | Purpose                                                                                            |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `pnpm run check`                    | Run the same read-only quality checks as CI.                                                       |
-| `pnpm typecheck`                    | Generate NSH declarations, check the app and tests, then type-check the Node icon tool separately. |
-| `pnpm lint` / `pnpm lint:fix`       | Run type-aware Oxlint or apply safe fixes.                                                         |
-| `pnpm format:check` / `pnpm format` | Check formatting with Oxfmt or format files in place.                                              |
-| `pnpm icons:check` / `pnpm icons`   | Verify or regenerate the PNGs referenced by [nsh.json](nsh.json).                                  |
-| `pnpm release`                      | Bump `package.json` and `nsh.json` via `bumpp`, run checks, commit, create a `v*` tag and push.    |
+| Command                             | Purpose                                                                                         |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `pnpm run check`                    | Run the same read-only quality checks as CI.                                                    |
+| `pnpm typecheck`                    | Generate NSH declarations, then use TSRS to check the app, tests, and Node scripts.             |
+| `pnpm lint` / `pnpm lint:fix`       | Run type-aware Oxlint with TSRS or apply safe fixes.                                            |
+| `pnpm format:check` / `pnpm format` | Check formatting with Oxfmt or format files in place.                                           |
+| `pnpm icons:check` / `pnpm icons`   | Verify or regenerate the PNGs referenced by [nsh.json](nsh.json).                               |
+| `pnpm release`                      | Bump `package.json` and `nsh.json` via `bumpp`, run checks, commit, create a `v*` tag and push. |
 
 Run `pnpm typecheck` on a new checkout before using standalone linting or editor diagnostics. NSH generates its local type declarations under `.nsh/`. [EditorConfig](.editorconfig) and [Git attributes](.gitattributes) keep text files consistent across systems.
 

@@ -1,3 +1,4 @@
+import { savePreference } from "./preferences";
 import { colorScheme, setColorScheme, signal, Storage } from "nsh";
 import type { Presence } from "./protocol";
 
@@ -88,17 +89,18 @@ export function useAppearance() {
     preference.set(mode);
     setColorScheme(mode);
   }
-  void Storage.getItem("appearance")
+  const ready = Storage.getItem("appearance")
     .then((value) => {
       if (!selected && (value === "light" || value === "dark" || value === "system")) apply(value);
     })
     .catch(() => {});
   return {
     preference,
+    ready,
     select(mode: Appearance) {
       selected = true;
       apply(mode);
-      void Storage.setItem("appearance", mode).catch(() => {});
+      savePreference("appearance", mode);
     },
   };
 }

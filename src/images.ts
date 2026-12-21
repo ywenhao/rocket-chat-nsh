@@ -1,4 +1,19 @@
+import { localNumber } from "./language";
 export const maxAttachmentBytes = 16 * 1024 * 1024;
+
+export function allowedUploadType(type: string, allow = "", block = "") {
+  const mime = type.toLowerCase().split(";")[0].trim();
+  const family = mime.split("/")[0] + "/*";
+  const matches = (list: string) =>
+    list
+      .toLowerCase()
+      .split(",")
+      .some((item) => {
+        const rule = item.trim();
+        return rule === "*" || (!!mime && (rule === mime || rule === family));
+      });
+  return !matches(block) && (!allow.trim() || matches(allow));
+}
 
 export interface WireFile {
   _id?: string;
@@ -8,6 +23,15 @@ export interface WireFile {
 }
 
 export interface WireAttachment {
+  actions?: {
+    type?: string;
+    text?: string;
+    url?: string;
+    msg?: string;
+    msgId?: string;
+    msg_in_chat_window?: boolean;
+    msg_processing_type?: string;
+  }[];
   type?: string;
   ts?: string | number | { $date: number };
   title?: string;
@@ -162,6 +186,16 @@ function isControlOrBidi(cp: number) {
   );
 }
 
+export function validUploadName(name: string) {
+  return (
+    !!name &&
+    name !== "." &&
+    name !== ".." &&
+    !/[\\/]/.test(name) &&
+    !Array.from(name).some((ch) => isControlOrBidi(ch.codePointAt(0)!))
+  );
+}
+
 export function safeFileName(raw: string) {
   const leaf =
     raw
@@ -192,9 +226,9 @@ export function safeFileName(raw: string) {
 
 export function formatBytes(bytes?: number) {
   if (!bytes || !Number.isFinite(bytes) || bytes < 0) return "";
-  if (bytes < 1024) return bytes + " B";
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
-  return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+  if (bytes < 1024) return localNumber(bytes) + " B";
+  if (bytes < 1024 * 1024) return localNumber(bytes / 1024, 1) + " KB";
+  return localNumber(bytes / (1024 * 1024), 1) + " MB";
 }
 
 // Rebuild only the workspace's file route. Never forward credentials to a URL
@@ -246,12 +280,17 @@ export async function readImage(response: Response, maxBytes = maxAttachmentByte
   return "data:" + type + ";base64," + Buffer.concat(chunks, size).toString("base64");
 }
 
-export async function readBinary(response: Response, maxBytes: number) {
+export async function readBinary(
+  response: Response,
+  maxBytes: number,
+  progress?: (received: number, total?: number) => void,
+) {
   if (!response.ok || !response.body) {
     await response.body?.cancel();
     throw new Error("Download failed");
   }
-  if (Number(response.headers.get("content-length")) > maxBytes) {
+  const length = Number(response.headers.get("content-length"));
+  if (length > maxBytes) {
     await response.body.cancel();
     throw new Error("TOO_LARGE");
   }
@@ -267,6 +306,9 @@ export async function readBinary(response: Response, maxBytes: number) {
       throw new Error("TOO_LARGE");
     }
     chunks.push(value);
+    progress?.(size, Number.isSafeInteger(length) && length > 0 ? length : undefined);
   }
+  if (length > 0 && !response.headers.get("content-encoding") && size !== length)
+    throw new Error("Truncated download");
   return new Uint8Array(Buffer.concat(chunks, size));
 }

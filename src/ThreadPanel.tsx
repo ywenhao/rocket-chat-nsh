@@ -1,3 +1,4 @@
+import { localStamp, formatLocalTime } from "./language";
 import {
   cleanup,
   Clipboard,
@@ -12,13 +13,14 @@ import {
   View,
   windowSize,
   type ScrollRef,
+  type InputRef,
 } from "nsh";
 import { Input, Popover, TextView } from "nsh/base";
 import { t } from "nsh/i18n";
 import { EmojiPicker, EmojiPickerButton, emojiPopupStyle } from "./EmojiPicker";
 import { panelWidth } from "./ExportPanel";
 import { FileAttachment, ImageAttachment } from "./ImageAttachment";
-import { imageURL, maxAttachmentBytes } from "./images";
+import { imageURL } from "./images";
 import { MessageInline } from "./MessageInline";
 import { colorTransition, panelMotion, TypingDots } from "./motion";
 import { copyableMessageText } from "./permissions";
@@ -31,10 +33,11 @@ import type { Workspace } from "./workspace";
 
 function formatShortTime(ts?: number) {
   if (!ts) return "";
-  return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return formatLocalTime(ts);
 }
 
 function ThreadBody(p: {
+  message: Message;
   text: string;
   mentions?: Message["mentions"];
   w: Workspace;
@@ -49,6 +52,10 @@ function ThreadBody(p: {
   return (
     <TextView
       document={displayMessage(p.text)}
+      contextMenu={[{ id: "copy" }, { id: "copyLink" }, { id: "openLink" }]}
+      onTaskPress={
+        p.w.canEdit(p.message) ? (e) => void p.w.toggleTask(p.message, e.index, e.checked) : undefined
+      }
       links="report"
       onLinkPress={(e) => void open(e.url)}
       renderCustom={(node) => (
@@ -99,6 +106,7 @@ function ThreadReplyRow(p: {
   room: Room;
   reply: Message;
   focused?: boolean;
+  layout: (message: Message, y: number, height: number) => void;
   openUser?: (username: string) => void;
   onEdit: (m: Message) => void;
 }) {
@@ -131,6 +139,7 @@ function ThreadReplyRow(p: {
   return (
     <View
       testID={"thread-reply-" + p.reply.id}
+      onLayout={({ bounds }) => p.layout(p.reply, bounds.origin.y, bounds.size.height)}
       ref={(ref) => {
         if (p.focused) ref.reveal({ vertical: "nearest", animated: false });
       }}
@@ -171,7 +180,7 @@ function ThreadReplyRow(p: {
           <If when={p.reply.time}>
             <Text
               style={{ fontSize: 11, color: c().muted }}
-              tooltip={<Tip text={new Date(p.reply.time).toLocaleString()} />}
+              tooltip={<Tip text={localStamp(p.reply.time)} />}
             >
               {formatShortTime(p.reply.time) + (p.reply.edited ? " · " + t("message.edited") : "")}
             </Text>
@@ -179,6 +188,7 @@ function ThreadReplyRow(p: {
         </View>
         <If when={p.reply.text || (!p.reply.images?.length && !p.reply.files?.length)}>
           <ThreadBody
+            message={p.reply}
             text={p.reply.text || p.reply.attachment || t("message.system")}
             mentions={p.reply.mentions}
             w={p.w}
@@ -197,6 +207,7 @@ function ThreadReplyRow(p: {
                 return (
                   <View
                     role="button"
+                    testID={"thread-reaction-" + p.reply.id + "-" + r().emoji}
                     tooltip={<Tip text={r().emoji} />}
                     onPress={() => void p.w.react(p.reply, r().emoji)}
                     style={{
@@ -271,6 +282,7 @@ function ThreadReplyRow(p: {
               trigger={
                 <View
                   role="button"
+                  testID={"thread-react-" + p.reply.id}
                   tooltip={<Tip text={t("message.react")} />}
                   style={{
                     width: 24,
@@ -365,6 +377,8 @@ export function ThreadPanel(p: {
   onJumpRoot?: (id: string) => void;
   focusedReply?: string | null;
   openUser?: (username: string) => void;
+  canAutoRead: boolean;
+  focusTarget: (focus: () => void) => void;
 }) {
   const draft = signal("");
   const alsoSend = signal(false);
@@ -376,19 +390,86 @@ export function ThreadPanel(p: {
   const editingReply = signal<Message | null>(null);
   const savingEdit = signal(false);
   let threadScroll: ScrollRef | undefined;
+  let input: InputRef | undefined;
   let lastReplyCount = 0;
   let alive = true;
   let currentThreadId = "";
+  let atEnd = true;
+  let pendingPosition: ReturnType<Workspace["threadPosition"]>;
+  const rows = new Map<string, { y: number; height: number }>();
+  const viewportHeight = signal(0);
+  const scrollTop = signal(0);
+  const lastRow = signal<{ id: string; bottom: number } | null>(null);
+  const reading = signal(false);
+
+  // Subscriptions and replies can arrive in either order. Only acknowledge a
+  // thread once its final reply is actually visible in the foreground.
+  effect(() => {
+    const root = p.w.activeThread();
+    if (
+      !root ||
+      !p.canAutoRead ||
+      reading() ||
+      p.w.threadLoading() ||
+      p.w.threadHasMore() ||
+      p.w.cachedOffline() ||
+      p.w.status() === "expired" ||
+      p.w.error() ||
+      !p.room.unreadThreads?.includes(root.id)
+    )
+      return;
+    const last = p.w.threadItems().at(-1);
+    const row = lastRow();
+    if (
+      !last ||
+      last.tmid !== root.id ||
+      last.placeholder ||
+      !row ||
+      row.id !== last.id ||
+      (root.tlm && (last.time || 0) < root.tlm) ||
+      !viewportHeight() ||
+      row.bottom > scrollTop() + viewportHeight() + 1 ||
+      row.bottom <= scrollTop()
+    )
+      return;
+    reading.set(true);
+    void p.w.markThreadRead(root.id).finally(() => {
+      if (alive) reading.set(false);
+    });
+  });
+  function measureReply(reply: Message, y: number, height: number) {
+    if (!currentThreadId || reply.tmid !== currentThreadId) return;
+    rows.set(reply.id, { y, height });
+    if (p.w.threadItems().at(-1)?.id === reply.id) lastRow.set({ id: reply.id, bottom: y + height });
+    if (!pendingPosition || p.focusedReply || p.w.threadLoading()) return;
+    const anchor = pendingPosition;
+    if (anchor.messageId !== reply.id) return;
+    pendingPosition = undefined;
+    threadScroll?.scrollTo({ y: Math.max(0, y + anchor.offset), animated: false });
+  }
+  function storePosition(y: number) {
+    if (!currentThreadId || pendingPosition || p.w.threadLoading()) return;
+    const first = p.w.threadItems().find((m) => {
+      const row = rows.get(m.id);
+      return row && row.y + row.height > y && m.systemType !== "rm";
+    });
+    if (!first) return;
+    p.w.rememberThreadPosition(currentThreadId, {
+      messageId: first.id,
+      time: first.time,
+      offset: y - rows.get(first.id)!.y,
+    });
+  }
   const locked = () =>
     !p.w.canPost() || (p.room.encrypted && !p.w.roomKeyReady()) || p.w.threadSending() || savingEdit();
 
   const filteredThreads = computed(() => {
     const q = listSearch().trim().toLowerCase();
     const filter = listFilter();
-    const lastSeen = p.room.lastSeen ?? 0;
+    const unread = new Set(p.room.unreadThreads ?? []);
     return p.w.threadList().filter((item) => {
       if (filter === "following" && !(item.replies ?? []).includes(p.w.me.id)) return false;
-      if (filter === "unread" && (!item.tlm || item.tlm <= lastSeen)) return false;
+      if (filter === "unread" && !unread.has(item.id)) return false;
       if (!q) return true;
       return (
         item.text.toLowerCase().includes(q) ||
@@ -404,6 +485,11 @@ export function ThreadPanel(p: {
     if (nextId !== currentThreadId) {
       if (currentThreadId) p.w.publishThreadTyping(currentThreadId, false);
       currentThreadId = nextId;
+      rows.clear();
+      lastRow.set(null);
+      scrollTop.set(0);
+      pendingPosition = nextId && !p.focusedReply ? p.w.threadPosition(nextId) : undefined;
+      atEnd = !pendingPosition && !p.focusedReply;
       emojiOpen.set(false);
       editingReply.set(null);
       draft.set(root ? p.w.threadDraft(root.id) : "");
@@ -413,13 +499,29 @@ export function ThreadPanel(p: {
   });
 
   effect(() => {
-    const count = p.w.threadItems().length;
-    if (count > lastReplyCount && !p.focusedReply) {
+    const replies = p.w.threadItems();
+    if (p.w.threadLoading()) return;
+    if (pendingPosition && replies.length && !p.focusedReply) {
+      const anchor = pendingPosition;
+      const target =
+        replies.find((m) => m.id === anchor.messageId) ??
+        replies.find((m) => m.time >= anchor.time) ??
+        replies.at(-1)!;
+      pendingPosition = {
+        ...anchor,
+        messageId: target.id,
+        offset: target.id === anchor.messageId ? anchor.offset : 0,
+      };
+      const row = rows.get(target.id);
+      if (row) measureReply(target, row.y, row.height);
+    } else if (replies.length > lastReplyCount && atEnd && !p.focusedReply) {
+      const thread = currentThreadId;
       queueMicrotask(() => {
-        if (!p.focusedReply) threadScroll?.scrollToEnd?.({ animated: true });
+        if (alive && currentThreadId === thread && !p.focusedReply && atEnd)
+          threadScroll?.scrollToEnd?.({ animated: false });
       });
     }
-    lastReplyCount = count;
+    lastReplyCount = replies.length;
   });
 
   cleanup(() => {
@@ -461,8 +563,8 @@ export function ThreadPanel(p: {
 
   async function attachFile() {
     const root = p.w.activeThread();
-    if (!root || locked() || p.room.encrypted || editingReply()) return;
-    const picked = await Picker.pickFiles({ multiple: false, maxSize: maxAttachmentBytes }).catch(() => []);
+    if (!root || locked() || !p.w.uploadsEnabled() || editingReply()) return;
+    const picked = await Picker.pickFiles({ multiple: false, maxSize: p.w.uploadLimit() }).catch(() => []);
     const file = picked[0]?.file;
     if (!file || !alive || p.w.activeThread()?.id !== root.id || locked() || editingReply()) return;
     const caption = draft().trim();
@@ -606,6 +708,9 @@ export function ThreadPanel(p: {
                         }}
                       >
                         {t(`thread.filter_${tab()}`)}
+                        {tab() === "unread" && p.room.unreadThreads?.length
+                          ? ` (${p.room.unreadThreads.length})`
+                          : ""}
                       </Text>
                     </View>
                   )}
@@ -681,6 +786,37 @@ export function ThreadPanel(p: {
                       <Text style={{ fontSize: 13, color: c().text, numberOfLines: 2 }}>
                         {item().text || item().attachment || t("message.system")}
                       </Text>
+                      <View style={{ flexDirection: "row", gap: 5, alignItems: "center" }}>
+                        <Each of={(item().replies ?? []).slice(0, 4)} key={(id) => id}>
+                          {(id) => (
+                            <If when={p.w.threadParticipants()[id()]}>
+                              {(user) => (
+                                <View tooltip={<Tip text={user().name} />}>
+                                  <Avatar
+                                    name={user().name}
+                                    size={20}
+                                    src={id() === p.w.me.id ? p.w.avatar() : p.w.avatarOf(user().username)}
+                                  />
+                                </View>
+                              )}
+                            </If>
+                          )}
+                        </Each>
+                        <If when={(item().replies?.length ?? 0) > 4}>
+                          <Text style={{ fontSize: 11, color: c().muted }}>
+                            {t("thread.participants", { count: item().replies?.length ?? 0 })}
+                          </Text>
+                        </If>
+                        <View style={{ flex: 1 }} />
+                        <If when={p.room.unreadThreads?.includes(item().id)}>
+                          <Tool
+                            id={"thread-read-" + item().id}
+                            icon="check"
+                            label={t("room.markRead")}
+                            action={() => void p.w.markThreadRead(item().id)}
+                          />
+                        </If>
+                      </View>
                     </View>
                   );
                 }}
@@ -703,6 +839,18 @@ export function ThreadPanel(p: {
                 threadScroll = ref;
               }}
               smoothWheel
+              testID="thread-scroll"
+              onLayout={({ bounds }) => viewportHeight.set(bounds.size.height)}
+              scrollEventThrottle={80}
+              onScroll={(e) => {
+                atEnd = e.contentSize.height - e.offset.y - e.size.height < 10;
+                scrollTop.set(e.offset.y);
+                storePosition(e.offset.y);
+              }}
+              onScrollEnd={({ offset }) => {
+                scrollTop.set(offset.y);
+                storePosition(offset.y);
+              }}
               style={{ flex: 1 }}
               contentStyle={{ padding: 12, gap: 10 }}
             >
@@ -736,7 +884,7 @@ export function ThreadPanel(p: {
                     <If when={root().time}>
                       <Text
                         style={{ fontSize: 11, color: c().muted }}
-                        tooltip={<Tip text={new Date(root().time).toLocaleString()} />}
+                        tooltip={<Tip text={localStamp(root().time)} />}
                       >
                         {formatShortTime(root().time)}
                       </Text>
@@ -753,6 +901,7 @@ export function ThreadPanel(p: {
                   </If>
                 </View>
                 <ThreadBody
+                  message={root()}
                   text={root().text || root().attachment || t("message.system")}
                   mentions={root().mentions}
                   w={p.w}
@@ -772,6 +921,7 @@ export function ThreadPanel(p: {
                     w={p.w}
                     room={p.room}
                     reply={reply()}
+                    layout={measureReply}
                     focused={p.focusedReply === reply().id}
                     openUser={p.openUser}
                     onEdit={(m) => {
@@ -842,7 +992,7 @@ export function ThreadPanel(p: {
                     }
                   }}
                 />
-                <If when={!p.room.encrypted}>
+                <If when={p.w.uploadsEnabled()}>
                   <Tool
                     id="thread-attach"
                     label={t("composer.attach")}
@@ -853,6 +1003,17 @@ export function ThreadPanel(p: {
                 </If>
                 <Input
                   testID="thread-composer"
+                  ref={(ref) => {
+                    input = ref;
+                  }}
+                  onFocus={() => {
+                    const thread = currentThreadId;
+                    p.focusTarget(() => {
+                      if (alive && thread === currentThreadId && !locked()) input?.focus();
+                    });
+                  }}
+                  multiline
+                  submitBehavior="submit"
                   value={draft()}
                   onChange={(e) => {
                     draft.set(e.value);
@@ -868,7 +1029,8 @@ export function ThreadPanel(p: {
                   style={{
                     flex: 1,
                     minWidth: 0,
-                    height: 36,
+                    height: Math.min(104, 36 + 18 * (draft().split("\n").length - 1)),
+                    paddingVertical: 7,
                     borderWidth: 1,
                     borderColor: c().line,
                     borderRadius: 7,

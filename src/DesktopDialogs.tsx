@@ -1,8 +1,9 @@
+import { localStamp, formatLocalTime } from "./language";
 import { cleanup, Clipboard, computed, openUrl, Scroll, signal, Text, View, windowSize } from "nsh";
 import { Dialog, Input, Progress, TextView } from "nsh/base";
 import { openPath, revealPath } from "nsh/desktop";
 import { t } from "nsh/i18n";
-import { downloadUpdate, installAndRestart, type UpdateProgress } from "nsh/updater";
+import { downloadUpdate, installAndRestart, shellInfo, type UpdateProgress } from "nsh/updater";
 import config from "../nsh.json";
 import type { DeepLinkTarget } from "./deeplink";
 import {
@@ -23,6 +24,7 @@ import {
   formatLogsText,
   logEntries,
   logEvent,
+  sanitizeLogText,
   type LogCategory,
   type LogLevel,
 } from "./logger";
@@ -208,10 +210,16 @@ export function DownloadsDialog(p: { close: () => void }) {
                 </If>
                 <Text style={{ fontSize: 12, color: item().status === "failed" ? c().accent : c().muted }}>
                   {statusLabel(item().status)}
+                  {item().status === "downloading"
+                    ? " · " +
+                      (item().size
+                        ? Math.min(100, Math.floor(((item().received ?? 0) * 100) / item().size!)) + "%"
+                        : formatBytes(item().received) || "…")
+                    : ""}
                 </Text>
               </View>
               <Text style={{ fontSize: 12, color: c().muted, numberOfLines: 1 }}>
-                {[item().workspace, formatBytes(item().size), new Date(item().time).toLocaleString()]
+                {[item().workspace, formatBytes(item().size), localStamp(item().time)]
                   .filter(Boolean)
                   .join(" · ")}
               </Text>
@@ -324,8 +332,12 @@ export function DiagnosticsDialog(p: {
       const text = formatLogsText(filtered());
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const bytes = new TextEncoder().encode(text || "No logs recorded.\n");
-      const path = await saveAttachment(`rocket-chat-nsh-${stamp}.log`, bytes, controller.signal);
-      if (alive && !controller.signal.aborted) exportedPath.set(path);
+      const saved = await saveAttachment(
+        `rocket-chat-nsh-${stamp}.log`,
+        async () => bytes,
+        controller.signal,
+      );
+      if (saved && alive && !controller.signal.aborted) exportedPath.set(saved.path);
     } catch (e) {
       if (alive && !controller.signal.aborted) notice.set(reason(e));
     } finally {
@@ -565,8 +577,7 @@ export function DiagnosticsDialog(p: {
                 }}
               >
                 <Text style={{ fontSize: 11, color: entry().level === "error" ? c().accent : c().muted }}>
-                  {new Date(entry().time).toLocaleTimeString()} · {entry().level.toUpperCase()} ·{" "}
-                  {entry().category}
+                  {formatLocalTime(entry().time, true)} · {entry().level.toUpperCase()} · {entry().category}
                   {entry().workspace ? ` · ${entry().workspace}` : ""}
                   {entry().count > 1 ? ` (×${entry().count})` : ""}
                 </Text>
@@ -613,8 +624,48 @@ export function DiagnosticsDialog(p: {
                     })}
                   </Text>
                   <Text style={{ fontSize: 12, color: c().muted }}>
-                    {t("diagnostics.connectionState", { state: w().status() })} · E2EE: {w().e2e.state()}
+                    {t("diagnostics.connectionState", { state: t(`status.${w().status()}`) })} · E2EE:{" "}
+                    {w().e2e.state()}
                   </Text>
+                  <If when={w().disconnectCause()}>
+                    <Text style={{ color: c().accent, fontSize: 12 }}>
+                      {t(
+                        w().disconnectCause() === "server" ? "error.serverRejected" : "error.reconnectFailed",
+                      )}
+                    </Text>
+                  </If>
+                  <View style={{ ...row, flexWrap: "wrap" }}>
+                    <Action id="diag-retry" label={t("login.retryRestore")} action={() => w().reconnect()} />
+                    <Action
+                      id="diag-copy-state"
+                      label={t("extra.copyDiag")}
+                      action={() => {
+                        const ws = w();
+                        void Clipboard.writeText(
+                          sanitizeLogText(
+                            [
+                              new Date().toISOString(),
+                              ws.name,
+                              ws.serverVersion(),
+                              ws.status(),
+                              ws.disconnectCause(),
+                              ws.error()?.key,
+                            ]
+                              .filter(Boolean)
+                              .join(" · "),
+                          ),
+                        );
+                      }}
+                    />
+                    <Action
+                      id="diag-workspace-logs"
+                      label={t("diagnostics.searchLogs")}
+                      action={() => {
+                        query.set(w().name);
+                        tab.set("logs");
+                      }}
+                    />
+                  </View>
                 </View>
               );
             }}
@@ -627,7 +678,8 @@ export function DiagnosticsDialog(p: {
           <View style={{ gap: 4 }}>
             <Text style={{ fontSize: 18, fontWeight: 700, color: c().ink }}>{config.name}</Text>
             <Text style={{ fontSize: 13, color: c().muted }}>
-              {t("diagnostics.appVersion", { version: config.version })} · Native Shell (NSH 0.10.0)
+              {t("diagnostics.appVersion", { version: config.version })} · Native Shell
+              {` (NSH ${shellInfo().nshVersion})`}
             </Text>
           </View>
           <View style={{ gap: 8, padding: 12, borderRadius: 8, backgroundColor: c().panel }}>
@@ -762,30 +814,34 @@ export function DocumentViewerDialog(p: {
   title: string;
   content: string;
   markdown: boolean;
-  save: () => Promise<string>;
-  saveAs?: () => Promise<string | null>;
+  save: (signal: AbortSignal) => Promise<string | null>;
   close: () => void;
 }) {
   const source = signal(!p.markdown);
   const saved = signal("");
   const error = signal<Notice | null>(null);
   const saving = signal(false);
+  let saveAbort: AbortController | undefined;
   let alive = true;
   useMountDismiss(p.close, 25);
   cleanup(() => {
     alive = false;
+    saveAbort?.abort();
   });
 
-  async function saveFile(custom = false) {
+  async function saveFile() {
     if (saving()) return;
+    const controller = new AbortController();
+    saveAbort = controller;
     saving.set(true);
     error.set(null);
     try {
-      const path = custom && p.saveAs ? await p.saveAs() : await p.save();
+      const path = await p.save(controller.signal);
       if (alive && path) saved.set(path);
     } catch (e) {
       if (alive) error.set(reason(e));
     } finally {
+      saveAbort = undefined;
       if (alive) saving.set(false);
     }
   }
@@ -834,17 +890,9 @@ export function DocumentViewerDialog(p: {
           id="doc-save"
           primary
           disabled={saving()}
-          label={t(saving() ? "file.downloading" : "file.save")}
-          action={() => void saveFile(false)}
+          label={t(saving() ? "file.downloading" : "extra.saveAs")}
+          action={() => void saveFile()}
         />
-        <If when={p.saveAs}>
-          <Action
-            id="doc-save-as"
-            disabled={saving()}
-            label={t("extra.saveAs")}
-            action={() => void saveFile(true)}
-          />
-        </If>
         <Tool id="doc-close" icon="close" label={t("message.cancel")} action={p.close} />
       </View>
       <Scroll smoothWheel style={{ flex: 1 }} contentStyle={{ padding: 16 }}>

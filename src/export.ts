@@ -1,6 +1,7 @@
-import { exists, mkdir, writeFile } from "fs/promises";
+import { stat, writeFile } from "fs/promises";
 import { homedir, platform } from "os";
 import { localeSettings } from "nsh";
+import { pickSavePath } from "nsh/desktop";
 import { imageURL, safeFileName, type WireAttachment } from "./images";
 import { RequestError, type Identity, type Message, type Room } from "./protocol";
 
@@ -119,62 +120,103 @@ export function exportJSON(
 
 export const maxDownloadBytes = 8 * 1024 * 1024;
 
-async function downloadDirectory() {
+async function saveDialogDirectory() {
   const home = homedir();
-  const suffix = "/Rocket Chat NSH";
-  const downloads = home + "/Downloads" + suffix;
-  if (platform() === "linux" && /^zh/i.test(localeSettings().languages[0] ?? "")) {
-    // Prefer an existing localized Downloads folder without reading the home directory.
-    const localized = home + "/下载" + suffix;
-    try {
-      await mkdir(localized, { mode: 0o700 });
-      return localized;
-    } catch (error) {
-      if ((error as { code?: string }).code === "EEXIST") return localized;
-    }
+  const locations = ["Downloads"];
+  if (platform() === "linux") {
+    if (/^zh/i.test(localeSettings().languages[0] ?? "")) locations.unshift("下载");
+    else locations.push("下载");
   }
-  await mkdir(downloads, { recursive: true, mode: 0o700 });
-  return downloads;
+  for (const name of locations) {
+    const path = home + "/" + name;
+    if ((await stat(path).catch(() => null))?.isDirectory()) return path;
+  }
+  return undefined;
 }
 
-const pendingAttachmentPaths = new Set<string>();
+const pendingSavePaths = new Set<string>();
 
-export async function saveDownload(format: "json" | "pdf", data: string | Uint8Array, signal: AbortSignal) {
-  if ((typeof data === "string" ? Buffer.byteLength(data) : data.byteLength) > maxDownloadBytes) {
-    throw new RequestError(0, "error.exportSize");
+async function saveWithPicker(
+  name: string,
+  signal: AbortSignal,
+  prepare: () => Promise<string | Uint8Array>,
+) {
+  signal.throwIfAborted();
+  const directory = await saveDialogDirectory();
+  signal.throwIfAborted();
+  const path = await pickSavePath({ fileName: safeFileName(name), directory }).catch(() => {
+    throw new RequestError(0, "error.saveDialog");
+  });
+  signal.throwIfAborted();
+  if (!path) return null;
+
+  const key = platform() === "windows" ? path.toLowerCase() : path;
+  if (pendingSavePaths.has(key)) throw new RequestError(0, "error.exportSave");
+  pendingSavePaths.add(key);
+  try {
+    const data = await prepare();
+    signal.throwIfAborted();
+    await writeFile(path, data).catch(() => {
+      throw new RequestError(0, "error.exportSave");
+    });
+    return { path, size: typeof data === "string" ? Buffer.byteLength(data) : data.byteLength };
+  } finally {
+    pendingSavePaths.delete(key);
   }
+}
+
+export async function saveDownload(
+  format: "json" | "pdf",
+  data: string | Uint8Array,
+  signal: AbortSignal,
+  authorize: () => Promise<void>,
+) {
+  if ((typeof data === "string" ? Buffer.byteLength(data) : data.byteLength) > maxDownloadBytes)
+    throw new RequestError(0, "error.exportSize");
   const stamp = new Date().toISOString().replace(/:/g, "-");
   const file = "exportedMessages-" + stamp + "-" + crypto.randomUUID().slice(0, 8) + "." + format;
-  const path = (await downloadDirectory()) + "/" + file;
-  signal.throwIfAborted();
-  await writeFile(path, data);
-  return path;
+  const saved = await saveWithPicker(file, signal, async () => {
+    await authorize();
+    return data;
+  });
+  return saved?.path ?? null;
 }
 
-export async function saveAttachment(name: string, data: Uint8Array, signal: AbortSignal) {
-  if (data.byteLength > maxDownloadBytes) {
-    throw new RequestError(0, "error.downloadSize");
-  }
-  const clean = safeFileName(name);
-  const dot = clean.lastIndexOf(".");
-  const stem = dot > 0 ? clean.slice(0, dot) : clean;
-  const ext = dot > 0 ? clean.slice(dot) : "";
-  const dir = await downloadDirectory();
-  for (let attempt = 0; attempt < 20; attempt++) {
+export function saveAttachment(name: string, load: () => Promise<Uint8Array>, signal: AbortSignal) {
+  return saveWithPicker(name, signal, async () => {
+    const data = await load();
+    if (data.byteLength > maxDownloadBytes) throw new RequestError(0, "error.downloadSize");
+    return data;
+  });
+}
+
+export interface ExportPart {
+  from: number;
+  to: number;
+  path: string;
+}
+export async function writeExportParts(
+  records: Message[],
+  save: (part: Message[]) => Promise<string | null>,
+  report: (result: ExportPart) => void,
+  signal: AbortSignal,
+) {
+  async function write(from: number, to: number): Promise<boolean> {
     signal.throwIfAborted();
-    const candidate =
-      attempt === 0 ? clean : `${stem}-${attempt < 10 ? attempt : crypto.randomUUID().slice(0, 6)}${ext}`;
-    const path = dir + "/" + candidate;
-    if (pendingAttachmentPaths.has(path)) continue;
-    pendingAttachmentPaths.add(path);
+    let path: string | null = "";
     try {
-      if (await exists(path)) continue;
-      signal.throwIfAborted();
-      await writeFile(path, data);
-      return path;
-    } finally {
-      pendingAttachmentPaths.delete(path);
+      path = await save(records.slice(from, to));
+    } catch (error) {
+      if (!(error instanceof RequestError) || error.key !== "error.exportSize") throw error;
+      if (to - from > 1) {
+        const middle = from + Math.floor((to - from) / 2);
+        return (await write(from, middle)) && (await write(middle, to));
+      }
     }
+    if (path === null) return false;
+    signal.throwIfAborted();
+    report({ from: from + 1, to, path });
+    return true;
   }
-  throw new RequestError(0, "error.exportSave");
+  if (records.length) await write(0, records.length);
 }

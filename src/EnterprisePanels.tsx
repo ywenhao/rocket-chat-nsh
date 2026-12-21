@@ -1,14 +1,16 @@
-import { cleanup, Clipboard, effect, Scroll, signal, Text, View, windowSize } from "nsh";
+import { localStamp, formatLocalTime } from "./language";
+import { cleanup, Clipboard, effect, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { openPath, revealPath } from "nsh/desktop";
 import { t } from "nsh/i18n";
-import { beginDownload, failDownload, finishDownload } from "./downloads";
+import { downloadToFile } from "./downloads";
 import { generateRecoveryPassphrase } from "./e2e";
-import { saveAttachment, validDates } from "./export";
+import { validDates } from "./export";
 import { panelWidth } from "./ExportPanel";
 import { formatBytes } from "./images";
 import { noticeText, type Notice } from "./language";
 import { colorTransition, dialogMotion, panelMotion, playShake } from "./motion";
+import { QueuePolicy, CloseConversation } from "./ServicePolicies";
 import { useMountDismiss } from "./overlay";
 import {
   reason,
@@ -29,6 +31,8 @@ import {
   type VideoConferenceItem,
 } from "./protocol";
 import { palette as c } from "./theme";
+import { ManagementPanel, VisitorPanel } from "./ManagementPanels";
+import type { SubscriptionInfo } from "./management";
 import { Action, Avatar, Icon, Tool } from "./ui";
 import type { Workspace } from "./workspace";
 
@@ -248,10 +252,14 @@ export function RoomFilesPanel(p: { w: Workspace; room: Room; close: () => void 
   const offset = signal(0);
   const hasMore = signal(false);
   const saved = signal<Record<string, string>>({});
+  const pending = new Map<string, { controller: AbortController; choosingPath: boolean }>();
   let alive = true;
   let seq = 0;
   cleanup(() => {
     alive = false;
+    for (const { controller, choosingPath } of pending.values()) {
+      if (choosingPath) controller.abort();
+    }
   });
 
   async function load(append = false) {
@@ -279,25 +287,32 @@ export function RoomFilesPanel(p: { w: Workspace; room: Room; close: () => void 
   });
 
   async function download(file: RoomFileItem) {
+    if (pending.has(file.id)) return;
     if (alive) error.set(null);
     const controller = new AbortController();
-    const dlId = beginDownload({
-      name: file.name,
-      workspace: p.w.name,
-      size: file.size,
-      mime: file.type,
-      cancel: () => controller.abort(),
-      retry: () => void download(file),
-    });
+    const request = { controller, choosingPath: true };
+    pending.set(file.id, request);
     try {
-      const bytes = await p.w.client.downloadFile(file.url, controller.signal);
-      const path = await saveAttachment(file.name, bytes, controller.signal);
-      finishDownload(dlId, path, bytes.byteLength);
-      if (alive) saved.set({ ...saved(), [file.id]: path });
+      const path = await downloadToFile(
+        {
+          name: file.name,
+          workspace: p.w.name,
+          size: file.size,
+          mime: file.type,
+          cancel: () => controller.abort(),
+          retry: () => void download(file),
+        },
+        controller.signal,
+        (progress) => {
+          request.choosingPath = false;
+          return p.w.client.downloadFile(file.url, controller.signal, progress);
+        },
+      );
+      if (path && alive) saved.set({ ...saved(), [file.id]: path });
     } catch (e) {
-      const err = reason(e);
-      failDownload(dlId, err.key, controller.signal.aborted);
-      if (alive && !controller.signal.aborted) error.set(err);
+      if (alive && !controller.signal.aborted) error.set(reason(e));
+    } finally {
+      pending.delete(file.id);
     }
   }
 
@@ -401,7 +416,7 @@ export function RoomFilesPanel(p: { w: Workspace; room: Room; close: () => void 
                 {[
                   formatBytes(file().size),
                   file().username ? "@" + file().username : "",
-                  file().uploadedAt ? new Date(file().uploadedAt).toLocaleString() : "",
+                  file().uploadedAt ? localStamp(file().uploadedAt) : "",
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -528,9 +543,7 @@ export function MentionsPanel(p: {
                     {m().author}
                   </Text>
                   <If when={m().time}>
-                    <Text style={{ fontSize: 11, color: c().muted }}>
-                      {new Date(m().time).toLocaleString()}
-                    </Text>
+                    <Text style={{ fontSize: 11, color: c().muted }}>{localStamp(m().time)}</Text>
                   </If>
                 </View>
                 <Action label={t("room.jump")} action={() => p.jump(m().id)} />
@@ -721,6 +734,16 @@ export function RoomSettingsPanel(p: { w: Workspace; room: Room; close: () => vo
   const confirmPrune = signal(false);
   const pruneDone = signal(false);
   const confirmDelete = signal(false);
+  const convert = signal("");
+  const canConvert = () =>
+    p.room.teamMain
+      ? p.w.allowed("convert-team", p.room)
+      : !p.room.teamId &&
+        !p.room.prid &&
+        !p.room.livechat &&
+        p.room.section === "channels" &&
+        p.w.allowed("create-team", p.room) &&
+        p.w.allowed("edit-room", p.room);
   const saving = signal(false);
   const saved = signal(false);
   const error = signal<Notice | null>(null);
@@ -746,6 +769,7 @@ export function RoomSettingsPanel(p: { w: Workspace; room: Room; close: () => vo
       autoTranslate.set(!!r.autoTranslate);
       autoTranslateLang.set(r.autoTranslateLanguage || "en");
       invite.set(null);
+      convert.set("");
       confirmPrune.set(false);
       confirmDelete.set(false);
       pruneDone.set(false);
@@ -1065,6 +1089,48 @@ export function RoomSettingsPanel(p: { w: Workspace; room: Room; close: () => vo
 
         <If when={canEdit()}>
           <View style={{ gap: 8, padding: 10, borderRadius: 8, backgroundColor: c().panel }}>
+            <If when={canConvert()}>
+              <Action
+                id="convert-room"
+                disabled={saving()}
+                label={t(p.room.teamMain ? "rooms.channelConvert" : "rooms.teamConvert")}
+                action={() => convert.set(p.room.id)}
+              />
+              <If when={convert() === p.room.id}>
+                <Text style={{ fontSize: 13, color: c().ink }}>
+                  {t("rooms.convertWarning", { name: p.room.name })}
+                </Text>
+                <View style={row}>
+                  <Action
+                    id="convert-confirm"
+                    disabled={saving()}
+                    primary
+                    label={t("security.confirm")}
+                    action={() => {
+                      if (!canConvert() || saving() || convert() !== p.room.id) return;
+                      saving.set(true);
+                      error.set(null);
+                      void p.w.client
+                        .convertTeam(p.room)
+                        .then(() => p.w.refreshRooms())
+                        .then((ok) => {
+                          if (ok && alive) p.close();
+                        })
+                        .catch((e: unknown) => {
+                          if (alive) error.set(reason(e));
+                        })
+                        .finally(() => {
+                          if (alive) {
+                            saving.set(false);
+                            convert.set("");
+                          }
+                        });
+                    }}
+                  />
+                  <Action disabled={saving()} label={t("message.cancel")} action={() => convert.set("")} />
+                </View>
+              </If>
+            </If>
             <Text style={{ fontSize: 13, fontWeight: 700, color: c().ink }}>{t("extra.inviteLink")}</Text>
             <Action
               id="room-invite-create"
@@ -1278,9 +1344,7 @@ export function VideoConfPanel(p: { w: Workspace; room: Room; close: () => void 
             >
               <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>{call().providerName}</Text>
               <If when={call().createdAt}>
-                <Text style={{ fontSize: 11, color: c().muted }}>
-                  {new Date(call().createdAt).toLocaleString()}
-                </Text>
+                <Text style={{ fontSize: 11, color: c().muted }}>{localStamp(call().createdAt)}</Text>
               </If>
             </View>
           )}
@@ -1563,7 +1627,7 @@ export function ReadReceiptsDialog(p: { w: Workspace; message: Message; close: (
                 {item().name || "@" + item().username}
               </Text>
               <Text style={{ fontSize: 11, color: c().muted }}>
-                {item().ts ? new Date(item().ts).toLocaleTimeString() : ""}
+                {item().ts ? formatLocalTime(item().ts, true) : ""}
               </Text>
             </View>
           )}
@@ -1579,7 +1643,9 @@ export function TeamChannelsPanel(p: {
   openRoom: (rid: string) => void;
   close: () => void;
 }) {
-  const items = signal<{ id: string; name: string; private: boolean; topic: string }[]>([]);
+  const items = signal<{ id: string; name: string; private: boolean; topic: string; automatic: boolean }[]>(
+    [],
+  );
   const filter = signal("");
   const loading = signal(false);
   const mutating = signal(false);
@@ -1721,6 +1787,31 @@ export function TeamChannelsPanel(p: {
               </View>
               <View style={{ ...row, flexWrap: "wrap" }}>
                 <Action label={t("rooms.open")} action={() => p.openRoom(r().id)} />
+                <If when={p.w.allowed("edit-team-channel", p.room) && r().id !== p.room.id}>
+                  <Action
+                    id={"team-default-" + r().id}
+                    disabled={mutating()}
+                    primary={r().automatic}
+                    label={t(r().automatic ? "rooms.stopAutomatic" : "rooms.automatic")}
+                    action={() => {
+                      if (mutating()) return;
+                      mutating.set(true);
+                      error.set(null);
+                      void p.w.client
+                        .setDefaultTeamRoom(r().id, !r().automatic)
+                        .then(() => {
+                          if (alive) return load();
+                          return undefined;
+                        })
+                        .catch((e: unknown) => {
+                          if (alive) error.set(reason(e));
+                        })
+                        .finally(() => {
+                          if (alive) mutating.set(false);
+                        });
+                    }}
+                  />
+                </If>
                 <If when={p.w.canEditRoom(p.room)}>
                   <Action
                     id={"team-remove-" + r().id}
@@ -1800,9 +1891,31 @@ export function TeamChannelsPanel(p: {
 }
 
 export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
-  const tab = signal<"overview" | "users" | "rooms" | "settings" | "invites" | "moderation" | "omnichannel">(
-    p.w.isAdmin() ? "overview" : "omnichannel",
-  );
+  type Tab = "overview" | "users" | "rooms" | "settings" | "invites" | "moderation" | "omnichannel";
+  const license = signal<SubscriptionInfo | null>(null);
+  const allowed = (key: Tab) => {
+    if (key === "omnichannel") return p.w.isLivechatAgent();
+    if (key === "overview") return p.w.canOpenConsole();
+    return p.w.sitePermission(
+      {
+        users: "view-user-administration",
+        rooms: "view-room-administration",
+        settings: "view-privileged-setting",
+        invites: "create-invite-links",
+        moderation: "view-moderation-console",
+      }[key],
+    );
+  };
+  const tab = signal<Tab>(p.w.isLivechatAgent() && !p.w.isAdmin() ? "omnichannel" : "overview");
+  const controller = new AbortController();
+  cleanup(() => controller.abort());
+  void p.w.client.management
+    .license(controller.signal)
+    .then((info) => {
+      if (!controller.signal.aborted) license.set(info);
+    })
+    .catch(() => {});
+  void p.w.refreshAccess().catch(() => {});
   const stats = signal<AdminStatsSummary | null>(null);
   const users = signal<AdminUserItem[]>([]);
   const rooms = signal<AdminRoomItem[]>([]);
@@ -1813,7 +1926,6 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
   const canned = signal<CannedResponseItem[]>([]);
   const agentStatus = signal<"available" | "not-available">("available");
   const forwardTarget = signal("");
-  const closeComment = signal("");
   const filter = signal("");
   const loading = signal(false);
   const busyAction = signal(false);
@@ -1825,10 +1937,8 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
     alive = false;
   });
 
-  function switchTab(
-    next: "overview" | "users" | "rooms" | "settings" | "invites" | "moderation" | "omnichannel",
-  ) {
-    if (tab() === next) return;
+  function switchTab(next: Tab) {
+    if (tab() === next || !allowed(next) || busyAction()) return;
     filter.set("");
     error.set(null);
     tab.set(next);
@@ -1851,10 +1961,12 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
   async function loadTab() {
     const req = ++seq;
     const activeTab = tab();
+    if (!allowed(activeTab)) return;
     loading.set(true);
     error.set(null);
     try {
       if (activeTab === "overview") {
+        if (!p.w.sitePermission("view-statistics")) return;
         const res = await p.w.client.adminStats();
         if (alive && req === seq) stats.set(res);
       } else if (activeTab === "users") {
@@ -1890,8 +2002,17 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
   }
 
   effect(() => {
-    tab();
-    void loadTab();
+    const key = tab();
+    if (!p.w.canOpenConsole() || !allowed(key)) {
+      ++seq;
+      p.close();
+      return;
+    }
+    untracked(() => void loadTab());
+  });
+  effect(() => {
+    p.w.selected();
+    forwardTarget.set("");
   });
 
   const dlg = dialogMotion();
@@ -1942,37 +2063,47 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
           borderBottomColor: c().border,
         }}
       >
-        <If when={p.w.isAdmin()}>
+        <If when={allowed("overview")}>
           <Action
             id="admin-tab-overview"
             primary={tab() === "overview"}
             label={t("admin.overview")}
             action={() => switchTab("overview")}
           />
+        </If>
+        <If when={allowed("users")}>
           <Action
             id="admin-tab-users"
             primary={tab() === "users"}
             label={t("directory.users")}
             action={() => switchTab("users")}
           />
+        </If>
+        <If when={allowed("rooms")}>
           <Action
             id="admin-tab-rooms"
             primary={tab() === "rooms"}
             label={t("nav.channels")}
             action={() => switchTab("rooms")}
           />
+        </If>
+        <If when={allowed("settings")}>
           <Action
             id="admin-tab-settings"
             primary={tab() === "settings"}
             label={t("admin.settings")}
             action={() => switchTab("settings")}
           />
+        </If>
+        <If when={allowed("invites")}>
           <Action
             id="admin-tab-invites"
             primary={tab() === "invites"}
             label={t("admin.invites")}
             action={() => switchTab("invites")}
           />
+        </If>
+        <If when={allowed("moderation")}>
           <Action
             id="admin-tab-moderation"
             primary={tab() === "moderation"}
@@ -2008,7 +2139,10 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
         <If when={loading()}>
           <Text style={{ fontSize: 13, color: c().muted }}>{t("room.loading")}</Text>
         </If>
-        <If when={tab() === "overview" ? stats() : null}>
+        <If when={tab() === "overview"}>
+          <ManagementPanel w={p.w} license={license()} />
+        </If>
+        <If when={tab() === "overview" && p.w.sitePermission("view-statistics") ? stats() : null}>
           {(s) => (
             <View style={{ gap: 8, padding: 12, borderRadius: 8, backgroundColor: c().panel }}>
               <Text style={{ fontSize: 14, fontWeight: 700, color: c().ink }}>Rocket.Chat {s().version}</Text>
@@ -2034,7 +2168,11 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
                   <Text style={{ fontSize: 11, color: c().muted }}>{u().roles.join(", ")}</Text>
                 </View>
                 <Action
-                  disabled={busyAction()}
+                  disabled={
+                    busyAction() ||
+                    !p.w.sitePermission("edit-other-user-active-status") ||
+                    u().id === p.w.me.id
+                  }
                   label={t(u().active ? "admin.deactivate" : "admin.activate")}
                   action={() => void runAction(() => p.w.client.adminSetUserActive(u().id, !u().active))}
                 />
@@ -2055,7 +2193,9 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
                   </Text>
                 </View>
                 <Action
-                  disabled={busyAction()}
+                  disabled={
+                    busyAction() || !p.w.sitePermission(r().archived ? "unarchive-room" : "archive-room")
+                  }
                   label={t(r().archived ? "admin.unarchive" : "admin.archive")}
                   action={() =>
                     void runAction(() =>
@@ -2117,7 +2257,7 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
                 </View>
                 <Action
                   id={"dismiss-report-" + rep().userId}
-                  disabled={busyAction()}
+                  disabled={busyAction() || !p.w.sitePermission("manage-moderation-actions")}
                   label={t("admin.dismissReports")}
                   action={() => void runAction(() => p.w.client.dismissModerationReports(rep().userId))}
                 />
@@ -2125,7 +2265,12 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
             )}
           </Each>
         </If>
-        <If when={tab() === "omnichannel"}>
+        <If when={tab() === "omnichannel" && p.w.isLivechatAgent()}>
+          <VisitorPanel
+            w={p.w}
+            close={p.close}
+            licensed={!!license()?.activeModules.includes("livechat-enterprise")}
+          />
           <View style={row}>
             <Action
               primary={agentStatus() === "available"}
@@ -2179,6 +2324,9 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
                     action={() => void runAction(() => p.w.client.returnInquiryToQueue(q().rid))}
                   />
                 </View>
+                <If when={!!q().rid && license()?.activeModules.includes("livechat-enterprise")}>
+                  <QueuePolicy w={p.w} item={q()} updated={loadTab} />
+                </If>
               </View>
             )}
           </Each>
@@ -2206,29 +2354,34 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
                   }}
                 />
               </View>
-              <View style={row}>
-                <Input
-                  testID="livechat-close-comment"
-                  placeholder={t("admin.closeComment")}
-                  value={closeComment()}
-                  onChange={({ value }) => closeComment.set(value)}
-                  style={{ ...field(), flex: 1, minWidth: 0 }}
-                />
-                <Action
-                  id="livechat-close-go"
-                  disabled={busyAction()}
-                  label={t("admin.closeChat")}
-                  action={() => {
-                    const active = p.w.room();
-                    if (!active) return;
-                    void runAction(async () => {
-                      await p.w.client.closeLivechatRoom(active.id, closeComment().trim());
-                      if (alive) closeComment.set("");
-                      await p.w.refreshRooms();
-                    }, false);
-                  }}
-                />
-              </View>
+              <Each
+                of={p.w.room()?.livechat && p.w.sitePermission("close-livechat-room") ? [p.w.room()!] : []}
+                key={(room) =>
+                  JSON.stringify([
+                    room.id,
+                    room.department,
+                    !!license()?.activeModules.includes("livechat-enterprise"),
+                  ])
+                }
+              >
+                {(room) => (
+                  <CloseConversation
+                    w={p.w}
+                    rid={room().id}
+                    department={room().department}
+                    busy={busyAction()}
+                    licensed={!!license()?.activeModules.includes("livechat-enterprise")}
+                    close={(comment, tags) =>
+                      runAction(async () => {
+                        if (!p.w.sitePermission("close-livechat-room") || room().id !== p.w.selected())
+                          return;
+                        await p.w.client.closeLivechatRoom(room().id, comment, tags);
+                        await p.w.refreshRooms();
+                      }, false)
+                    }
+                  />
+                )}
+              </Each>
             </View>
           </If>
           <If when={canned().length > 0}>

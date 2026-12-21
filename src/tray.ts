@@ -1,3 +1,4 @@
+import { savePreference } from "./preferences";
 import { platform } from "os";
 import { cleanup, computed, effect, keymap, OffscreenCanvas, signal, Storage, type Accessor } from "nsh";
 import { Application, currentWindow, Tray, type TrayOptions } from "nsh/desktop";
@@ -72,6 +73,7 @@ export function setupTray(
   // A native hide can precede the platform's visibility/focus report.
   // Gate read receipts synchronously, even for the implicit main window.
   const hidden = signal(false);
+  const stopped = signal(false);
   const show = () => {
     win.focus();
     hidden.set(false);
@@ -101,7 +103,7 @@ export function setupTray(
   const blinking = computed(() => mode() === "blink" && !!unread());
   const blinkOn = signal(true);
   effect(() => {
-    if (!blinking()) return;
+    if (stopped() || !blinking()) return;
     const timer = setInterval(() => blinkOn.update((v) => !v), 700);
     return () => {
       clearInterval(timer);
@@ -118,6 +120,7 @@ export function setupTray(
   // changes (while keeping unread/blink icon updates flicker-free).
   let lastMenuKey: string | null = null;
   effect(() => {
+    if (stopped()) return;
     const display = mode() ?? "off";
     const total = display === "off" ? 0 : unread();
     const frame = trayFrame(display, total, blinkOn());
@@ -159,6 +162,7 @@ export function setupTray(
       ],
     };
     const apply = (iconData: typeof icon | string) => {
+      if (stopped()) return;
       if (platform() === "linux" && lastMenuKey !== null && lastMenuKey !== menuKey) {
         Tray.set(null);
       }
@@ -181,17 +185,21 @@ export function setupTray(
       current = false;
     };
   });
-  cleanup(() => {
+  function stop() {
+    if (stopped()) return;
+    stopped.set(true);
     lastMenuKey = null;
     Tray.set(null);
-  });
+  }
+  cleanup(stop);
   return {
+    stop,
     show,
     escape,
     mode: () => mode() ?? "dot",
     select(choice: TrayMode) {
       mode.set(choice);
-      void Storage.setItem("trayMode", choice).catch(() => {});
+      savePreference("trayMode", choice);
     },
     inForeground() {
       const state = win.state();

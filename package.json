@@ -7,7 +7,7 @@
     "dev": "nsh run",
     "build": "nsh build --release",
     "package:linux": "node scripts/package-linux.ts",
-    "typecheck": "nsh check && tsc --project scripts",
+    "typecheck": "node scripts/check-app-types.ts && tsrs --project scripts",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "format": "oxfmt --write",
@@ -31,8 +31,7 @@
     "emojibase-data": "17.0.0",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",
-    "oxlint-tsgolint": "7.0.2009",
-    "typescript": "7.1.2"
+    "tsrs": "7.1.0"
   },
   "devEngines": {
     "runtime": {

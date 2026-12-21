@@ -1,12 +1,12 @@
+import { savePreference } from "./preferences";
 import { cleanup, computed, effect, Notifications, signal, Storage, type Accessor } from "nsh";
 import { t } from "nsh/i18n";
 import { combineBadges, type IncomingNotification, type Presence } from "./protocol";
+import type { SavedNotification } from "./sessions";
 import type { Workspace } from "./workspace";
 
-interface NotificationTarget {
+interface NotificationTarget extends SavedNotification {
   workspaceKey: string;
-  rid: string;
-  tmid?: string;
 }
 
 interface NotificationFilter {
@@ -50,6 +50,135 @@ export function formatNotification(
   return { title, body };
 }
 
+function allowsDesktop(workspace: Workspace, rid: string) {
+  const room = workspace.rooms().find((item) => item.id === rid);
+  if (!room || room.muted) return false;
+  const mode =
+    room.desktopNotifications && room.desktopNotifications !== "default"
+      ? room.desktopNotifications
+      : workspace.me.preferences?.desktopNotifications;
+  return mode !== "nothing";
+}
+
+// The OS can deliver a click before the workspace sessions have finished loading.
+export function notificationRoutes(options: {
+  spaces: () => Workspace[];
+  openTarget: (target: NotificationTarget) => void;
+  saveTargets: () => void;
+  close: (id: string) => void;
+}) {
+  const recent = new Map<string, NotificationTarget>();
+  const targets = new Map<string, NotificationTarget>();
+  const pendingPresses = new Set<string>();
+  let ready = false;
+
+  function remember(target: NotificationTarget) {
+    const key = JSON.stringify([target.workspaceKey, target.rid, target.messageId || target.id]);
+    if (recent.has(key) || targets.has(target.id)) return false;
+    recent.set(key, target);
+    targets.set(target.id, target);
+    if (recent.size > 200) {
+      const oldest = recent.entries().next().value;
+      if (oldest) {
+        recent.delete(oldest[0]);
+        dismiss(oldest[1].id);
+      }
+    }
+    return true;
+  }
+
+  function dismiss(id: string) {
+    if (!targets.delete(id)) return;
+    options.close(id);
+  }
+
+  function openNotification(id: string) {
+    if (!ready) {
+      if (id.startsWith("rc-") && pendingPresses.size < 100) pendingPresses.add(id);
+      return;
+    }
+    const target = targets.get(id);
+    if (!target) return;
+    dismiss(id);
+    options.saveTargets();
+    const w = options.spaces().find((space) => space.key === target.workspaceKey);
+    if (!w || w.status() === "expired" || !w.rooms().some((room) => room.id === target.rid)) return;
+    options.openTarget(target);
+  }
+
+  function forget(id: string) {
+    if (targets.delete(id)) for (const [key, value] of recent) if (value.id === id) recent.delete(key);
+  }
+
+  function clearWorkspace(workspaceKey: string) {
+    for (const [id, target] of targets) if (target.workspaceKey === workspaceKey) dismiss(id);
+    for (const [key, value] of recent) {
+      if (value.workspaceKey === workspaceKey) recent.delete(key);
+    }
+  }
+
+  function clearRoom(workspaceKey: string, rid: string, ids?: ReadonlySet<string>) {
+    let changed = false;
+    for (const [id, target] of targets) {
+      if (target.workspaceKey !== workspaceKey || target.rid !== rid) continue;
+      if (ids && !ids.has(target.messageId) && !(target.tmid && ids.has(target.tmid))) continue;
+      dismiss(id);
+      changed = true;
+    }
+    if (changed) options.saveTargets();
+  }
+
+  function savedTargets(workspaceKey: string) {
+    const saved: SavedNotification[] = [];
+    for (const { workspaceKey: key, id, rid, tmid, messageId } of targets.values()) {
+      if (key === workspaceKey) saved.push({ id, rid, tmid, messageId });
+    }
+    return saved.length ? saved.slice(-50) : undefined;
+  }
+
+  function restore(workspace: Workspace, saved: SavedNotification[]) {
+    for (const target of saved) {
+      const room = workspace.rooms().find((r) => r.id === target.rid);
+      if (
+        room &&
+        (pendingPresses.has(target.id) ||
+          workspace.cachedOffline() ||
+          (!room.muted &&
+            allowsDesktop(workspace, room.id) &&
+            (room.unread || room.alert || room.unreadThreads?.length)))
+      ) {
+        if (!remember({ ...target, workspaceKey: workspace.key }) && !targets.has(target.id))
+          options.close(target.id);
+      } else options.close(target.id);
+    }
+  }
+
+  function discard(saved: SavedNotification[]) {
+    for (const { id } of saved) options.close(id);
+  }
+  function finishRestore() {
+    ready = true;
+    for (const id of pendingPresses) openNotification(id);
+    pendingPresses.clear();
+  }
+
+  return {
+    remember,
+    forget,
+    has: (id: string) => targets.has(id),
+    openNotification,
+    clearWorkspace,
+    clearRoom,
+    savedTargets,
+    restore,
+    discard,
+    finishRestore,
+    closeAll() {
+      for (const id of targets.keys()) dismiss(id);
+    },
+  };
+}
+
 export function setupNotifications(options: {
   spaces: Accessor<Workspace[]>;
   active: Accessor<Workspace | null>;
@@ -57,18 +186,27 @@ export function setupNotifications(options: {
   settingsOpen: Accessor<boolean>;
   inForeground: () => boolean;
   openTarget: (target: NotificationTarget) => void;
+  saveTargets: () => void;
 }) {
   const enabled = signal(true);
   const preview = signal(true);
-  const recentIds: string[] = [];
-  const recentSet = new Set<string>();
-  const targets = new Map<string, NotificationTarget>();
-  const workspaceNotifications = new Map<string, Set<string>>();
-
+  const routing = notificationRoutes({
+    ...options,
+    close: (id) => void Notifications.close(id).catch(() => {}),
+  });
+  const {
+    remember,
+    openNotification,
+    clearWorkspace,
+    clearRoom,
+    savedTargets,
+    restore,
+    discard,
+    finishRestore,
+  } = routing;
   let enabledPicked = false;
   let previewPicked = false;
   let alive = true;
-  let fallbackSeq = 0;
   cleanup(() => {
     alive = false;
   });
@@ -107,97 +245,63 @@ export function setupNotifications(options: {
     }
   }
 
-  function remember(id: string, target: NotificationTarget) {
-    if (recentSet.has(id)) return false;
-    recentSet.add(id);
-    recentIds.push(id);
-    targets.set(id, target);
-    let set = workspaceNotifications.get(target.workspaceKey);
-    if (!set) {
-      set = new Set();
-      workspaceNotifications.set(target.workspaceKey, set);
-    }
-    set.add(id);
-    while (recentIds.length > 200) {
-      const oldest = recentIds.shift();
-      if (oldest) {
-        recentSet.delete(oldest);
-        const oldTarget = targets.get(oldest);
-        targets.delete(oldest);
-        if (oldTarget) workspaceNotifications.get(oldTarget.workspaceKey)?.delete(oldest);
-      }
-    }
-    return true;
-  }
-
-  function forget(id: string) {
-    recentSet.delete(id);
-    const idx = recentIds.indexOf(id);
-    if (idx >= 0) recentIds.splice(idx, 1);
-    const oldTarget = targets.get(id);
-    targets.delete(id);
-    if (oldTarget) workspaceNotifications.get(oldTarget.workspaceKey)?.delete(id);
-  }
-
   async function notify(workspace: Workspace, incoming: IncomingNotification) {
     if (!incoming.rid || incoming.senderId === workspace.me.id) return false;
-    const canShow = () =>
-      shouldNotify({
-        enabled: enabled(),
-        presence: workspace.presence(),
-        inForeground: options.inForeground(),
-        activeWorkspaceKey: options.active()?.key ?? "",
-        activeRoomId: options.active()?.selected() ?? "",
-        adding: options.adding(),
-        settingsOpen: options.settingsOpen(),
+    const room = () => workspace.rooms().find((r) => r.id === incoming.rid);
+    const canShow = () => {
+      const current = room();
+      return (
+        alive &&
+        options.spaces().includes(workspace) &&
+        workspace.status() !== "expired" &&
+        !!current &&
+        !current.muted &&
+        allowsDesktop(workspace, current.id) &&
+        shouldNotify({
+          enabled: enabled(),
+          presence: workspace.presence(),
+          inForeground: options.inForeground(),
+          activeWorkspaceKey: options.active()?.key ?? "",
+          activeRoomId: options.active()?.selected() ?? "",
+          adding: options.adding(),
+          settingsOpen: options.settingsOpen(),
+          workspaceKey: workspace.key,
+          rid: incoming.rid,
+        })
+      );
+    };
+    if (!room() && alive && options.spaces().includes(workspace)) await workspace.refreshRooms();
+    if (!canShow()) return false;
+    // The OS only sees an opaque identifier. Store the routing data with this login.
+    const id = "rc-" + crypto.randomUUID();
+    if (
+      !remember({
+        id,
         workspaceKey: workspace.key,
         rid: incoming.rid,
-      });
-    if (!canShow()) return false;
-    const id = workspace.key + "|" + incoming.rid + "|" + (incoming.id || `n${++fallbackSeq}`);
-    if (recentSet.has(id)) return false;
-    if (!(await ensurePermission())) return false;
-    // Re-check alive, workspace membership, and focus/unread state after awaiting permission.
-    if (!alive || !options.spaces().some((w) => w.key === workspace.key) || !canShow()) return false;
-    if (!remember(id, { workspaceKey: workspace.key, rid: incoming.rid, tmid: incoming.tmid })) {
+        messageId: incoming.id,
+        tmid: incoming.tmid,
+      })
+    )
       return false;
-    }
-    const roomEncrypted = Boolean(workspace.rooms().find((r) => r.id === incoming.rid)?.encrypted);
-    const safeIncoming = roomEncrypted && !incoming.encrypted ? { ...incoming, encrypted: true } : incoming;
-    const { title, body } = formatNotification(safeIncoming, workspace.name, preview());
+    let shown = false;
     try {
-      return await Notifications.show({ id, title, body });
-    } catch {
-      forget(id);
-      return false;
-    }
-  }
-
-  function clearWorkspace(workspaceKey: string) {
-    const ids = workspaceNotifications.get(workspaceKey);
-    if (!ids) return;
-    workspaceNotifications.delete(workspaceKey);
-    for (const id of ids) {
-      recentSet.delete(id);
-      const idx = recentIds.indexOf(id);
-      if (idx >= 0) recentIds.splice(idx, 1);
-      targets.delete(id);
-      void Notifications.close(id).catch(() => {});
-    }
-    if (!options.spaces().some((w) => w.key !== workspaceKey)) {
-      void Notifications.closeAll().catch(() => {});
-    }
-  }
-
-  function clearRoom(workspaceKey: string, rid: string) {
-    const ids = workspaceNotifications.get(workspaceKey);
-    if (!ids) return;
-    for (const id of ids) {
-      if (targets.get(id)?.rid === rid) {
-        ids.delete(id);
-        targets.delete(id);
+      if (!(await ensurePermission()) || !routing.has(id) || !canShow()) return false;
+      const safeIncoming = room()?.encrypted ? { ...incoming, encrypted: true } : incoming;
+      const { title, body } = formatNotification(safeIncoming, workspace.name, preview());
+      shown = await Notifications.show({ id, title, body });
+      if (!shown) return false;
+      if (!routing.has(id) || !canShow()) {
         void Notifications.close(id).catch(() => {});
+        routing.forget(id);
+        return false;
       }
+      options.saveTargets();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (!shown) routing.forget(id);
     }
   }
 
@@ -210,14 +314,7 @@ export function setupNotifications(options: {
   });
 
   try {
-    cleanup(
-      Notifications.on("press", ({ id }) => {
-        const target = targets.get(id);
-        if (!target) return;
-        if (!options.spaces().some((w) => w.key === target.workspaceKey)) return;
-        options.openTarget(target);
-      }),
-    );
+    cleanup(Notifications.on("press", ({ id }) => openNotification(id)));
   } catch {
     // Unavailable in environments without notification support.
   }
@@ -228,17 +325,25 @@ export function setupNotifications(options: {
     setEnabled(next: boolean) {
       enabledPicked = true;
       enabled.set(next);
-      void Storage.setItem("notifications", next ? "on" : "off").catch(() => {});
+      savePreference("notifications", next ? "on" : "off");
       if (next) void ensurePermission();
+      else {
+        routing.closeAll();
+        options.saveTargets();
+      }
     },
     setPreview(next: boolean) {
       previewPicked = true;
       preview.set(next);
-      void Storage.setItem("notificationsPreview", next ? "on" : "off").catch(() => {});
+      savePreference("notificationsPreview", next ? "on" : "off");
     },
     notify,
+    savedTargets,
+    restore,
+    finishRestore,
     sendTestNotification,
     clearWorkspace,
+    discard,
     clearRoom,
     ensurePermission,
   };

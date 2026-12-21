@@ -1,4 +1,4 @@
-import { cleanup, effect } from "nsh";
+import { cleanup, effect, signal } from "nsh";
 
 interface DismissEntry {
   id: number;
@@ -8,6 +8,17 @@ interface DismissEntry {
 
 let nextId = 0;
 const stack: DismissEntry[] = [];
+const dialogActive = signal(false);
+function syncDialogs() {
+  dialogActive.set(stack.some((entry) => entry.priority >= 20));
+}
+function remove(entry: DismissEntry) {
+  const index = stack.indexOf(entry);
+  if (index >= 0) {
+    stack.splice(index, 1);
+    syncDialogs();
+  }
+}
 
 /**
  * Registers an Escape-dismissible overlay while `active()` is true.
@@ -28,10 +39,8 @@ export function useDismiss(active: () => boolean, onDismiss: () => void, priorit
       },
     };
     stack.push(entry);
-    return () => {
-      const idx = stack.indexOf(entry);
-      if (idx >= 0) stack.splice(idx, 1);
-    };
+    syncDialogs();
+    return () => remove(entry);
   });
 }
 
@@ -48,10 +57,8 @@ export function useMountDismiss(onDismiss: () => void, priority = 20) {
     },
   };
   stack.push(entry);
-  cleanup(() => {
-    const idx = stack.indexOf(entry);
-    if (idx >= 0) stack.splice(idx, 1);
-  });
+  syncDialogs();
+  cleanup(() => remove(entry));
 }
 
 export function dismissTopOverlay(): boolean {
@@ -65,12 +72,11 @@ export function dismissTopOverlay(): boolean {
     if (bestIdx < 0) return false;
     const entry = stack[bestIdx];
     if (entry.dismiss()) return true;
-    const idx = stack.indexOf(entry);
-    if (idx >= 0) stack.splice(idx, 1);
+    remove(entry);
   }
   return false;
 }
 
 export function hasOpenDialog(): boolean {
-  return stack.some((e) => e.priority >= 20);
+  return dialogActive();
 }

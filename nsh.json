@@ -36,7 +36,7 @@
     "homeDir": true,
     "fs": {
       "read": ["${homeDir}"],
-      "write": ["${homeDir}/Downloads/Rocket Chat NSH", "${homeDir}/下载/Rocket Chat NSH"]
+      "write": ["/"]
     },
     "openUrl": { "schemes": ["https", "http"] },
     "network": {

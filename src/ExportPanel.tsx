@@ -18,6 +18,8 @@ import {
   emailAddresses,
   exportJSON,
   saveDownload,
+  writeExportParts,
+  type ExportPart,
   selectable,
   validDates,
   type ExportFormat,
@@ -121,7 +123,7 @@ function Choice(p: {
   );
 }
 
-function DateField(p: {
+export function DateField(p: {
   id: string;
   label: string;
   placeholder: string;
@@ -341,6 +343,7 @@ export function ExportPanel(p: {
   const subjectText = () => subject() ?? t("export.defaultSubject", { room: room().name });
   const notice = signal<Notice | null>(null);
   const saved = signal("");
+  const parts = signal<ExportPart[]>([]);
   const copied = signal(false);
   const missing = signal<string[] | null>(null);
   const abort = new AbortController();
@@ -373,6 +376,7 @@ export function ExportPanel(p: {
     state();
     notice.set(null);
     saved.set("");
+    parts.set([]);
     copied.set(false);
     missing.set(null);
   });
@@ -420,13 +424,51 @@ export function ExportPanel(p: {
         const current = chosen();
         if (current.length !== chosenIds.size || current.some((m) => !chosenIds.has(m.id)))
           throw new RequestError(0, "error.exportSelection");
-        const data =
+        // Include a selected root's replies once, even when a batch boundary splits the thread.
+        const records =
           kind === "pdf"
-            ? await (await import("./exportPdf")).exportPDF(activeRoom.name, current, w.client, signal, w.me)
-            : exportJSON(activeRoom, w.me, w.client.base, w.items(), chosenIds);
-        signal.throwIfAborted();
-        const path = await saveDownload(kind, data, signal);
-        if (!signal.aborted) saved.set(path);
+            ? current
+            : w
+                .items()
+                .filter(
+                  (m) => selectable(m, rid) && (chosenIds.has(m.id) || !!(m.tmid && chosenIds.has(m.tmid))),
+                );
+        parts.set([]);
+        try {
+          await writeExportParts(
+            records,
+            async (part) => {
+              const data =
+                kind === "pdf"
+                  ? await (
+                      await import("./exportPdf")
+                    ).exportPDF(activeRoom.name, part, w.client, signal, w.me)
+                  : exportJSON(activeRoom, w.me, w.client.base, part, new Set(part.map((m) => m.id)));
+              signal.throwIfAborted();
+              return saveDownload(kind, data, signal, async () => {
+                await w.authorizeDownload(rid, kind === "pdf");
+                const latest = new Map(w.items().map((m) => [m.id, m]));
+                if (
+                  part.some((m) => latest.get(m.id)?.updated !== m.updated || !latest.has(m.id)) ||
+                  w.selected() !== rid
+                )
+                  throw new RequestError(0, "error.exportSelection");
+              });
+            },
+            (part) => parts.update((list) => [...list, part]),
+            signal,
+          );
+        } catch (error) {
+          const from = (parts().at(-1)?.to ?? 0) + 1;
+          if (!signal.aborted && from <= records.length)
+            parts.update((list) => [...list, { from, to: records.length, path: "" }]);
+          throw error;
+        }
+        if (!signal.aborted) {
+          const path = parts().find((part) => part.path)?.path;
+          if (path) saved.set(path);
+          if (parts().some((part) => !part.path)) notice.set({ key: "error.exportSize" });
+        }
       } else {
         const failed = await w.client.exportRoom(
           type === "file"
@@ -595,7 +637,27 @@ export function ExportPanel(p: {
           <Text style={hint()}>{t("export.fileHint")}</Text>
         </If>
         <If when={method() === "download"}>
-          <Text style={hint()}>{t("export.localHint")}</Text>
+          <Text style={hint()}>
+            {t("export.localHint")} {t("export.split")}
+          </Text>
+          <If when={parts().length > 1 || !!parts().some((part) => !part.path)}>
+            <Each of={parts()} key={(part) => part.from}>
+              {(part) => (
+                <View style={{ gap: 4 }}>
+                  <Text style={{ ...hint(), color: part().path ? c().ink : c().accent }}>
+                    {t(part().path ? "export.range" : "export.unsaved", { from: part().from, to: part().to })}
+                  </Text>
+                  <If when={part().path}>
+                    <Text style={hint()}>{part().path}</Text>
+                    <View style={row}>
+                      <Action label={t("file.open")} action={() => openSaved(part().path, false)} />
+                      <Action label={t("file.reveal")} action={() => openSaved(part().path, true)} />
+                    </View>
+                  </If>
+                </View>
+              )}
+            </Each>
+          </If>
         </If>
       </Scroll>
       <View style={{ padding: 14, gap: 9, borderTopWidth: 1, borderTopColor: c().border }}>
@@ -617,7 +679,7 @@ export function ExportPanel(p: {
             {missing()?.length ? t("export.missing", { names: missing()!.join(", ") }) : t("export.queued")}
           </Text>
         </If>
-        <If when={saved()}>
+        <If when={saved() && parts().length === 1}>
           <View style={{ gap: 6, backgroundColor: c().info, padding: 8, borderRadius: 7 }}>
             <View style={row}>
               <View style={{ flex: 1, minWidth: 0, gap: 5 }} selectable>
