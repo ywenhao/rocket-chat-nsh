@@ -1,0 +1,348 @@
+import { readFile, unlink, writeFile } from "fs/promises";
+import { homedir } from "os";
+import process from "process";
+import { cleanup, Clipboard, effect, signal, Storage, type Accessor } from "nsh";
+import { GlobalShortcut } from "nsh/desktop";
+import config from "../nsh.json";
+import type { Workspace } from "./workspace";
+
+export interface PhoneRequest {
+  number: string;
+  rawUri: string;
+}
+function normalize(value: string) {
+  const text = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+    .split(/(?:,|\s*(?:ext(?:ension)?\.?|x)\s*[:.]?\s*\d)/i)[0]
+    .replace(/^(\+\d{1,3})[ -]*\(0\)/, "$1");
+  if (!/^\+?[0-9*#\s().-]+$/.test(text) || !/[0-9]/.test(text)) return "";
+  const number = text.replace(/[\s().-]/g, "");
+  return number.length <= 64 ? number : "";
+}
+export function parsePhoneLink(raw: string): PhoneRequest | null {
+  if (raw.length > 1024 || !/^(tel|callto):/i.test(raw.trim()) || /\p{Cc}/u.test(raw)) return null;
+  try {
+    const value = decodeURIComponent(
+      raw
+        .trim()
+        .replace(/^[^:]+:/, "")
+        .split(/[?#]/)[0],
+    ).replace(/^\/+|\/+$/g, "");
+    if (/\p{Cc}/u.test(value)) return null;
+    const [main, ...params] = value.split(";");
+    const number = normalize(main);
+    if (!number) return null;
+    const options = params.map((p) => p.replace(/\s/g, "")).filter(Boolean);
+    if (options.some((v) => !/^[A-Za-z0-9-]+(?:=[\w+.*#-]+)?$/.test(v))) return null;
+    return { number: [number, ...options].join(";"), rawUri: raw };
+  } catch {
+    return null;
+  }
+}
+export function clipboardRequest(text: string): PhoneRequest {
+  const empty = { number: "", rawUri: "" };
+  const raw = text.trim();
+  if (!raw || raw.length > 256) return empty;
+  const parsed = parsePhoneLink(raw);
+  if (parsed) return parsed;
+  const number = normalize(raw);
+  return number.replace(/\D/g, "").length >= 3 ? { number, rawUri: raw } : empty;
+}
+export function phoneShortcut(input: string) {
+  if (!input || input.length > 64) return "";
+  const parts = input.toLowerCase().split("+");
+  const key = parts.pop()!;
+  const modifiers = ["mod", "control", "alt", "shift"].filter((m) => parts.includes(m));
+  if (
+    !/^(?:[a-z0-9]|f(?:[1-9]|1[0-2])|space)$/.test(key) ||
+    modifiers.length !== parts.length ||
+    (!modifiers.some((m) => m !== "shift") && !key.startsWith("f")) ||
+    (modifiers.length === 1 && ["mod", "control"].includes(modifiers[0]) && "cvxazqwnk".includes(key))
+  )
+    return "";
+  return [...modifiers, key].join("+");
+}
+const schemes = ["tel", "callto"] as const;
+const launcher = config.id + "-phone.desktop";
+const marker = "X-Rocket-Chat-NSH-Phone=true";
+const apps = () => (process.env.XDG_DATA_HOME || homedir() + "/.local/share") + "/applications/";
+async function desktopCommand() {
+  const entry = await readFile(apps() + config.id + ".desktop", "utf8");
+  if (!/^X-NSH-Generated=true$/m.test(entry)) return "";
+  const command = /^Exec=(.+)$/m.exec(entry)?.[1] ?? "";
+  return / %[uU]$/.test(command) ? command : "";
+}
+// Register an additional handler only on explicit opt-in. Leave the user's
+// default dialer and NSH's own desktop entry untouched.
+async function linuxHandler(enabled: boolean) {
+  if (process.platform !== "linux" || !process.dataDir) return;
+  const path = apps() + launcher;
+  const old = await readFile(path, "utf8").catch((e: unknown) => {
+    if ((e as { code?: string })?.code !== "ENOENT") throw e;
+    return "";
+  });
+  if (old && !old.includes("\n" + marker + "\n")) {
+    if (enabled) throw new Error("Different desktop entry");
+    return;
+  }
+  if (enabled) {
+    const exec = await desktopCommand();
+    if (!exec) throw new Error("No registered application");
+    const entry = [
+      "[Desktop Entry]",
+      "Type=Application",
+      "Name=" + config.name + " (Phone)",
+      "NoDisplay=true",
+      "Terminal=false",
+      "Exec=" + exec,
+      "MimeType=x-scheme-handler/tel;x-scheme-handler/callto;",
+      marker,
+      "",
+    ].join("\n");
+    if (entry === old) return;
+    await writeFile(path, entry);
+  } else if (old) await unlink(path);
+  else return;
+  await process.run("update-desktop-database", [apps()], { timeoutMs: 3000 }).catch(() => {});
+}
+
+export type Association = { scheme: "tel" | "callto"; status: "pass" | "fail" | "unknown"; handler: string };
+export async function associations(): Promise<Association[]> {
+  return Promise.all(
+    schemes.map(async (scheme): Promise<Association> => {
+      let handler = "";
+      try {
+        if (process.platform === "linux") {
+          const result = await process.run("xdg-mime", ["query", "default", "x-scheme-handler/" + scheme], {
+            timeoutMs: 4000,
+          });
+          if (result.code !== 0) throw new Error();
+          handler = result.stdout.trim();
+          if (!/^[\w.-]+\.desktop$/.test(handler)) throw new Error();
+          if (![launcher, config.id + ".desktop", "rocketchatnsh.desktop"].includes(handler))
+            return { scheme, status: "fail", handler };
+          const expected = await desktopCommand();
+          if (!expected) throw new Error();
+          const entry = await readFile(apps() + handler, "utf8");
+          return { scheme, handler, status: /^Exec=(.+)$/m.exec(entry)?.[1] === expected ? "pass" : "fail" };
+        }
+      } catch {
+        /* Non-readable associations are not positive matches. */
+      }
+      return { scheme, status: "unknown", handler: "" };
+    }),
+  );
+}
+export function describeAssociation(list: Association[], timestamp: string) {
+  return [
+    process.platform + " · " + timestamp,
+    ...list.map((x) => x.scheme + ": " + x.status + " " + x.handler),
+  ].join("\n");
+}
+
+const storageKey = "phonePreferences:v1";
+export async function resetPhoneHandler() {
+  if (await Storage.getItem(storageKey)) await linuxHandler(false);
+}
+type Target = { request: PhoneRequest; workspace?: Workspace };
+export function setupPhone(
+  spaces: Accessor<Workspace[]>,
+  restoring: Accessor<boolean>,
+  activate: (w: Workspace) => void,
+  show: () => void,
+) {
+  const enabled = signal(false),
+    preferred = signal(""),
+    shortcut = signal(""),
+    registered = signal<"pending" | "conflict" | "registered" | "off">("off");
+  const target = signal<Target | null>(null),
+    registrationError = signal(false);
+  const loaded = signal(false),
+    saveError = signal(false);
+  let stopped = false,
+    pending: PhoneRequest | null = null,
+    expiry: number | undefined,
+    lastClipboard = -Infinity;
+  let generation = 0,
+    bound = "",
+    registerQueue = Promise.resolve(),
+    writes = Promise.resolve();
+  let lastLink = "",
+    lastTime = 0,
+    clipboardVersion = 0;
+  const available = () => spaces().filter((w) => w.status() !== "expired");
+  function persist() {
+    const value = JSON.stringify({ enabled: enabled(), preferred: preferred(), shortcut: shortcut() });
+    writes = writes
+      .then(() => Storage.setItem(storageKey, value))
+      .then(() => saveError.set(false))
+      .catch(() => saveError.set(true));
+  }
+  function cancel() {
+    clearTimeout(expiry);
+    pending = null;
+    target.set(null);
+    clipboardVersion++;
+  }
+  function choose(w: Workspace, remember = false) {
+    const req = target()?.request;
+    if (!req || !available().includes(w) || !enabled()) return cancel();
+    clearTimeout(expiry);
+    if (remember) {
+      preferred.set(w.key);
+      persist();
+    }
+    activate(w);
+    target.set({ workspace: w, request: req });
+  }
+  function start(request: PhoneRequest = { number: "", rawUri: "" }) {
+    if (stopped || target() || pending || (loaded() && !enabled())) return;
+    if (!loaded() || restoring()) {
+      pending = request;
+      expiry = setTimeout(cancel, 120000);
+      return;
+    }
+    if (!enabled()) return;
+    const list = available();
+    if (!list.length) return;
+    clearTimeout(expiry);
+    show();
+    const selected = list.length === 1 ? list[0] : list.find((w) => w.key === preferred());
+    if (selected) activate(selected);
+    target.set({ request, workspace: selected });
+    if (!selected) expiry = setTimeout(cancel, 120000);
+  }
+  function handle(raw: string) {
+    const parsed = parsePhoneLink(raw);
+    if (!parsed) return false;
+    const now = Date.now();
+    if (raw !== lastLink || now - lastTime > 300) start(parsed);
+    lastLink = raw;
+    lastTime = now;
+    setTimeout(() => {
+      if (lastTime === now) lastLink = "";
+    }, 301);
+    return true;
+  }
+  async function clipboard() {
+    if (stopped || !enabled() || target() || pending || Date.now() - lastClipboard < 250) return;
+    lastClipboard = Date.now();
+    const ticket = ++clipboardVersion;
+    const text = await Clipboard.readText().catch(() => "");
+    if (ticket === clipboardVersion && enabled() && !stopped) start(clipboardRequest(text));
+  }
+  function register() {
+    const id = ++generation;
+    if (bound) {
+      GlobalShortcut.unregister(bound);
+      bound = "";
+    }
+    const binding = shortcut();
+    if (!enabled() || !binding || stopped) {
+      registered.set("off");
+      return;
+    }
+    registered.set("pending");
+    registerQueue = registerQueue.then(async () => {
+      if (id !== generation) return;
+      let ok = false;
+      try {
+        ok = await GlobalShortcut.register(binding, () => {
+          if (id === generation) void clipboard();
+        });
+      } catch {
+        /* Portal unavailable. */
+      }
+      if (id !== generation) {
+        if (ok) GlobalShortcut.unregister(binding);
+        return;
+      }
+      if (ok) bound = binding;
+      registered.set(ok ? "registered" : "conflict");
+    });
+  }
+  function setShortcut(key: string) {
+    const value = phoneShortcut(key);
+    if (key && !value) return false;
+    shortcut.set(value);
+    persist();
+    register();
+    return true;
+  }
+  function setDefault(key: string) {
+    preferred.set(key);
+    persist();
+  }
+  function registerLinks(on: boolean) {
+    registrationError.set(false);
+    writes = writes.then(() => linuxHandler(on)).catch(() => registrationError.set(true));
+  }
+  function toggle() {
+    if (!loaded()) return;
+    enabled.set(!enabled());
+    if (!enabled()) cancel();
+    register();
+    persist();
+    registerLinks(enabled());
+  }
+  void Storage.getItem(storageKey)
+    .then((raw) => {
+      if (!raw || stopped) return;
+      const stored = JSON.parse(raw);
+      preferred.set(typeof stored?.preferred === "string" ? stored.preferred : "");
+      shortcut.set(typeof stored?.shortcut === "string" ? phoneShortcut(stored.shortcut) : "");
+      enabled.set(stored?.enabled === true);
+      register();
+      if (enabled()) registerLinks(true);
+    })
+    .catch(() => {})
+    .finally(() => loaded.set(true));
+  effect(() => {
+    if (stopped || !loaded() || restoring()) return;
+    const list = available(),
+      current = target();
+    if (preferred() && !list.some((w) => w.key === preferred())) setDefault("");
+    if (current && (!list.length || (current.workspace && !list.includes(current.workspace)))) cancel();
+    if (pending) {
+      const req = pending;
+      pending = null;
+      clearTimeout(expiry);
+      start(req);
+    }
+  });
+  function stop() {
+    if (!stopped) {
+      stopped = true;
+      cancel();
+      register();
+    }
+    // A desktop portal may be waiting for a user response. Late registrations
+    // are unregistered by the generation check and must not block shutdown.
+    return writes;
+  }
+  cleanup(() => void stop());
+  return {
+    enabled,
+    linux: process.platform === "linux",
+    preferred,
+    registered,
+    shortcut,
+    target,
+    available,
+    choose,
+    cancel,
+    handle,
+    start,
+    clipboard,
+    toggle,
+    setShortcut,
+    setDefault,
+    stop,
+    registrationError,
+    loaded,
+    saveError,
+  };
+}
+export type Phone = ReturnType<typeof setupPhone>;

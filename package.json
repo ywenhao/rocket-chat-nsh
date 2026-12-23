@@ -22,7 +22,8 @@
   },
   "dependencies": {
     "@rocket.chat/message-parser": "0.33.1",
-    "pdf-lib": "1.17.1"
+    "pdf-lib": "1.17.1",
+    "saxes": "6.0.0"
   },
   "devDependencies": {
     "@resvg/resvg-js": "2.6.2",

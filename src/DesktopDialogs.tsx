@@ -1,5 +1,17 @@
 import { localStamp, formatLocalTime } from "./language";
-import { cleanup, effect, Clipboard, computed, openUrl, Scroll, signal, Text, View, windowSize } from "nsh";
+import {
+  Image,
+  cleanup,
+  effect,
+  Clipboard,
+  computed,
+  openUrl,
+  Scroll,
+  signal,
+  Text,
+  View,
+  windowSize,
+} from "nsh";
 import { Dialog, Input, Progress, TextView } from "nsh/base";
 import { Window, currentWindow, openPath, revealPath } from "nsh/desktop";
 import { t } from "nsh/i18n";
@@ -15,8 +27,8 @@ import {
   retryDownload,
   type DownloadStatus,
 } from "./downloads";
-import { saveAttachment } from "./export";
-import { isMarkdownFile } from "./MediaAttachment";
+import { maxDownloadBytes, saveAttachment } from "./export";
+import { isPdf, isMarkdownFile } from "./MediaAttachment";
 import { formatBytes, type AttachmentFile } from "./images";
 import { noticeText, type ErrorKey, type Notice } from "./language";
 import {
@@ -31,7 +43,8 @@ import {
 } from "./logger";
 import { dialogMotion, Spinner } from "./motion";
 import { useMountDismiss } from "./overlay";
-import { managed, preferenceSource } from "./preferences";
+import { renderPdf, type PdfPage } from "./pdfPreview";
+import { documentLimit, managed, preferenceSource } from "./preferences";
 import { updates } from "./updatePolicy";
 import { reason } from "./protocol";
 import { webLink } from "./richText";
@@ -897,7 +910,8 @@ export function DocumentWindow(p: { workspaces: Workspace[] }) {
       request &&
       (!p.workspaces.includes(request.workspace) ||
         request.workspace.status() === "expired" ||
-        (request.room && !request.workspace.rooms().some((room) => room.id === request.room)))
+        (request.room &&
+          !request.workspace.rooms().some((room) => room.id === request.room && !room.encrypted)))
     )
       closeDocument();
   });
@@ -927,36 +941,83 @@ export function DocumentWindow(p: { workspaces: Workspace[] }) {
 function DocumentContent(p: { request: DocumentRequest }) {
   const { file, workspace } = p.request;
   const title = file.title || t("message.attachment");
-  const markdown = isMarkdownFile(file.title, file.type);
+  const pdf = isPdf(file);
+  const markdown = !pdf && isMarkdownFile(file.title, file.type);
   const source = signal(!markdown);
   const content = signal<string | null>(null);
+  const clipped = signal(false);
+  const fetching = signal(false);
   const saved = signal("");
   const error = signal<Notice | null>(null);
   const saving = signal(false);
   const controller = new AbortController();
   const win = currentWindow();
   const active = () => !controller.signal.aborted && documentRequest()?.id === p.request.id;
-  cleanup(() => controller.abort());
-  void workspace.client
-    .downloadFile(file.url, controller.signal)
-    .then((bytes) => {
-      if (active()) content.set(new TextDecoder().decode(bytes.subarray(0, 512 * 1024)));
-    })
-    .catch((e) => {
+  let pdfBytes: Uint8Array | undefined;
+  const page = signal<PdfPage | null>(null),
+    rendering = signal(false);
+  const room = p.request.room;
+  const allowed = () => workspace.rooms().some((r) => r.id === room && !r.encrypted);
+  const maximum = documentLimit() * 1024 * 1024;
+  const oversized = (file.size ?? 0) > maxDownloadBytes;
+  cleanup(() => {
+    controller.abort();
+    pdfBytes = undefined;
+    page.set(null);
+  });
+  async function turn(number: number) {
+    if (!pdfBytes || rendering() || !active() || !allowed()) return;
+    rendering.set(true);
+    error.set(null);
+    try {
+      const next = await renderPdf(pdfBytes, number, controller.signal, page()?.pages);
+      if (active() && allowed()) page.set(next);
+    } catch (e) {
       if (active()) error.set(reason(e));
-    });
+    } finally {
+      if (active()) rendering.set(false);
+    }
+  }
+  if (!allowed()) error.set({ key: "error.forbidden" });
+  else if (oversized) error.set({ key: "error.downloadSize" });
+  else if ((file.size ?? 0) > maximum) error.set({ key: "error.previewLimit" });
+  else {
+    fetching.set(true);
+    void workspace.client
+      .downloadFile(file.url, controller.signal, undefined, maximum)
+      .then((bytes) => {
+        if (!active() || !allowed()) return;
+        if (pdf) {
+          pdfBytes = bytes;
+          void turn(1);
+        } else {
+          // Keep the native text layout bounded independently of the download limit.
+          const limit = 512 * 1024;
+          clipped.set(bytes.length > limit);
+          content.set(new TextDecoder().decode(bytes.subarray(0, limit), { stream: clipped() }));
+        }
+      })
+      .catch((e) => {
+        if (active()) error.set(reason(e));
+      })
+      .finally(() => {
+        if (active()) fetching.set(false);
+      });
+  }
 
   async function saveFile() {
-    if (saving() || !active()) return;
+    if (oversized || saving() || !active() || !allowed()) return;
     saving.set(true);
-    error.set(null);
     try {
       const result = await saveAttachment(
         title,
         () => workspace.client.downloadFile(file.url, controller.signal),
         controller.signal,
       );
-      if (active() && result) saved.set(result.path);
+      if (active() && result) {
+        saved.set(result.path);
+        error.set(null);
+      }
     } catch (e) {
       if (active()) error.set(reason(e));
     } finally {
@@ -990,7 +1051,7 @@ function DocumentContent(p: { request: DocumentRequest }) {
           <Action
             id="doc-save"
             primary
-            disabled={saving() || content() === null}
+            disabled={oversized || saving() || !allowed()}
             label={t(saving() ? "file.downloading" : "extra.saveAs")}
             action={() => void saveFile()}
           />
@@ -1009,9 +1070,57 @@ function DocumentContent(p: { request: DocumentRequest }) {
           <Tool id="doc-close" icon="windowClose" label={t("window.close")} action={closeDocument} />
         </View>
       </View>
+      <If when={page()}>
+        {(current) => (
+          <View style={{ ...row, padding: 6, justifyContent: "center" }}>
+            <Tool
+              id="pdf-prev"
+              icon="left"
+              label={t("doc.previous")}
+              disabled={rendering() || current().page <= 1}
+              action={() => void turn(current().page - 1)}
+            />
+            <Text testID="pdf-page" style={{ color: c().ink, fontSize: 13 }}>
+              {current().page + " / " + current().pages}
+            </Text>
+            <Tool
+              id="pdf-next"
+              icon="right"
+              label={t("doc.next")}
+              disabled={rendering() || current().page >= current().pages}
+              action={() => void turn(current().page + 1)}
+            />
+          </View>
+        )}
+      </If>
       <Scroll smoothWheel style={{ flex: 1 }} contentStyle={{ padding: 16 }}>
-        <If when={content() === null && !error()}>
+        <If when={page()}>
+          {(current) => (
+            <View style={{ gap: 8 }}>
+              <Image
+                testID="pdf-image"
+                src={current().src}
+                style={{
+                  objectFit: "contain",
+                  width: "100%",
+                  height: Math.max(180, windowSize().height - 142),
+                }}
+              />
+              <Each of={current().links}>
+                {(url) => (
+                  <View role="link" onPress={() => void openUrl(url()).catch(() => {})}>
+                    <Text style={{ fontSize: 13, color: c().accent, numberOfLines: 1 }}>{url()}</Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+          )}
+        </If>
+        <If when={(rendering() || fetching()) && !error()}>
           <Spinner color={c().accent} trackColor={c().border} />
+        </If>
+        <If when={clipped()}>
+          <Text style={{ fontSize: 13, color: c().muted, marginBottom: 8 }}>{t("doc.clipped")}</Text>
         </If>
         <If when={content() !== null}>
           <If

@@ -183,7 +183,12 @@ export function registrationFields(raw: unknown): RegistrationField[] {
     return [];
   }
 }
+export interface OutlookConfig {
+  Enabled?: boolean;
+  Exchange_Url?: string;
+}
 export interface PublicWorkspaceMeta {
+  outlook?: OutlookConfig;
   customFields: RegistrationField[];
   approval: boolean;
   verification: boolean;
@@ -550,6 +555,7 @@ export interface Profile {
   bio: string;
 }
 export interface Identity {
+  outlook?: OutlookConfig;
   id: string;
   name: string;
   profile: Profile;
@@ -1288,7 +1294,8 @@ export class Client {
       }
     }
     const upload = data instanceof FormData;
-    if (data && !upload) headers["Content-Type"] = "application/json";
+    if ((data && !upload) || path.startsWith("v1/calendar-events."))
+      headers["Content-Type"] = "application/json";
     let response: Response;
     let text: string;
     try {
@@ -1325,6 +1332,11 @@ export class Client {
     }
     if (!body || !response.ok || body.success === false || body.status === "error") {
       const code = body?.errorType || body?.error;
+      if (
+        code === "error-calendar-managed-by-server-sync" ||
+        body?.error === "error-calendar-managed-by-server-sync"
+      )
+        throw new RequestError(response.status, "error.managedCalendar");
       const method = body?.details?.method;
       let challenge: VerificationMethod | undefined;
       if (code === "totp-required" || code === "totp-invalid") {
@@ -1523,7 +1535,7 @@ export class Client {
         statusDefault?: string;
         requirePasswordChange?: boolean;
         services?: { password?: { exists?: boolean }; totp?: { enabled?: boolean } };
-        settings?: { preferences?: Identity["preferences"] };
+        settings?: { preferences?: Identity["preferences"]; calendar?: { outlook?: OutlookConfig } };
       }
     >("v1/me");
     if (me._id !== this.uid) throw new RequestError(401, "error.account");
@@ -1546,6 +1558,7 @@ export class Client {
       hasPassword: me.services?.password?.exists,
       totpEnabled: me.services?.totp?.enabled,
       preferences: me.settings?.preferences,
+      outlook: me.settings?.calendar?.outlook,
     };
   }
 
@@ -2183,6 +2196,7 @@ export class Client {
     source: string,
     signal: AbortSignal,
     progress?: (received: number, total?: number) => void,
+    limit = maxDownloadBytes,
   ) {
     const url = imageURL(this.base, source);
     if (!url || !this.token) throw new RequestError(0, "error.forbidden");
@@ -2197,10 +2211,10 @@ export class Client {
       throw new RequestError(0, "error.network");
     }
     try {
-      return await readBinary(response, maxDownloadBytes, progress);
+      return await readBinary(response, Math.min(limit, maxDownloadBytes), progress);
     } catch (error) {
       if (error instanceof Error && error.message === "TOO_LARGE") {
-        throw new RequestError(0, "error.downloadSize");
+        throw new RequestError(0, limit < maxDownloadBytes ? "error.previewLimit" : "error.downloadSize");
       }
       throw new RequestError(response.status, response.status === 403 ? "error.forbidden" : "error.http");
     }
@@ -2214,9 +2228,17 @@ export class Client {
     return roomIndex(rooms.update, subs.update, this.uid);
   }
 
-  async history(rid: string, previous?: string) {
-    const params = new URLSearchParams({ roomId: rid, count: "50" });
-    if (previous) params.set("previous", previous);
+  async history(
+    rid: string,
+    previous?: string,
+    includeBoundary = true,
+  ): Promise<{ messages: Message[]; previous: string; checkpoint: number }> {
+    // Rocket.Chat 9.1 uses an exclusive millisecond cursor. Re-read the
+    // boundary millisecond so simultaneous posts are merged by message ID.
+    const ms = Number(previous);
+    const overlap = includeBoundary && Number.isSafeInteger(ms) && ms > 0 && String(ms) === String(previous);
+    const params = new URLSearchParams({ roomId: rid, count: overlap ? "51" : "50" });
+    if (previous) params.set("previous", overlap ? String(ms + 1) : previous);
     const started = Date.now();
     let checkpoint = 0;
     const result = await this.request<{ messages: WireMessage[]; cursor?: { previous?: string } }>(
@@ -2237,9 +2259,17 @@ export class Client {
         if (m.rid === rid) checkpoint = Math.max(checkpoint, timestamp(m._updatedAt ?? m.ts));
       }
     }
+    const messages = result.messages.filter((m) => !m.tmid || m.tshow).map(decodeMessage);
+    const cursor = result.cursor?.previous ? String(result.cursor.previous) : "";
+    if (overlap && cursor === String(previous)) {
+      // An entire page can share a timestamp. Advance with the server cursor
+      // once, avoiding an endless loop if a workspace caps the page size.
+      const older = await this.history(rid, previous, false);
+      return { ...older, messages: mergeMessages(older.messages, messages, rid) };
+    }
     return {
-      messages: result.messages.filter((m) => !m.tmid || m.tshow).map(decodeMessage),
-      previous: result.cursor?.previous || "",
+      messages,
+      previous: cursor === String(previous) ? "" : cursor,
       checkpoint,
     };
   }
@@ -2447,6 +2477,30 @@ export class Client {
     return this.request("v1/subscriptions.read", { rid });
   }
 
+  async calendarRequest(
+    action: "list" | "update" | "import" | "delete",
+    data: Record<string, unknown>,
+    signal: AbortSignal,
+  ) {
+    const listing = action === "list";
+    const query = listing ? "?date=" + encodeURIComponent(String(data.date)) : "";
+    return this.request<{
+      success?: boolean;
+      data?: unknown;
+      total?: number;
+      count?: number;
+      hasMore?: boolean;
+      id?: string;
+    }>(
+      "v1/calendar-events." + action + query,
+      listing ? undefined : data,
+      undefined,
+      undefined,
+      undefined,
+      AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+    );
+  }
+
   async serverInfo(): Promise<{ version: string; minimumDesktop?: string }> {
     const info = await this.request<{
       version?: string;
@@ -2464,6 +2518,8 @@ export class Client {
   async publicSettings(): Promise<PublicWorkspaceMeta> {
     const ids = [
       "Site_Name",
+      "Outlook_Calendar_Enabled",
+      "Outlook_Calendar_Exchange_Url",
       "Accounts_RegistrationForm",
       "Accounts_ManuallyApproveNewUsers",
       "Accounts_EmailVerification",
@@ -2488,6 +2544,15 @@ export class Client {
     }
     return {
       siteName: typeof map.get("Site_Name") === "string" ? (map.get("Site_Name") as string) : "",
+      outlook: {
+        Enabled: map.has("Outlook_Calendar_Enabled")
+          ? map.get("Outlook_Calendar_Enabled") === true
+          : undefined,
+        Exchange_Url:
+          typeof map.get("Outlook_Calendar_Exchange_Url") === "string"
+            ? String(map.get("Outlook_Calendar_Exchange_Url"))
+            : "",
+      },
       approval: map.get("Accounts_ManuallyApproveNewUsers") === true,
       verification: map.get("Accounts_EmailVerification") === true,
       ldap: map.get("LDAP_Enable") === true,

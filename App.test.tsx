@@ -8184,7 +8184,7 @@ test("desktop policy locks individual choices without overwriting personal prefe
     storage,
     clock: {},
     modules: {
-      process: { "default.dataDir": "/virtual/app" },
+      process: { "default.dataDir": "/virtual/app", "default.env": {} },
       "fs/promises": {
         readFile: (path: string) =>
           path.endsWith("overridden-settings.json")
@@ -8193,6 +8193,8 @@ test("desktop policy locks individual choices without overwriting personal prefe
                 sidebarExtended: "0",
                 notificationsPreview: "off",
                 language: "invalid",
+                calendarMinutes: 90,
+                documentLimit: 4,
                 sessions: "invalid",
               })
             : "null",
@@ -8203,6 +8205,10 @@ test("desktop policy locks individual choices without overwriting personal prefe
   expect(app.enabled("id:settings-theme-light")).toBe(false);
   expect(app.enabled("id:sidebar-extended")).toBe(false);
   expect(app.enabled("id:notifications-preview")).toBe(false);
+  expect(app.shows("id:number-calendarMinutes")).toBe(false);
+  expect(app.shows("id:number-documentLimit")).toBe(false);
+  expect(app.texts()).toContain("60");
+  expect(app.texts()).toContain("4");
   expect(app.enabled("id:language-en")).toBe(true);
   expect(app.texts()).toContain(zh.prefs.managed);
   expect(app.texts()).toContain(zh.prefs.default);
@@ -8214,6 +8220,8 @@ test("desktop policy locks individual choices without overwriting personal prefe
   await preferences(restored);
   expect(restored.enabled("id:settings-theme-light")).toBe(true);
   expect(restored.texts()).toContain(zh.prefs.personal);
+  expect(restored.value("id:number-calendarMinutes")).toBe("60");
+  expect(restored.value("id:number-documentLimit")).toBe("8");
   expect(restored.texts()).toContain(zh.theme.light);
   expect(restored.texts()).toContain(zh.notifications.previewOn);
 });
@@ -8223,7 +8231,7 @@ test("desktop preferences survive busy files, cross-device rename and failed wri
   let failure = "EROFS",
     renames = 0;
   const modules = {
-    process: { "default.dataDir": "/virtual/app" },
+    process: { "default.dataDir": "/virtual/app", "default.env": {} },
     "fs/promises": {
       mkdir: () => {},
       readFile: (path: string) => disk.get(path) ?? "null",
@@ -8432,7 +8440,7 @@ test("explicit quit drains the active account once and removes the tray after no
     modules: {
       ...(hostPlatform === "linux"
         ? {
-            process: { "default.dataDir": privateDir, "default.cacheDir": privateDir },
+            process: { "default.dataDir": privateDir, "default.env": {}, "default.cacheDir": privateDir },
             "fs/promises": {
               readFile: () => "null",
               mkdir: () => {},
@@ -8528,4 +8536,326 @@ test("store builds offer only the matching store and never invoke the native upd
   expect(app.shows("id:update-download")).toBe(false);
   expect(checks).toBe(0);
   expect(app.requests().some((r) => r.url.includes("github.com"))).toBe(false);
+});
+
+test("room calendar preserves chat and cancels the separate Outlook prompt without sending credentials", async () => {
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "me"]: {
+        body: {
+          ...user,
+          settings: {
+            calendar: { outlook: { Enabled: true, Exchange_Url: "https://mail.example.test/sub/EWS" } },
+          },
+        },
+      },
+      [v1 + "calendar-events.list?*"]: {
+        body: {
+          success: true,
+          data: [
+            {
+              _id: "appointment",
+              subject: "Daily",
+              description: "Read notes",
+              startTime: "2026-12-23T03:04:00.000Z",
+            },
+          ],
+        },
+      },
+    },
+  });
+  await app.type("id:composer", "Keep my place");
+  await app.press("id:room-more");
+  await app.press("id:room-calendar");
+  await app.waitFor("id:calendar-event-appointment");
+  await app.press("id:calendar-event-appointment");
+  expect(app.texts()).toContain("Read notes");
+  await app.press("id:calendar-back");
+  await app.press("id:calendar-sync");
+  await app.waitFor("id:calendar-credentials");
+  await app.type("id:calendar-login", "demo");
+  await app.type("id:calendar-password", "cancelled-credential");
+  await app.press("id:calendar-cancel");
+  expect(app.shows("id:calendar-credentials")).toBe(false);
+  expect(JSON.stringify(app.storage())).not.toContain("cancelled-credential");
+  expect(app.requests().some((req) => req.url.includes("mail.example.test"))).toBe(false);
+  await app.press("id:calendar-panel-close");
+  expect(app.value("id:composer")).toBe("Keep my place");
+});
+
+test("phone links are opt-in and only an explicit confirmation can hand off a normalized number", async () => {
+  const app = await signedIn({ clock: {}, clipboard: "tel:%2B44%20(0)20%20123%204567;ext=12" });
+  await preferences(app);
+  await app.type("id:settings-search", "电话");
+  expect(app.shows("id:phone-paste")).toBe(false);
+  await app.press("id:phone-enable");
+  await app.press("id:phone-paste");
+  await app.waitFor("id:phone-number");
+  expect(app.value("id:phone-number")).toBe("+44201234567;ext=12");
+  expect(app.openedUrls()).toHaveLength(0);
+  expect(JSON.stringify(app.storage())).not.toContain("44201234567");
+  await app.press("id:phone-cancel");
+  expect(app.openedUrls()).toHaveLength(0);
+  await preferences(app);
+  await app.press("id:phone-open");
+  expect(app.enabled("id:phone-confirm")).toBe(false);
+  await app.type("id:phone-number", "555 0100");
+  await app.press("id:phone-confirm");
+  await app.waitUntil(() => !app.shows("id:phone-dialog"));
+  expect(app.openedUrls()).toEqual(["sip:5550100"]);
+});
+
+test("phone links persist a workspace choice and drop a removed account", async () => {
+  const sessions = ["a", "b"].map((uid) => ({
+    base: "https://chat.example.org/tenant",
+    uid,
+    username: uid,
+    token: "fake-" + uid,
+    roomId: "one",
+  }));
+  const opts: OpenOptions = {
+    clock: {},
+    clipboard: "callto://12345",
+    storage: {
+      sessions: JSON.stringify({ sessions }),
+      "phonePreferences:v1": JSON.stringify({ enabled: true }),
+    },
+    network: {
+      ...routes,
+      [v1 + "me"]: (req) => {
+        const uid = sessions.find((s) => Object.values(req.headers).includes(s.uid))!.uid;
+        return { body: { _id: uid, username: uid } };
+      },
+    },
+  };
+  const app = await desktop(opts);
+  await app.waitFor("id:composer");
+  await preferences(app);
+  await app.press("id:phone-paste");
+  await app.waitFor("id:phone-account-1");
+  await app.wait(120001);
+  expect(app.shows("id:phone-dialog")).toBe(false);
+  expect(app.openedUrls()).toEqual([]);
+  await preferences(app);
+  await app.press("id:phone-paste");
+  await app.waitFor("id:phone-account-1");
+  await app.press("id:phone-remember");
+  await app.press("id:phone-account-1");
+  expect(app.value("id:phone-number")).toBe("12345");
+  expect(app.texts().some((t) => t.startsWith("b · "))).toBe(true);
+  await app.press("id:phone-cancel");
+  const saved = app.storage()["phonePreferences:v1"];
+  expect(saved).toContain("|b");
+  const other = await desktop({
+    ...opts,
+    storage: {
+      ...opts.storage,
+      sessions: JSON.stringify({ sessions: [sessions[0]] }),
+      "phonePreferences:v1": saved,
+    },
+  });
+  await other.waitFor("id:composer");
+  await preferences(other);
+  await other.press("id:phone-paste");
+  await other.waitFor("id:phone-number");
+  expect(other.texts().some((t) => t.startsWith("a · "))).toBe(true);
+  expect(other.storage()["phonePreferences:v1"]).not.toContain("|b");
+});
+
+test("phone links reject reserved shortcuts and diagnose unavailable system registrations", async () => {
+  const keys: string[] = [];
+  const app = await signedIn({
+    clock: {},
+    modules: {
+      "nsh/desktop": {
+        "GlobalShortcut.register": (key: string) => {
+          keys.push(key);
+          return false;
+        },
+      },
+    },
+  });
+  await preferences(app);
+  await app.type("id:settings-search", "电话");
+  await app.press("id:phone-enable");
+  await app.press("id:phone-record");
+  await app.keyboard.press("mod+c");
+  expect(keys).toHaveLength(0);
+  await app.keyboard.press("Escape");
+  expect(app.shows("id:phone-record")).toBe(true);
+  await app.press("id:phone-record");
+  await app.keyboard.press("mod+shift+j");
+  await app.press("id:phone-shortcut-save");
+  await app.waitFor("text:" + zh.phone.conflict);
+  await app.press("id:phone-shortcut-clear");
+  await app.press("id:phone-check");
+  await app.waitFor("id:phone-copy-status");
+  await app.press("id:phone-copy-status");
+  expect(app.clipboard()).toContain("tel:");
+  expect(app.clipboard()).toContain("callto:");
+});
+
+test("keyring unlock restores only the missing account and a failed logout cleanup never revives it", async () => {
+  let unlocked = false;
+  const saved = {
+    base: "https://chat.example.org/tenant",
+    uid: "me",
+    keyring: true,
+    roomId: "one",
+  };
+  const other = Buffer.from(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(saved.base + "|user2")),
+  ).toString("hex");
+  const storage = {
+    sessions: JSON.stringify({
+      sessions: [
+        null,
+        { ...saved, base: "file:///invalid" },
+        saved,
+        { base: saved.base, uid: "user2", keyring: true },
+      ],
+    }),
+  };
+  const options: OpenOptions = {
+    platform: "linux",
+    clock: {},
+    storage,
+    network: {
+      ...routes,
+      [v1 + "me"]: (req) => {
+        const uid = Object.values(req.headers).includes("user2") ? "user2" : "me";
+        return { body: { _id: uid, username: uid } };
+      },
+    },
+    modules: {
+      process: {
+        "default.dataDir": "/virtual/app",
+        "default.platform": "linux",
+        "default.env": { DBUS_SESSION_BUS_ADDRESS: "test" },
+        "default.run": (_: string, args: string[]) => {
+          if (args.at(-1) === other) return { code: 0, stdout: "old-credential", stderr: "" };
+          if (!unlocked) return { code: 2, stdout: "", stderr: "locked" };
+          return { code: 0, stdout: args[0] === "lookup" ? "temporary-test-value\n" : "", stderr: "" };
+        },
+      },
+      "fs/promises": { readFile: () => "null" },
+    },
+  };
+  const app = await desktop(options);
+  await app.waitFor("id:composer");
+  await app.waitFor("id:retry-accounts");
+  expect(app.texts()).toContain(zh.error.lockedAccounts);
+  expect(app.storage().sessions).not.toContain("old-credential");
+  expect(app.storage().sessions).toContain("keyring");
+  unlocked = true;
+  await app.press("id:retry-accounts");
+  await app.waitFor("id:tab-me");
+  await app.press("id:tab-me");
+  await app.waitFor("id:composer");
+  expect(JSON.stringify(app.storage())).not.toContain("temporary-test-value");
+  expect(
+    app
+      .requests()
+      .filter((r) => r.url === v1 + "me")
+      .some((r) => Object.values(r.headers).includes("temporary-test-value")),
+  ).toBe(true);
+  unlocked = false;
+  await app.press("id:account");
+  await app.press("id:logout");
+  await app.waitUntil(() => !!JSON.parse(app.storage().sessions).removing?.length);
+  const loggedOut = app.storage();
+  expect(JSON.parse(loggedOut.sessions).sessions.map((s: { uid: string }) => s.uid)).toEqual(["user2"]);
+  unlocked = true;
+  const restarted = await desktop({ ...options, storage: loggedOut });
+  await restarted.waitFor("id:composer");
+  await restarted.waitUntil(() => !JSON.parse(restarted.storage().sessions).removing);
+  expect(restarted.shows("id:tab-me")).toBe(false);
+  expect(restarted.storage().sessions).not.toContain("old-credential");
+});
+
+test("history pagination overlaps the cursor millisecond and advances past a repeated boundary", async () => {
+  const item = (id: string, ts: number) => ({ _id: id, rid: "one", msg: id, ts, u: user });
+  const same = item("boundary", 1000);
+  const cursors: string[] = [];
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: (req) => {
+        const params = new URL(req.url).searchParams;
+        const before = params.get("previous");
+        if (!before)
+          return { body: { messages: [same, item("latest-message", 1001)], cursor: { previous: "1000" } } };
+        cursors.push(before + "/" + params.get("count"));
+        if (before === "1001")
+          return { body: { messages: [same, item("missing-twin", 1000)], cursor: { previous: "1000" } } };
+        return { body: { messages: [item("prior-message", 900)] } };
+      },
+    },
+  });
+  await app.waitFor("id:message-boundary");
+  if (app.shows("id:older")) await app.press("id:older");
+  await app.waitFor("id:message-prior-message");
+  expect(app.texts().filter((t) => t === "boundary")).toHaveLength(1);
+  expect(app.texts()).toContain("missing-twin");
+  expect(cursors).toEqual(["1001/51", "1000/50"]);
+  expect(app.shows("id:older")).toBe(false);
+});
+
+test("PDF preview keeps Save As available without Poppler and enforces the configured limit before fetching", async () => {
+  const files = ["small", "large"].map((id, i) => ({
+    _id: id,
+    rid: "one",
+    ts: 100 + i,
+    u: user,
+    file: { _id: id, name: id + ".pdf", type: "application/pdf", size: i ? 2097152 : 200 },
+    attachments: [{ type: "file", title: id + ".pdf", title_link: "/file-upload/" + id + "/" + id + ".pdf" }],
+  }));
+  const app = await signedIn({
+    clock: {},
+    storage: { documentLimit: "1" },
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: { body: { messages: files } },
+      "https://chat.example.org/tenant/file-upload/small/small.pdf": { body: "%PDF-1.4" },
+    },
+  });
+  await app.press("id:message-small >> id:file-preview-doc");
+  await app.waitFor("text:" + zh.error.pdfTools);
+  expect(app.enabled("id:doc-save")).toBe(true);
+  await app.press("id:doc-close");
+  await app.press("id:message-large >> id:file-preview-doc");
+  await app.waitFor("text:" + zh.error.previewLimit);
+  expect(app.enabled("id:doc-save")).toBe(true);
+  expect(app.requests().some((r) => r.url.includes("large.pdf"))).toBe(false);
+});
+
+test("phone shortcuts release the registered binding on clear and disable", async () => {
+  const released: string[] = [];
+  const app = await signedIn({
+    clock: {},
+    storage: { "phonePreferences:v1": JSON.stringify({ enabled: true, shortcut: "mod+shift+j" }) },
+    modules: {
+      "nsh/desktop": {
+        "GlobalShortcut.register": () => true,
+        "GlobalShortcut.unregister": (key: string) => {
+          released.push(key);
+        },
+      },
+    },
+  });
+  await preferences(app);
+  await app.type("id:settings-search", "电话");
+  await app.waitFor("text:" + zh.phone.registered);
+  await app.press("id:phone-shortcut-clear");
+  expect(released).toEqual(["mod+shift+j"]);
+  await app.press("id:phone-record");
+  await app.keyboard.press("mod+shift+h");
+  await app.press("id:phone-shortcut-save");
+  await app.waitFor("text:" + zh.phone.registered);
+  await app.press("id:phone-enable");
+  expect(released).toEqual(["mod+shift+j", "mod+shift+h"]);
+  expect(app.openedUrls()).toEqual([]);
 });

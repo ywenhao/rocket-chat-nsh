@@ -2,8 +2,14 @@ import { cleanup, Scroll, signal, Text, View, windowSize } from "nsh";
 import { Dialog, Input, Radio, RadioGroup } from "nsh/base";
 import { Application, isAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
+import { PhoneSettings } from "./PhonePanel";
+import type { Phone } from "./phone";
 import type { AccountPage } from "./AccountMenu";
 import {
+  calendarMinutes,
+  documentLimit,
+  updateNumber,
+  type NumberSetting,
   hasUnsavedPreferences,
   managed,
   preferenceSource,
@@ -42,6 +48,7 @@ import { Action, Avatar, Icon, LanguageSwitch, ThemeSwitch, Tip, Tool } from "./
 import type { Workspace } from "./workspace";
 
 interface PreferencesProps {
+  phone: Phone;
   theme: Theme;
   selectLanguage: (language: Language) => void;
   tray: ReturnType<typeof setupTray>;
@@ -182,6 +189,55 @@ function Source(p: { name: PreferenceKey }) {
     <Text testID={"source-" + p.name} style={{ fontSize: 11, color: c().muted }}>
       {t(preferenceSource(p.name))}
     </Text>
+  );
+}
+function NumberPreference(p: { name: NumberSetting }) {
+  const current = p.name === "calendarMinutes" ? calendarMinutes : documentLimit;
+  const input = signal(String(current())),
+    invalid = signal(false);
+  const apply = () => {
+    if (!updateNumber(p.name, input())) {
+      invalid.set(true);
+      return;
+    }
+    input.set(String(current()));
+    invalid.set(false);
+  };
+  return (
+    <View style={{ gap: 6 }}>
+      <View style={{ ...row, flexWrap: "wrap" }}>
+        <Text style={label()}>{t(`calendar.${p.name}`)}</Text>
+        <Source name={p.name} />
+      </View>
+      <View style={row}>
+        <If when={!managed(p.name)} else={<Text style={{ color: c().ink, fontSize: 14 }}>{current()}</Text>}>
+          <Input
+            testID={"number-" + p.name}
+            accessibilityLabel={t(`calendar.${p.name}`)}
+            value={input()}
+            maxLength={8}
+            onChange={({ value }) => {
+              input.set(value);
+              invalid.set(false);
+            }}
+            onSubmit={apply}
+            style={{
+              width: 88,
+              height: 32,
+              borderRadius: 6,
+              borderWidth: 1,
+              borderColor: c().border,
+              paddingHorizontal: 8,
+              color: c().text,
+            }}
+          />
+          <Action id={"apply-" + p.name} label={t("calendar.apply")} action={apply} />
+          <If when={invalid()}>
+            <Text style={{ color: c().accent, fontSize: 12 }}>{t("calendar.invalid")}</Text>
+          </If>
+        </If>
+      </View>
+    </View>
   );
 }
 function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
@@ -452,6 +508,15 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
             </Text>
           </If>
         </View>
+      </If>
+      <If when={matches("电话 快捷 拨号 协议 phone dial tel callto shortcut " + t("phone.title"))}>
+        <PhoneSettings phone={p.phone} />
+      </If>
+      <If when={matches("calendar outlook 日历 同步 " + t("calendar.calendarMinutes"))}>
+        <NumberPreference name="calendarMinutes" />
+      </If>
+      <If when={matches("document preview pdf 文档 预览 " + t("calendar.documentLimit"))}>
+        <NumberPreference name="documentLimit" />
       </If>
       <If when={matches("idle away auto 空闲 自动离开 " + t("idle.title"))}>
         <View style={{ alignItems: "flex-start", gap: 10 }}>
@@ -1039,6 +1104,7 @@ export function Settings(
             w={p.w}
             filter={prefFilter()}
             theme={p.theme}
+            phone={p.phone}
             tray={p.tray}
             notifications={p.notifications}
             idle={p.idle}

@@ -58,13 +58,14 @@ export type RoomTool =
   | "files"
   | "mentions"
   | "discussions"
+  | "calendar"
   | "videoconf"
   | "settings"
   | "teamInfo"
   | "teamChannels"
   | null;
 
-function PanelShell(p: {
+export function PanelShell(p: {
   testID: string;
   title: string;
   icon?: Glyph;

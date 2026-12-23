@@ -38,6 +38,7 @@ import {
   DownloadsDialog,
 } from "./src/DesktopDialogs";
 import {
+  calendarMinutes,
   flushPreferences,
   prepareLocalStore,
   hasUnsavedPreferences,
@@ -48,6 +49,8 @@ import { clearWorkspaceDrafts } from "./src/drafts";
 import { AdminConsoleDialog, DirectoryDialog } from "./src/EnterprisePanels";
 import { setupIdle } from "./src/idle";
 import { animateLayout } from "./src/motion";
+import { PhoneDialog } from "./src/PhonePanel";
+import { resetPhoneHandler, setupPhone } from "./src/phone";
 import { Settings } from "./src/Settings";
 import { noticeText, useLanguage, type Notice } from "./src/language";
 import { logEvent, sanitizeLogText, setupLogHistory, flushLogHistory } from "./src/logger";
@@ -61,6 +64,7 @@ import {
   Toolbar,
   WorkspaceRail,
 } from "./src/Navigation";
+import { cleanPreviews, flushPreviews } from "./src/pdfPreview";
 import { cleanPlaybackFiles, stopMedia } from "./src/MediaAttachment";
 import { setupNotifications } from "./src/notifications";
 import { dismissTopOverlay, hasOpenDialog } from "./src/overlay";
@@ -68,7 +72,15 @@ import { reason, RequestError, type Message, type SpotlightResult } from "./src/
 import { clearQueuedMessages } from "./src/queue";
 import { ServerSearchPanel, UserCardDialog, type RoomTool } from "./src/RoomPanels";
 import { RoomDialog, type RoomDialogTab } from "./src/Rooms";
-import { loadSessions, persistSessions, type SavedSession } from "./src/sessions";
+import { removeCalendarBinding } from "./src/calendar";
+import {
+  forgetSavedAccounts,
+  KeyringError,
+  loadSessions,
+  persistSessions,
+  type SavedSession,
+  type SessionStore,
+} from "./src/sessions";
 import { palette as c, useAppearance } from "./src/theme";
 import { setupTray } from "./src/tray";
 import { Action, dismissTip, Icon, Tool } from "./src/ui";
@@ -83,11 +95,17 @@ function App() {
   setupWindowPlacement();
   hydrateDownloads();
   void cleanPlaybackFiles();
+  void cleanPreviews();
   const spaces = signal<Workspace[]>([]);
   const current = signal<Workspace | null>(null);
+  effect(() => {
+    const minutes = calendarMinutes();
+    for (const w of spaces()) w.calendar.setPeriod(minutes);
+  });
   const restoring = signal(true);
   const restoreError = signal(false);
   const pendingAccounts = signal(false);
+  const lockedAccounts = signal(false);
   const adding = signal(false);
   const loginInitial = signal("");
   const signingIn = () => adding() || (!restoring() && !current() && !pendingAccounts());
@@ -340,9 +358,15 @@ function App() {
       const key = item.base + "|" + item.uid;
       if (!seen.has(key)) active.push(item);
     }
-    return persistSessions(active, current()?.key).catch(() => {
-      if (mounted) warning.set({ key: "error.saveLocal" });
-    });
+    return persistSessions(active, current()?.key).then(
+      () => {
+        if (mounted && warning()?.key === "error.saveCredential") warning.set(null);
+      },
+      (error: unknown) => {
+        if (mounted)
+          warning.set({ key: error instanceof KeyringError ? "error.saveCredential" : "error.saveLocal" });
+      },
+    );
   }
   async function saveBeforeRestart() {
     await Promise.all([saveState(), ...spaces().map((workspace) => workspace.flushDrafts())]);
@@ -406,7 +430,7 @@ function App() {
       warning.set(null);
     }
     retained = retained.filter((item) => item.base + "|" + item.uid !== workspace.key);
-    pendingAccounts.set(retained.length > 0);
+    pendingAccounts.set(retained.length > 0 || lockedAccounts());
     const old = spaces().find((w) => w.key === workspace.key);
     if (old) {
       notifications.clearWorkspace(old.key);
@@ -421,8 +445,23 @@ function App() {
       openCreateRoom("browse", invite.invitation);
     void notifications.ensurePermission();
   }
+  const revokedCalendars = new Set<Promise<unknown>>();
+  function revokeCalendar(request: Promise<unknown>) {
+    revokedCalendars.add(request);
+    void request
+      .then(
+        (ok) => {
+          if (mounted && ok === false) warning.set({ key: "error.saveCredential" });
+        },
+        () => {
+          if (mounted) warning.set({ key: "error.saveCredential" });
+        },
+      )
+      .finally(() => revokedCalendars.delete(request));
+  }
   function removeWorkspace(w: Workspace) {
     if (!spaces().includes(w)) return;
+    revokeCalendar(w.calendar.clear());
     w.close();
     notifications.clearWorkspace(w.key);
     if (w.status() !== "expired") {
@@ -556,6 +595,12 @@ function App() {
     });
   }
   const tray = setupTray(spaces, current, dismiss);
+  const phone = setupPhone(spaces, restoring, activate, () => {
+    page.set(null);
+    account.set(false);
+    tray.show();
+  });
+  if (isAvailable) Application.launch().args.some(phone.handle);
   const notifications = setupNotifications({
     spaces,
     active: current,
@@ -587,7 +632,7 @@ function App() {
   function resumeWorkspaces() {
     if (!mounted || retryingAccounts()) return;
     clearTimeout(retryTimer);
-    const retry = retained.length > 0;
+    const retry = retained.length > 0 && !lockedAccounts();
     retryingAccounts.set(true);
     if (!current()) restoring.set(true);
     restoreError.set(false);
@@ -596,7 +641,7 @@ function App() {
       if (mounted && restoring()) logEvent("warn", "app", "Workspace restoration is taking over 15 seconds");
     }, 15000);
     void preferencesReady
-      .then(() =>
+      .then<SessionStore>(() =>
         retry ? { sessions: [...retained], active: current()?.key ?? preferredAccount } : loadSessions(),
       )
       .then(async (store) => {
@@ -608,7 +653,17 @@ function App() {
         );
         const connected = new Set(spaces().map((w) => w.key));
         store.sessions = store.sessions.filter((saved) => !connected.has(saved.base + "|" + saved.uid));
-        if (!mounted || !store.sessions.length) return;
+        if (!mounted) return;
+        lockedAccounts.set(!!store.locked);
+        if (!store.sessions.length) {
+          pendingAccounts.set(!!store.locked);
+          if (store.migrate) {
+            restoring.set(false);
+            notifications.finishRestore();
+            void saveState();
+          }
+          return;
+        }
         retained = [...store.sessions];
         const restored: Workspace[] = [];
         const keep: SavedSession[] = [];
@@ -633,6 +688,7 @@ function App() {
             (res.reason instanceof RequestError && res.reason.status === 401)
           ) {
             expired = true;
+            revokeCalendar(removeCalendarBinding(saved.base + "|" + saved.uid));
             notifications.discard(saved.notifications ?? []);
             expiredAccount.set({
               base: saved.base,
@@ -643,7 +699,7 @@ function App() {
           } else keep.push(saved);
         });
         retained = keep;
-        pendingAccounts.set(keep.length > 0);
+        pendingAccounts.set(keep.length > 0 || !!store.locked);
         if (keep.length) {
           failures++;
           logEvent(
@@ -693,7 +749,7 @@ function App() {
           restoring.set(false);
           notifications.finishRestore();
         });
-        if (expired || connected.size) void saveState();
+        if (expired || connected.size || store.migrate) void saveState();
       })
       .catch(() => {
         if (!mounted) return;
@@ -771,7 +827,7 @@ function App() {
     quit: requestQuit,
   });
   const stopUrlScheme = UrlScheme.on("open", ({ url }) => {
-    if (!mounted) return;
+    if (!mounted || phone.handle(url)) return;
     const target = parseDeepLink(url);
     if (target) handleDeepLink(target);
   });
@@ -779,6 +835,7 @@ function App() {
     ? Application.on("secondInstance", ({ args }) => {
         if (!mounted) return;
         tray.show();
+        if (args.some(phone.handle)) return;
         const target = extractDeepLinkFromArgs(args);
         if (target) handleDeepLink(target);
       })
@@ -795,14 +852,23 @@ function App() {
     while (reconnectTimers.length) clearTimeout(reconnectTimers.pop());
     closeDocument();
     const media = stopMedia();
+    const phoneStop = phone.stop();
     notifications.stop();
     idle.stop();
     tray.stop();
     const downloads = stopDownloads();
     const save = saveBeforeRestart();
-    const caches = spaces().map((w) => w.flushSnapshot());
+    const caches = spaces().flatMap((w) => [w.flushSnapshot(), w.calendar.close()]);
     for (const workspace of spaces()) workspace.close();
-    shuttingDown = Promise.allSettled([save, downloads, media, ...caches]).then(() => {});
+    shuttingDown = Promise.allSettled([
+      save,
+      downloads,
+      media,
+      phoneStop,
+      flushPreviews(),
+      ...revokedCalendars,
+      ...caches,
+    ]).then(() => {});
     return shuttingDown;
   }
   const stopQuitRequest = isAvailable ? Application.on("quitRequest", requestQuit) : () => {};
@@ -934,7 +1000,9 @@ function App() {
             backgroundColor: c().tint,
           }}
         >
-          <Text style={{ fontSize: 13, color: c().ink, flex: 1 }}>{t("login.restoreFailed")}</Text>
+          <Text style={{ fontSize: 13, color: c().ink, flex: 1 }}>
+            {t(lockedAccounts() ? "error.lockedAccounts" : "login.restoreFailed")}
+          </Text>
           <Action
             id="retry-accounts"
             label={t("login.retryRestore")}
@@ -1055,6 +1123,7 @@ function App() {
                 close={() => page.set(null)}
                 theme={theme}
                 selectLanguage={selectLanguage}
+                phone={phone}
                 tray={tray}
                 notifications={notifications}
                 idle={idle}
@@ -1218,6 +1287,9 @@ function App() {
           </View>
         )}
       </If>
+      <If when={phone.target()}>
+        <PhoneDialog phone={phone} />
+      </If>
       <If when={showDownloads()}>
         <DownloadsDialog close={() => showDownloads.set(false)} />
       </If>
@@ -1290,7 +1362,10 @@ function Bootstrap() {
     error = signal(false);
   const prepare = () => {
     error.set(false);
-    void prepareLocalStore(parsePlacement)
+    void prepareLocalStore(parsePlacement, async () => {
+      await forgetSavedAccounts();
+      await resetPhoneHandler();
+    })
       .then(() => ready.set(true))
       .catch(() => error.set(true));
   };

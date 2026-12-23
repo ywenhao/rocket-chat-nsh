@@ -36,14 +36,32 @@
     "windows": { "kinds": ["normal"], "levels": ["normal"], "max": 2 },
     "homeDir": true,
     "fs": {
-      "read": ["${homeDir}"],
+      "read": ["${homeDir}", "${dataDir}", "${cacheDir}"],
       "write": ["/"]
     },
-    "openUrl": { "schemes": ["https", "http"] },
+    "openUrl": { "schemes": ["https", "http", "sip"] },
     "network": {
       "hosts": ["*"]
     },
-    "process": { "env": ["SNAP_NAME", "FLATPAK_ID"] },
+    "process": {
+      "env": [
+        "SNAP_NAME",
+        "FLATPAK_ID",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_RUNTIME_DIR",
+        "XDG_DATA_HOME",
+        "XDG_CURRENT_DESKTOP"
+      ],
+      "execute": [
+        "/usr/bin/secret-tool",
+        "/usr/bin/curl",
+        "curl.exe",
+        "pdfinfo",
+        "pdftoppm",
+        "xdg-mime",
+        "update-desktop-database"
+      ]
+    },
     "picker": true,
     "clipboard": true,
     "notifications": true,

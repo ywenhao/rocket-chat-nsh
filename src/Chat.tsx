@@ -104,6 +104,7 @@ import { roomIcon } from "./Navigation";
 import { useDismiss } from "./overlay";
 import { ThreadPanel } from "./ThreadPanel";
 import { linkStyle, palette as c } from "./theme";
+import { CalendarPanel } from "./CalendarPanel";
 import { Action, authorName, Avatar, Icon, PresenceDot, RoleBadge, Tip, Tool, type Glyph } from "./ui";
 import { messageQuotes, quoteLink, reason, stripLeadingQuote, type Message, type Room } from "./protocol";
 import type { Workspace } from "./workspace";
@@ -2691,6 +2692,7 @@ export function Chat(p: {
     p.tool() === "files" ||
     p.tool() === "mentions" ||
     p.tool() === "discussions" ||
+    p.tool() === "calendar" ||
     p.tool() === "videoconf" ||
     p.tool() === "settings" ||
     teamInfoOpen() ||
@@ -3101,6 +3103,14 @@ export function Chat(p: {
         },
       );
     }
+    list.push({
+      id: "room-calendar",
+      label: t("calendar.title"),
+      icon: "calendar",
+      group: "preferences",
+      active: p.tool() === "calendar",
+      action: () => openPanel("calendar"),
+    });
     list.push({
       id: "room-settings",
       label: t("room.notificationPrefs"),
@@ -4170,6 +4180,9 @@ export function Chat(p: {
       </If>
       <If when={p.tool() === "discussions"}>
         <DiscussionsPanel w={p.w} room={p.room} close={() => p.tool.set(null)} />
+      </If>
+      <If when={p.tool() === "calendar"}>
+        <CalendarPanel w={p.w} close={() => p.tool.set(null)} />
       </If>
       <If when={p.tool() === "videoconf"}>
         <VideoConfPanel w={p.w} room={p.room} close={() => p.tool.set(null)} />

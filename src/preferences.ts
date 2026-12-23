@@ -25,8 +25,26 @@ const values = {
   trayMode: ["dot", "number", "blink", "off"],
   "rocket-chat-nsh.idle.v1": ["0", "5", "10", "15", "30"],
   updateChannel: ["stable", "prerelease"],
+  calendarMinutes: Array.from({ length: 60 }, (_, i) => String(i + 1)),
+  documentLimit: Array.from({ length: 8 }, (_, i) => String(i + 1)),
 } as const;
 export type PreferenceKey = keyof typeof values;
+export type NumberSetting = "calendarMinutes" | "documentLimit";
+export const calendarMinutes = signal(60);
+export const documentLimit = signal(8);
+export function boundedNumber(key: NumberSetting, value: unknown) {
+  if (typeof value !== "string" && typeof value !== "number") return;
+  if (typeof value === "string" && !/^[+-]?\d+$/.test(value.trim())) return;
+  const n = Number(value);
+  return Number.isSafeInteger(n) ? Math.max(1, Math.min(values[key].length, n)) : undefined;
+}
+export function updateNumber(key: NumberSetting, input: string) {
+  const n = boundedNumber(key, input);
+  if (n === undefined || managed(key)) return false;
+  (key === "calendarMinutes" ? calendarMinutes : documentLimit).set(n);
+  savePreference(key, String(n));
+  return true;
+}
 type Preferences = Partial<Record<PreferenceKey, string>>;
 const keys = Object.keys(values) as PreferenceKey[];
 const files = process.dataDir ? preferenceFiles(process.dataDir) : null;
@@ -50,7 +68,10 @@ export function parsePreferences(raw: unknown): Preferences {
   const input = raw as Record<string, unknown>;
   const result: Preferences = {};
   for (const key of keys) {
-    const value = input[key];
+    const value =
+      key === "calendarMinutes" || key === "documentLimit"
+        ? String(boundedNumber(key, input[key]))
+        : input[key];
     if (valid(key, value)) result[key] = value;
   }
   if (!result.sidebarViewMode && result.sidebarExtended)
@@ -165,8 +186,9 @@ export async function migratePreferences(
   return true;
 }
 
-export async function prepareLocalStore(parsePlacement: ParsePlacement) {
+export async function prepareLocalStore(parsePlacement: ParsePlacement, beforeReset: () => Promise<void>) {
   if ((await Storage.getItem(resetKey)) === "confirmed") {
+    await beforeReset();
     await files?.clear();
     await Storage.clear();
   }
@@ -198,4 +220,6 @@ export async function prepareLocalStore(parsePlacement: ParsePlacement) {
     }
     preferenceError.set(migrationError || damaged);
   } else preferenceError.set(migrationError);
+  calendarMinutes.set(Number((await readPreference("calendarMinutes")) ?? 60));
+  documentLimit.set(Number((await readPreference("documentLimit")) ?? 8));
 }

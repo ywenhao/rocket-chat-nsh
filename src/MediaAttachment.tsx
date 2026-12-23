@@ -25,9 +25,14 @@ export function isVideoAttachment(file: Pick<AttachmentFile, "title" | "type">):
   return mime.startsWith("video/") || videoExt.test(file.title);
 }
 
+export function isPdf(file: Pick<AttachmentFile, "title" | "type">) {
+  return file.type?.split(";")[0].trim().toLowerCase() === "application/pdf" || /\.pdf$/i.test(file.title);
+}
+
 export function isPreviewableDocument(file: Pick<AttachmentFile, "title" | "type">): boolean {
   const mime = (file.type ?? "").toLowerCase();
   return (
+    isPdf(file) ||
     mime.startsWith("text/") ||
     mime === "application/json" ||
     mime === "application/xml" ||

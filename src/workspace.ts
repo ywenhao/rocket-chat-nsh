@@ -1,3 +1,4 @@
+import { AccountCalendar } from "./calendar";
 import { batch, computed, signal } from "nsh";
 import type { RichNodeJSON } from "nsh/base";
 import { reserveLoginLink, type LoginLink } from "./accountLinks";
@@ -159,6 +160,7 @@ export class Workspace {
   readonly statusText = signal("");
   readonly changingStatus = signal(false);
   readonly statusError = signal<Notice | null>(null);
+  readonly calendar: AccountCalendar;
   readonly serverVersion = signal("");
   readonly brandIcon = signal("");
   private iconPath = "";
@@ -177,6 +179,7 @@ export class Workspace {
   private readonly knownNames = new Map<string, string>();
   private readonly userProfiles = new Map<string, { request: Promise<UserProfileInfo>; expiresAt: number }>();
   private serverMetaLoaded = false;
+  private serverMetaRequest = 0;
   private draftTimer?: number;
   private readonly identity;
   private profileRequest = 0;
@@ -319,6 +322,7 @@ export class Workspace {
     me: Identity,
     readonly client: Client,
   ) {
+    this.calendar = new AccountCalendar(client, client.base + "|" + me.id);
     this.e2e = new WorkspaceE2E(client.base);
     this.identity = signal(me);
     this.presence.set(me.presence);
@@ -557,12 +561,15 @@ export class Workspace {
 
   async loadServerMeta() {
     if (this.serverMetaLoaded || this.disposed || this.cachedOffline()) return;
+    const request = ++this.serverMetaRequest;
     const [info, pub] = await Promise.all([
       this.client.serverInfo().catch(() => null),
       this.client.publicSettings().catch(() => null),
     ]);
-    if (this.disposed) return;
-    if (info || pub) this.serverMetaLoaded = true;
+    if (this.disposed || request !== this.serverMetaRequest) return;
+    if (info && pub) this.serverMetaLoaded = true;
+    if (info && (pub || this.me.outlook))
+      void this.calendar.bind(info.version, this.me.outlook, pub?.outlook);
     if (info) {
       this.serverVersion.set(info.version);
       this.minimumDesktopVersion.set(info.minimumDesktop);
@@ -1168,7 +1175,13 @@ export class Workspace {
       me.avatarETag !== this.me.avatarETag ||
       (!!me.avatarETag && (!this.avatar() || me.profile.username !== this.me.profile.username));
     batch(() => {
+      const changed = JSON.stringify(this.me.outlook) !== JSON.stringify(me.outlook);
       this.identity.set(me);
+      if (changed) {
+        this.calendar.suspend();
+        this.serverMetaLoaded = false;
+        void this.loadServerMeta();
+      }
       if (version === this.statusVersion && !this.changingStatus()) {
         this.presence.set(me.presence);
         this.statusText.set(me.statusText);
@@ -1385,6 +1398,10 @@ export class Workspace {
         if (workspace.accessChanging()) workspace.invalidateAccess();
         if (connectedBefore || wasOffline || workspace.outbox().length) {
           workspace.cachedOffline.set(false);
+          if (wasOffline || connectedBefore) {
+            workspace.serverMetaLoaded = false;
+            void profile.then(() => workspace.loadServerMeta());
+          }
           const permissions = workspace.refreshPermissions();
           void workspace.client
             .policy()
@@ -1472,6 +1489,7 @@ export class Workspace {
     workspace.watchPeerPresence(rooms);
     const preferred = initialRoomId && rooms.some((r) => r.id === initialRoomId) ? initialRoomId : "";
     workspace.select(preferred || rooms[0]?.id || "", false);
+    if (!offlineCache) void workspace.loadServerMeta();
     return workspace;
   }
 
@@ -3760,6 +3778,7 @@ export class Workspace {
     this.avatars.set({});
     this.activity.close();
     this.connection?.stop();
+    void this.calendar.close();
     this.client.dispose();
   }
 }

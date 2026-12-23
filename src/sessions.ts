@@ -1,4 +1,5 @@
 import { Storage } from "nsh";
+import { hasSecretService, vault } from "./nativeTools";
 import { workspaceURL } from "./protocol";
 
 export interface ReadingPosition {
@@ -59,8 +60,11 @@ export interface SavedSession {
   threadPositions?: Record<string, ReadingPosition>;
 }
 
-interface SessionStore {
+export interface SessionStore {
   active?: string;
+  locked?: boolean;
+  migrate?: boolean;
+  removing?: string[];
   sessions: SavedSession[];
 }
 
@@ -105,22 +109,23 @@ function parseNotifications(value: unknown): SavedNotification[] | undefined {
   return saved.length ? saved : undefined;
 }
 
-export function parseSessions(raw: string | null): SessionStore {
+export function parseSessions(raw: string | null, includeKeyring = false): SessionStore {
   if (!raw) return { sessions: [] };
   try {
-    const parsed = JSON.parse(raw) as { active?: unknown; sessions?: unknown };
+    const parsed = JSON.parse(raw) as { active?: unknown; sessions?: unknown; removing?: unknown };
     if (!parsed || !Array.isArray(parsed.sessions)) return { sessions: [] };
     const seen = new Set<string>();
     const sessions: SavedSession[] = [];
     for (const item of parsed.sessions) {
       if (!item || typeof item !== "object") continue;
       const entry = item as Record<string, unknown>;
+      const token = entry.keyring === true ? (includeKeyring ? "" : undefined) : entry.token;
       if (
         typeof entry.base !== "string" ||
         typeof entry.uid !== "string" ||
-        typeof entry.token !== "string" ||
+        typeof token !== "string" ||
         !entry.uid.trim() ||
-        !entry.token.trim()
+        (entry.keyring !== true && !token.trim())
       ) {
         continue;
       }
@@ -136,7 +141,7 @@ export function parseSessions(raw: string | null): SessionStore {
       sessions.push({
         base,
         uid: entry.uid,
-        token: entry.token,
+        token,
         username: typeof entry.username === "string" ? entry.username : "",
         name: typeof entry.name === "string" ? entry.name : "",
         mailUnsubscribed:
@@ -151,19 +156,76 @@ export function parseSessions(raw: string | null): SessionStore {
       });
     }
     const active = typeof parsed.active === "string" && seen.has(parsed.active) ? parsed.active : undefined;
-    return { active, sessions };
+    const removing = Array.isArray(parsed.removing)
+      ? parsed.removing.filter((k): k is string => typeof k === "string" && !seen.has(k) && k.includes("|"))
+      : undefined;
+    return { active, sessions, ...(removing?.length ? { removing } : {}) };
   } catch {
     return { sessions: [] };
   }
 }
 
-export async function loadSessions(): Promise<SessionStore> {
-  await persistQueue;
-  return parseSessions(await Storage.getItem(storageKey));
+const protectedTokens = new Map<string, string>();
+const locked = new Map<string, SavedSession>();
+const removing = new Set<string>();
+let persistQueue = Promise.resolve();
+let saveVersion = 0;
+export class KeyringError extends Error {}
+
+function accountId(s: SavedSession) {
+  return s.base + "|" + s.uid;
+}
+function metadata(s: SavedSession) {
+  return { ...s, token: undefined, keyring: true };
 }
 
-let persistQueue: Promise<void> = Promise.resolve();
-let saveVersion = 0;
+// Never send placeholder tokens to a workspace. Locked references survive
+// saves from other accounts until the user can unlock the keyring and retry.
+export async function loadSessions(): Promise<SessionStore> {
+  await persistQueue;
+  const stored = parseSessions(await Storage.getItem(storageKey), true);
+  const sessions: SavedSession[] = [];
+  for (const key of stored.removing ?? []) removing.add(key);
+  let migrate = removing.size > 0;
+  for (const s of stored.sessions) {
+    const key = accountId(s);
+    if (s.token) {
+      migrate ||= hasSecretService();
+      sessions.push(s);
+      continue;
+    }
+    try {
+      const token = protectedTokens.get(key) ?? (await vault.read("session", key));
+      if (!token.trim()) throw new KeyringError();
+      protectedTokens.set(key, token);
+      locked.delete(key);
+      sessions.push({ ...s, token });
+    } catch {
+      locked.set(key, s);
+    }
+  }
+  return { active: stored.active, sessions, locked: locked.size > 0, migrate };
+}
+
+export async function forgetSavedAccounts() {
+  await persistQueue;
+  const stored = parseSessions(await Storage.getItem(storageKey), true);
+  for (const key of stored.removing ?? []) await vault.remove("session", key);
+  for (const s of stored.sessions) {
+    const key = accountId(s);
+    if (!s.token) await vault.remove("session", key);
+  }
+  for (const name of await Storage.keys()) {
+    if (name.startsWith(exchangePrefix)) await vault.remove("exchange", name.slice(exchangePrefix.length));
+  }
+  protectedTokens.clear();
+  locked.clear();
+  removing.clear();
+}
+const exchangePrefix = "outlook:v1:";
+export function exchangeBinding(key: string) {
+  return exchangePrefix + key;
+}
 
 export async function persistSessions(sessions: readonly SavedSession[], active?: string) {
   const snapshot = sessions.map((s) => ({ ...s }));
@@ -171,11 +233,66 @@ export async function persistSessions(sessions: readonly SavedSession[], active?
   const run = persistQueue.then(async () => {
     if (version !== saveVersion) return;
     try {
-      if (!snapshot.length) {
-        await Storage.removeItem(storageKey);
-        return;
+      const next = new Set(snapshot.map(accountId));
+      const records: (SavedSession | ReturnType<typeof metadata>)[] = [];
+      let previous: SavedSession[] | undefined;
+      let failed = false;
+      for (const s of snapshot) {
+        const key = accountId(s);
+        if (!hasSecretService() && !protectedTokens.has(key) && !locked.has(key) && !removing.has(key)) {
+          records.push(s);
+          continue;
+        }
+        if (protectedTokens.get(key) !== s.token) {
+          try {
+            await vault.write("session", key, s.token);
+            protectedTokens.set(key, s.token);
+            removing.delete(key);
+            locked.delete(key);
+          } catch {
+            // Keep the last usable record on a failed migration or rotation.
+            // A new session stays in memory only until the next successful write.
+            previous ??= parseSessions(await Storage.getItem(storageKey), true).sessions;
+            const old = previous.find((entry) => accountId(entry) === key);
+            if (old) records.push(old.token ? old : metadata(old));
+            failed = true;
+            continue;
+          }
+        }
+        records.push(metadata(s));
       }
-      await Storage.setItem(storageKey, JSON.stringify({ active, sessions: snapshot }));
+      for (const [key, s] of locked) if (!next.has(key)) records.push(metadata(s));
+      for (const key of protectedTokens.keys()) {
+        if (next.has(key)) continue;
+        protectedTokens.delete(key);
+        removing.add(key);
+      }
+      // Commit logout before clearing the keyring. A locked service can then
+      // retry removal on restart without resurrecting the signed-out account.
+      async function commit() {
+        if (!records.length && !removing.size) return Storage.removeItem(storageKey);
+        await Storage.setItem(
+          storageKey,
+          JSON.stringify({
+            active,
+            sessions: records,
+            removing: removing.size ? [...removing] : undefined,
+          }),
+        );
+      }
+      await commit();
+      if (removing.size) {
+        for (const key of removing) {
+          try {
+            await vault.remove("session", key);
+            removing.delete(key);
+          } catch {
+            failed = true;
+          }
+        }
+        await commit();
+      }
+      if (failed) throw new KeyringError();
     } catch (error) {
       if (version === saveVersion) throw error;
     }
