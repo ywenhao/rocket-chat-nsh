@@ -535,6 +535,7 @@
     "unsafeAddress": "Remove credentials, query parameters and fragments from the workspace URL.",
     "generic": "Something went wrong. Try again later.",
     "restricted": "This workspace currently restricts sending messages.",
+    "roomReadOnly": "The room is now read-only. Your message was not sent.",
     "twoFactor": "This workspace requires two-factor authentication. Enter your verification code to continue.",
     "copyFailed": "Could not write to the clipboard.",
     "unauthorized": "Invalid credentials or expired session.",
@@ -653,6 +654,11 @@
     "remove": "Remove workspace"
   },
   "prefs": {
+    "retrySave": "Retry saving",
+    "installed": "Locked by installation policy",
+    "managed": "Locked by local policy",
+    "personal": "Personal setting",
+    "default": "Default",
     "oauthTitle": "Authorize an OAuth application",
     "oauthPaste": "Paste the authorization link from this workspace",
     "oauthReview": "Review request",
@@ -716,6 +722,11 @@
     "compatUnknown": "Not checked"
   },
   "update": {
+    "disabled": "Updates are disabled for this installation.",
+    "enterprise": "Managed by your organization",
+    "managedError": "Cannot reach or verify your organization’s update source.",
+    "store": "This installation receives updates from the app store.",
+    "visitStore": "Open app store",
     "channel": "Update channel",
     "stable": "Stable",
     "prerelease": "Pre-release",

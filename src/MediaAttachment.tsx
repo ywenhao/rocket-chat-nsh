@@ -1,3 +1,7 @@
+import { mkdir, readdir, unlink, writeFile } from "fs/promises";
+import { platform } from "os";
+import process from "process";
+import { logEvent } from "./logger";
 import { AudioPlayer, cleanup, signal, Text, Video, View } from "nsh";
 import { t } from "nsh/i18n";
 import { formatBytes, imageURL, type AttachmentFile } from "./images";
@@ -43,6 +47,42 @@ function formatSeconds(sec: number): string {
   return `${mins}:${String(rem).padStart(2, "0")}`;
 }
 
+const activeMedia = new Set<() => void>();
+
+// GTK treats a data URI as a file name. Keep authenticated playback copies
+// private, with opaque names, and wait for pending file operations at exit.
+const playbackRoot =
+  platform() === "linux" && process.dataDir ? (process.cacheDir ?? process.dataDir) + "/playback" : null;
+const pendingFiles = new Set<Promise<unknown>>();
+function trackFile<T>(task: Promise<T>) {
+  pendingFiles.add(task);
+  return task.finally(() => pendingFiles.delete(task));
+}
+async function removePlayback(path: string) {
+  try {
+    await unlink(path);
+  } catch (e) {
+    if ((e as { code?: string })?.code !== "ENOENT")
+      logEvent("warn", "files", "Could not remove temporary media");
+  }
+}
+let cleanupStarted: Promise<void> | undefined;
+export function cleanPlaybackFiles() {
+  if (!playbackRoot) return;
+  cleanupStarted ??= readdir(playbackRoot)
+    .then(async (names) => {
+      for (const name of names)
+        if (/^rc-[a-f0-9-]{36}\.media$/.test(name)) await removePlayback(playbackRoot + "/" + name);
+    })
+    .catch(() => {});
+  return cleanupStarted;
+}
+
+export async function stopMedia() {
+  for (const release of activeMedia) release();
+  while (pendingFiles.size) await Promise.allSettled(pendingFiles);
+}
+
 export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
   const isAudio = isAudioAttachment(p.file);
   const isVideo = isVideoAttachment(p.file);
@@ -52,6 +92,7 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
   const duration = signal(0);
   const dataUrl = signal("");
   const error = signal<Notice | null>(null);
+  let tempPath = "";
   let player: AudioPlayer | null = null;
   let startingAudio = false;
   let abort: AbortController | undefined;
@@ -60,7 +101,6 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
   function disposePlayer() {
     if (player) {
       try {
-        player.pause();
         player.dispose();
       } catch {
         // ignore dispose errors
@@ -70,13 +110,27 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
     playing.set(false);
   }
 
-  cleanup(() => {
+  function clearSource() {
+    dataUrl.set("");
+    if (tempPath) {
+      void trackFile(removePlayback(tempPath));
+      tempPath = "";
+    }
+  }
+
+  function release() {
+    if (!alive) return;
     alive = false;
+    activeMedia.delete(release);
     abort?.abort();
     disposePlayer();
-  });
+    clearSource();
+  }
+  cleanup(release);
 
   async function ensureMediaSrc(): Promise<string> {
+    if (!alive) throw new Error("Closed");
+    activeMedia.add(release);
     if (dataUrl()) return dataUrl();
     const url = imageURL(p.w.client.base, p.file.url);
     if (!url) throw new Error("Untrusted media URL");
@@ -85,8 +139,37 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
     abort = controller;
     loading.set(true);
     error.set(null);
+    const room = p.w.room();
+    const canStage = () =>
+      alive &&
+      !controller.signal.aborted &&
+      room?.encrypted === false &&
+      p.w.room()?.id === room.id &&
+      p.w.room()?.encrypted === false;
     try {
       const bytes = await p.w.client.downloadFile(p.file.url, controller.signal);
+      if (!alive || controller.signal.aborted) throw new Error("Closed");
+      if (playbackRoot && canStage()) {
+        const path = playbackRoot + "/rc-" + crypto.randomUUID() + ".media";
+        return await trackFile(
+          (async () => {
+            await cleanPlaybackFiles();
+            await mkdir(playbackRoot, { recursive: true, mode: 0o700 });
+            try {
+              if (!canStage()) throw new Error("Closed");
+              await writeFile(path, bytes);
+              if (!canStage()) throw new Error("Closed");
+              tempPath = path;
+              const src = "file://" + path.split("/").map(encodeURIComponent).join("/");
+              dataUrl.set(src);
+              return src;
+            } catch (e) {
+              await removePlayback(path);
+              throw e;
+            }
+          })(),
+        );
+      }
       const mime = p.file.type || (isAudio ? "audio/mpeg" : "video/mp4");
       const encoded = `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`;
       if (alive && abort === controller) dataUrl.set(encoded);
@@ -100,7 +183,7 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
   }
 
   async function toggleAudio() {
-    if (loading() || startingAudio) return;
+    if (!alive || loading() || startingAudio) return;
     if (player && playing()) {
       player.pause();
       playing.set(false);
@@ -147,10 +230,9 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
       await instance.play();
       if (alive && player === instance) playing.set(true);
     } catch (e) {
-      if (player) {
-        disposePlayer();
-        if (alive) error.set(reason(e));
-      }
+      disposePlayer();
+      clearSource();
+      if (alive) error.set(reason(e));
     } finally {
       startingAudio = false;
     }

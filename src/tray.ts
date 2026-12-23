@@ -1,7 +1,7 @@
-import { savePreference } from "./preferences";
+import { managed, readPreference, savePreference } from "./preferences";
 import { platform } from "os";
-import { cleanup, computed, effect, keymap, OffscreenCanvas, signal, Storage, type Accessor } from "nsh";
-import { Application, currentWindow, Tray, type TrayOptions } from "nsh/desktop";
+import { cleanup, computed, effect, keymap, OffscreenCanvas, signal, type Accessor } from "nsh";
+import { Application, currentWindow, focusedWindow, Tray, type TrayOptions } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import icon from "../assets/icon.png";
 import { combineBadges, presences, type Badge, type Presence } from "./protocol";
@@ -86,6 +86,11 @@ export function setupTray(
   // GTK can miss key-up after hide. Accept the next press even if it
   // looks like a held key. Hiding a hidden window is idempotent.
   function escape() {
+    const target = focusedWindow();
+    if (target && !target.main) {
+      target.close();
+      return;
+    }
     if (!dismiss()) hide();
   }
   cleanup(keymap.bind("escape", escape, { when: "always", repeat: true }));
@@ -93,7 +98,7 @@ export function setupTray(
 
   // Keep the icon plain until we know whether the user opted out of badges.
   const mode = signal<TrayMode | null>(null);
-  void Storage.getItem("trayMode")
+  void readPreference("trayMode")
     .catch(() => null)
     .then((saved) => {
       if (!mode()) mode.set(trayModes.find((choice) => choice === saved) ?? "dot");
@@ -198,6 +203,7 @@ export function setupTray(
     escape,
     mode: () => mode() ?? "dot",
     select(choice: TrayMode) {
+      if (managed("trayMode")) return;
       mode.set(choice);
       savePreference("trayMode", choice);
     },

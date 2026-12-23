@@ -535,6 +535,7 @@
     "unsafeAddress": "请输入不含凭据、查询参数或锚点的工作区地址",
     "generic": "操作失败，请稍后重试",
     "restricted": "此工作区当前限制发送消息",
+    "roomReadOnly": "会话已设为只读，消息未发送。",
     "twoFactor": "此工作区要求二次验证，请输入验证码继续登录。",
     "copyFailed": "无法写入剪贴板。",
     "unauthorized": "账号或密码有误，或登录已过期",
@@ -653,6 +654,11 @@
     "remove": "移除工作区"
   },
   "prefs": {
+    "retrySave": "重试保存",
+    "installed": "安装策略锁定",
+    "managed": "本机策略锁定",
+    "personal": "个人设置",
+    "default": "默认值",
     "oauthTitle": "授权 OAuth 应用",
     "oauthPaste": "粘贴当前工作区的授权链接",
     "oauthReview": "查看授权请求",
@@ -716,6 +722,11 @@
     "compatUnknown": "未检测"
   },
   "update": {
+    "disabled": "此安装版本已停用更新。",
+    "enterprise": "由组织管理",
+    "managedError": "无法连接或验证组织指定的更新源。",
+    "store": "此版本由应用商店提供更新。",
+    "visitStore": "打开应用商店",
     "channel": "更新通道",
     "stable": "稳定版",
     "prerelease": "预发布版",

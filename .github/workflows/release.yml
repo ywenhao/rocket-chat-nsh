@@ -95,7 +95,15 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --prod
       - name: Run headless tests
-        run: nsh test --release
+        run: nsh test --release --junit quality-${{ matrix.label }}.xml
+      - name: Preserve headless results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tests-${{ matrix.label }}
+          path: quality-${{ matrix.label }}.xml
+          if-no-files-found: warn
+          retention-days: 90
       - name: Package Linux app and check archive entries
         if: runner.os == 'Linux'
         env:
@@ -129,6 +137,14 @@ jobs:
         env:
           ARTIFACT_NAME: ${{ matrix.artifact }}
         run: mv "dist/Rocket Chat NSH.zip" "dist/$ARTIFACT_NAME"
+      - name: Record build, host, package hashes and test evidence
+        run: node scripts/release-evidence.ts ${{ matrix.label }} dist/${{ matrix.artifact }} quality-${{ matrix.label }}.xml
+      - uses: actions/upload-artifact@v7
+        with:
+          name: evidence-${{ matrix.label }}
+          path: quality-${{ matrix.label }}.json
+          if-no-files-found: error
+          retention-days: 90
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.label }}
@@ -169,7 +185,7 @@ jobs:
       - name: Generate SHA-256 checksums
         working-directory: release-assets
         run: |
-          sha256sum rocket-chat-nsh-* Rocket-Chat-NSH-*-macos-*.tar.gz > SHA256SUMS.txt
+          sha256sum rocket-chat-nsh-* Rocket-Chat-NSH-*-macos-*.tar.gz quality-*.json quality-*.xml > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Generate release notes with git-cliff
         id: changelog
@@ -190,6 +206,8 @@ jobs:
           files: |
             release-assets/rocket-chat-nsh-*
             release-assets/Rocket-Chat-NSH-*-macos-*.tar.gz
+            release-assets/quality-*.json
+            release-assets/quality-*.xml
             release-assets/latest.json
             release-assets/SHA256SUMS.txt
           fail_on_unmatched_files: true

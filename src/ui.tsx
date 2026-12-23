@@ -1,4 +1,5 @@
-import { Canvas, Image, locale, Path2D, Text, View } from "nsh";
+import { Canvas, cleanup, signal, Image, locale, Path2D, Text, View } from "nsh";
+import { managed } from "./preferences";
 import { Tooltip } from "nsh/base";
 import { t } from "nsh/i18n";
 import { languages, type Language } from "./language";
@@ -169,6 +170,10 @@ export function PresenceDot(p: {
   );
 }
 
+let closeActiveTip: (() => void) | undefined;
+export function dismissTip() {
+  closeActiveTip?.();
+}
 export function Tip(p: {
   text: string;
   placement?: "top" | "bottom" | "left" | "right";
@@ -176,8 +181,26 @@ export function Tip(p: {
   maxWidth?: number;
   onOpen?: () => void;
 }) {
+  const shown = signal(false);
+  function close() {
+    if (closeActiveTip === close) closeActiveTip = undefined;
+    shown.set(false);
+  }
+  cleanup(() => {
+    if (closeActiveTip === close) closeActiveTip = undefined;
+  });
   return (
     <Tooltip
+      open={shown()}
+      onOpenChange={({ open }) => {
+        if (!open) {
+          close();
+          return;
+        }
+        if (closeActiveTip !== close) dismissTip();
+        closeActiveTip = close;
+        shown.set(true);
+      }}
       placement={p.placement ?? "top"}
       delay={p.delay ?? 250}
       offset={6}
@@ -270,6 +293,7 @@ export function ThemeSwitch(p: { theme: Theme; rail?: boolean; idPrefix?: string
             active={p.theme.preference() === mode()}
             rail={p.rail}
             color={p.theme.preference() === mode() && p.rail ? "#fff" : undefined}
+            disabled={managed("appearance")}
             action={() => p.theme.select(mode())}
           />
         )}
@@ -298,6 +322,8 @@ export function LanguageSwitch(p: { select: (language: Language) => void; rail?:
             <View
               role="button"
               testID={"language-" + language()}
+              disabled={managed("language")}
+              disabledStyle={{ opacity: 0.6 }}
               accessibilityLabel={t("language.choose", { name: name() })}
               accessibilityState={{ selected: active() }}
               onPress={() => p.select(language())}

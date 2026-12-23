@@ -1,7 +1,7 @@
 import { localStamp, formatLocalTime } from "./language";
-import { cleanup, Clipboard, computed, openUrl, Scroll, signal, Text, View, windowSize } from "nsh";
+import { cleanup, effect, Clipboard, computed, openUrl, Scroll, signal, Text, View, windowSize } from "nsh";
 import { Dialog, Input, Progress, TextView } from "nsh/base";
-import { openPath, revealPath } from "nsh/desktop";
+import { Window, currentWindow, openPath, revealPath } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { downloadUpdate, installAndRestart, shellInfo, type UpdateProgress } from "nsh/updater";
 import config from "../nsh.json";
@@ -16,7 +16,8 @@ import {
   type DownloadStatus,
 } from "./downloads";
 import { saveAttachment } from "./export";
-import { formatBytes } from "./images";
+import { isMarkdownFile } from "./MediaAttachment";
+import { formatBytes, type AttachmentFile } from "./images";
 import { noticeText, type ErrorKey, type Notice } from "./language";
 import {
   clearLogs,
@@ -30,10 +31,12 @@ import {
 } from "./logger";
 import { dialogMotion, Spinner } from "./motion";
 import { useMountDismiss } from "./overlay";
+import { managed, preferenceSource } from "./preferences";
+import { updates } from "./updatePolicy";
 import { reason } from "./protocol";
 import { webLink } from "./richText";
 import { palette as c } from "./theme";
-import { Action, Icon, Tool } from "./ui";
+import { Action, dismissTip, Icon, Tool } from "./ui";
 import {
   checkAppUpdate,
   evaluateServerCompatibility,
@@ -264,12 +267,14 @@ export function DiagnosticsDialog(p: {
   const tab = signal<"logs" | "server" | "about">(p.initialTab ?? "logs");
   const level = signal<LogLevel | "all">("all");
   const category = signal<LogCategory | "all">("all");
+  const workspaceFilter = signal("");
   const query = signal("");
   const copied = signal(false);
   const exporting = signal(false);
   const exportedPath = signal("");
   const notice = signal<Notice | null>(null);
   const channel = signal<UpdateChannel>("stable");
+  const channelsLocked = managed("updateChannel") || updates.kind !== "direct";
   const phase = signal<"idle" | "downloading" | "ready" | "installing">("idle");
   const progress = signal<UpdateProgress | null>(null);
   const percent = computed(() => {
@@ -291,7 +296,7 @@ export function DiagnosticsDialog(p: {
     updateAbort?.abort();
   });
   void loadUpdateChannel().then((saved) => {
-    if (alive && !channelSelected) channel.set(saved);
+    if (alive && !channelSelected && updates.kind === "direct") channel.set(saved);
   });
   for (const w of p.workspaces) void w.loadServerMeta();
   const checking = signal(false);
@@ -300,7 +305,12 @@ export function DiagnosticsDialog(p: {
   const busyUpdate = () => checking() || phase() === "downloading" || phase() === "installing";
 
   const filtered = computed(() =>
-    filterLogs(logEntries(), { level: level(), category: category(), query: query() }),
+    filterLogs(logEntries(), {
+      level: level(),
+      category: category(),
+      query: query(),
+      workspace: workspaceFilter(),
+    }),
   );
 
   function openSafeUrl(url: string) {
@@ -356,14 +366,21 @@ export function DiagnosticsDialog(p: {
       const res = await checkAppUpdate(config.version, channel());
       if (alive) update.set(res);
     } catch (e) {
-      if (alive) updateError.set(e instanceof Error ? e.message : String(e));
+      if (alive)
+        updateError.set(
+          updates.kind === "enterprise"
+            ? t("update.managedError")
+            : e instanceof Error
+              ? e.message
+              : String(e),
+        );
     } finally {
       if (alive) checking.set(false);
     }
   }
 
   function selectUpdateChannel(next: UpdateChannel) {
-    if (busyUpdate() || next === channel()) return;
+    if (channelsLocked || busyUpdate() || next === channel()) return;
     channelSelected = true;
     channel.set(next);
     update.set(null);
@@ -496,6 +513,19 @@ export function DiagnosticsDialog(p: {
 
       <If when={tab() === "logs"}>
         <View style={{ padding: 12, gap: 8, borderBottomWidth: 1, borderBottomColor: c().border }}>
+          <If when={workspaceFilter()}>
+            <View style={row}>
+              <Text style={{ flex: 1, fontSize: 13, color: c().ink, numberOfLines: 1 }}>
+                {workspaceFilter()}
+              </Text>
+              <Tool
+                id="diag-clear-workspace"
+                icon="close"
+                label={t("message.cancel")}
+                action={() => workspaceFilter.set("")}
+              />
+            </View>
+          </If>
           <View style={row}>
             <Input
               testID="diag-log-search"
@@ -534,6 +564,7 @@ export function DiagnosticsDialog(p: {
             <Each of={levels}>
               {(lv) => (
                 <Action
+                  id={"diag-level-" + lv()}
                   primary={level() === lv()}
                   label={lv().toUpperCase()}
                   action={() => level.set(lv())}
@@ -645,7 +676,7 @@ export function DiagnosticsDialog(p: {
                           sanitizeLogText(
                             [
                               new Date().toISOString(),
-                              ws.name,
+                              ws.client.base,
                               ws.serverVersion(),
                               ws.status(),
                               ws.disconnectCause(),
@@ -661,7 +692,8 @@ export function DiagnosticsDialog(p: {
                       id="diag-workspace-logs"
                       label={t("diagnostics.searchLogs")}
                       action={() => {
-                        query.set(w().name);
+                        workspaceFilter.set(sanitizeLogText(w().client.base));
+                        query.set("");
                         tab.set("logs");
                       }}
                     />
@@ -683,33 +715,58 @@ export function DiagnosticsDialog(p: {
             </Text>
           </View>
           <View style={{ gap: 8, padding: 12, borderRadius: 8, backgroundColor: c().panel }}>
-            <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>{t("update.channel")}</Text>
-            <View style={{ ...row, flexWrap: "wrap" }}>
+            <If when={updates.kind === "disabled"}>
+              <Text testID="updates-disabled" style={{ fontSize: 13, color: c().muted }}>
+                {t("update.disabled")}
+              </Text>
+            </If>
+            <If when={updates.kind === "store"}>
+              <Text style={{ fontSize: 13, color: c().muted }}>{t("update.store")}</Text>
               <Action
-                id="update-channel-stable"
-                primary={channel() === "stable"}
-                label={t("update.stable")}
-                disabled={busyUpdate()}
-                action={() => selectUpdateChannel("stable")}
-              />
-              <Action
-                id="update-channel-pre"
-                primary={channel() === "prerelease"}
-                label={t("update.prerelease")}
-                disabled={busyUpdate()}
-                action={() => selectUpdateChannel("prerelease")}
-              />
-              <Action
-                id="update-check"
+                id="update-store"
                 primary
-                disabled={busyUpdate()}
-                label={t(checking() ? "update.checking" : "update.check")}
-                action={() => void checkUpdates()}
+                label={t("update.visitStore")}
+                action={() => {
+                  if (updates.kind === "store") openSafeUrl(updates.url);
+                }}
               />
-              <If when={checking()}>
-                <Spinner size={14} color={c().accent} trackColor={c().border} />
-              </If>
-            </View>
+            </If>
+            <If when={updates.kind === "enterprise" || updates.kind === "direct"}>
+              <View style={row}>
+                <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>{t("update.channel")}</Text>
+                <Text style={{ fontSize: 11, color: c().muted }}>
+                  {t(updates.kind === "enterprise" ? "update.enterprise" : preferenceSource("updateChannel"))}
+                </Text>
+              </View>
+              <View style={{ ...row, flexWrap: "wrap" }}>
+                <If when={updates.kind === "direct"}>
+                  <Action
+                    id="update-channel-stable"
+                    primary={channel() === "stable"}
+                    label={t("update.stable")}
+                    disabled={channelsLocked || busyUpdate()}
+                    action={() => selectUpdateChannel("stable")}
+                  />
+                  <Action
+                    id="update-channel-pre"
+                    primary={channel() === "prerelease"}
+                    label={t("update.prerelease")}
+                    disabled={channelsLocked || busyUpdate()}
+                    action={() => selectUpdateChannel("prerelease")}
+                  />
+                </If>
+                <Action
+                  id="update-check"
+                  primary
+                  disabled={busyUpdate()}
+                  label={t(checking() ? "update.checking" : "update.check")}
+                  action={() => void checkUpdates()}
+                />
+                <If when={checking()}>
+                  <Spinner size={14} color={c().accent} trackColor={c().border} />
+                </If>
+              </View>
+            </If>
             <If when={updateError()}>
               <Text testID="update-error" style={{ fontSize: 12, color: c().accent }}>
                 {updateError()}
@@ -781,12 +838,14 @@ export function DiagnosticsDialog(p: {
                         />
                       </If>
                       <If when={!busyUpdate()}>
-                        <Action
-                          id={u().canInstall ? "update-release" : "update-download"}
-                          primary={!u().canInstall}
-                          label={t("update.openRelease")}
-                          action={() => openSafeUrl(u().url)}
-                        />
+                        <If when={!!u().url}>
+                          <Action
+                            id={u().canInstall ? "update-release" : "update-download"}
+                            primary={!u().canInstall}
+                            label={t("update.openRelease")}
+                            action={() => openSafeUrl(u().url)}
+                          />
+                        </If>
                         <Action
                           id="update-skip"
                           label={t("update.skip")}
@@ -810,64 +869,105 @@ export function DiagnosticsDialog(p: {
   );
 }
 
-export function DocumentViewerDialog(p: {
-  title: string;
-  content: string;
-  markdown: boolean;
-  save: (signal: AbortSignal) => Promise<string | null>;
-  close: () => void;
-}) {
-  const source = signal(!p.markdown);
+interface DocumentRequest {
+  workspace: Workspace;
+  room: string;
+  file: AttachmentFile;
+  id: number;
+}
+const documentRequest = signal<DocumentRequest | null>(null);
+let nextDocument = 0;
+
+export function openDocument(workspace: Workspace, file: AttachmentFile) {
+  documentRequest.set({ workspace, room: workspace.selected(), file: { ...file }, id: ++nextDocument });
+  const viewer = Window.get("document");
+  if (viewer) {
+    viewer.show();
+    viewer.focus();
+  }
+}
+export function closeDocument() {
+  documentRequest.set(null);
+}
+
+export function DocumentWindow(p: { workspaces: Workspace[] }) {
+  effect(() => {
+    const request = documentRequest();
+    if (
+      request &&
+      (!p.workspaces.includes(request.workspace) ||
+        request.workspace.status() === "expired" ||
+        (request.room && !request.workspace.rooms().some((room) => room.id === request.room)))
+    )
+      closeDocument();
+  });
+  cleanup(closeDocument);
+  return (
+    <Window
+      id="document"
+      open={!!documentRequest()}
+      title={documentRequest()?.file.title || t("message.attachment")}
+      titleBar={{ style: "hidden", height: 48, controls: "app" }}
+      defaultSize={{ width: 760, height: 600 }}
+      minSize={{ width: 490, height: 320 }}
+      restoreBounds
+      closeOnPress
+      closeOnEscape
+      onOpenChange={({ open }) => {
+        if (!open) closeDocument();
+      }}
+    >
+      <Each of={documentRequest() ? [documentRequest()!] : []} key={(item) => String(item.id)}>
+        {(item) => <DocumentContent request={item()} />}
+      </Each>
+    </Window>
+  );
+}
+
+function DocumentContent(p: { request: DocumentRequest }) {
+  const { file, workspace } = p.request;
+  const title = file.title || t("message.attachment");
+  const markdown = isMarkdownFile(file.title, file.type);
+  const source = signal(!markdown);
+  const content = signal<string | null>(null);
   const saved = signal("");
   const error = signal<Notice | null>(null);
   const saving = signal(false);
-  let saveAbort: AbortController | undefined;
-  let alive = true;
-  useMountDismiss(p.close, 25);
-  cleanup(() => {
-    alive = false;
-    saveAbort?.abort();
-  });
+  const controller = new AbortController();
+  const win = currentWindow();
+  const active = () => !controller.signal.aborted && documentRequest()?.id === p.request.id;
+  cleanup(() => controller.abort());
+  void workspace.client
+    .downloadFile(file.url, controller.signal)
+    .then((bytes) => {
+      if (active()) content.set(new TextDecoder().decode(bytes.subarray(0, 512 * 1024)));
+    })
+    .catch((e) => {
+      if (active()) error.set(reason(e));
+    });
 
   async function saveFile() {
-    if (saving()) return;
-    const controller = new AbortController();
-    saveAbort = controller;
+    if (saving() || !active()) return;
     saving.set(true);
     error.set(null);
     try {
-      const path = await p.save(controller.signal);
-      if (alive && path) saved.set(path);
+      const result = await saveAttachment(
+        title,
+        () => workspace.client.downloadFile(file.url, controller.signal),
+        controller.signal,
+      );
+      if (active() && result) saved.set(result.path);
     } catch (e) {
-      if (alive) error.set(reason(e));
+      if (active()) error.set(reason(e));
     } finally {
-      saveAbort = undefined;
-      if (alive) saving.set(false);
+      if (active()) saving.set(false);
     }
   }
 
-  const dlg = dialogMotion();
-
   return (
-    <Dialog
-      testID="document-viewer"
-      animation="none"
-      accessibilityLabel={p.title}
-      onOpenChange={({ open }) => {
-        if (!open) p.close();
-      }}
-      backdropStyle={{ backgroundColor: "#0b122090" }}
-      style={{
-        margin: "auto",
-        width: Math.min(760, windowSize().width - 36),
-        height: Math.min(600, windowSize().height - 36),
-        backgroundColor: c().paper,
-        borderRadius: 12,
-        overflow: "hidden",
-        ...dlg.style,
-      }}
-    >
+    <View testID="document-viewer" onWheel={dismissTip} style={{ flex: 1, backgroundColor: c().paper }}>
       <View
+        desktop={{ windowDrag: true }}
         style={{
           ...row,
           height: 48,
@@ -877,45 +977,64 @@ export function DocumentViewerDialog(p: {
         }}
       >
         <Text style={{ flex: 1, fontSize: 15, fontWeight: 700, color: c().ink, numberOfLines: 1 }}>
-          {p.title}
+          {title + " · " + workspace.name}
         </Text>
-        <If when={p.markdown}>
+        <View desktop={{ windowDrag: false }} style={row}>
+          <If when={markdown && content() !== null}>
+            <Action
+              id="doc-toggle-source"
+              label={t(source() ? "doc.rendered" : "doc.source")}
+              action={() => source.set(!source())}
+            />
+          </If>
           <Action
-            id="doc-toggle-source"
-            label={t(source() ? "doc.rendered" : "doc.source")}
-            action={() => source.set(!source())}
+            id="doc-save"
+            primary
+            disabled={saving() || content() === null}
+            label={t(saving() ? "file.downloading" : "extra.saveAs")}
+            action={() => void saveFile()}
           />
-        </If>
-        <Action
-          id="doc-save"
-          primary
-          disabled={saving()}
-          label={t(saving() ? "file.downloading" : "extra.saveAs")}
-          action={() => void saveFile()}
-        />
-        <Tool id="doc-close" icon="close" label={t("message.cancel")} action={p.close} />
+          <Tool
+            id="doc-minimize"
+            icon="minimize"
+            label={t("window.minimize")}
+            action={() => win.minimize()}
+          />
+          <Tool
+            id="doc-maximize"
+            icon={win.state()?.mode === "maximized" ? "restore" : "maximize"}
+            label={t(win.state()?.mode === "maximized" ? "window.restore" : "window.maximize")}
+            action={() => win.setMode(win.state()?.mode === "maximized" ? "normal" : "maximized")}
+          />
+          <Tool id="doc-close" icon="windowClose" label={t("window.close")} action={closeDocument} />
+        </View>
       </View>
       <Scroll smoothWheel style={{ flex: 1 }} contentStyle={{ padding: 16 }}>
-        <If
-          when={!source() && p.markdown}
-          else={
-            <View selectable>
-              <Text testID="doc-raw" style={{ fontSize: 13, lineHeight: 20, color: c().text }}>
-                {p.content}
-              </Text>
-            </View>
-          }
-        >
-          <TextView
-            markdown={p.content}
-            selectable
-            links="report"
-            styles={{ root: { fontSize: 14, lineHeight: 22, color: c().text } }}
-            onLinkPress={({ url }) => {
-              const safe = webLink(url);
-              if (safe) void openUrl(safe).catch(() => {});
-            }}
-          />
+        <If when={content() === null && !error()}>
+          <Spinner color={c().accent} trackColor={c().border} />
+        </If>
+        <If when={content() !== null}>
+          <If
+            when={!source() && markdown}
+            else={
+              <View selectable>
+                <Text testID="doc-raw" style={{ fontSize: 13, lineHeight: 20, color: c().text }}>
+                  {content() ?? ""}
+                </Text>
+              </View>
+            }
+          >
+            <TextView
+              markdown={content() ?? ""}
+              selectable
+              links="report"
+              styles={{ root: { fontSize: 14, lineHeight: 22, color: c().text } }}
+              onLinkPress={({ url }) => {
+                const safe = webLink(url);
+                if (safe) void openUrl(safe).catch(() => {});
+              }}
+            />
+          </If>
         </If>
       </Scroll>
       <If when={saved() || error()}>
@@ -938,7 +1057,7 @@ export function DocumentViewerDialog(p: {
           </If>
         </View>
       </If>
-    </Dialog>
+    </View>
   );
 }
 

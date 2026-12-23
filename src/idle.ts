@@ -1,5 +1,5 @@
-import { savePreference } from "./preferences";
-import { cleanup, signal, Storage, type Accessor } from "nsh";
+import { managed, readPreference, savePreference } from "./preferences";
+import { cleanup, signal, type Accessor } from "nsh";
 import type { Presence } from "./protocol";
 
 const STORAGE_KEY = "rocket-chat-nsh.idle.v1";
@@ -112,7 +112,7 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
   let alive = true;
   let picked = false;
 
-  void Storage.getItem(STORAGE_KEY)
+  void readPreference(STORAGE_KEY)
     .then((raw) => {
       if (!alive || picked || raw === null) return;
       const saved = parseAutoAwayMinutes(raw);
@@ -132,6 +132,7 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
   cleanup(stop);
 
   function setMinutes(next: AutoAwayMinutes) {
+    if (managed(STORAGE_KEY)) return;
     picked = true;
     minutes.set(next);
     tracker.setMinutes(next);

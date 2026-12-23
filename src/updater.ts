@@ -1,4 +1,5 @@
-import { savePreference } from "./preferences";
+import { readPreference, savePreference } from "./preferences";
+import { updates, enterpriseRelease } from "./updatePolicy";
 import { locale, Storage } from "nsh";
 import { checkForUpdate, shellInfo } from "nsh/updater";
 import { logEvent } from "./logger";
@@ -107,7 +108,7 @@ export function compareSemver(a: string, b: string): number {
 
 export async function loadUpdateChannel(): Promise<UpdateChannel> {
   try {
-    return (await Storage.getItem(channelKey)) === "prerelease" ? "prerelease" : "stable";
+    return (await readPreference(channelKey)) === "prerelease" ? "prerelease" : "stable";
   } catch {
     return "stable";
   }
@@ -137,12 +138,17 @@ export async function checkAppUpdate(
   channel: UpdateChannel,
   endpoint = releasesApi,
 ): Promise<UpdateResult> {
+  if (updates.kind === "disabled" || updates.kind === "store")
+    throw new Error("Updates are managed by the distributor");
+  const enterprise = updates.kind === "enterprise" ? updates : null;
+  if (enterprise) channel = "stable";
   const language = locale();
   const key = `${channel}|${currentVersion}|${endpoint}|${language}`;
   const existing = inflight.get(key);
   if (existing) return existing;
   const run = (async (): Promise<UpdateResult> => {
     const installedVersion = channel === "stable" ? (await Promise.resolve(shellInfo())).version : null;
+    if (enterprise && !installedVersion) throw new Error("Installed updater unavailable");
     if (installedVersion) {
       try {
         const update = await checkForUpdate({ locale: language });
@@ -151,7 +157,7 @@ export async function checkAppUpdate(
             status: "latest",
             currentVersion: installedVersion,
             latestVersion: installedVersion,
-            url: releasesFallbackUrl,
+            url: enterprise ? "" : releasesFallbackUrl,
             notes: "",
             prerelease: false,
           };
@@ -161,12 +167,18 @@ export async function checkAppUpdate(
           status: skipped === update.version ? "skipped" : "available",
           currentVersion: installedVersion,
           latestVersion: update.version,
-          url: releasesFallbackUrl + "/tag/" + encodeURIComponent("v" + update.version),
+          url: enterprise
+            ? enterpriseRelease(update.url, enterprise.origin)
+            : releasesFallbackUrl + "/tag/" + encodeURIComponent("v" + update.version),
           notes: update.notes ?? "",
           prerelease: false,
           canInstall: update.canInstall,
         };
       } catch (error) {
+        if (enterprise) {
+          logEvent("warn", "app", "Managed update check failed");
+          throw new Error("Managed update check failed");
+        }
         // Releases published before the native update feed still have manual downloads.
         logEvent("warn", "app", `Native update check failed: ${String(error)}`);
       }

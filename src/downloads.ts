@@ -52,6 +52,10 @@ export function hydrateDownloads() {
           name: e.name,
           workspace: e.workspace,
           size: typeof e.size === "number" ? e.size : undefined,
+          received:
+            typeof e.received === "number" && Number.isSafeInteger(e.received) && e.received >= 0
+              ? e.received
+              : undefined,
           mime: typeof e.mime === "string" ? e.mime : undefined,
           status,
           path: typeof e.path === "string" ? e.path : undefined,
@@ -148,6 +152,7 @@ export function transferProgress(list: readonly DownloadItem[]) {
 }
 
 export function finishDownload(id: string, path: string, size?: number) {
+  if (items().some((item) => item.id === id && item.status === "interrupted")) return;
   cancelHandlers.delete(id);
   retryHandlers.delete(id);
   const updated = items().map((item) =>
@@ -170,6 +175,7 @@ export function finishDownload(id: string, path: string, size?: number) {
 
 export function failDownload(id: string, error: string, cancelled = false) {
   cancelHandlers.delete(id);
+  if (items().some((item) => item.id === id && item.status === "interrupted")) return;
   const status: DownloadStatus = cancelled ? "cancelled" : "failed";
   const updated = items().map((item) =>
     item.id === id ? { ...item, status, error: cancelled ? undefined : error, time: Date.now() } : item,
@@ -222,6 +228,9 @@ export function retryDownload(id: string) {
   retryHandlers.get(id)?.();
 }
 
+export function flushDownloadHistory() {
+  return Storage.setItem(storageKey, JSON.stringify(items().slice(0, maxHistory)));
+}
 export function stopDownloads() {
   for (const cancel of cancelHandlers.values()) cancel();
   cancelHandlers.clear();
@@ -230,7 +239,7 @@ export function stopDownloads() {
     item.status === "downloading" ? { ...item, status: "interrupted" as const } : item,
   );
   items.set(snapshot);
-  return Storage.setItem(storageKey, JSON.stringify(snapshot.slice(0, maxHistory))).catch(() => {});
+  return flushDownloadHistory().catch(() => {});
 }
 
 export function clearDownloadHistory() {

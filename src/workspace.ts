@@ -31,6 +31,8 @@ import type { Notice } from "./language";
 import {
   Client,
   combineBadges,
+  hasRoomUnread,
+  roomBadge,
   catchupNotification,
   decodeDeletion,
   mergeMessages,
@@ -67,7 +69,12 @@ export interface WorkspaceHooks {
   onNotification?: (workspace: Workspace, notification: IncomingNotification) => void;
   onSessionChange?: () => void;
   onExpired?: (workspace: Workspace) => void;
-  onDismissNotifications?: (workspace: Workspace, rid: string, ids?: ReadonlySet<string>) => void;
+  onDismissNotifications?: (
+    workspace: Workspace,
+    rid: string,
+    ids?: ReadonlySet<string>,
+    keepThreads?: readonly string[],
+  ) => void;
   onManualStatusChange?: (workspace: Workspace) => void;
 }
 
@@ -76,6 +83,37 @@ export interface StagedAttachment {
   file: File;
   name: string;
   description: string;
+}
+
+function sameReceipt(a: Room, b: Room) {
+  return (
+    a.unread === b.unread &&
+    !!a.alert === !!b.alert &&
+    (a.userMentions ?? 0) === (b.userMentions ?? 0) &&
+    (a.groupMentions ?? 0) === (b.groupMentions ?? 0) &&
+    a.lastMessageTime === b.lastMessageTime &&
+    a.lastSeen === b.lastSeen
+  );
+}
+
+// A subscription snapshot may have left the server before our read receipt
+// arrived. Keep confirmed local changes only for the unchanged message range.
+function reconcileReceipts(then: Room, live: Room, incoming: Room) {
+  if (then === live || then.lastMessageTime !== incoming.lastMessageTime) return incoming;
+  const next = { ...incoming };
+  if (sameReceipt(then, incoming) && !sameReceipt(then, live)) {
+    next.unread = live.unread;
+    next.alert = live.alert;
+    next.userMentions = live.userMentions;
+    next.groupMentions = live.groupMentions;
+    next.lastSeen = live.lastSeen;
+  }
+  if (then.unreadThreads?.length && then.unreadThreads !== live.unreadThreads) {
+    const read = new Set(then.unreadThreads.filter((id) => !live.unreadThreads?.includes(id)));
+    next.unreadThreads = incoming.unreadThreads?.filter((id) => !read.has(id));
+    next.mentionedThreads = incoming.mentionedThreads?.filter((id) => !read.has(id));
+  }
+  return next;
 }
 
 export class Workspace {
@@ -154,6 +192,7 @@ export class Workspace {
   readonly outgoing = computed(() => messageSource(this.draft()));
   readonly composerVersion = signal(0);
   focusedComposerRoom = "";
+  threadSelection?: { id: string; start: number; end: number };
   readonly editing = signal<Message | null>(null);
   readonly quoting = signal<Message | null>(null);
   readonly quoteCount = signal(0);
@@ -280,7 +319,7 @@ export class Workspace {
     me: Identity,
     readonly client: Client,
   ) {
-    this.e2e = new WorkspaceE2E(host);
+    this.e2e = new WorkspaceE2E(client.base);
     this.identity = signal(me);
     this.presence.set(me.presence);
     this.statusText.set(me.statusText);
@@ -1323,6 +1362,15 @@ export class Workspace {
     workspace.connection = client.subscribe({
       status: (status, cause) => {
         if (workspace.disposed) return;
+        if (status === "reconnecting" && cause && workspace.disconnectCause() !== cause)
+          logEvent(
+            "warn",
+            "ddp",
+            cause === "server" ? "Connection rejected" : "Connection interrupted",
+            workspace.client.base,
+          );
+        if (status === "connected" && workspace.disconnectCause())
+          logEvent("info", "ddp", "Connection restored", workspace.client.base);
         if (cause || status !== "reconnecting") workspace.disconnectCause.set(cause);
         if (status === "expired") return workspace.expire();
         if (status === "reconnecting") workspace.activity.leave();
@@ -1533,13 +1581,7 @@ export class Workspace {
     return this.client.base + "|" + this.me.id;
   }
   unread() {
-    return combineBadges(
-      this.rooms().map((r) => {
-        if (r.hideUnreadStatus || r.muted) return 0;
-        const mentions = r.hideMentionStatus ? 0 : (r.userMentions ?? 0) + (r.groupMentions ?? 0);
-        return r.unread || mentions || (r.alert || r.unreadThreads?.length ? "dot" : 0);
-      }),
-    );
+    return combineBadges(this.rooms().map(roomBadge));
   }
 
   hasDraft(rid: string) {
@@ -1690,7 +1732,7 @@ export class Workspace {
       (room.encrypted && !this.e2e.hasRoomKey(room.id)) ||
       this.loading() ||
       this.error() ||
-      (!room.unread && !room.alert) ||
+      !hasRoomUnread(room) ||
       this.manuallyUnreadRoomId === room.id
     )
       return;
@@ -1846,6 +1888,7 @@ export class Workspace {
       this.forwardRooms = [];
     }
     this.manuallyUnreadRoomId = "";
+    this.threadSelection = undefined;
     this.activity.leave();
     this.cancelEdit();
     const previousRoom = this.room();
@@ -1936,11 +1979,21 @@ export class Workspace {
   async refreshRooms(forcePresence = false) {
     if (this.disposed || this.status() === "expired") return false;
     const request = ++this.roomRequest;
+    const initial = this.rooms();
     try {
       const rooms = await this.client.rooms();
       if (request !== this.roomRequest || this.disposed || this.status() === "expired") return false;
       const previous = this.room();
       const previousRooms = this.rooms();
+      if (initial !== previousRooms) {
+        const before = new Map(initial.map((r) => [r.id, r]));
+        const live = new Map(previousRooms.map((r) => [r.id, r]));
+        for (const [index, room] of rooms.entries()) {
+          const start = before.get(room.id),
+            current = live.get(room.id);
+          if (start && current) rooms[index] = reconcileReceipts(start, current, room);
+        }
+      }
       const manuallyUnread = rooms.find((room) => room.id === this.manuallyUnreadRoomId);
       if (!manuallyUnread?.unread && !manuallyUnread?.alert) this.manuallyUnreadRoomId = "";
       const previousEncrypted = this.encryptedRoomIds();
@@ -1950,16 +2003,13 @@ export class Workspace {
       for (const old of previousRooms) {
         const next = roomIds.get(old.id);
         if (!next) this.purgeRoomLocalState(old.id);
-        if (
-          !next ||
-          next.muted ||
-          next.desktopNotifications === "nothing" ||
-          ((old.unread || old.alert || old.unreadThreads?.length) &&
-            !next.unread &&
-            !next.alert &&
-            !next.unreadThreads?.length)
-        ) {
+        if (!next || next.muted || next.desktopNotifications === "nothing") {
           this.hooks?.onDismissNotifications?.(this, old.id);
+        } else if (hasRoomUnread(old) && !hasRoomUnread(next)) {
+          this.hooks?.onDismissNotifications?.(this, old.id, undefined, next.unreadThreads);
+        } else if (old.unreadThreads?.length) {
+          const read = old.unreadThreads.filter((id) => !next.unreadThreads?.includes(id));
+          if (read.length) this.hooks?.onDismissNotifications?.(this, old.id, new Set(read));
         }
       }
       for (const rid of this.readingPositions.keys()) {
@@ -2002,7 +2052,11 @@ export class Workspace {
       this.scheduleCacheSave();
       return true;
     } catch (e) {
-      if (request === this.roomRequest && !this.disposed) this.error.set(reason(e));
+      if (request === this.roomRequest && !this.disposed) {
+        const failure = reason(e);
+        this.error.set(failure);
+        logEvent("warn", "network", "Room refresh failed: " + failure.key, this.client.base);
+      }
       return false;
     }
   }
@@ -2393,6 +2447,9 @@ export class Workspace {
         mobilePushNotifications: settings.mobilePushNotifications,
         emailNotifications: settings.emailNotifications,
       });
+      if (settings.muted || settings.desktopNotifications === "nothing")
+        this.hooks?.onDismissNotifications?.(this, room.id);
+      this.scheduleCacheSave();
     }
   }
 
@@ -2425,7 +2482,7 @@ export class Workspace {
 
   reconnect() {
     if (this.disposed || this.status() === "expired") return;
-    logEvent("info", "ddp", "Manual workspace reconnect requested", this.name);
+    logEvent("info", "ddp", "Manual workspace reconnect requested", this.client.base);
     this.connection?.reconnect();
     void this.refresh();
   }
@@ -2513,19 +2570,10 @@ export class Workspace {
       .then(() => {
         if (this.disposed || this.status() === "expired") return;
         const current = this.rooms().find((r) => r.id === room.id);
-        if (
-          !current ||
-          current.unread !== before.unread ||
-          current.alert !== before.alert ||
-          current.userMentions !== before.userMentions ||
-          current.groupMentions !== before.groupMentions ||
-          current.lastMessageTime !== before.lastMessageTime ||
-          current.lastSeen !== before.lastSeen
-        )
-          return;
+        if (!current || !sameReceipt(current, before)) return;
         if (this.manuallyUnreadRoomId === room.id) this.manuallyUnreadRoomId = "";
         this.patchRoom(room.id, { unread: 0, alert: false, userMentions: 0, groupMentions: 0 });
-        this.hooks?.onDismissNotifications?.(this, room.id);
+        this.hooks?.onDismissNotifications?.(this, room.id, undefined, current.unreadThreads);
         this.scheduleCacheSave();
       })
       .catch((e: unknown) => {
@@ -2557,13 +2605,12 @@ export class Workspace {
     if (this.disposed || this.cachedOffline()) return;
     const nextMuted = !room.muted;
     try {
-      await this.client.saveRoomNotification(room.id, {
-        disableNotifications: nextMuted ? "1" : "0",
+      await this.saveRoomNotification(room, {
+        muted: nextMuted,
         desktopNotifications: room.desktopNotifications || "default",
         mobilePushNotifications: room.mobilePushNotifications || "default",
         emailNotifications: room.emailNotifications || "default",
       });
-      if (!this.disposed) this.patchRoom(room.id, { muted: nextMuted });
     } catch (e) {
       if (!this.disposed) this.error.set(reason(e));
     }
@@ -2752,7 +2799,10 @@ export class Workspace {
       if (this.disposed) return;
       const live = this.rooms().find((item) => item.id === room.id);
       if (live?.unreadThreads === room.unreadThreads) {
-        this.patchRoom(room.id, { unreadThreads: room.unreadThreads.filter((id) => id !== tmid) });
+        this.patchRoom(room.id, {
+          unreadThreads: room.unreadThreads.filter((id) => id !== tmid),
+          mentionedThreads: room.mentionedThreads?.filter((id) => id !== tmid),
+        });
         this.hooks?.onDismissNotifications?.(this, room.id, new Set([tmid]));
         this.scheduleCacheSave();
       }
@@ -2793,6 +2843,7 @@ export class Workspace {
       return;
     const request = ++this.threadRequest;
     this.threadOffset = 0;
+    if (this.threadSelection?.id !== root.id) this.threadSelection = undefined;
     batch(() => {
       this.activeThread.set(root);
       this.threadItems.set([]);
@@ -2869,6 +2920,7 @@ export class Workspace {
 
   closeThread() {
     this.threadRequest++;
+    this.threadSelection = undefined;
     this.clearThreadTyping();
     batch(() => {
       this.activeThread.set(null);
@@ -3634,6 +3686,7 @@ export class Workspace {
       } else {
         const err = reason(e, room.name);
         this.error.set(err);
+        if (err.key === "error.roomReadOnly" || err.key === "error.forbidden") void this.refreshRooms();
         if (
           !runningCommand &&
           !editing &&

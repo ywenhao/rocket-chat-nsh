@@ -54,6 +54,9 @@ function sanitizeRoom(raw: unknown): Room | null {
     muted: !!r.muted,
     federated: !!r.federated,
     livechat: !!r.livechat,
+    mentionedThreads: Array.isArray(r.mentionedThreads)
+      ? r.mentionedThreads.filter((id) => typeof id === "string" && id)
+      : undefined,
     unreadThreads: Array.isArray(r.unreadThreads)
       ? r.unreadThreads.filter((id) => typeof id === "string")
       : undefined,

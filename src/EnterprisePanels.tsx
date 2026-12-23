@@ -296,7 +296,7 @@ export function RoomFilesPanel(p: { w: Workspace; room: Room; close: () => void 
       const path = await downloadToFile(
         {
           name: file.name,
-          workspace: p.w.name,
+          workspace: p.w.client.base,
           size: file.size,
           mime: file.type,
           cancel: () => controller.abort(),

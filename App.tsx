@@ -24,14 +24,26 @@ import { clearWorkspaceCache } from "./src/cache";
 import { extractDeepLinkFromArgs, parseDeepLink, type DeepLinkTarget } from "./src/deeplink";
 import {
   initDesktopPreferences,
+  parsePlacement,
   workspaceNavigation,
   requestWindowAttention,
   setupApplicationMenu,
   setupWindowPlacement,
 } from "./src/desktop";
-import { DeepLinkConfirmDialog, DiagnosticsDialog, DownloadsDialog } from "./src/DesktopDialogs";
-import { flushPreferences, prepareLocalStore } from "./src/preferences";
-import { hydrateDownloads, stopDownloads } from "./src/downloads";
+import {
+  closeDocument,
+  DocumentWindow,
+  DeepLinkConfirmDialog,
+  DiagnosticsDialog,
+  DownloadsDialog,
+} from "./src/DesktopDialogs";
+import {
+  flushPreferences,
+  prepareLocalStore,
+  hasUnsavedPreferences,
+  retryPreferences,
+} from "./src/preferences";
+import { flushDownloadHistory, hydrateDownloads, stopDownloads } from "./src/downloads";
 import { clearWorkspaceDrafts } from "./src/drafts";
 import { AdminConsoleDialog, DirectoryDialog } from "./src/EnterprisePanels";
 import { setupIdle } from "./src/idle";
@@ -49,6 +61,7 @@ import {
   Toolbar,
   WorkspaceRail,
 } from "./src/Navigation";
+import { cleanPlaybackFiles, stopMedia } from "./src/MediaAttachment";
 import { setupNotifications } from "./src/notifications";
 import { dismissTopOverlay, hasOpenDialog } from "./src/overlay";
 import { reason, RequestError, type Message, type SpotlightResult } from "./src/protocol";
@@ -58,7 +71,7 @@ import { RoomDialog, type RoomDialogTab } from "./src/Rooms";
 import { loadSessions, persistSessions, type SavedSession } from "./src/sessions";
 import { palette as c, useAppearance } from "./src/theme";
 import { setupTray } from "./src/tray";
-import { Action, Icon, Tool } from "./src/ui";
+import { Action, dismissTip, Icon, Tool } from "./src/ui";
 import { Workspace, type WorkspaceHooks } from "./src/workspace";
 
 function App() {
@@ -69,6 +82,7 @@ function App() {
   const preferencesReady = Promise.all([initDesktopPreferences(), selectLanguage.ready, theme.ready]);
   setupWindowPlacement();
   hydrateDownloads();
+  void cleanPlaybackFiles();
   const spaces = signal<Workspace[]>([]);
   const current = signal<Workspace | null>(null);
   const restoring = signal(true);
@@ -120,6 +134,13 @@ function App() {
       dirProfile() ||
       pendingDeepLink()
     );
+  function cancelLogin() {
+    batch(() => {
+      loginInitial.set("");
+      roomTool.set(current()?.activeThread() ? "threads" : null);
+      adding.set(false);
+    });
+  }
   function dismiss() {
     if (dismissTopOverlay()) return true;
     if (pendingDeepLink()) pendingDeepLink.set(null);
@@ -134,10 +155,8 @@ function App() {
     else if (account()) account.set(false);
     else if (roomTool()) roomTool.set(null);
     else if (showHome()) showHome.set(false);
-    else if (adding() && current()) {
-      loginInitial.set("");
-      adding.set(false);
-    } else return false;
+    else if (adding() && current()) cancelLogin();
+    else return false;
     return true;
   }
   function navigate(next: AccountPage) {
@@ -327,7 +346,8 @@ function App() {
   }
   async function saveBeforeRestart() {
     await Promise.all([saveState(), ...spaces().map((workspace) => workspace.flushDrafts())]);
-    await Promise.all([flushLogHistory(), flushAccountData(), flushPreferences()]);
+    const [, , saved] = await Promise.all([flushLogHistory(), flushAccountData(), flushPreferences()]);
+    if (!saved) throw new Error(t("error.saveLocal"));
   }
   const idle = setupIdle(spaces);
   const hooks: WorkspaceHooks = {
@@ -350,8 +370,8 @@ function App() {
       warning.set({ key: "error.sessionExpired" });
       if (active) openLogin(workspace.client.base);
     },
-    onDismissNotifications: (workspace, rid, ids) => {
-      if (spaces().includes(workspace)) notifications.clearRoom(workspace.key, rid, ids);
+    onDismissNotifications: (workspace, rid, ids, keepThreads) => {
+      if (spaces().includes(workspace)) notifications.clearRoom(workspace.key, rid, ids, keepThreads);
     },
     onManualStatusChange: (workspace) => idle.noteManualStatus(workspace.key),
   };
@@ -359,7 +379,7 @@ function App() {
   function activate(workspace: Workspace | null, persist = true) {
     batch(() => {
       showHome.set(false);
-      roomTool.set(null);
+      roomTool.set(workspace?.activeThread() ? "threads" : null);
       creatingRoom.set(false);
       showDirectory.set(false);
       dirProfile.set(null);
@@ -748,34 +768,44 @@ function App() {
       if (current() && !signingIn()) showDirectory.set(true);
     },
     canOpenDirectory: () => !!current() && !signingIn(),
-    quit: () => Application.quit(),
+    quit: requestQuit,
   });
   const stopUrlScheme = UrlScheme.on("open", ({ url }) => {
+    if (!mounted) return;
     const target = parseDeepLink(url);
     if (target) handleDeepLink(target);
   });
   const stopSecondInstance = isAvailable
     ? Application.on("secondInstance", ({ args }) => {
+        if (!mounted) return;
         tray.show();
         const target = extractDeepLinkFromArgs(args);
         if (target) handleDeepLink(target);
       })
     : () => {};
   let shuttingDown: Promise<void> | undefined;
+  function requestQuit() {
+    if (shuttingDown) return;
+    void shutdown().then(() => Application.quit());
+  }
   function shutdown() {
     if (shuttingDown) return shuttingDown;
     mounted = false;
     clearTimeout(retryTimer);
     while (reconnectTimers.length) clearTimeout(reconnectTimers.pop());
+    closeDocument();
+    const media = stopMedia();
+    notifications.stop();
     idle.stop();
     tray.stop();
     const downloads = stopDownloads();
     const save = saveBeforeRestart();
     const caches = spaces().map((w) => w.flushSnapshot());
     for (const workspace of spaces()) workspace.close();
-    shuttingDown = Promise.allSettled([save, downloads, ...caches]).then(() => {});
+    shuttingDown = Promise.allSettled([save, downloads, media, ...caches]).then(() => {});
     return shuttingDown;
   }
+  const stopQuitRequest = isAvailable ? Application.on("quitRequest", requestQuit) : () => {};
   const stopQuit = isAvailable ? Application.on("quit", shutdown) : () => {};
 
   logEvent("info", "app", "Desktop listeners ready after " + (Date.now() - started) + " ms");
@@ -791,7 +821,7 @@ function App() {
     list.forEach((w, idx) => {
       const timer = setTimeout(() => {
         if (!mounted) return;
-        logEvent("info", "network", `Staggered reconnect (${reasonTag})`, w.name);
+        logEvent("info", "network", `Staggered reconnect (${reasonTag})`, w.client.base);
         w.reconnect();
       }, idx * 250);
       reconnectTimers.push(timer);
@@ -823,6 +853,7 @@ function App() {
     while (reconnectTimers.length) clearTimeout(reconnectTimers.pop());
     stopUrlScheme();
     stopSecondInstance();
+    stopQuitRequest();
     stopQuit();
     mounted = false;
     for (const w of spaces()) w.close();
@@ -838,20 +869,20 @@ function App() {
   return (
     <View
       testID="root"
+      onWheel={dismissTip}
       onMouseMove={idle.touch}
       onMouseUp={idle.touch}
       style={{ width: windowSize().width, height: windowSize().height, backgroundColor: c().paper }}
     >
+      <DocumentWindow workspaces={spaces()} />
       <TabStrip
         spaces={spaces()}
         current={current()}
         activate={(w) => activate(w)}
         adding={signingIn()}
         add={() => {
-          if (adding()) {
-            loginInitial.set("");
-            adding.set(false);
-          } else {
+          if (adding()) cancelLogin();
+          else {
             openLogin();
           }
         }}
@@ -877,6 +908,21 @@ function App() {
           <If when={restoreError()}>
             <Action id="retry-initialization" label={t("login.retryRestore")} action={resumeWorkspaces} />
           </If>
+        </View>
+      </If>
+      <If when={hasUnsavedPreferences() && !page()}>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            backgroundColor: c().tint,
+            paddingHorizontal: 12,
+          }}
+        >
+          <Text accessibilityLiveRegion="polite" style={{ fontSize: 13, color: c().ink, flex: 1 }}>
+            {t("error.saveLocal")}
+          </Text>
+          <Action id="app-retry-preferences" label={t("prefs.retrySave")} action={retryPreferences} />
         </View>
       </If>
       <If when={pendingAccounts() && !restoring() && !retryingAccounts()}>
@@ -941,14 +987,7 @@ function App() {
           selectLanguage={selectLanguage}
           initial={loginInitial()}
           initialUsername={expiredAccount()?.base === loginInitial() ? expiredAccount()?.username : undefined}
-          cancel={
-            current()
-              ? () => {
-                  loginInitial.set("");
-                  adding.set(false);
-                }
-              : undefined
-          }
+          cancel={current() ? cancelLogin : undefined}
           connected={(w) => {
             loginInitial.set("");
             add(w);
@@ -1154,6 +1193,7 @@ function App() {
                   {(room) => (
                     <Chat
                       w={active()}
+                      current={() => (adding() ? null : current())}
                       room={room()}
                       tool={roomTool}
                       hide={tray.escape}
@@ -1185,7 +1225,10 @@ function App() {
         <DiagnosticsDialog
           workspaces={spaces()}
           initialTab={diagnosticsTab()}
-          beforeRestart={saveBeforeRestart}
+          beforeRestart={async () => {
+            await saveBeforeRestart();
+            await flushDownloadHistory();
+          }}
           close={() => showDiagnostics.set(false)}
         />
       </If>
@@ -1247,7 +1290,7 @@ function Bootstrap() {
     error = signal(false);
   const prepare = () => {
     error.set(false);
-    void prepareLocalStore()
+    void prepareLocalStore(parsePlacement)
       .then(() => ready.set(true))
       .catch(() => error.set(true));
   };

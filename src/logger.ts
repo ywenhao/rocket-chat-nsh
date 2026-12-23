@@ -92,10 +92,11 @@ export function clearLogs() {
 
 export function filterLogs(
   list: readonly LogEntry[],
-  filter: { level?: LogLevel | "all"; category?: LogCategory | "all"; query?: string },
+  filter: { level?: LogLevel | "all"; category?: LogCategory | "all"; query?: string; workspace?: string },
 ): LogEntry[] {
   const q = (filter.query ?? "").trim().toLowerCase();
   return list.filter((item) => {
+    if (filter.workspace && item.workspace !== filter.workspace) return false;
     if (filter.level && filter.level !== "all" && item.level !== filter.level) return false;
     if (filter.category && filter.category !== "all" && item.category !== filter.category) return false;
     if (!q) return true;

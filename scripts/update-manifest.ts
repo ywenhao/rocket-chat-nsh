@@ -5,6 +5,12 @@ import config from "../nsh.json" with { type: "json" };
 
 const assets = resolve(process.argv[2] ?? "release-assets");
 const tag = process.env.GITHUB_REF_NAME ?? `v${config.version}`;
+if (
+  !("github" in config.updater) ||
+  config.updater.github !== "ywenhao/rocket-chat-nsh" ||
+  "publicKey" in config.updater
+)
+  throw new Error("The public release workflow requires the project GitHub feed");
 const baseUrl = `https://github.com/${config.updater.github}/releases/download/${encodeURIComponent(tag)}`;
 const prefix = config.name.replace(/[^a-z0-9]/gi, "-") + "-" + config.version;
 const archives = [

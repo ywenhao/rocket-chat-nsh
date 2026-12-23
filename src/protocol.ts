@@ -63,6 +63,7 @@ export interface Room {
   livechat?: boolean;
   federated?: boolean;
   unreadThreads?: string[];
+  mentionedThreads?: string[];
   visitorToken?: string;
   visitorId?: string;
   onHold?: boolean;
@@ -368,6 +369,7 @@ export interface Message {
   username?: string;
   mentions?: { username: string; name: string; teamId?: string }[];
   tmid?: string;
+  tshow?: boolean;
   tlm?: number;
   replies?: string[];
   tcount?: number;
@@ -465,12 +467,7 @@ export function catchupNotification(
     room.desktopNotifications && room.desktopNotifications !== "default"
       ? room.desktopNotifications
       : me.preferences?.desktopNotifications;
-  if (
-    !since ||
-    room.muted ||
-    mode === "nothing" ||
-    (!room.unread && !room.alert && !room.unreadThreads?.length)
-  )
+  if (!since || room.muted || mode === "nothing" || (!hasRoomUnread(room) && !room.unreadThreads?.length))
     return;
   let newest: Message | undefined;
   for (const m of changes) {
@@ -481,13 +478,14 @@ export function catchupNotification(
       removed.has(m.id) ||
       m.edited ||
       (m.systemType && m.systemType !== "e2e") ||
-      m.time <= Math.max(since, room.lastSeen ?? 0, newest?.time ?? 0)
+      m.time <= Math.max(since, newest?.time ?? 0)
     )
       continue;
     const mention = m.mentions?.some(
       (u) => u.username === me.profile.username || u.username === "here" || u.username === "all",
     );
     const thread = m.tmid && room.unreadThreads?.includes(m.tmid);
+    if (!thread && (m.time <= (room.lastSeen ?? 0) || !hasRoomUnread(room) || (m.tmid && !m.tshow))) continue;
     if (!mention && !thread && mode !== "all" && (mode === "mentions" || room.section !== "direct")) continue;
     newest = m;
   }
@@ -689,6 +687,25 @@ interface Subscription extends Partial<ServerRoom> {
 
 export type Badge = number | "dot";
 
+export function hasRoomUnread(room: Room) {
+  return !!(room.unread || room.alert || room.userMentions || room.groupMentions);
+}
+
+// Mentions may already be counted as unread. Thread receipts are independent.
+export function roomBadge(room: Room): Badge {
+  if (room.hideUnreadStatus || room.muted) return 0;
+  const mentions = room.hideMentionStatus ? 0 : (room.userMentions ?? 0) + (room.groupMentions ?? 0);
+  return room.unread || mentions || (room.alert || room.unreadThreads?.length ? "dot" : 0);
+}
+
+function threadIds(...groups: (string[] | undefined)[]) {
+  return [
+    ...new Set(
+      groups.flatMap((ids) => (Array.isArray(ids) ? ids.filter((id) => typeof id === "string" && id) : [])),
+    ),
+  ];
+}
+
 export function combineBadges(badges: readonly Badge[]): Badge {
   let total = 0;
   let dot = false;
@@ -740,8 +757,14 @@ export function roomIndex(rooms: ServerRoom[], subs: Subscription[], myUid?: str
       description: room.description || "",
       favorite: !!sub.f,
       unread: sub.unread && Number.isSafeInteger(sub.unread) && sub.unread > 0 ? sub.unread : 0,
-      userMentions: typeof sub.userMentions === "number" && sub.userMentions > 0 ? sub.userMentions : 0,
-      groupMentions: typeof sub.groupMentions === "number" && sub.groupMentions > 0 ? sub.groupMentions : 0,
+      userMentions:
+        sub.userMentions && Number.isSafeInteger(sub.userMentions) && sub.userMentions > 0
+          ? sub.userMentions
+          : 0,
+      groupMentions:
+        sub.groupMentions && Number.isSafeInteger(sub.groupMentions) && sub.groupMentions > 0
+          ? sub.groupMentions
+          : 0,
       alert: !!sub.alert && sub.unreadAlert !== "nothing",
       hideUnreadStatus: !!sub.hideUnreadStatus,
       hideMentionStatus: !!sub.hideMentionStatus,
@@ -773,13 +796,8 @@ export function roomIndex(rooms: ServerRoom[], subs: Subscription[], myUid?: str
       oldRoomKeys: Array.isArray(sub.oldRoomKeys) ? sub.oldRoomKeys : undefined,
       livechat: room.t === "l",
       federated: room.federated === true,
-      unreadThreads: [
-        ...new Set(
-          [sub.tunread, sub.tunreadUser, sub.tunreadGroup].flatMap((ids) =>
-            Array.isArray(ids) ? ids.filter((id) => typeof id === "string" && id) : [],
-          ),
-        ),
-      ],
+      unreadThreads: threadIds(sub.tunread, sub.tunreadUser, sub.tunreadGroup),
+      mentionedThreads: threadIds(sub.tunreadUser, sub.tunreadGroup),
       visitorToken: room.v?.token,
       visitorId: room.v?._id,
       onHold: room.onHold ?? sub.onHold,
@@ -994,6 +1012,7 @@ export function decodeMessage(m: WireMessage): Message {
     mentions: m.t === "e2e" ? undefined : decodeUserMentions(m.mentions),
     bot: !!m.bot,
     tmid: m.tmid,
+    tshow: m.tshow,
     tlm: m.tlm ? timestamp(m.tlm) : undefined,
     replies: m.replies,
     tcount: m.tcount,
@@ -1139,6 +1158,8 @@ function errorKey(status: number, code?: string): ErrorKey {
   if (code === "error-invalid-dates") return "error.exportDates";
   if (code === "error-invalid-recipient") return "error.exportRecipient";
   if (code === "restricted-workspace") return "error.restricted";
+  if (code === "error-room-is-read-only" || code === "You can't send messages because the room is readonly.")
+    return "error.roomReadOnly";
   if (code === "totp-required") return "error.twoFactor";
   if (code === "totp-invalid" || code === "invalid-totp" || code === "error-invalid-password")
     return "error.verification";

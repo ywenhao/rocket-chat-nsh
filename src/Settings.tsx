@@ -3,7 +3,15 @@ import { Dialog, Input, Radio, RadioGroup } from "nsh/base";
 import { Application, isAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import type { AccountPage } from "./AccountMenu";
-import { preferenceError, requestLocalReset } from "./preferences";
+import {
+  hasUnsavedPreferences,
+  managed,
+  preferenceSource,
+  preferenceError,
+  requestLocalReset,
+  retryPreferences,
+  type PreferenceKey,
+} from "./preferences";
 import { clearAllCaches } from "./cache";
 import {
   currentFontScale,
@@ -169,6 +177,13 @@ function SidebarGroups(p: { w: Workspace }) {
   );
 }
 
+function Source(p: { name: PreferenceKey }) {
+  return (
+    <Text testID={"source-" + p.name} style={{ fontSize: 11, color: c().muted }}>
+      {t(preferenceSource(p.name))}
+    </Text>
+  );
+}
 function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
   const mailURL = signal(""),
     mailBusy = signal(false),
@@ -319,15 +334,29 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
   };
   return (
     <Scroll style={{ flex: 1 }} contentStyle={{ padding: 22, gap: 22 }}>
+      <If when={preferenceError()}>
+        <View style={{ ...row, flexWrap: "wrap" }}>
+          <Text style={{ color: c().accent }}>{t("error.saveLocal")}</Text>
+          <If when={hasUnsavedPreferences()}>
+            <Action id="preferences-retry" label={t("prefs.retrySave")} action={retryPreferences} />
+          </If>
+        </View>
+      </If>
       <If when={matches("language 语言 " + t("account.language"))}>
         <View style={{ alignItems: "flex-start", gap: 10 }}>
-          <Text style={label()}>{t("account.language")}</Text>
+          <View style={row}>
+            <Text style={label()}>{t("account.language")}</Text>
+            <Source name="language" />
+          </View>
           <LanguageSwitch select={p.selectLanguage} />
         </View>
       </If>
       <If when={matches("theme appearance 主题 外观 " + t("theme.label"))}>
         <View style={{ gap: 10 }}>
-          <Text style={label()}>{t("theme.label")}</Text>
+          <View style={row}>
+            <Text style={label()}>{t("theme.label")}</Text>
+            <Source name="appearance" />
+          </View>
           <View style={row}>
             <ThemeSwitch theme={p.theme} idPrefix="settings-theme" />
             <Text style={{ fontSize: 13, color: c().muted }}>{t(`theme.${p.theme.preference()}`)}</Text>
@@ -336,7 +365,10 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
       </If>
       <If when={matches("tray unread badge 托盘 未读 " + t("tray.display"))}>
         <View style={{ alignItems: "flex-start", gap: 10 }}>
-          <Text style={label()}>{t("tray.display")}</Text>
+          <View style={row}>
+            <Text style={label()}>{t("tray.display")}</Text>
+            <Source name="trayMode" />
+          </View>
           <RadioGroup
             axis="horizontal"
             accessibilityLabel={t("tray.display")}
@@ -346,6 +378,7 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
               {(option) => (
                 <Radio
                   testID={"tray-" + option()}
+                  disabled={managed("trayMode")}
                   checked={p.tray.mode() === option()}
                   onChange={() => p.tray.select(option())}
                   style={{
@@ -379,17 +412,23 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
         )}
       >
         <View style={{ alignItems: "flex-start", gap: 10 }}>
-          <Text style={label()}>{t("notifications.title")}</Text>
+          <View style={row}>
+            <Text style={label()}>{t("notifications.title")}</Text>
+            <Source name="notifications" />
+          </View>
           <View style={{ ...row, flexWrap: "wrap", gap: 8 }}>
             <Action
               id="notifications-toggle"
+              disabled={managed("notifications")}
               primary={p.notifications.enabled()}
               label={t(p.notifications.enabled() ? "notifications.enabled" : "notifications.disabled")}
               action={() => p.notifications.setEnabled(!p.notifications.enabled())}
             />
             <If when={p.notifications.enabled()}>
+              <Source name="notificationsPreview" />
               <Action
                 id="notifications-preview"
+                disabled={managed("notificationsPreview")}
                 primary={p.notifications.preview()}
                 label={t(p.notifications.preview() ? "notifications.previewOn" : "notifications.previewOff")}
                 action={() => p.notifications.setPreview(!p.notifications.preview())}
@@ -416,7 +455,10 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
       </If>
       <If when={matches("idle away auto 空闲 自动离开 " + t("idle.title"))}>
         <View style={{ alignItems: "flex-start", gap: 10 }}>
-          <Text style={label()}>{t("idle.title")}</Text>
+          <View style={row}>
+            <Text style={label()}>{t("idle.title")}</Text>
+            <Source name="rocket-chat-nsh.idle.v1" />
+          </View>
           <RadioGroup
             axis="horizontal"
             accessibilityLabel={t("idle.title")}
@@ -433,6 +475,7 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
               {(option) => (
                 <Radio
                   testID={"idle-" + option()}
+                  disabled={managed("rocket-chat-nsh.idle.v1")}
                   checked={p.idle.minutes() === option()}
                   onChange={() => p.idle.setMinutes(option())}
                   style={{
@@ -466,12 +509,16 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
         )}
       >
         <View style={{ gap: 8 }}>
-          <Text style={label()}>{t("workspace.navigation")}</Text>
+          <View style={row}>
+            <Text style={label()}>{t("workspace.navigation")}</Text>
+            <Source name="workspaceNavigation" />
+          </View>
           <View style={{ ...row, flexWrap: "wrap" }}>
             <Each of={navigationModes}>
               {(mode) => (
                 <Action
                   id={"navigation-" + mode()}
+                  disabled={managed("workspaceNavigation")}
                   primary={workspaceNavigation() === mode()}
                   label={t(`workspace.${mode()}`)}
                   action={() => setWorkspaceNavigation(mode())}
@@ -483,33 +530,47 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
       </If>
       <If when={matches("density compact comfortable font scale 密度 字体 缩放 " + t("prefs.density"))}>
         <View style={{ alignItems: "flex-start", gap: 10 }}>
-          <Text style={label()}>{t("prefs.density")}</Text>
+          <View style={row}>
+            <Text style={label()}>{t("prefs.density")}</Text>
+            <Source name="messageDensity" />
+          </View>
           <View style={{ ...row, flexWrap: "wrap", gap: 8 }}>
             <Action
               id="density-comfortable"
+              disabled={managed("messageDensity")}
               primary={messageDensity() === "comfortable"}
               label={t("prefs.comfortable")}
               action={() => setMessageDensity("comfortable")}
             />
             <Action
               id="density-compact"
+              disabled={managed("messageDensity")}
               primary={messageDensity() === "compact"}
               label={t("prefs.compact")}
               action={() => setMessageDensity("compact")}
             />
             <Action
               id="sidebar-extended"
+              disabled={managed("sidebarViewMode")}
               primary={sidebarExtended()}
               label={t("extra.sidebarExtended")}
               action={() => setSidebarExtended(!sidebarExtended())}
             />
           </View>
-          <Text style={label()}>{t("prefs.fontScale")}</Text>
+          <View style={row}>
+            <Text style={{ fontSize: 12, color: c().muted }}>{t("sidebar.display")}</Text>
+            <Source name="sidebarViewMode" />
+          </View>
+          <View style={row}>
+            <Text style={label()}>{t("prefs.fontScale")}</Text>
+            <Source name="fontScale" />
+          </View>
           <View style={{ ...row, flexWrap: "wrap", gap: 6 }}>
             <Each of={fontScales}>
               {(scale) => (
                 <Action
                   id={"font-scale-" + String(scale()).replace(".", "_")}
+                  disabled={managed("fontScale")}
                   primary={currentFontScale() === scale()}
                   label={Math.round(scale() * 100) + "%"}
                   action={() => updateFontScale(scale())}
@@ -529,9 +590,6 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
       >
         <View style={{ alignItems: "flex-start", gap: 10 }}>
           <Text style={label()}>{t("idle.cache")}</Text>
-          <If when={preferenceError()}>
-            <Text style={{ color: c().accent }}>{t("error.saveLocal")}</Text>
-          </If>
           <If when={confirmReset()}>
             <Text style={{ fontSize: 13, color: c().text }}>{t("prefs.resetWarning")}</Text>
             <View style={{ ...row, flexWrap: "wrap" }}>

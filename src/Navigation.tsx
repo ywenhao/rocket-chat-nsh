@@ -66,10 +66,14 @@ import {
   type Room,
   type SpotlightResult,
   quoteLink,
+  roomBadge,
+  combineBadges,
+  hasRoomUnread,
   reason,
   workspaceURL,
 } from "./protocol";
 import type { SidebarGroup } from "./sessions";
+import { managed, preferenceSource, type PreferenceKey } from "./preferences";
 import { unreadLabel } from "./tray";
 import { AccountSetupRequired, Workspace } from "./workspace";
 import {
@@ -118,8 +122,8 @@ function workspaceFocus(spaces: () => Workspace[], activate: (w: Workspace) => v
     });
   }
   function select(w: Workspace) {
+    if (!w.threadSelection && w.focusedComposerRoom !== w.selected()) refs.get(w)?.focus();
     activate(w);
-    refs.get(w)?.focus();
   }
   return { bind, move, select };
 }
@@ -566,6 +570,7 @@ function MenuSectionHeading(p: { label: string }) {
 }
 
 function SidebarMenuRow(p: {
+  setting?: PreferenceKey;
   id: string;
   label: string;
   icon?: Glyph;
@@ -577,6 +582,9 @@ function SidebarMenuRow(p: {
     <View
       testID={p.id}
       role={p.radio ? "radio" : p.checked !== undefined ? "checkbox" : "button"}
+      disabled={p.setting && managed(p.setting)}
+      disabledStyle={{ opacity: 0.6 }}
+      tooltip={p.setting ? <Tip text={t(preferenceSource(p.setting))} /> : undefined}
       accessibilityLabel={p.label}
       accessibilityState={p.checked !== undefined ? { checked: p.checked } : undefined}
       onPress={p.action}
@@ -722,6 +730,7 @@ export function Toolbar(p: {
             <MenuSectionHeading label={t("sidebar.display")} />
             <SidebarMenuRow
               id="sidebar-view-extended"
+              setting="sidebarViewMode"
               label={t("sidebar.extended")}
               radio
               checked={sidebarViewMode() === "extended"}
@@ -729,6 +738,7 @@ export function Toolbar(p: {
             />
             <SidebarMenuRow
               id="sidebar-view-medium"
+              setting="sidebarViewMode"
               label={t("sidebar.medium")}
               radio
               checked={sidebarViewMode() === "medium"}
@@ -736,6 +746,7 @@ export function Toolbar(p: {
             />
             <SidebarMenuRow
               id="sidebar-view-condensed"
+              setting="sidebarViewMode"
               label={t("sidebar.condensed")}
               radio
               checked={sidebarViewMode() === "condensed"}
@@ -743,6 +754,7 @@ export function Toolbar(p: {
             />
             <SidebarMenuRow
               id="sidebar-hide-avatars"
+              setting="sidebarHideAvatars"
               label={t("sidebar.hideAvatars")}
               checked={sidebarHideAvatars()}
               action={() => setSidebarHideAvatars(!sidebarHideAvatars())}
@@ -751,6 +763,7 @@ export function Toolbar(p: {
             <MenuSectionHeading label={t("sidebar.sortBy")} />
             <SidebarMenuRow
               id="sidebar-sort-activity"
+              setting="sidebarSortBy"
               label={t("sidebar.activity")}
               radio
               checked={sidebarSortBy() === "activity"}
@@ -758,6 +771,7 @@ export function Toolbar(p: {
             />
             <SidebarMenuRow
               id="sidebar-sort-alphabetical"
+              setting="sidebarSortBy"
               label={t("sidebar.alphabetical")}
               radio
               checked={sidebarSortBy() === "alphabetical"}
@@ -767,18 +781,21 @@ export function Toolbar(p: {
             <MenuSectionHeading label={t("sidebar.groupBy")} />
             <SidebarMenuRow
               id="sidebar-group-unread"
+              setting="sidebarGroupUnread"
               label={t("sidebar.unreadOnTop")}
               checked={sidebarGroupUnread()}
               action={() => setSidebarGroupUnread(!sidebarGroupUnread())}
             />
             <SidebarMenuRow
               id="sidebar-group-favorites"
+              setting="sidebarGroupFavorites"
               label={t("sidebar.favorites")}
               checked={sidebarGroupFavorites()}
               action={() => setSidebarGroupFavorites(!sidebarGroupFavorites())}
             />
             <SidebarMenuRow
               id="sidebar-group-types"
+              setting="sidebarGroupTypes"
               label={t("sidebar.types")}
               checked={sidebarGroupTypes()}
               action={() => setSidebarGroupTypes(!sidebarGroupTypes())}
@@ -946,7 +963,7 @@ export function groupSidebarRooms(
     for (const room of matching) claimed.add(room.id);
   }
   if (sidebarGroupUnread()) {
-    const unread = list.filter((r) => !claimed.has(r.id) && (r.unread > 0 || r.alert));
+    const unread = list.filter((r) => !claimed.has(r.id) && isSidebarRoomUnread(r));
     if (unread.length) {
       out.push({ section: "unread", rooms: unread });
       for (const r of unread) claimed.add(r.id);
@@ -1007,7 +1024,7 @@ export function HomeView(p: {
   openDirectory: () => void;
   createRoom: (tab?: RoomDialogTab) => void;
 }) {
-  const unreadRooms = computed(() => p.rooms.filter((r) => r.unread > 0 || r.alert));
+  const unreadRooms = computed(() => p.rooms.filter(isSidebarRoomUnread));
   const recentRooms = computed(() =>
     [...p.rooms].sort((a, b) => (b.lastMessageTime ?? 0) - (a.lastMessageTime ?? 0)).slice(0, 8),
   );
@@ -1106,8 +1123,8 @@ export function HomeView(p: {
                         </Text>
                       </If>
                     </View>
-                    <If when={room().unread > 0 || room().alert}>
-                      <Badge count={room().unread || "dot"} />
+                    <If when={isSidebarRoomUnread(room())}>
+                      <Badge count={roomBadge(room())} />
                     </If>
                   </View>
                 )}
@@ -1132,21 +1149,13 @@ export interface SidebarOffscreenUnreads {
   next: SidebarUnreadTarget | null;
 }
 
-export function hasSidebarRoomMention(
-  room: Pick<Room, "userMentions" | "groupMentions" | "hideMentionStatus">,
-): boolean {
-  if (room.hideMentionStatus) return false;
-  return (room.userMentions ?? 0) > 0 || (room.groupMentions ?? 0) > 0;
+export function hasSidebarRoomMention(room: Room): boolean {
+  if (room.hideMentionStatus || room.hideUnreadStatus || room.muted) return false;
+  return !!(room.userMentions || room.groupMentions || room.mentionedThreads?.length);
 }
 
-export function isSidebarRoomUnread(
-  room: Pick<
-    Room,
-    "unread" | "alert" | "userMentions" | "groupMentions" | "hideUnreadStatus" | "hideMentionStatus"
-  >,
-): boolean {
-  if (room.hideUnreadStatus) return false;
-  return !!(room.unread > 0 || room.alert || hasSidebarRoomMention(room));
+export function isSidebarRoomUnread(room: Room): boolean {
+  return !!roomBadge(room);
 }
 
 export function findSidebarOffscreenUnreads(
@@ -1320,7 +1329,7 @@ export function Sidebar(p: {
   }
   function openRoomMenu(r: Room, position?: { x: number; y: number }) {
     const roomUrl = quoteLink(p.workspace.client.base, r, "").replace(/\?msg=$/, "");
-    const hasUnread = r.unread > 0 || !!r.alert;
+    const hasUnread = hasRoomUnread(r);
     void Menu.popup(
       [
         {
@@ -1391,11 +1400,7 @@ export function Sidebar(p: {
           <Each of={groups()} key={(g) => g.section}>
             {(group) => {
               const closed = () => !p.query && folded().includes(group().section);
-              const collapsedUnread = () =>
-                group().rooms.reduce(
-                  (sum, r) => sum + (r.hideUnreadStatus ? 0 : r.unread > 0 ? r.unread : r.alert ? 1 : 0),
-                  0,
-                );
+              const collapsedUnread = () => combineBadges(group().rooms.map(roomBadge));
               const collapsedMention = () => group().rooms.some((r) => hasSidebarRoomMention(r));
               let groupRef: ViewRef | undefined;
               function toggle() {
@@ -1473,7 +1478,7 @@ export function Sidebar(p: {
                       <Icon name="right" size={14} color={c().railMuted} />
                     </View>
                     <View style={{ flex: 1 }} />
-                    <If when={closed() && collapsedUnread() > 0}>
+                    <If when={closed() && !!collapsedUnread()}>
                       <Badge count={collapsedUnread()} tone={collapsedMention() ? "danger" : "muted"} />
                     </If>
                   </View>
@@ -1573,15 +1578,12 @@ export function Sidebar(p: {
                                   fontSize: sidebarViewMode() === "condensed" ? 13 : 14,
                                   numberOfLines: 1,
                                   color:
-                                    active() || (!room().muted && (room().unread || room().alert))
+                                    active() || isSidebarRoomUnread(room())
                                       ? "#fff"
                                       : room().muted
                                         ? c().railMuted
                                         : c().railText,
-                                  fontWeight:
-                                    active() || (!room().muted && (room().unread || room().alert))
-                                      ? 600
-                                      : 400,
+                                  fontWeight: active() || isSidebarRoomUnread(room()) ? 600 : 400,
                                 }}
                               >
                                 {room().name}
@@ -1620,7 +1622,7 @@ export function Sidebar(p: {
                                 <Icon name="bellOff" size={13} color={c().railMuted} />
                               </View>
                             </If>
-                            <If when={(room().userMentions ?? 0) > 0}>
+                            <If when={hasSidebarRoomMention(room())}>
                               <View
                                 style={{
                                   paddingHorizontal: 5,
@@ -1634,8 +1636,8 @@ export function Sidebar(p: {
                                 <Text style={{ fontSize: 10, fontWeight: 700, color: "#fff" }}>@</Text>
                               </View>
                             </If>
-                            <If when={(room().unread > 0 || room().alert) && !hovered()}>
-                              <Badge count={room().unread || "dot"} tone={badgeTone()} />
+                            <If when={isSidebarRoomUnread(room()) && !hovered()}>
+                              <Badge count={roomBadge(room())} tone={badgeTone()} />
                             </If>
                             <If when={hovered()}>
                               <View

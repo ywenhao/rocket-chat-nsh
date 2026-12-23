@@ -6,6 +6,10 @@ import { homedir, platform as hostOS } from "os";
 import en from "./locales/en.json";
 import zh from "./locales/zh-CN.json";
 import config from "./nsh.json";
+import { parsePlacement } from "./src/desktop";
+import { preferenceFiles } from "./src/preferenceFiles";
+import { resolveUpdates, enterpriseRelease } from "./src/updatePolicy";
+import { migratePreferences } from "./src/preferences";
 import { parseWorkspaceAddresses } from "./src/workspaceAddresses";
 import { shortNameTarget } from "./src/protocol";
 import { displayMessage, messageDocument, messageSource, taskUpdate, webLink } from "./src/richText";
@@ -439,6 +443,34 @@ test("keeps the draft if a server refuses a write and never automatically retrie
   expect(app.texts()).toContain("Welcome");
   expect(app.value("id:composer")).toBe("keep this");
   expect(app.requests().filter((req) => req.url.endsWith("chat.sendMessage"))).toHaveLength(1);
+});
+
+test("a room made read-only during send refreshes posting rights and keeps the draft", async () => {
+  let locked = false;
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "rooms.get"]: () => ({ body: { update: [{ _id: "one", name: "Lobby", t: "c", ro: locked }] } }),
+      ["POST " + v1 + "chat.sendMessage"]: () => {
+        locked = true;
+        return {
+          status: 400,
+          body: { success: false, error: "You can't send messages because the room is readonly." },
+        };
+      },
+    },
+  });
+  await app.type("id:composer", "pending");
+  await app.press("id:send");
+  await app.waitUntil(() => app.texts().some((t) => t.includes(zh.error.roomReadOnly)));
+  await app.waitUntil(() => !app.enabled("id:send"));
+  expect(app.value("id:composer")).toBe("pending");
+  locked = false;
+  await app.press("id:refresh");
+  await app.waitUntil(() => app.enabled("id:send"));
+  expect(app.value("id:composer")).toBe("pending");
+  expect(app.requests().filter((r) => r.url.endsWith("chat.sendMessage"))).toHaveLength(1);
 });
 
 test("stages an attachment only after Send and confirms it in the same room", async () => {
@@ -898,6 +930,65 @@ test("isolates two accounts with identical room IDs on the same server", async (
   expect(JSON.parse(app.storage().sessions).active).toBe("https://chat.example.org/tenant|u2");
   expect(app.value("id:composer")).toBe("second draft");
   expect(app.requests().filter((r) => r.url === v1 + "login")).toHaveLength(2);
+});
+
+test("switching accounts restores the focused conversation or thread and its selection", async () => {
+  const sessions = ["alice", "bob"].map((uid) => ({
+    uid,
+    username: uid,
+    token: "fixture-" + uid,
+    base: "https://chat.example.org/tenant",
+    roomId: "one",
+  }));
+  const app = await desktop({
+    clock: {},
+    storage: { sessions: JSON.stringify({ sessions, active: sessions[0].base + "|alice" }) },
+    network: {
+      ...routes,
+      [v1 + "me"]: (req) => {
+        const { uid } = sessions.find((s) => Object.values(req.headers).includes(s.uid))!;
+        return { body: { _id: uid, username: uid } };
+      },
+      [v1 + "rooms.history?*"]: {
+        body: { messages: [{ _id: "post", rid: "one", ts: 100, u: user, msg: "Root", tcount: 1, tlm: 105 }] },
+      },
+      [v1 + "chat.getThreadMessages?*"]: { body: { messages: [], total: 0 } },
+    },
+  });
+  await app.waitFor("id:thread-summary-post");
+  await app.type("id:composer", "Alice");
+  await app.keyboard.press("Shift+ArrowLeft");
+  await app.keyboard.press("Shift+ArrowLeft");
+  await app.press("id:tab-bob");
+  await app.waitFor("id:thread-summary-post");
+  await app.type("id:composer", "Bob");
+  await app.press("id:thread-summary-post");
+  await app.waitFor("id:thread-composer");
+  await app.type("id:thread-composer", "中文草稿");
+  await app.keyboard.press("mod+a");
+  await app.press("id:tab-alice");
+  expect(app.shows("id:thread-panel")).toBe(false);
+  await app.keyboard.press("Backspace");
+  expect(app.value("id:composer")).toBe("Ali");
+  await app.press("id:tab-bob");
+  await app.waitFor("id:thread-composer");
+  await app.keyboard.press("Backspace");
+  expect(app.value("id:thread-composer")).toBe("");
+  await app.type("id:thread-composer", "中稿");
+  await app.press("id:add");
+  await app.waitFor("id:server");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:thread-composer");
+  expect(app.value("id:thread-composer")).toBe("中稿");
+  expect(app.value("id:composer")).toBe("Bob");
+  await app.press("id:tab-alice");
+  await app.press("id:tab-bob");
+  await app.keyboard.press("Backspace");
+  expect(app.value("id:thread-composer")).toBe("中");
+  await app.press("id:thread-close");
+  await app.press("id:tab-alice");
+  await app.press("id:tab-bob");
+  expect(app.shows("id:thread-panel")).toBe(false);
 });
 
 test("all desktops share the same app-drawn tab bar and localized window controls", async () => {
@@ -3561,6 +3652,12 @@ test("shows every message header and preserves short upward scrolls in the timel
   await app.hover("id:message-time-wheel-38");
   await app.waitUntil(() => app.texts().some((s) => s.includes("2024") && /:\d{2}:53\b/.test(s)));
 
+  await app.wheel("id:message-time-wheel-38", { y: -160 });
+  await app.wait(250);
+  expect(app.texts().some((s) => s.includes("2024") && /:\d{2}:53\b/.test(s))).toBe(false);
+  await app.wheel("id:message-wheel-36", { y: 240 });
+  await app.wait(220);
+
   history.push({ ...history[39], _id: "at-bottom", msg: "Arrived at the bottom", ts: started + 40_000 });
   await app.press("id:refresh");
   await app.waitFor("id:message-at-bottom");
@@ -4366,6 +4463,7 @@ test("opens markdown document viewer, downloads manager, diagnostics and update 
   // Markdown Document Viewer opens natively and toggles raw source
   await app.press("id:file-preview-doc");
   await app.waitFor("id:document-viewer");
+  expect(app.windowIds()).toEqual(["main", "document"]);
   await app.press("id:doc-toggle-source");
   await app.waitFor("id:doc-raw");
   expect(app.texts().some((s) => s.includes("# Release Plan"))).toBe(true);
@@ -7085,7 +7183,7 @@ test("local reset requires confirmation and is consumed once before loading sess
   await reset.waitFor("id:composer");
   const restarted = await desktop({ clock: {}, network: routes, storage: reset.storage() });
   await restarted.waitFor("text:Welcome");
-  expect(restarted.storage().preferencesSchema).toBe("1");
+  expect(restarted.storage().preferencesSchema).toBe("2");
 });
 
 test("automatic session recovery is bounded, retains credentials and lets the user resume manually", async () => {
@@ -8078,4 +8176,356 @@ test("integration edits never re-use a webhook token or mail password after a de
     expect(app.texts().join(" ")).not.toContain(secret);
     expect(JSON.stringify(app.storage())).not.toContain(secret);
   }
+});
+
+test("desktop policy locks individual choices without overwriting personal preferences", async () => {
+  const storage = { appearance: "light", sidebarExtended: "1", notificationsPreview: "on" };
+  const app = await signedIn({
+    storage,
+    clock: {},
+    modules: {
+      process: { "default.dataDir": "/virtual/app" },
+      "fs/promises": {
+        readFile: (path: string) =>
+          path.endsWith("overridden-settings.json")
+            ? JSON.stringify({
+                appearance: "dark",
+                sidebarExtended: "0",
+                notificationsPreview: "off",
+                language: "invalid",
+                sessions: "invalid",
+              })
+            : "null",
+      },
+    },
+  });
+  await preferences(app);
+  expect(app.enabled("id:settings-theme-light")).toBe(false);
+  expect(app.enabled("id:sidebar-extended")).toBe(false);
+  expect(app.enabled("id:notifications-preview")).toBe(false);
+  expect(app.enabled("id:language-en")).toBe(true);
+  expect(app.texts()).toContain(zh.prefs.managed);
+  expect(app.texts()).toContain(zh.prefs.default);
+  expect(app.storage().appearance).toBe("light");
+  expect(app.storage().sidebarViewMode).toBe("extended");
+  expect(app.storage().notificationsPreview).toBe("on");
+  const restored = await desktop({ storage: app.storage(), clock: {}, network: routes });
+  await restored.waitFor("id:composer");
+  await preferences(restored);
+  expect(restored.enabled("id:settings-theme-light")).toBe(true);
+  expect(restored.texts()).toContain(zh.prefs.personal);
+  expect(restored.texts()).toContain(zh.theme.light);
+  expect(restored.texts()).toContain(zh.notifications.previewOn);
+});
+
+test("desktop preferences survive busy files, cross-device rename and failed writes with explicit retry", async () => {
+  const disk = new Map<string, string>();
+  let failure = "EROFS",
+    renames = 0;
+  const modules = {
+    process: { "default.dataDir": "/virtual/app" },
+    "fs/promises": {
+      mkdir: () => {},
+      readFile: (path: string) => disk.get(path) ?? "null",
+      writeFile: (path: string, body: string) => {
+        if (failure === "EROFS" || failure === "ENOSPC") throw new Error(failure);
+        disk.set(path, body);
+      },
+      unlink: (path: string) => {
+        disk.delete(path);
+      },
+      rename: (from: string, to: string) => {
+        renames++;
+        if (failure) throw Object.assign(new Error(failure), { code: failure });
+        disk.set(to, disk.get(from)!);
+        disk.delete(from);
+      },
+    },
+  };
+  const app = await signedIn({ storage: { appearance: "light" }, clock: {}, modules });
+  await preferences(app);
+  await app.press("id:settings-theme-dark");
+  await app.waitFor("id:preferences-retry");
+  expect(app.storage().appearance).toBe("light");
+  failure = "";
+  await app.press("id:preferences-retry");
+  await app.waitUntil(() => app.storage().appearance === "dark");
+  expect(renames).toBe(1);
+  failure = "ENOSPC";
+  await app.press("id:settings-theme-system");
+  await app.waitFor("id:preferences-retry");
+  expect(app.storage().appearance).toBe("dark");
+  expect(disk.size).toBe(1);
+  failure = "";
+  await app.press("id:preferences-retry");
+  await app.waitUntil(() => app.storage().appearance === "system");
+  expect(disk.size).toBe(2);
+  expect([...disk.values()].join()).not.toContain("token");
+  const restarted = await desktop({ modules, clock: {}, storage: { appearance: "dark" } });
+  await restarted.waitFor("id:theme-light");
+  await restarted.setColorScheme("light");
+  expect(restarted.viewStyle("id:root")!.backgroundColor).toBe(app.viewStyle("id:root")!.backgroundColor);
+});
+
+test("desktop preferences retry migrations at the last successful version", async () => {
+  const old = JSON.stringify({ x: 10, y: 20, width: 850, height: 650, maximized: true });
+  const data: Record<string, string> = { sidebarExtended: "1", windowPlacement: old, unrelated: "keep" };
+  let fail = true;
+  const store = {
+    getItem: async (k: string) => data[k] ?? null,
+    setItem: async (k: string, v: string) => {
+      if (fail && k === "windowPlacement:v1") throw new Error("disk full");
+      data[k] = v;
+    },
+  };
+  let interrupted = false;
+  try {
+    await migratePreferences(parsePlacement, store);
+  } catch {
+    interrupted = true;
+  }
+  expect(interrupted).toBe(true);
+  expect(data.preferencesSchema).toBe("1");
+  expect(data.sidebarViewMode).toBe("extended");
+  fail = false;
+  await migratePreferences(parsePlacement, store);
+  expect(data.preferencesSchema).toBe("2");
+  expect(JSON.parse(data["windowPlacement:v1"]).mode).toBe("maximized");
+  expect(data.windowPlacement).toBe(old);
+  const latest = { ...data };
+  await migratePreferences(parsePlacement, store);
+  expect(data).toEqual(latest);
+  data.preferencesSchema = "9";
+  expect(await migratePreferences(parsePlacement, store)).toBe(false);
+  expect(data).toEqual({ ...latest, preferencesSchema: "9" });
+});
+
+test("desktop preferences fall back only on rename failures and keep the previous generation", async () => {
+  for (const code of ["EBUSY", "EXDEV", "EACCES", "EPERM", "UNKNOWN"]) {
+    const disk = new Map<string, string>();
+    let attempts = 0,
+      fail = false;
+    const io = {
+      async mkdir() {},
+      async readFile(path: string) {
+        return disk.get(path) ?? "null";
+      },
+      async writeFile(path: string, data: string) {
+        if (fail) throw new Error("ENOSPC");
+        disk.set(path, data);
+      },
+      async unlink(path: string) {
+        disk.delete(path);
+      },
+      async rename() {
+        attempts++;
+        throw Object.assign(new Error(code), { code });
+      },
+    } as unknown as NonNullable<Parameters<typeof preferenceFiles>[1]>;
+    const files = preferenceFiles("/private", io);
+    await files.save({ appearance: "light" });
+    await files.save({ appearance: "dark" });
+    expect(attempts).toBe(1);
+    fail = true;
+    let failed = false;
+    try {
+      await files.save({ appearance: "system" });
+    } catch {
+      failed = true;
+    }
+    expect(failed).toBe(true);
+    expect((await preferenceFiles("/private", io).restore()).data).toEqual({ appearance: "dark" });
+    disk.set("/private/desktop-preferences-0.json", "{");
+    expect(await preferenceFiles("/private", io).restore()).toEqual({
+      data: { appearance: "light" },
+      damaged: true,
+    });
+    await files.clear();
+    expect(disk.size).toBe(0);
+  }
+});
+
+test("document window keeps only the newest request, restores and clears closed previews", async () => {
+  const files = ["slow", "latest"].map((id, i) => ({
+    _id: id,
+    rid: "one",
+    ts: 100 + i,
+    u: user,
+    file: { _id: id, name: id + ".txt", type: "text/plain", size: 40 },
+    attachments: [{ type: "file", title: id + ".txt", title_link: "/file-upload/" + id + "/" + id + ".txt" }],
+  }));
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: { body: { messages: files } },
+      "https://chat.example.org/tenant/file-upload/slow/slow.txt": { delay: 2500, body: "previous contents" },
+      "https://chat.example.org/tenant/file-upload/latest/latest.txt": { body: "new contents" },
+    },
+  });
+  const openDoc = (id: string) => app.press("id:message-" + id + " >> id:file-preview-doc");
+  await openDoc("slow");
+  await app.waitFor("id:document-viewer");
+  await app.press("id:doc-minimize");
+  expect(app.window("document").state()?.minimized).toBe(true);
+  await openDoc("latest");
+  await app.waitFor("text:new contents");
+  expect(app.windowIds()).toEqual(["main", "document"]);
+  expect(app.window("document").state()?.minimized).toBe(false);
+  await app.wait(2600);
+  expect(app.texts()).not.toContain("previous contents");
+  await app.hover("id:doc-minimize");
+  await app.wait(80);
+  await app.hover("id:doc-maximize");
+  await app.wait(350);
+  expect(app.texts()).toContain(zh.window.maximize);
+  expect(app.texts()).not.toContain(zh.window.minimize);
+  await app.hover("id:window-close");
+  await app.wait(380);
+  expect(app.texts()).not.toContain(zh.window.maximize);
+  expect(app.texts()).toContain(zh.window.close);
+  await app.hover("id:composer");
+  await app.wait(180);
+  expect(app.texts()).not.toContain(zh.window.close);
+  await openDoc("slow");
+  expect(app.texts()).not.toContain("new contents");
+  await app.window("document").pressClose();
+  await app.wait(2600);
+  expect(app.windowIds()).toEqual(["main"]);
+  expect(app.texts()).not.toContain("previous contents");
+  await openDoc("latest");
+  await app.waitFor("text:new contents");
+  await app.keyboard.press("escape");
+  expect(app.windowIds()).toEqual(["main"]);
+  expect(app.window("main").state()?.visible).toBe(true);
+});
+
+test("explicit quit drains the active account once and removes the tray after normal close", async () => {
+  const tray: boolean[] = [];
+  const privateDir = fixtureFile("playback");
+  const removed: string[] = [];
+  const staged: string[] = [];
+  const stale = "rc-00000000-0000-0000-0000-000000000001.media";
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: {
+        body: {
+          messages: [
+            {
+              _id: "audio",
+              rid: "one",
+              ts: 100,
+              u: user,
+              file: { _id: "snd", name: "audio.mp3", type: "audio/mpeg", size: 8 },
+              attachments: [{ type: "file", title: "audio.mp3", title_link: "/file-upload/snd/audio.mp3" }],
+            },
+          ],
+        },
+      },
+      "https://chat.example.org/tenant/file-upload/snd/audio.mp3": {
+        headers: { "content-type": "audio/mpeg" },
+        body: "audio-x",
+      },
+    },
+    modules: {
+      ...(hostPlatform === "linux"
+        ? {
+            process: { "default.dataDir": privateDir, "default.cacheDir": privateDir },
+            "fs/promises": {
+              readFile: () => "null",
+              mkdir: () => {},
+              readdir: () => [stale, "other.media"],
+              writeFile: (path: string) => {
+                staged.push(path);
+              },
+              unlink: (path: string) => {
+                removed.push(path);
+              },
+            },
+          }
+        : {}),
+      "nsh/desktop": {
+        "Tray.set": (value: unknown) => {
+          tray.push(!!value);
+        },
+      },
+    },
+  });
+  await app.press("id:audio-toggle");
+  await app.waitUntil(() => app.audio().some((item) => item.command === "resume"));
+  await app.type("id:composer", "pending before quit");
+  await app.window("main").pressClose();
+  expect(app.quit()).toBe(false);
+  await app.reopen();
+  await app.quitRequest();
+  await app.waitUntil(() => app.quit());
+  expect(JSON.stringify(app.storage())).toContain("pending before quit");
+  expect(tray.includes(true)).toBe(true);
+  expect(tray.slice(-2)).toEqual([true, false]);
+  expect(app.audio().filter((item) => item.command === "close")).toHaveLength(1);
+  if (hostPlatform === "linux") {
+    expect(staged).toHaveLength(1);
+    expect(staged[0].startsWith(privateDir + "/playback/rc-")).toBe(true);
+    expect(staged[0]).not.toContain("audio.mp3");
+    expect(removed).toEqual([privateDir + "/playback/" + stale, staged[0]]);
+  }
+});
+
+test("distributors control the feed and store identifiers cannot redirect to arbitrary URLs", () => {
+  const source = { github: "ywenhao/rocket-chat-nsh" };
+  const build = { canUpdate: true };
+  expect(resolveUpdates(build, source).kind).toBe("direct");
+  expect(resolveUpdates({ canUpdate: false }, source).kind).toBe("disabled");
+  expect(resolveUpdates(build, { url: "https://updates.example/manifest" }).kind).toBe("disabled");
+  expect(resolveUpdates(build, { url: "http://updates.example/manifest", publicKey: "key" }).kind).toBe(
+    "disabled",
+  );
+  expect(resolveUpdates(build, { url: "https://updates.example/manifest", publicKey: "key" })).toEqual({
+    kind: "enterprise",
+    origin: "https://updates.example",
+  });
+  expect(enterpriseRelease("https://updates.example.bad/app", "https://updates.example")).toBe("");
+  expect(enterpriseRelease("https://updates.example/app", "https://updates.example")).toBe(
+    "https://updates.example/app",
+  );
+  for (const [type, id, expected] of [
+    ["apple", "12345678", "https://apps.apple.com/app/id12345678"],
+    ["microsoft", "9ABCDEF12345", "https://apps.microsoft.com/detail/9ABCDEF12345"],
+    ["snap", "rocket-chat-nsh", "https://snapcraft.io/rocket-chat-nsh"],
+    ["flatpak", config.id, "https://flathub.org/apps/" + config.id],
+  ]) {
+    expect(resolveUpdates({ ...build, store: { type, id } }, source)).toEqual({
+      kind: "store",
+      url: expected,
+    });
+    expect(resolveUpdates({ ...build, store: { type, id: "../../?bad" } }, source).kind).toBe("disabled");
+  }
+});
+
+test("store builds offer only the matching store and never invoke the native updater", async () => {
+  let checks = 0;
+  const app = await signedIn({
+    clock: {},
+    modules: {
+      process: { "default.env": { FLATPAK_ID: config.id } },
+      "nsh/updater": {
+        checkForUpdate: () => {
+          checks++;
+          return null;
+        },
+      },
+    },
+  });
+  await preferences(app);
+  await app.press("id:settings-diagnostics");
+  await app.press("id:diag-tab-about");
+  await app.press("id:update-store");
+  expect(app.openedUrls()).toEqual(["https://flathub.org/apps/" + config.id]);
+  expect(app.shows("id:update-check")).toBe(false);
+  expect(app.shows("id:update-channel-pre")).toBe(false);
+  expect(app.shows("id:update-download")).toBe(false);
+  expect(checks).toBe(0);
+  expect(app.requests().some((r) => r.url.includes("github.com"))).toBe(false);
 });

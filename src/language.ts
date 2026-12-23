@@ -1,5 +1,5 @@
-import { savePreference } from "./preferences";
-import { locale, localeSettings, Storage } from "nsh";
+import { managed, readPreference, savePreference } from "./preferences";
+import { locale, localeSettings } from "nsh";
 import { setLocale, t, type TranslationKey } from "nsh/i18n";
 
 export const languages = ["zh-CN", "en"] as const;
@@ -14,12 +14,13 @@ export function useLanguage() {
   // Chinese preference must not override a non-Chinese primary locale.
   setLocale(initialLanguage(localeSettings().languages[0] || locale()));
   let selected = false;
-  const ready = Storage.getItem("language")
+  const ready = readPreference("language")
     .then((saved) => {
       if (!selected && (saved === "zh-CN" || saved === "en")) setLocale(saved);
     })
     .catch(() => {});
   const choose = (language: Language) => {
+    if (managed("language")) return;
     selected = true;
     setLocale(language);
     savePreference("language", language);

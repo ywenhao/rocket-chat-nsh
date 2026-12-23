@@ -18,7 +18,7 @@ Install pnpm 12.29.0 and [NSH 0.10.1](https://github.com/longbridge/nsh/releases
 ```sh
 nsh --version
 pnpm install --frozen-lockfile
-nsh run
+pnpm dev
 ```
 
 On first launch the app opens directly to the **workspace sign-in** screen with no mock demo workspace.
@@ -47,7 +47,7 @@ In direct messages, groups and channels, the line below the composer shows who i
 
 Preview a selected image in the composer before sending. In the timeline, the client reserves space using the image dimensions and shows a [blurred preview while loading](docs/image-loading-en.png) when available. The [loaded image](docs/image-loaded-en.png) replaces it in place. Click the filename or its chevron to collapse or expand the image, or click a failed preview to retry. The client honors account and workspace preferences for automatic loading and collapsed media.
 
-Previews support PNG, JPEG, GIF and WebP served directly by the workspace, up to 16 MiB per preview. The client prefers server-generated thumbnails and skips external images, redirects and encrypted messages. Click the thumbnail for a full-window preview with zoom and save controls. **Download** next to the filename works even when the thumbnail is collapsed. Audio and video attachments play natively with `AudioPlayer` and `<Video>`. Markdown and plain-text attachments open in a native GFM viewer with a raw source toggle.
+Previews support PNG, JPEG, GIF and WebP served directly by the workspace, up to 16 MiB per preview. The client prefers server-generated thumbnails and skips external images, redirects and encrypted messages. Click the thumbnail for a full-window preview with zoom and save controls. **Download** next to the filename works even when the thumbnail is collapsed. Audio and video attachments play natively with `AudioPlayer` and `<Video>`. On Linux, GTK playback for an unencrypted room uses a randomly named file in the app’s private `playback` directory. The client removes it when the preview closes or the app quits, and clears leftovers after a crash on the next start. Markdown and plain-text attachments open in a separate native window. Opening another document cancels the previous preview. Markdown supports both rendered and source views.
 
 **Download** and **Save As** open the system save dialog with the filename filled in. Choose a folder and optionally rename the file. Confirming starts the download (up to 8 MiB per file). The Downloads Manager lets you copy the path, open files within your home folder, and show them in the file manager.
 
@@ -105,6 +105,16 @@ This implementation targets the Rocket.Chat 9.1 API. Workspace session tokens, l
 The app deduplicates desktop alerts and stores their destinations per account so a notification can reopen the right conversation. It clears dismissed targets when messages are read, edited or deleted. The app saves your last reading position separately for each room and account. After a restart, it loads the surrounding history when needed. On reconnect it catches up added, edited and deleted messages across multiple pages and refreshes unread counts for background rooms.
 
 On Linux, the stock NSH development host loads GTK 4 and WebKitGTK 6 libraries even for a native-only interface. Fedora provides them as `gtk4`, `webkitgtk6.0` and `javascriptcoregtk6.0`. A trimmed Linux runner built by NSH with GTK development packages can omit the web engine. App code lives in TS and TSX files.
+
+### Desktop settings and distribution
+
+Use `pnpm dev` to run with a separate data directory and a `.development` application ID. This leaves the installed app’s `rocketchat:` registration intact. Running `nsh run` directly from the repository root uses the product configuration.
+
+Settings show where each preference comes from. The [policy included in the build](src/overridden-settings.json) takes precedence over `overridden-settings.json` in the NSH app data directory, then personal choices and defaults. A policy is a JSON object such as `{"appearance":"system","notificationsPreview":"off","trayMode":"dot"}`. Only valid [desktop preference values](src/preferences.ts) are locked. Remove a policy and restart to restore personal choices. Two rotating snapshots preserve desktop preferences without storing tokens, drafts or messages. The app offers a retry when saving fails.
+
+Before packaging, distributors can set `canUpdate` to `false` in [update settings](src/update.json) to disable updates. Store builds set `store` to an object with a `type` of `apple`, `microsoft`, `snap` or `flatpak` and the product’s actual listing `id`. For an enterprise feed, replace `updater.github` in [nsh.json](nsh.json) with an HTTPS `url` and `publicKey` and publish a signed manifest. Failed enterprise checks stay on that feed. The included release workflow targets the default GitHub channel.
+
+Each release includes a `quality-*.json` report and JUnit XML per target. Reports identify the host, build, archive hashes and test results, distinguishing simulated server responses from live workspace checks.
 
 ## Develop and package
 

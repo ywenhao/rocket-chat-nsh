@@ -1,4 +1,4 @@
-import { savePreference } from "./preferences";
+import { managed, readPreference, savePreference } from "./preferences";
 import { cleanup, effect, setFontScale, signal, Storage } from "nsh";
 import {
   Application,
@@ -22,6 +22,7 @@ const navigationKey = "workspaceNavigation";
 let navigationTouched = false;
 export const workspaceNavigation = signal<(typeof navigationModes)[number]>("tabs");
 export function setWorkspaceNavigation(next: (typeof navigationModes)[number]) {
+  if (managed(navigationKey)) return;
   navigationTouched = true;
   workspaceNavigation.set(next);
   savePreference(navigationKey, next);
@@ -59,6 +60,7 @@ export function sidebarViewMode(): SidebarViewMode {
 }
 
 export function setSidebarViewMode(next: SidebarViewMode) {
+  if (managed(sidebarViewKey)) return;
   sidebarTouched = true;
   viewMode.set(next);
   savePreference(sidebarViewKey, next);
@@ -78,6 +80,7 @@ export function sidebarHideAvatars(): boolean {
 }
 
 export function setSidebarHideAvatars(next: boolean) {
+  if (managed(sidebarHideAvatarsKey)) return;
   hideAvatarsTouched = true;
   hideAvatars.set(next);
   savePreference(sidebarHideAvatarsKey, next ? "1" : "0");
@@ -88,6 +91,7 @@ export function sidebarSortBy(): SidebarSortBy {
 }
 
 export function setSidebarSortBy(next: SidebarSortBy) {
+  if (managed(sidebarSortKey)) return;
   sortByTouched = true;
   sortBy.set(next);
   savePreference(sidebarSortKey, next);
@@ -98,6 +102,7 @@ export function sidebarGroupUnread(): boolean {
 }
 
 export function setSidebarGroupUnread(next: boolean) {
+  if (managed(sidebarGroupUnreadKey)) return;
   groupUnreadTouched = true;
   groupUnread.set(next);
   savePreference(sidebarGroupUnreadKey, next ? "1" : "0");
@@ -108,6 +113,7 @@ export function sidebarGroupFavorites(): boolean {
 }
 
 export function setSidebarGroupFavorites(next: boolean) {
+  if (managed(sidebarGroupFavoritesKey)) return;
   groupFavoritesTouched = true;
   groupFavorites.set(next);
   savePreference(sidebarGroupFavoritesKey, next ? "1" : "0");
@@ -118,6 +124,7 @@ export function sidebarGroupTypes(): boolean {
 }
 
 export function setSidebarGroupTypes(next: boolean) {
+  if (managed(sidebarGroupTypesKey)) return;
   groupTypesTouched = true;
   groupTypes.set(next);
   savePreference(sidebarGroupTypesKey, next ? "1" : "0");
@@ -128,6 +135,7 @@ export function messageDensity(): MessageDensity {
 }
 
 export function setMessageDensity(next: MessageDensity) {
+  if (managed(densityKey)) return;
   densityTouched = true;
   density.set(next);
   savePreference(densityKey, next);
@@ -138,6 +146,7 @@ export function currentFontScale(): FontScaleOption {
 }
 
 export function updateFontScale(next: FontScaleOption) {
+  if (managed(fontScaleKey)) return;
   fontScaleTouched = true;
   fontScale.set(next);
   try {
@@ -150,55 +159,55 @@ export function updateFontScale(next: FontScaleOption) {
 
 export function initDesktopPreferences() {
   return Promise.all([
-    Storage.getItem(navigationKey)
+    readPreference(navigationKey)
       .then((value) => {
         if (!navigationTouched && (value === "tabs" || value === "hidden" || value === "rail"))
           workspaceNavigation.set(value);
       })
       .catch(() => {}),
-    Storage.getItem(densityKey)
+    readPreference(densityKey)
       .then((saved) => {
         if (!densityTouched && (saved === "compact" || saved === "comfortable")) density.set(saved);
       })
       .catch(() => {}),
-    Storage.getItem(sidebarViewKey)
+    readPreference(sidebarViewKey)
       .then((saved) => {
         if (sidebarTouched) return;
         if (saved === "extended" || saved === "medium" || saved === "condensed") {
           viewMode.set(saved);
           return;
         }
-        return Storage.getItem(sidebarExtendedKey).then((legacy) => {
+        return readPreference(sidebarExtendedKey).then((legacy) => {
           if (!sidebarTouched && legacy === "1") viewMode.set("extended");
         });
       })
       .catch(() => {}),
-    Storage.getItem(sidebarHideAvatarsKey)
+    readPreference(sidebarHideAvatarsKey)
       .then((saved) => {
         if (!hideAvatarsTouched && (saved === "1" || saved === "0")) hideAvatars.set(saved === "1");
       })
       .catch(() => {}),
-    Storage.getItem(sidebarSortKey)
+    readPreference(sidebarSortKey)
       .then((saved) => {
         if (!sortByTouched && (saved === "activity" || saved === "alphabetical")) sortBy.set(saved);
       })
       .catch(() => {}),
-    Storage.getItem(sidebarGroupUnreadKey)
+    readPreference(sidebarGroupUnreadKey)
       .then((saved) => {
         if (!groupUnreadTouched && (saved === "1" || saved === "0")) groupUnread.set(saved === "1");
       })
       .catch(() => {}),
-    Storage.getItem(sidebarGroupFavoritesKey)
+    readPreference(sidebarGroupFavoritesKey)
       .then((saved) => {
         if (!groupFavoritesTouched && (saved === "1" || saved === "0")) groupFavorites.set(saved === "1");
       })
       .catch(() => {}),
-    Storage.getItem(sidebarGroupTypesKey)
+    readPreference(sidebarGroupTypesKey)
       .then((saved) => {
         if (!groupTypesTouched && (saved === "1" || saved === "0")) groupTypes.set(saved === "1");
       })
       .catch(() => {}),
-    Storage.getItem(fontScaleKey)
+    readPreference(fontScaleKey)
       .then((saved) => {
         if (fontScaleTouched) return;
         const value = Number(saved);

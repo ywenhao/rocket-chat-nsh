@@ -381,6 +381,8 @@ export function ThreadPanel(p: {
   focusTarget: (focus: () => void) => void;
 }) {
   const draft = signal("");
+  const workspace = p.w;
+  const restoreSelection = workspace.threadSelection;
   const alsoSend = signal(false);
   const followBusy = signal(false);
   const expanded = signal(false);
@@ -1005,12 +1007,26 @@ export function ThreadPanel(p: {
                   testID="thread-composer"
                   ref={(ref) => {
                     input = ref;
+                    if (restoreSelection?.id === root().id) {
+                      queueMicrotask(() => {
+                        if (!alive || locked() || workspace.activeThread()?.id !== restoreSelection.id)
+                          return;
+                        ref.focus();
+                        ref.setSelection(restoreSelection.start, restoreSelection.end);
+                      });
+                    }
                   }}
                   onFocus={() => {
                     const thread = currentThreadId;
+                    if (workspace.threadSelection?.id !== thread)
+                      workspace.threadSelection = { id: thread, start: draft().length, end: draft().length };
                     p.focusTarget(() => {
                       if (alive && thread === currentThreadId && !locked()) input?.focus();
                     });
+                  }}
+                  onSelectionChange={({ start, end }) => {
+                    if (alive && !editingReply() && workspace.threadSelection?.id === currentThreadId)
+                      workspace.threadSelection = { id: currentThreadId, start, end };
                   }}
                   multiline
                   submitBehavior="submit"

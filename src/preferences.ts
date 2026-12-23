@@ -1,3 +1,6 @@
+import process from "process";
+import installedPolicy from "./overridden-settings.json";
+import { preferenceFiles } from "./preferenceFiles";
 import { signal, Storage } from "nsh";
 import { Application } from "nsh/desktop";
 import { logEvent } from "./logger";
@@ -23,43 +26,105 @@ const values = {
   "rocket-chat-nsh.idle.v1": ["0", "5", "10", "15", "30"],
   updateChannel: ["stable", "prerelease"],
 } as const;
-type Key = keyof typeof values;
-const pending = new Map<Key, string>();
-const failed = new Set<Key>();
+export type PreferenceKey = keyof typeof values;
+type Preferences = Partial<Record<PreferenceKey, string>>;
+const keys = Object.keys(values) as PreferenceKey[];
+const files = process.dataDir ? preferenceFiles(process.dataDir) : null;
+const personal: Preferences = {};
+const localPolicy: Preferences = {};
+const packaged = parsePreferences(installedPolicy);
+const changed = signal(0);
+const pending = new Map<PreferenceKey, string>();
+const failed = new Map<PreferenceKey, string>();
 export const preferenceError = signal(false);
+export const hasUnsavedPreferences = signal(false);
 let queued: Promise<void> | undefined;
-export function savePreference(key: Key, value: string) {
-  if (!(values[key] as readonly string[]).includes(value)) return;
-  pending.set(key, value);
-  if (queued) return;
-  queued = Promise.resolve()
-    .then(async () => {
-      while (pending.size) {
-        const writes = [...pending];
-        pending.clear();
-        for (const [name, next] of writes) {
-          if (pending.has(name)) continue;
-          try {
-            await Storage.setItem(name, next);
-            failed.delete(name);
-          } catch {
-            failed.add(name);
-            logEvent("warn", "app", "Could not save preference " + name);
-          }
-        }
-        preferenceError.set(failed.size > 0);
+let readOnly = false;
+let migrationError = false;
+
+function valid(key: PreferenceKey, value: unknown): value is string {
+  return typeof value === "string" && (values[key] as readonly string[]).includes(value);
+}
+export function parsePreferences(raw: unknown): Preferences {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const input = raw as Record<string, unknown>;
+  const result: Preferences = {};
+  for (const key of keys) {
+    const value = input[key];
+    if (valid(key, value)) result[key] = value;
+  }
+  if (!result.sidebarViewMode && result.sidebarExtended)
+    result.sidebarViewMode = result.sidebarExtended === "1" ? "extended" : "medium";
+  return result;
+}
+export function managed(key: PreferenceKey) {
+  return packaged[key] !== undefined || localPolicy[key] !== undefined;
+}
+export function preferenceSource(key: PreferenceKey) {
+  changed();
+  return packaged[key] !== undefined
+    ? "prefs.installed"
+    : localPolicy[key] !== undefined
+      ? "prefs.managed"
+      : personal[key] !== undefined
+        ? "prefs.personal"
+        : "prefs.default";
+}
+export async function readPreference(key: PreferenceKey) {
+  return packaged[key] ?? localPolicy[key] ?? personal[key] ?? null;
+}
+async function commit() {
+  while (pending.size) {
+    const writes = [...pending];
+    pending.clear();
+    try {
+      if (readOnly) throw new Error("Unknown preferences schema");
+      await files?.save({ ...personal });
+    } catch {
+      for (const [key, value] of writes) failed.set(key, value);
+      hasUnsavedPreferences.set(true);
+      preferenceError.set(true);
+      logEvent("warn", "app", "Could not commit desktop preferences");
+      continue;
+    }
+    for (const [key, value] of writes) {
+      if (pending.has(key)) continue;
+      try {
+        await Storage.setItem(key, value);
+        failed.delete(key);
+      } catch {
+        failed.set(key, value);
+        logEvent("warn", "app", "Could not save preference " + key);
       }
-    })
+    }
+    hasUnsavedPreferences.set(failed.size > 0);
+    preferenceError.set(migrationError || failed.size > 0);
+  }
+}
+function schedule() {
+  if (queued || !pending.size) return;
+  queued = Promise.resolve()
+    .then(commit)
     .finally(() => {
       queued = undefined;
-      if (pending.size) {
-        const [name, next] = pending.entries().next().value!;
-        savePreference(name, next);
-      }
+      schedule();
     });
+}
+export function savePreference(key: PreferenceKey, value: string) {
+  if (managed(key) || !valid(key, value)) return;
+  personal[key] = value;
+  changed.update((n) => n + 1);
+  pending.set(key, value);
+  schedule();
+}
+export function retryPreferences() {
+  for (const [key, value] of failed)
+    if (!pending.has(key) && personal[key] === value) pending.set(key, value);
+  schedule();
 }
 export async function flushPreferences() {
   while (queued) await queued;
+  return failed.size === 0;
 }
 
 const resetKey = "resetOnNextStart:v1";
@@ -72,26 +137,65 @@ export async function requestLocalReset() {
     throw error;
   }
 }
-export async function prepareLocalStore() {
-  // Complete an explicit user reset before any other code reads credentials.
-  // clear() is scoped to NSH's app-private store, including the pending marker.
-  if ((await Storage.getItem(resetKey)) === "confirmed") {
-    await Storage.clear();
-    return;
-  }
+
+type ParsePlacement = (raw: string | null) => unknown;
+export async function migratePreferences(
+  parsePlacement: ParsePlacement,
+  store: Pick<typeof Storage, "getItem" | "setItem"> = Storage,
+) {
   const versionKey = "preferencesSchema";
-  const version = Number((await Storage.getItem(versionKey)) ?? "0");
-  if (version >= 1) return;
-  try {
+  const version = (await store.getItem(versionKey)) ?? "0";
+  if (!["0", "1", "2"].includes(version)) return false;
+  if (version === "0") {
     const [mode, extended] = await Promise.all([
-      Storage.getItem("sidebarViewMode"),
-      Storage.getItem("sidebarExtended"),
+      store.getItem("sidebarViewMode"),
+      store.getItem("sidebarExtended"),
     ]);
     if (!mode && (extended === "0" || extended === "1"))
-      await Storage.setItem("sidebarViewMode", extended === "1" ? "extended" : "medium");
-    await Storage.setItem(versionKey, "1");
-  } catch {
-    // Legacy values remain intact and can be read directly or migrated again.
-    preferenceError.set(true);
+      await store.setItem("sidebarViewMode", extended === "1" ? "extended" : "medium");
+    await store.setItem(versionKey, "1");
   }
+  if (version !== "2") {
+    if (!(await store.getItem("windowPlacement:v1"))) {
+      const saved = parsePlacement(await store.getItem("windowPlacement"));
+      if (saved) await store.setItem("windowPlacement:v1", JSON.stringify(saved));
+    }
+    await store.setItem(versionKey, "2");
+  }
+  return true;
+}
+
+export async function prepareLocalStore(parsePlacement: ParsePlacement) {
+  if ((await Storage.getItem(resetKey)) === "confirmed") {
+    await files?.clear();
+    await Storage.clear();
+  }
+  try {
+    readOnly = !(await migratePreferences(parsePlacement));
+    migrationError = readOnly;
+  } catch {
+    migrationError = true;
+  }
+  const entries = await Promise.all(
+    keys.map(async (key) => {
+      try {
+        return [key, await Storage.getItem(key)] as const;
+      } catch {
+        migrationError = true;
+        return [key, null] as const;
+      }
+    }),
+  );
+  Object.assign(personal, parsePreferences(Object.fromEntries(entries)));
+  if (files) {
+    const { data, damaged } = await files.restore();
+    Object.assign(personal, parsePreferences(data));
+    if (damaged) logEvent("warn", "app", "A desktop preferences snapshot was unavailable");
+    try {
+      Object.assign(localPolicy, parsePreferences(await files.policy()));
+    } catch {
+      logEvent("warn", "app", "Invalid desktop preferences policy");
+    }
+    preferenceError.set(migrationError || damaged);
+  } else preferenceError.set(migrationError);
 }

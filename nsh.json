@@ -33,6 +33,7 @@
   },
   "capabilities": {
     "application": true,
+    "windows": { "kinds": ["normal"], "levels": ["normal"], "max": 2 },
     "homeDir": true,
     "fs": {
       "read": ["${homeDir}"],
@@ -42,6 +43,7 @@
     "network": {
       "hosts": ["*"]
     },
+    "process": { "env": ["SNAP_NAME", "FLATPAK_ID"] },
     "picker": true,
     "clipboard": true,
     "notifications": true,

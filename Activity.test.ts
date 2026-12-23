@@ -1007,6 +1007,11 @@ test("sanitizes secrets in diagnostic logs, deduplicates repeats and filters cle
   expect(filterLogs(logEntries(), { level: "error" })).toHaveLength(1);
   expect(filterLogs(logEntries(), { category: "network", query: "reconnect" })).toHaveLength(1);
   const formatted = formatLogsText(logEntries());
+  logEvent("warn", "network", "Offline", "https://chat.example.org/a");
+  logEvent("warn", "network", "Offline", "https://chat.example.org/ab");
+  const scoped = filterLogs(logEntries(), { workspace: "https://chat.example.org/a", level: "warn" });
+  expect(scoped).toHaveLength(1);
+  expect(scoped[0].workspace).toBe("https://chat.example.org/a");
   expect(formatted).toContain("[WARN] [network] [chat.example.org] Reconnect failed (×2)");
   expect(formatted).toContain("[ERROR] [e2e] [chat.example.org] Decrypt failed");
   clearLogs();

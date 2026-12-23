@@ -4,6 +4,7 @@ import {
   decodeDeletion,
   RequestError,
   catchupNotification,
+  roomIndex,
   type Message,
   type Room,
 } from "./src/protocol";
@@ -103,6 +104,60 @@ test("a read acknowledgement cannot clear newer unread mentions", async () => {
   expect(w.room()?.userMentions).toBe(1);
   await w.markRoomRead(after);
   expect(w.unread()).toBe(0);
+  w.close();
+});
+
+test("subscription refresh reconciles timeline and thread reminders independently", async () => {
+  const [mixed] = roomIndex(
+    [{ _id: room.id, t: "c", name: room.name }],
+    [
+      {
+        rid: room.id,
+        unread: 4,
+        userMentions: 2,
+        groupMentions: 1,
+        tunread: ["one", "two"],
+        tunreadUser: ["two"],
+      },
+    ],
+  );
+  const w = workspace(mixed);
+  const dismissed: string[] = [];
+  const routes = notificationRoutes({
+    spaces: () => [w],
+    openTarget() {},
+    saveTargets() {},
+    close: (id) => dismissed.push(id),
+  });
+  w.attachHooks({ onDismissNotifications: (ws, rid, ids, keep) => routes.clearRoom(ws.key, rid, ids, keep) });
+  for (const id of ["main", "one", "two"]) {
+    routes.remember({
+      workspaceKey: w.key,
+      rid: room.id,
+      id,
+      messageId: "msg-" + id,
+      tmid: id === "main" ? undefined : id,
+    });
+  }
+  expect(w.unread()).toBe(4);
+  w.client.read = async () => ({});
+  await w.markRoomRead(mixed);
+  expect(dismissed).toEqual(["main"]);
+  expect(w.unread()).toBe("dot");
+  w.client.rooms = async () => [{ ...room, unreadThreads: ["two"], mentionedThreads: ["two"] }];
+  await w.refreshRooms();
+  expect(dismissed).toEqual(["main", "one"]);
+  w.client.readThread = async () => {};
+  await w.markThreadRead("two");
+  expect(w.room()?.mentionedThreads).toEqual([]);
+  expect(dismissed).toEqual(["main", "one", "two"]);
+  expect(w.unread()).toBe(0);
+  w.rooms.set([
+    { ...room, muted: true, unread: 3 },
+    { ...room, id: "b", groupMentions: 2 },
+    { ...room, id: "c", alert: true },
+  ]);
+  expect(w.unread()).toBe(2);
   w.close();
 });
 
@@ -581,5 +636,42 @@ test("task edits deduplicate clicks and refuse to overwrite a remote change", as
   expect(w.error()?.key).toBe("error.taskChanged");
   expect(w.items()[0].text).toBe(current.text);
   expect(edits.length).toBe(1);
+  w.close();
+});
+
+test("an old subscription response cannot reintroduce acknowledged timeline or thread alerts", async () => {
+  const initial = {
+    ...room,
+    unread: 2,
+    alert: true,
+    userMentions: 1,
+    unreadThreads: ["one"],
+    mentionedThreads: ["one"],
+    lastMessageTime: 500,
+  };
+  const w = workspace(initial);
+  w.client.read = async () => ({});
+  w.client.readThread = async () => {};
+  let deliver!: (rooms: Room[]) => void;
+  w.client.rooms = () =>
+    new Promise((resolve) => {
+      deliver = resolve;
+    });
+  const pending = w.refreshRooms();
+  await w.markRoomRead(initial);
+  await w.markThreadRead("one");
+  deliver([{ ...initial, topic: "a remote edit", unreadThreads: ["one", "two"] }]);
+  await pending;
+  expect(w.room()?.topic).toBe("a remote edit");
+  expect(w.room()?.unread).toBe(0);
+  expect(w.room()?.unreadThreads).toEqual(["two"]);
+  expect(w.room()?.mentionedThreads).toEqual([]);
+  expect(w.unread()).toBe("dot");
+  w.rooms.set([initial]);
+  const newer = w.refreshRooms();
+  await w.markRoomRead(initial);
+  deliver([{ ...initial, lastMessageTime: 600 }]);
+  await newer;
+  expect(w.unread()).toBe(2);
   w.close();
 });

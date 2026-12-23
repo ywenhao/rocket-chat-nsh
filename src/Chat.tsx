@@ -1022,8 +1022,9 @@ function Composer(p: {
           accessibilityLabel={t("composer.message")}
           showOnlyWhenEditable={false}
           editable={!locked()}
-          autoFocus={version > 0 || w.focusedComposerRoom === rid}
+          autoFocus={!w.threadSelection && (version > 0 || w.focusedComposerRoom === rid)}
           onFocus={() => {
+            w.threadSelection = undefined;
             w.focusedComposerRoom = rid;
             p.focusTarget(refocus);
           }}
@@ -2595,6 +2596,7 @@ const roomHeaderHeight = 47;
 
 export function Chat(p: {
   w: Workspace;
+  current: () => Workspace | null;
   room: Room;
   tool: Signal<RoomTool>;
   hide: () => void;
@@ -2603,6 +2605,7 @@ export function Chat(p: {
   searchHit: Pick<Message, "rid" | "id" | "tmid"> | null;
   consumeSearchHit: () => void;
 }) {
+  const owner = p.w;
   const info = signal(false);
   const headerWidth = signal(0);
   const leaving = signal(false);
@@ -2730,15 +2733,17 @@ export function Chat(p: {
     if (p.tool() === "export" && !p.w.exportAccess().allowed) closeExport();
   });
   effect(() => {
-    if (p.tool() !== "threads" && p.w.activeThread()) p.w.closeThread();
+    if (p.current() === owner && p.tool() !== "threads" && owner.activeThread()) owner.closeThread();
   });
   cleanup(() => {
     alive = false;
     clearTimeout(highlightTimer);
     clearTimeout(quoteTimer);
     clearTimeout(replyTimer);
-    p.w.closeThread();
-    p.tool.set(null);
+    if (p.current() === owner) {
+      owner.closeThread();
+      p.tool.set(null);
+    }
   });
   const filtered = computed(() => {
     const q = query().trim().toLowerCase();

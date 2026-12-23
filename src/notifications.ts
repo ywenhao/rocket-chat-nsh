@@ -1,7 +1,7 @@
-import { savePreference } from "./preferences";
-import { cleanup, computed, effect, Notifications, signal, Storage, type Accessor } from "nsh";
+import { managed, readPreference, savePreference } from "./preferences";
+import { cleanup, computed, effect, Notifications, signal, type Accessor } from "nsh";
 import { t } from "nsh/i18n";
-import { combineBadges, type IncomingNotification, type Presence } from "./protocol";
+import { combineBadges, hasRoomUnread, type IncomingNotification, type Presence } from "./protocol";
 import type { SavedNotification } from "./sessions";
 import type { Workspace } from "./workspace";
 
@@ -117,10 +117,16 @@ export function notificationRoutes(options: {
     }
   }
 
-  function clearRoom(workspaceKey: string, rid: string, ids?: ReadonlySet<string>) {
+  function clearRoom(
+    workspaceKey: string,
+    rid: string,
+    ids?: ReadonlySet<string>,
+    keepThreads?: readonly string[],
+  ) {
     let changed = false;
     for (const [id, target] of targets) {
       if (target.workspaceKey !== workspaceKey || target.rid !== rid) continue;
+      if (target.tmid && keepThreads?.includes(target.tmid)) continue;
       if (ids && !ids.has(target.messageId) && !(target.tmid && ids.has(target.tmid))) continue;
       dismiss(id);
       changed = true;
@@ -145,7 +151,7 @@ export function notificationRoutes(options: {
           workspace.cachedOffline() ||
           (!room.muted &&
             allowsDesktop(workspace, room.id) &&
-            (room.unread || room.alert || room.unreadThreads?.length)))
+            (target.tmid ? room.unreadThreads?.includes(target.tmid) : hasRoomUnread(room))))
       ) {
         if (!remember({ ...target, workspaceKey: workspace.key }) && !targets.has(target.id))
           options.close(target.id);
@@ -207,15 +213,20 @@ export function setupNotifications(options: {
   let enabledPicked = false;
   let previewPicked = false;
   let alive = true;
-  cleanup(() => {
+  let stopPress: (() => void) | undefined;
+  function stop() {
+    if (!alive) return;
     alive = false;
-  });
-  void Storage.getItem("notifications")
+    stopPress?.();
+    void Notifications.setBadge(0).catch(() => {});
+  }
+  cleanup(stop);
+  void readPreference("notifications")
     .then((saved) => {
       if (alive && !enabledPicked && (saved === "on" || saved === "off")) enabled.set(saved === "on");
     })
     .catch(() => {});
-  void Storage.getItem("notificationsPreview")
+  void readPreference("notificationsPreview")
     .then((saved) => {
       if (alive && !previewPicked && (saved === "on" || saved === "off")) preview.set(saved === "on");
     })
@@ -310,19 +321,23 @@ export function setupNotifications(options: {
     return typeof badge === "number" ? badge : badge === "dot" ? 1 : 0;
   });
   effect(() => {
-    void Notifications.setBadge(totalUnread()).catch(() => {});
+    if (alive) void Notifications.setBadge(totalUnread()).catch(() => {});
   });
 
   try {
-    cleanup(Notifications.on("press", ({ id }) => openNotification(id)));
+    stopPress = Notifications.on("press", ({ id }) => {
+      if (alive) openNotification(id);
+    });
   } catch {
     // Unavailable in environments without notification support.
   }
 
   return {
+    stop,
     enabled: () => enabled(),
     preview: () => preview(),
     setEnabled(next: boolean) {
+      if (managed("notifications")) return;
       enabledPicked = true;
       enabled.set(next);
       savePreference("notifications", next ? "on" : "off");
@@ -333,6 +348,7 @@ export function setupNotifications(options: {
       }
     },
     setPreview(next: boolean) {
+      if (managed("notificationsPreview")) return;
       previewPicked = true;
       preview.set(next);
       savePreference("notificationsPreview", next ? "on" : "off");

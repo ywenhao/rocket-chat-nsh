@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "nsh run",
+    "dev": "node scripts/dev.ts",
     "build": "nsh build --release",
     "package:linux": "node scripts/package-linux.ts",
     "typecheck": "node scripts/check-app-types.ts && tsrs --project scripts",

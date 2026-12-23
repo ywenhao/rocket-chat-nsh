@@ -2,9 +2,8 @@ import { cleanup, Clipboard, computed, effect, Image, signal, Text, View } from 
 import { Dialog } from "nsh/base";
 import { openPath, revealPath } from "nsh/desktop";
 import { t } from "nsh/i18n";
-import { DocumentViewerDialog } from "./DesktopDialogs";
+import { openDocument } from "./DesktopDialogs";
 import { downloadToFile } from "./downloads";
-import { saveAttachment } from "./export";
 import {
   formatBytes,
   imageType,
@@ -18,7 +17,6 @@ import { dialogMotion, ShimmerBox, springTransform, transformTransition } from "
 import { useDismiss } from "./overlay";
 import {
   isAudioAttachment,
-  isMarkdownFile,
   isPreviewableDocument,
   isVideoAttachment,
   MediaAttachment,
@@ -282,7 +280,7 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
       const path = await downloadToFile(
         {
           name,
-          workspace: p.w.name,
+          workspace: p.w.client.base,
           size: image.size,
           cancel: () => controller.abort(),
           retry: () => void downloadImage(image),
@@ -557,20 +555,16 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
 
 export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
   const downloading = signal(false);
-  const previewing = signal(false);
-  const previewText = signal<string | null>(null);
   const saved = signal("");
   const error = signal<Notice | null>(null);
   const copied = signal(false);
   let abort: AbortController | undefined;
-  let previewAbort: AbortController | undefined;
   let downloadInFlight = false;
   let timer: number | undefined;
   let alive = true;
   cleanup(() => {
     alive = false;
     abort?.abort();
-    previewAbort?.abort();
     clearTimeout(timer);
   });
   const canDownload = () => !!imageURL(p.w.client.base, p.file.url);
@@ -594,7 +588,7 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
       const path = await downloadToFile(
         {
           name,
-          workspace: p.w.name,
+          workspace: p.w.client.base,
           size: p.file.size,
           mime: p.file.type,
           cancel: () => controller.abort(),
@@ -610,24 +604,6 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
     } finally {
       if (abort === controller) downloadInFlight = false;
       if (alive && abort === controller) downloading.set(false);
-    }
-  }
-
-  async function openPreview() {
-    if (previewing() || !canPreview()) return;
-    previewAbort?.abort();
-    const controller = new AbortController();
-    previewAbort = controller;
-    previewing.set(true);
-    error.set(null);
-    try {
-      const bytes = await p.w.client.downloadFile(p.file.url, controller.signal);
-      if (alive && !controller.signal.aborted)
-        previewText.set(new TextDecoder("utf-8", { fatal: false }).decode(bytes.slice(0, 512 * 1024)));
-    } catch (e) {
-      if (alive && !controller.signal.aborted) error.set(reason(e));
-    } finally {
-      if (alive && previewAbort === controller) previewing.set(false);
     }
   }
 
@@ -676,12 +652,7 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
           </If>
         </View>
         <If when={canPreview()}>
-          <Action
-            id="file-preview-doc"
-            disabled={previewing()}
-            label={t("doc.preview")}
-            action={() => void openPreview()}
-          />
+          <Action id="file-preview-doc" label={t("doc.preview")} action={() => openDocument(p.w, p.file)} />
         </If>
         <If when={canDownload()}>
           <If
@@ -730,23 +701,6 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
       </If>
       <If when={isMedia()}>
         <MediaAttachment w={p.w} file={p.file} />
-      </If>
-      <If when={previewText() !== null}>
-        <DocumentViewerDialog
-          title={p.file.title || t("message.attachment")}
-          content={previewText() ?? ""}
-          markdown={isMarkdownFile(p.file.title || "", p.file.type)}
-          save={async (signal) => {
-            const url = p.file.url;
-            const result = await saveAttachment(
-              p.file.title || "attachment",
-              () => p.w.client.downloadFile(url, signal),
-              signal,
-            );
-            return result?.path ?? null;
-          }}
-          close={() => previewText.set(null)}
-        />
       </If>
     </View>
   );
