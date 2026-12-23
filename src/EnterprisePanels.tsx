@@ -31,6 +31,7 @@ import {
   type VideoConferenceItem,
 } from "./protocol";
 import { palette as c } from "./theme";
+import { RoomAccess } from "./AccessPanel";
 import { ManagementPanel, VisitorPanel } from "./ManagementPanels";
 import type { SubscriptionInfo } from "./management";
 import { Action, Avatar, Icon, Tool } from "./ui";
@@ -303,9 +304,9 @@ export function RoomFilesPanel(p: { w: Workspace; room: Room; close: () => void 
           retry: () => void download(file),
         },
         controller.signal,
-        (progress) => {
+        (progress, path) => {
           request.choosingPath = false;
-          return p.w.client.downloadFile(file.url, controller.signal, progress);
+          return p.w.client.saveFile(file.url, path, controller.signal, progress, file.size);
         },
       );
       if (path && alive) saved.set({ ...saved(), [file.id]: path });
@@ -944,6 +945,9 @@ export function RoomSettingsPanel(p: { w: Workspace; room: Room; close: () => vo
         <Tool id="room-settings-close" icon="close" label={t("message.cancel")} action={p.close} />
       </View>
       <Scroll style={{ flex: 1 }} contentStyle={{ padding: 14, gap: 12 }}>
+        <If when={p.w.manageAccess(p.room)}>
+          <RoomAccess w={p.w} room={{ _id: p.room.id }} />
+        </If>
         <View style={{ gap: 8, padding: 10, borderRadius: 8, backgroundColor: c().panel }}>
           <Text style={{ fontSize: 13, fontWeight: 700, color: c().ink }}>
             {t("roomSettings.notifications")}

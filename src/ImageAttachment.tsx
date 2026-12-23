@@ -286,7 +286,7 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
           retry: () => void downloadImage(image),
         },
         controller.signal,
-        (progress) => p.w.client.downloadFile(source, controller.signal, progress),
+        (progress, path) => p.w.client.saveFile(source, path, controller.signal, progress, image.size),
       );
       if (path && alive && lightboxUrl() === image.url) savedPath.set(path);
     } catch (e) {
@@ -595,7 +595,7 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
           retry: () => void download(),
         },
         controller.signal,
-        (progress) => p.w.client.downloadFile(source, controller.signal, progress),
+        (progress, path) => p.w.client.saveFile(source, path, controller.signal, progress, p.file.size),
       );
       if (path && alive && abort === controller) saved.set(path);
     } catch (e) {

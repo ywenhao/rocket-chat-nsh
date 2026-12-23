@@ -50,6 +50,8 @@ import { AdminConsoleDialog, DirectoryDialog } from "./src/EnterprisePanels";
 import { setupIdle } from "./src/idle";
 import { animateLayout } from "./src/motion";
 import { PhoneDialog } from "./src/PhonePanel";
+import { externalPrompt, ExternalPrompt, forgetLinks } from "./src/ExternalLinks";
+import { receiveLogin } from "./src/sso";
 import { resetPhoneHandler, setupPhone } from "./src/phone";
 import { Settings } from "./src/Settings";
 import { noticeText, useLanguage, type Notice } from "./src/language";
@@ -64,6 +66,8 @@ import {
   Toolbar,
   WorkspaceRail,
 } from "./src/Navigation";
+import { clearCaptures, restoreDevices, stopCaptures } from "./src/devices";
+import { clearPartials, flushTransfers } from "./src/transfers";
 import { cleanPreviews, flushPreviews } from "./src/pdfPreview";
 import { cleanPlaybackFiles, stopMedia } from "./src/MediaAttachment";
 import { setupNotifications } from "./src/notifications";
@@ -96,6 +100,8 @@ function App() {
   hydrateDownloads();
   void cleanPlaybackFiles();
   void cleanPreviews();
+  void clearCaptures();
+  void restoreDevices();
   const spaces = signal<Workspace[]>([]);
   const current = signal<Workspace | null>(null);
   effect(() => {
@@ -106,6 +112,10 @@ function App() {
   const restoreError = signal(false);
   const pendingAccounts = signal(false);
   const lockedAccounts = signal(false);
+  effect(() => {
+    const p = externalPrompt();
+    if (p && (current() !== p.w || p.w.status() === "expired")) externalPrompt.set(null);
+  });
   const adding = signal(false);
   const loginInitial = signal("");
   const signingIn = () => adding() || (!restoring() && !current() && !pendingAccounts());
@@ -435,7 +445,8 @@ function App() {
     if (old) {
       notifications.clearWorkspace(old.key);
       old.close();
-      void old.client.logout().catch(() => {});
+      if (old.client.credentials()?.token !== workspace.client.credentials()?.token)
+        void old.client.logout().catch(() => {});
     }
     spaces.update((list) => [...list.filter((w) => w !== old), workspace]);
     activate(workspace);
@@ -445,24 +456,29 @@ function App() {
       openCreateRoom("browse", invite.invitation);
     void notifications.ensurePermission();
   }
-  const revokedCalendars = new Set<Promise<unknown>>();
-  function revokeCalendar(request: Promise<unknown>) {
-    revokedCalendars.add(request);
+  const accountCleanups = new Set<Promise<unknown>>();
+  function trackCleanup(request: Promise<unknown>, failure: Notice = { key: "error.saveCredential" }) {
+    accountCleanups.add(request);
     void request
       .then(
         (ok) => {
-          if (mounted && ok === false) warning.set({ key: "error.saveCredential" });
+          if (mounted && ok === false) warning.set(failure);
         },
         () => {
-          if (mounted) warning.set({ key: "error.saveCredential" });
+          if (mounted) warning.set(failure);
         },
       )
-      .finally(() => revokedCalendars.delete(request));
+      .finally(() => accountCleanups.delete(request));
+  }
+  function clearAccountFiles(key: string) {
+    trackCleanup(clearPartials(key), { key: "error.saveLocal" });
+    trackCleanup(forgetLinks(key), { key: "error.saveLocal" });
   }
   function removeWorkspace(w: Workspace) {
     if (!spaces().includes(w)) return;
-    revokeCalendar(w.calendar.clear());
+    trackCleanup(w.calendar.clear());
     w.close();
+    clearAccountFiles(w.key);
     notifications.clearWorkspace(w.key);
     if (w.status() !== "expired") {
       void clearWorkspaceCache(w.key);
@@ -492,6 +508,13 @@ function App() {
     void saveState();
   }
   function handleDeepLink(target: DeepLinkTarget, confirmed = false) {
+    if (target.kind === "auth") {
+      if (signingIn()) {
+        tray.show();
+        receiveLogin(target.rawUrl);
+      }
+      return;
+    }
     if (restoring()) {
       launchLink = target;
       return;
@@ -688,7 +711,9 @@ function App() {
             (res.reason instanceof RequestError && res.reason.status === 401)
           ) {
             expired = true;
-            revokeCalendar(removeCalendarBinding(saved.base + "|" + saved.uid));
+            const key = saved.base + "|" + saved.uid;
+            trackCleanup(removeCalendarBinding(key));
+            clearAccountFiles(key);
             notifications.discard(saved.notifications ?? []);
             expiredAccount.set({
               base: saved.base,
@@ -866,7 +891,9 @@ function App() {
       media,
       phoneStop,
       flushPreviews(),
-      ...revokedCalendars,
+      flushTransfers(),
+      stopCaptures(),
+      ...accountCleanups,
       ...caches,
     ]).then(() => {});
     return shuttingDown;
@@ -1178,6 +1205,30 @@ function App() {
                 />
               </If>
               <View style={{ flex: 1, minWidth: 0 }}>
+                <If
+                  when={
+                    active().setupPending() &&
+                    active().isAdmin() &&
+                    active().sitePermission("edit-privileged-setting")
+                  }
+                >
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      backgroundColor: c().tint,
+                      paddingHorizontal: 12,
+                      gap: 6,
+                    }}
+                  >
+                    <Text style={{ flex: 1, fontSize: 13, color: c().ink }}>{t("deploy.resume")}</Text>
+                    <Action
+                      id="continue-deployment"
+                      label={t("deploy.title")}
+                      action={() => showAdmin.set(true)}
+                    />
+                  </View>
+                </If>
                 <If when={alertText()}>
                   <View
                     style={{
@@ -1287,6 +1338,7 @@ function App() {
           </View>
         )}
       </If>
+      <If when={externalPrompt()}>{(target) => <ExternalPrompt target={target()} />}</If>
       <If when={phone.target()}>
         <PhoneDialog phone={phone} />
       </If>
@@ -1363,6 +1415,7 @@ function Bootstrap() {
   const prepare = () => {
     error.set(false);
     void prepareLocalStore(parsePlacement, async () => {
+      await clearPartials();
       await forgetSavedAccounts();
       await resetPhoneHandler();
     })

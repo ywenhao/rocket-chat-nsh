@@ -104,6 +104,8 @@ import { roomIcon } from "./Navigation";
 import { useDismiss } from "./overlay";
 import { ThreadPanel } from "./ThreadPanel";
 import { linkStyle, palette as c } from "./theme";
+import { openMessageLink, openWeb } from "./ExternalLinks";
+import { CaptureAction } from "./Capture";
 import { CalendarPanel } from "./CalendarPanel";
 import { Action, authorName, Avatar, Icon, PresenceDot, RoleBadge, Tip, Tool, type Glyph } from "./ui";
 import { messageQuotes, quoteLink, reason, stripLeadingQuote, type Message, type Room } from "./protocol";
@@ -887,6 +889,11 @@ function Composer(p: {
                   name: upload().name,
                 })}
               </Text>
+              <If when={upload().percent !== undefined}>
+                <Text testID="upload-percent" style={{ fontSize: 12, color: c().ink }}>
+                  {upload().percent + "%"}
+                </Text>
+              </If>
               <Action id="cancel-upload" label={t("message.cancel")} action={() => p.w.cancelUpload()} />
             </View>
           )}
@@ -1174,6 +1181,9 @@ function Composer(p: {
               action={openLink}
             />
           </Scroll>
+          <If when={!p.room.encrypted}>
+            <CaptureAction w={w} disabled={locked() || !!w.editing() || w.cachedOffline()} />
+          </If>
           <Tool
             id="attach"
             label={t("composer.attach")}
@@ -1214,9 +1224,7 @@ function Body(p: {
 }) {
   const document = computed(() => displayMessage(p.text));
   async function open(url: string) {
-    if (!webLink(url)) return;
-    const result = await openUrl(url).catch(() => ({ opened: false }));
-    if (!result.opened) p.w.error.set({ key: "error.openLink" });
+    await openMessageLink(p.w, url);
   }
   return (
     <TextView
@@ -1304,7 +1312,7 @@ function InlineLinkText(p: {
 }) {
   const size = p.fontSize ?? 13;
   async function open(url: string) {
-    const res = await openUrl(url).catch(() => ({ opened: false }));
+    const res = await openWeb(url).catch(() => ({ opened: false }));
     if (!res.opened) p.onError?.();
   }
   if (p.singleLine) {
@@ -2021,7 +2029,7 @@ function Row(p: {
                     <If when={!collapsed()}>
                       <View
                         role="link"
-                        onPress={() => void openUrl(preview().url).catch(() => {})}
+                        onPress={() => void openWeb(preview().url).catch(() => {})}
                         style={{ cursor: "pointer" }}
                       >
                         <Text
@@ -2069,7 +2077,7 @@ function Row(p: {
                     <View
                       role={att().titleLink ? "link" : undefined}
                       onPress={
-                        att().titleLink ? () => void openUrl(att().titleLink!).catch(() => {}) : undefined
+                        att().titleLink ? () => void openWeb(att().titleLink!).catch(() => {}) : undefined
                       }
                       style={{ cursor: att().titleLink ? "pointer" : "default" }}
                     >

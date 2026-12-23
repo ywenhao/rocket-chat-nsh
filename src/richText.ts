@@ -18,6 +18,31 @@ export function webLink(value: unknown): string | undefined {
   }
 }
 
+export function appLink(raw: unknown) {
+  if (
+    typeof raw !== "string" ||
+    raw.length > 2048 ||
+    /[\s\\\p{Cc}\p{Cf}]/u.test(raw) ||
+    !/^(?:mailto|sms|geo|xmpp):[^/]/i.test(raw)
+  )
+    return;
+  try {
+    if (/[\p{Cc}\p{Cf}]/u.test(decodeURIComponent(raw))) return;
+    const url = new URL(raw);
+    if (url.username || url.password || url.host || url.hash) return;
+    if (
+      url.protocol === "mailto:" &&
+      (!/^[^@?]+@[^@?]+$/.test(url.pathname) ||
+        [...url.searchParams.keys()].some((k) => !["subject", "body", "cc", "bcc"].includes(k.toLowerCase())))
+    )
+      return;
+    if (url.protocol === "geo:" && !/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(url.pathname)) return;
+    if (url.protocol === "sms:" && !/^\+?[0-9-]+$/.test(url.pathname)) return;
+    return raw;
+  } catch {
+    return;
+  }
+}
 function text(value: string, marks: Mark[] = []): Node[] {
   return value ? [{ type: "text", text: value, marks }] : [];
 }
@@ -260,9 +285,10 @@ function linkifyDisplayText(value: string): TextViewInline[] {
   let offset = 0;
   // Stop at prose punctuation and allow balanced parentheses in paths and brackets around IPv6 hosts.
   const urls =
-    /\bhttps?:\/\/(?:[^\s<>"'`()[\]（）【】《》“”‘’，。；：！？、…]+|\([^()\s<>]*\)|（[^（）\s<>]*）|\[[0-9a-f:.]+\])+/gi;
+    /\b(?:mailto:|sms:|geo:|xmpp:|https?:\/\/)(?:[^\s<>"'`()[\]（）【】《》“”‘’，。；：！？、…]+|\([^()\s<>]*\)|（[^（）\s<>]*）|\[[0-9a-f:.]+\])+/gi;
   for (const match of value.matchAll(urls)) {
-    const url = webLink(match[0].replace(/[.,;:!?]+$/, ""));
+    const raw = match[0].replace(/[.,;:!?]+$/, "");
+    const url = webLink(raw) ?? appLink(raw);
     if (!url) continue;
     if (match.index > offset) {
       spans.push({ type: "text", text: shortnameToUnicode(value.slice(offset, match.index)) });
@@ -283,7 +309,10 @@ function displayAstInlines(
   for (const node of nodes) {
     switch (node.type) {
       case "PLAIN_TEXT":
-        if (linkBareUrls) {
+        if (
+          linkBareUrls ||
+          (!marks.some((m) => typeof m === "object") && /\b(?:geo|mailto|sms|xmpp):/i.test(node.value))
+        ) {
           out.push(...linkifyDisplayText(node.value).map((span) => wrapMarks(span, marks)));
         } else if (node.value) {
           out.push(wrapMarks({ type: "text", text: shortnameToUnicode(node.value) }, marks));
@@ -303,7 +332,7 @@ function displayAstInlines(
         break;
       case "LINK": {
         const { src, label } = node.value;
-        const href = webLink(src.value);
+        const href = webLink(src.value) ?? appLink(src.value);
         const children = Array.isArray(label) ? label : [label];
         if (
           linkBareUrls &&

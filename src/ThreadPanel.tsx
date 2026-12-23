@@ -1003,6 +1003,11 @@ export function ThreadPanel(p: {
                     action={() => void attachFile()}
                   />
                 </If>
+                <If when={p.w.threadProgress()?.tmid === root().id}>
+                  <Text testID="thread-upload-percent" style={{ fontSize: 12, color: c().ink }}>
+                    {p.w.threadProgress()?.percent + "%"}
+                  </Text>
+                </If>
                 <Input
                   testID="thread-composer"
                   ref={(ref) => {

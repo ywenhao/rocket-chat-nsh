@@ -1,3 +1,6 @@
+import type { Attribute } from "./access";
+import { uploadStream, largeDownload, fileValidator, type Progress } from "./transfers";
+import { loginPayload, passwordPayload, type ExternalLogin } from "./sso";
 import { authorizedCallback, parseAuthorization, type Authorization } from "./authorization";
 import { ManagementApi, safeSetting } from "./management";
 import { evaluateServerCompatibility } from "./updater";
@@ -21,6 +24,8 @@ import {
 
 export type Section = "teams" | "channels" | "direct";
 export interface Room {
+  abacAttributes?: Attribute[];
+  abacAttributesRedacted?: boolean;
   id: string;
   name: string;
   slug?: string;
@@ -188,11 +193,14 @@ export interface OutlookConfig {
   Exchange_Url?: string;
 }
 export interface PublicWorkspaceMeta {
+  abac?: boolean;
   outlook?: OutlookConfig;
   customFields: RegistrationField[];
   approval: boolean;
   verification: boolean;
   ldap: boolean;
+  crowd?: boolean;
+  setupWizard?: "pending" | "in_progress";
   siteName: string;
   registrationForm: string;
   terms: string;
@@ -326,7 +334,25 @@ export interface MessageRichAttachment {
   text?: string;
   fields?: { title: string; value: string; short?: boolean }[];
 }
+export interface CallRecord {
+  _id: string;
+  uid: string;
+  callId: string;
+  direction: "inbound" | "outbound";
+  state: "ended" | "not-answered" | "failed" | "error" | "transferred" | "prevented";
+  ts: string;
+  duration: number;
+  contactUsername?: string;
+  contactId?: string;
+  contactName?: string;
+  externalContactName?: string;
+  contactExtension?: string;
+}
+export type CallFilter = "all" | "inbound" | "outbound" | "missed";
 export interface OAuthProvider {
+  provider?: string;
+  casURL?: string;
+  custom?: boolean;
   name: string;
   label: string;
 }
@@ -637,6 +663,8 @@ export async function avatarData(image: Blob) {
 }
 
 interface ServerRoom {
+  abacAttributes?: Attribute[];
+  abacAttributesRedacted?: boolean;
   _id: string;
   t: string;
   name?: string;
@@ -722,12 +750,19 @@ export function combineBadges(badges: readonly Badge[]): Badge {
   return total || (dot ? "dot" : 0);
 }
 
+export type JoinState = "pending" | "rejected";
+export function joinState(status: unknown): JoinState | undefined {
+  if (typeof status !== "string") return;
+  if (/^(?:PENDING|REQUESTED|PENDING_APPROVAL|WAITING)$/i.test(status)) return "pending";
+  if (/^(?:REJECTED|DENIED|BANNED|DECLINED)$/i.test(status)) return "rejected";
+  return;
+}
 export function roomIndex(rooms: ServerRoom[], subs: Subscription[], myUid?: string): Room[] {
   const index = new Map(rooms.map((room) => [room._id, room]));
   const visible: Room[] = [];
   for (const sub of subs) {
     const room = index.get(sub.rid);
-    if (!room || sub.open === false || room.archived || sub.status === "BANNED" || sub.status === "INVITED")
+    if (!room || sub.open === false || room.archived || joinState(sub.status) || sub.status === "INVITED")
       continue;
     const dm = room.t === "d";
     const peer = dm && sub.name && !sub.name.includes(",") ? sub.name : undefined;
@@ -761,6 +796,11 @@ export function roomIndex(rooms: ServerRoom[], subs: Subscription[], myUid?: str
       topic: room.topic || "",
       announcement: room.announcement || "",
       description: room.description || "",
+      ...(room.abacAttributesRedacted
+        ? { abacAttributesRedacted: true }
+        : Array.isArray(room.abacAttributes)
+          ? { abacAttributes: room.abacAttributes }
+          : {}),
       favorite: !!sub.f,
       unread: sub.unread && Number.isSafeInteger(sub.unread) && sub.unread > 0 ? sub.unread : 0,
       userMentions:
@@ -821,6 +861,7 @@ function timestamp(value: Stamp) {
 }
 
 interface WireMessage {
+  location?: { type?: string; coordinates?: number[] };
   _id: string;
   rid: string;
   msg?: string;
@@ -987,7 +1028,18 @@ export function decodeUserMentions(raw: unknown): Message["mentions"] {
   return mentions.length ? mentions : undefined;
 }
 
+export function locationText(point: WireMessage["location"]) {
+  const [lon, lat] = Array.isArray(point?.coordinates) ? point.coordinates : [];
+  return point?.type === "Point" &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lon) &&
+    Math.abs(lat) <= 90 &&
+    Math.abs(lon) <= 180
+    ? "📍 geo:" + lat + "," + lon
+    : "";
+}
 export function decodeMessage(m: WireMessage): Message {
+  const text = m.t === "e2e" ? "" : m.msg || locationText(m.location);
   const images = m.t === "e2e" ? undefined : messageImages(m.file, m.attachments);
   const files = m.t === "e2e" ? undefined : messageFiles(m.file, m.attachments);
   const urls = m.t === "e2e" ? undefined : decodeUrlPreviews(m.urls);
@@ -1032,11 +1084,11 @@ export function decodeMessage(m: WireMessage): Message {
     dcount: typeof m.dcount === "number" ? m.dcount : undefined,
     systemType: typeof m.t === "string" && m.t ? m.t : undefined,
     translations: translations && Object.keys(translations).length ? translations : undefined,
-    text: m.t === "e2e" ? "" : m.msg || "",
+    text,
     placeholder:
       m.t === "e2e"
         ? "message.encrypted"
-        : !m.msg && !m.file && !images && !files && !(Array.isArray(m.attachments) && m.attachments.length)
+        : !text && !m.file && !images && !files && !(Array.isArray(m.attachments) && m.attachments.length)
           ? "message.system"
           : undefined,
     attachment:
@@ -1188,6 +1240,9 @@ function errorKey(status: number, code?: string): ErrorKey {
     ["error-you-are-last-owner", "error-remove-last-owner", "last-owner-can-not-be-removed"].includes(code)
   )
     return "error.lastOwner";
+  if (code === "error-join-request-pending" || code === "error-pending-approval") return "error.pendingRoom";
+  if (code === "error-join-request-denied" || code === "error-join-request-rejected")
+    return "error.joinDenied";
   if (code === "error-code-required" || code === "error-code-invalid") return "error.joinCode";
   if (status === 401) return "error.unauthorized";
   if (status === 403) return "error.forbidden";
@@ -1274,6 +1329,7 @@ export class Client {
     methodOverride?: "GET" | "POST" | "DELETE" | "PUT",
     onHeaders?: (headers: Headers) => void,
     cancel?: AbortSignal,
+    progress?: (percent: number) => void,
   ): Promise<T> {
     // Privileged reads outside ManagementApi also belong to this grant snapshot.
     if (
@@ -1294,6 +1350,13 @@ export class Client {
       }
     }
     const upload = data instanceof FormData;
+    const part = upload && progress ? data.get("file") : null;
+    // One-chunk files only have start/finish transitions. Preserve native
+    // FormData encoding (including the original filename) on that path.
+    if (part instanceof File && part.size <= 65536) progress?.(0);
+    const stream =
+      part instanceof File && part.size > 65536 && progress ? uploadStream(part, progress) : undefined;
+    if (stream) headers["Content-Type"] = stream.type;
     if ((data && !upload) || path.startsWith("v1/calendar-events."))
       headers["Content-Type"] = "application/json";
     let response: Response;
@@ -1307,7 +1370,8 @@ export class Client {
         headers,
         redirect: "error",
         method: methodOverride ?? (data ? "POST" : "GET"),
-        body: upload ? data : data ? JSON.stringify(data) : undefined,
+        body: stream?.body ?? (upload ? data : data ? JSON.stringify(data) : undefined),
+        duplex: stream ? "half" : undefined,
         signal:
           path === "v1/logout"
             ? timeout
@@ -1403,19 +1467,29 @@ export class Client {
       throw new RequestError(0, "error.unsupportedSite");
   }
 
-  async login(user: string, password: string, code?: string, input = this.base): Promise<Identity> {
+  async login(
+    user: string,
+    password: string,
+    code?: string,
+    input = this.base,
+    directory?: "ldap" | "crowd",
+  ): Promise<Identity> {
     await this.probe(input);
-    const payload = code?.trim() ? { user, password, code: code.trim() } : { user, password };
-    return this.signIn(payload);
+    return this.signIn(passwordPayload(user, password, code, directory));
+  }
+  async externalLogin(login: ExternalLogin, code?: string) {
+    await this.probe(this.base);
+    return this.signIn(loginPayload(login, code), login.kind === "resume" ? login.uid : undefined);
   }
 
   async loginWithLink(token: string) {
     await this.probe(this.base);
     return this.signIn({ loginToken: token });
   }
-  private async signIn(payload: object) {
+  private async signIn(payload: object, expected?: string) {
     const { data } = await this.request<{ data: { userId: string; authToken: string } }>("v1/login", payload);
     if (!data?.authToken || !data.userId) throw new RequestError(0, "error.noToken");
+    if (expected && data.userId !== expected) throw new RequestError(401, "error.account");
     this.uid = data.userId;
     this.token = data.authToken;
     return this.me();
@@ -1503,7 +1577,15 @@ export class Client {
 
   async oauthProviders(): Promise<OAuthProvider[]> {
     const { services } = await this.request<{
-      services?: { name?: string; service?: string; buttonLabelText?: string }[];
+      services?: {
+        name?: string;
+        service?: string;
+        buttonLabelText?: string;
+        custom?: boolean;
+        clientConfig?: { provider?: string };
+        login_url?: string;
+        enabled?: boolean;
+      }[];
     }>("v1/settings.oauth");
     if (!Array.isArray(services)) return [];
     const seen = new Set<string>();
@@ -1513,12 +1595,18 @@ export class Client {
         (typeof item?.service === "string" && item.service) ||
         (typeof item?.name === "string" && item.name) ||
         "";
-      if (!name || seen.has(name)) continue;
+      if (!/^[\w.-]{1,128}$/.test(name) || item.enabled === false || seen.has(name)) continue;
       seen.add(name);
       const label =
         (typeof item?.buttonLabelText === "string" && item.buttonLabelText.trim()) ||
         name.charAt(0).toUpperCase() + name.slice(1);
-      list.push({ name, label });
+      list.push({
+        name,
+        label,
+        custom: item.custom === true,
+        provider: typeof item.clientConfig?.provider === "string" ? item.clientConfig.provider : undefined,
+        casURL: typeof item.login_url === "string" ? item.login_url : undefined,
+      });
     }
     return list;
   }
@@ -1756,8 +1844,16 @@ export class Client {
   }
   async joinChannel(roomId: string, joinCode?: string): Promise<string> {
     const body = joinCode?.trim() ? { roomId, joinCode: joinCode.trim() } : { roomId };
-    const { channel } = await this.request<{ channel?: { _id?: string } }>("v1/channels.join", body);
-    return channel?._id || roomId;
+    const result = await this.request<{ channel?: { _id?: string }; pending?: boolean; status?: string }>(
+      "v1/channels.join",
+      body,
+    );
+    if (result.channel?._id && result.channel._id !== roomId)
+      throw new RequestError(400, "error.invalidResponse");
+    if (joinState(result.status) === "rejected") throw new RequestError(403, "error.joinDenied");
+    if (result.pending === true || joinState(result.status) === "pending")
+      throw new RequestError(0, "error.pendingRoom");
+    return roomId;
   }
 
   async leaveRoom(room: Pick<Room, "id" | "section" | "private" | "livechat" | "teamMain" | "teamId">) {
@@ -2126,7 +2222,11 @@ export class Client {
     return readImage(response, maxAvatarSize).catch(() => "");
   }
 
-  private async attachmentResponse(initial: string, cancel: AbortSignal) {
+  private async attachmentResponse(
+    initial: string,
+    cancel: AbortSignal,
+    destination?: (url: string) => void,
+  ) {
     // The first URL was reconstructed from our own /file-upload/ route. A signed
     // object-storage URL is a separate, unauthenticated request, even on the same host.
     let target = initial;
@@ -2144,7 +2244,10 @@ export class Client {
         target = initial;
         continue;
       }
-      if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+      if (![301, 302, 303, 307, 308].includes(response.status)) {
+        destination?.(target);
+        return response;
+      }
       await response.body?.cancel();
       const location = response.headers.get("location");
       if (!location) break;
@@ -2192,6 +2295,51 @@ export class Client {
     );
   }
 
+  async saveFile(
+    source: string,
+    path: string,
+    signal: AbortSignal,
+    progress: Progress = () => {},
+    expected?: number,
+  ) {
+    const url = imageURL(this.base, source);
+    if (!url || !this.token) throw new RequestError(0, "error.forbidden");
+    const cancel = AbortSignal.any([this.abort.signal, signal]);
+    let target = url;
+    const response = await this.attachmentResponse(
+      url,
+      AbortSignal.any([cancel, AbortSignal.timeout(60000)]),
+      (value) => {
+        target = value;
+      },
+    );
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new RequestError(response.status, response.status === 403 ? "error.forbidden" : "error.http");
+    }
+    const size = Number(response.headers.get("content-length")) || expected || 0;
+    if (size > maxDownloadBytes) {
+      await response.body?.cancel();
+      return largeDownload({
+        account: this.base + "|" + this.uid,
+        source: url,
+        target,
+        headers: target === url ? this.mediaHeaders() : {},
+        destination: path,
+        size,
+        validator: fileValidator(response.headers),
+        signal: cancel,
+        progress,
+      });
+    }
+    return readBinary(response, maxDownloadBytes, progress).catch((e) => {
+      throw new RequestError(
+        0,
+        e instanceof Error && e.message === "TOO_LARGE" ? "error.downloadSize" : "error.network",
+      );
+    });
+  }
+
   async downloadFile(
     source: string,
     signal: AbortSignal,
@@ -2220,11 +2368,17 @@ export class Client {
     }
   }
 
-  async rooms() {
+  async rooms(onRestricted?: (status: Map<string, JoinState>) => void) {
     const [rooms, subs] = await Promise.all([
       this.request<{ update: ServerRoom[] }>("v1/rooms.get"),
       this.request<{ update: Subscription[] }>("v1/subscriptions.get"),
     ]);
+    const restricted = new Map<string, JoinState>();
+    for (const s of subs.update) {
+      const state = joinState(s.status);
+      if (state) restricted.set(s.rid, state);
+    }
+    onRestricted?.(restricted);
     return roomIndex(rooms.update, subs.update, this.uid);
   }
 
@@ -2390,7 +2544,12 @@ export class Client {
     file: File,
     msg: string,
     tmid?: string,
-    options: { name?: string; description?: string; signal?: AbortSignal } = {},
+    options: {
+      name?: string;
+      description?: string;
+      signal?: AbortSignal;
+      progress?: (percent: number) => void;
+    } = {},
   ) {
     const pending = this.pendingFiles.get(file);
     if (pending && pending.rid === rid && pending.tmid === tmid) {
@@ -2411,9 +2570,11 @@ export class Client {
       undefined,
       undefined,
       options.signal,
+      options.progress,
     );
     const fileId = staged.file?._id;
     if (!fileId) throw new RequestError(0, "error.noFileId");
+    options.progress?.(100);
     if (options.signal?.aborted) throw new RequestError(0, "error.network");
     const metadata = {
       msg,
@@ -2437,6 +2598,16 @@ export class Client {
     return this.confirmPostedFile(file, receipt, options.signal);
   }
 
+  async sendLocation(rid: string, coordinates: [number, number]) {
+    const location = { type: "Point", coordinates };
+    if (!locationText(location)) throw new RequestError(400, "error.invalidResponse");
+    const result = await this.request<{ message: WireMessage }>("v1/chat.sendMessage", {
+      message: { rid, location },
+    });
+    if (result.message?.rid !== rid || !result.message._id)
+      throw new RequestError(400, "error.invalidResponse");
+    return decodeMessage(result.message);
+  }
   async send(rid: string, id: string, text: string, thread?: { tmid: string; tshow?: boolean }) {
     let result: { message: WireMessage };
     try {
@@ -2477,6 +2648,43 @@ export class Client {
     return this.request("v1/subscriptions.read", { rid });
   }
 
+  private validCall(item: CallRecord) {
+    return (
+      item?.uid === this.uid &&
+      !!item._id &&
+      ["inbound", "outbound"].includes(item.direction) &&
+      ["ended", "not-answered", "failed", "error", "transferred", "prevented"].includes(item.state) &&
+      Number.isFinite(Date.parse(item.ts))
+    );
+  }
+  async callHistory(filter: CallFilter, offset: number, signal: AbortSignal) {
+    const params = new URLSearchParams({ count: "25", offset: String(offset) });
+    if (filter !== "all") params.set("direction", filter === "missed" ? "inbound" : filter);
+    if (filter === "missed") params.set("state", "not-answered");
+    const response = await this.request<{ items: CallRecord[]; total: number }>(
+      "v1/call-history.list?" + params,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      signal,
+    );
+    if (!Array.isArray(response.items) || !response.items.every((item) => this.validCall(item)))
+      throw new RequestError(400, "error.invalidResponse");
+    return response;
+  }
+  async callRecord(id: string, signal: AbortSignal) {
+    const { item } = await this.request<{ item: CallRecord }>(
+      "v1/call-history.info?historyId=" + encodeURIComponent(id),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      signal,
+    );
+    if (!this.validCall(item) || item._id !== id) throw new RequestError(400, "error.invalidResponse");
+    return item;
+  }
   async calendarRequest(
     action: "list" | "update" | "import" | "delete",
     data: Record<string, unknown>,
@@ -2525,6 +2733,9 @@ export class Client {
       "Accounts_EmailVerification",
       "Accounts_CustomFields",
       "LDAP_Enable",
+      "CROWD_Enable",
+      "Show_Setup_Wizard",
+      "ABAC_Enabled",
       "Layout_Terms_of_Service",
       "Layout_Privacy_Policy",
       "Layout_Legal_Notice",
@@ -2556,6 +2767,14 @@ export class Client {
       approval: map.get("Accounts_ManuallyApproveNewUsers") === true,
       verification: map.get("Accounts_EmailVerification") === true,
       ldap: map.get("LDAP_Enable") === true,
+      abac: map.get("ABAC_Enabled") === true,
+      crowd: map.get("CROWD_Enable") === true,
+      setupWizard:
+        map.get("Show_Setup_Wizard") === "pending"
+          ? "pending"
+          : map.get("Show_Setup_Wizard") === "in_progress"
+            ? "in_progress"
+            : undefined,
       customFields: registrationFields(map.get("Accounts_CustomFields")),
       registrationForm:
         typeof map.get("Accounts_RegistrationForm") === "string"
@@ -2579,6 +2798,34 @@ export class Client {
     };
   }
 
+  async setupFields(signal: AbortSignal) {
+    const result = await this.request<{
+      settings?: { _id: string; value?: unknown; values?: { key: string; i18nLabel?: string }[] }[];
+    }>("v1/setupWizard.parameters", undefined, undefined, undefined, undefined, signal);
+    if (!Array.isArray(result.settings)) throw new RequestError(400, "error.invalidResponse");
+    return result.settings;
+  }
+  async saveDeployment(
+    edits: SiteOption[],
+    desiredSite: string,
+    finish: boolean,
+    signal: AbortSignal,
+    verification?: Verification,
+  ) {
+    // On a new server Rocket.Chat may copy Organization_Name to Site_Name
+    // during the bulk write. Check it before closing the wizard.
+    if (edits.length) await this.saveSiteOptions(edits, signal, verification);
+    const after = await this.setupFields(signal);
+    if (edits.some((s) => s._id !== "Site_Name" && after.find((f) => f._id === s._id)?.value !== s.value))
+      throw new RequestError(400, "error.staleSetup");
+    if (after.find((f) => f._id === "Site_Name")?.value !== desiredSite) {
+      await this.saveSiteOptions([{ _id: "Site_Name", value: desiredSite }], signal, verification);
+      if ((await this.setupFields(signal)).find((f) => f._id === "Site_Name")?.value !== desiredSite)
+        throw new RequestError(400, "error.staleSetup");
+    }
+    if (finish)
+      await this.saveSiteOptions([{ _id: "Show_Setup_Wizard", value: "completed" }], signal, verification);
+  }
   registerUser(data: {
     name: string;
     username: string;

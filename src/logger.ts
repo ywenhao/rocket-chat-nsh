@@ -25,17 +25,20 @@ const sensitivePatterns: [RegExp, string][] = [
     "$1[REDACTED]",
   ],
   [
-    /(\b(?:passphrase|password|secret|authToken|resumeToken|access_token|refresh_token|private_key|apiKey)\s*[:=]\s*)[^\s,;&]+/gi,
+    /(\b(?:passphrase|password|ldapPass|crowdPassword|credentialSecret|secret|authToken|resumeToken|credentialToken|loginCode|saml_idp_credentialToken|access_token|refresh_token|private_key|apiKey)\s*[:=]\s*)[^\s,;&]+/gi,
     "$1[REDACTED]",
   ],
   [/(\bauthorization\s*[:=]\s*)(?:(?:Bearer|Basic|Digest)\s+)?[^\s,;'"&]+/gi, "$1[REDACTED]"],
   [/(\b(?:cookie|set-cookie)\s*[:=]\s*)[^\r\n]+/gi, "$1[REDACTED]"],
   [/(\b(?:x-auth-token|rc_token|x-2fa-code)\s*[:=]\s*)([^\s,;'"&]+)/gi, "$1[REDACTED]"],
   [
-    /("(?:authToken|token|password|newPassword|currentPassword|private_key|passphrase|secret|code|totp|resume|E2EKey|E2ESuggestedKey|e2eKey)"\s*:\s*")((?:\\.|[^"\\])*)(")/gi,
+    /("(?:authToken|token|password|ldapPass|crowdPassword|credentialSecret|newPassword|currentPassword|private_key|passphrase|secret|code|totp|credentialToken|loginCode|saml_idp_credentialToken|resume|E2EKey|E2ESuggestedKey|e2eKey)"\s*:\s*")((?:\\.|[^"\\])*)(")/gi,
     "$1[REDACTED]$3",
   ],
-  [/([?&](?:token|authToken|rc_token|resumeToken|password|code|pass)=)([^&\s]+)/gi, "$1[REDACTED]"],
+  [
+    /([?&](?:token|authToken|rc_token|resumeToken|credentialToken|loginCode|saml_idp_credentialToken|password|code|pass)=)([^&\s]+)/gi,
+    "$1[REDACTED]",
+  ],
   [/((?:https?|wss?):\/\/)([^@/\s]+)@/gi, "$1[REDACTED]@"],
 ];
 

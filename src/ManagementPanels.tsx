@@ -27,6 +27,8 @@ import type { Workspace } from "./workspace";
 import { row, body, note, card, Field, Feedback, useTask } from "./ManagementControls";
 import { HooksPanel, InboxPanel, managesHooks } from "./IntegrationPanels";
 import { ReportPanel, ServiceAdmin, serviceAccess } from "./ServiceAdmin";
+import { AccessAdmin } from "./AccessPanel";
+import { SetupPanel } from "./SetupPanel";
 import { SiteOptions } from "./SiteOptions";
 import { OAuthPanel, TranscriptPanel } from "./SiteTools";
 function timestamp(value?: string) {
@@ -516,6 +518,9 @@ export function ManagementPanel(p: { w: Workspace; license: SubscriptionInfo | n
     | "mailer"
     | "snippets"
     | AssetKind
+    | "access"
+    | "deployment"
+    | "privacy"
     | "features"
     | "ai"
     | "usage"
@@ -536,6 +541,15 @@ export function ManagementPanel(p: { w: Workspace; license: SubscriptionInfo | n
   const canManageDevices = () =>
     !!p.license?.activeModules.includes("device-management") && p.w.sitePermission("view-device-management");
   const canRegister = () => p.w.sitePermission("manage-cloud");
+  const canAccess = () =>
+    !!p.license?.activeModules.includes("abac") &&
+    (p.w.accessAdmin("definitions") || p.w.accessAdmin("rooms"));
+  const canDeploy = () =>
+    p.w.setupPending() && p.w.isAdmin() && p.w.sitePermission("edit-privileged-setting");
+  if (canDeploy()) view.set("deployment");
+  const canPrivacy = () =>
+    p.w.sitePermission("view-privileged-setting") &&
+    !!p.license?.activeModules.some((x) => x === "contact-id-verification" || x === "livechat-enterprise");
   effect(() => {
     if (canRegister())
       void task.run(
@@ -550,6 +564,25 @@ export function ManagementPanel(p: { w: Workspace; license: SubscriptionInfo | n
   return (
     <View style={{ gap: 8 }}>
       <View style={row}>
+        <If when={canAccess()}>
+          <Action
+            id="admin-access"
+            label={t("access.title")}
+            primary={view() === "access"}
+            action={() => view.set("access")}
+          />
+        </If>
+        <If when={canDeploy()}>
+          <Action primary id="admin-setup" label={t("deploy.title")} action={() => view.set("deployment")} />
+        </If>
+        <If when={canPrivacy()}>
+          <Action
+            id="admin-privacy"
+            primary={view() === "privacy"}
+            label={t("deploy.privacy")}
+            action={() => view.set("privacy")}
+          />
+        </If>
         <If when={p.w.sitePermission("access-permissions")}>
           <Action
             id="admin-roles"
@@ -726,6 +759,15 @@ export function ManagementPanel(p: { w: Workspace; license: SubscriptionInfo | n
             </View>
           )}
         </If>
+      </If>
+      <If when={canAccess() && view() === "access"}>
+        <AccessAdmin w={p.w} />
+      </If>
+      <If when={canDeploy() && view() === "deployment"}>
+        <SetupPanel w={p.w} />
+      </If>
+      <If when={canPrivacy() && view() === "privacy"}>
+        <SiteOptions w={p.w} privacy />
       </If>
       <If when={view() === "roles" && p.w.sitePermission("access-permissions")}>
         <RolePanel w={p.w} />

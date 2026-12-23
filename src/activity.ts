@@ -52,6 +52,7 @@ export class RoomActivity {
   private idle?: number;
   private lastTyping = 0;
   private uploads = new Map<string, number>();
+  private recording = new Map<string, number>();
 
   constructor(private publish: Publish) {}
 
@@ -81,7 +82,7 @@ export class RoomActivity {
   }
 
   typing(rid: string) {
-    if (this.uploads.has(rid)) return;
+    if (this.uploads.has(rid) || this.recording.has(rid)) return;
     if (this.typingRoom && this.typingRoom !== rid) this.stopTyping();
     this.typingRoom = rid;
     clearTimeout(this.idle);
@@ -104,18 +105,40 @@ export class RoomActivity {
     this.lastTyping = 0;
   }
 
+  private ongoing(rid: string) {
+    this.publish(rid, [
+      ...(this.recording.has(rid) ? ["user-recording"] : []),
+      ...(this.uploads.has(rid) ? ["user-uploading"] : []),
+    ]);
+  }
+  startRecording(rid: string) {
+    if (this.recording.has(rid)) return;
+    if (this.typingRoom === rid) this.stopTyping();
+    this.recording.set(
+      rid,
+      setInterval(() => this.ongoing(rid), renew),
+    );
+    this.ongoing(rid);
+  }
+  finishRecording(rid: string) {
+    clearInterval(this.recording.get(rid));
+    if (this.recording.delete(rid)) this.ongoing(rid);
+  }
+
   // Uploads can outlive a room switch. Each one keeps its original destination.
   startUpload(rid: string) {
     if (this.uploads.has(rid)) return;
     if (this.typingRoom === rid) this.stopTyping();
-    const announce = () => this.publish(rid, ["user-uploading"]);
-    announce();
-    this.uploads.set(rid, setInterval(announce, renew));
+    this.uploads.set(
+      rid,
+      setInterval(() => this.ongoing(rid), renew),
+    );
+    this.ongoing(rid);
   }
 
   finishUpload(rid: string) {
     clearInterval(this.uploads.get(rid));
-    if (this.uploads.delete(rid)) this.publish(rid, []);
+    if (this.uploads.delete(rid)) this.ongoing(rid);
   }
 
   leave() {
@@ -128,5 +151,6 @@ export class RoomActivity {
   close() {
     this.leave();
     for (const rid of this.uploads.keys()) this.finishUpload(rid);
+    for (const rid of this.recording.keys()) this.finishRecording(rid);
   }
 }

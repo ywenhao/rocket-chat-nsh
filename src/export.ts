@@ -139,7 +139,7 @@ const pendingSavePaths = new Set<string>();
 async function saveWithPicker(
   name: string,
   signal: AbortSignal,
-  prepare: () => Promise<string | Uint8Array>,
+  prepare: (path: string) => Promise<string | Uint8Array | number>,
 ) {
   signal.throwIfAborted();
   const directory = await saveDialogDirectory();
@@ -154,7 +154,8 @@ async function saveWithPicker(
   if (pendingSavePaths.has(key)) throw new RequestError(0, "error.exportSave");
   pendingSavePaths.add(key);
   try {
-    const data = await prepare();
+    const data = await prepare(path);
+    if (typeof data === "number") return { path, size: data };
     signal.throwIfAborted();
     await writeFile(path, data).catch(() => {
       throw new RequestError(0, "error.exportSave");
@@ -182,9 +183,14 @@ export async function saveDownload(
   return saved?.path ?? null;
 }
 
-export function saveAttachment(name: string, load: () => Promise<Uint8Array>, signal: AbortSignal) {
-  return saveWithPicker(name, signal, async () => {
-    const data = await load();
+export function saveAttachment(
+  name: string,
+  load: (path: string) => Promise<Uint8Array | number>,
+  signal: AbortSignal,
+) {
+  return saveWithPicker(name, signal, async (path) => {
+    const data = await load(path);
+    if (typeof data === "number") return data;
     if (data.byteLength > maxDownloadBytes) throw new RequestError(0, "error.downloadSize");
     return data;
   });

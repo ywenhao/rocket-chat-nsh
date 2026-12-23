@@ -42,9 +42,26 @@ export const aiSettings = [
 ] as const;
 export const previewSwitch = "Accounts_AllowFeaturePreview";
 export const previewDefaults = "Accounts_Default_User_Preferences_featuresPreview";
-export type ConfigId = typeof previewSwitch | typeof previewDefaults | (typeof aiSettings)[number][0];
+export const setupKeys = ["Site_Name", "Organization_Name", "Industry", "Size", "Country"] as const;
+export const privacyKeys = [
+  "Livechat_Block_Unknown_Contacts",
+  "Livechat_Block_Unverified_Contacts",
+  "Livechat_Require_Contact_Verification",
+] as const;
+export type ConfigId =
+  | (typeof setupKeys)[number]
+  | "Show_Setup_Wizard"
+  | (typeof privacyKeys)[number]
+  | typeof previewSwitch
+  | typeof previewDefaults
+  | (typeof aiSettings)[number][0];
 export type SiteOption = { _id: ConfigId; value: boolean | number | string };
 export function validOption(setting: SiteOption) {
+  if (setting._id === "Show_Setup_Wizard") return setting.value === "completed";
+  if (setupKeys.some((k) => k === setting._id))
+    return typeof setting.value === "string" && !!setting.value.trim() && setting.value.length <= 200;
+  if (setting._id === privacyKeys[2]) return ["never", "once", "always"].includes(String(setting.value));
+  if (privacyKeys.some((k) => k === setting._id)) return typeof setting.value === "boolean";
   if (setting._id === previewSwitch) return typeof setting.value === "boolean";
   if (setting._id === previewDefaults)
     return (

@@ -2,7 +2,9 @@ import { cleanup, Scroll, signal, Text, View, windowSize } from "nsh";
 import { Dialog, Input, Radio, RadioGroup } from "nsh/base";
 import { Application, isAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
-import { PhoneSettings } from "./PhonePanel";
+import { DeviceSettings } from "./Capture";
+import { BrowserSettings } from "./ExternalLinks";
+import { CallHistory, PhoneSettings } from "./PhonePanel";
 import type { Phone } from "./phone";
 import type { AccountPage } from "./AccountMenu";
 import {
@@ -509,8 +511,23 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
           </If>
         </View>
       </If>
-      <If when={matches("电话 快捷 拨号 协议 phone dial tel callto shortcut " + t("phone.title"))}>
+      <If
+        when={matches(
+          "摄像头 麦克风 扬声器 设备 证书 录音 测试 audio video mic device speaker camera tls certificate test",
+        )}
+      >
+        <DeviceSettings w={p.w} />
+      </If>
+      <If when={matches("浏览器 浏览器选择 企业 登录 链接 协议 browser links enterprise sso mailto")}>
+        <BrowserSettings w={p.w} />
+      </If>
+      <If
+        when={matches(
+          "电话 快捷 拨号 协议 通话记录 history phone dial tel callto shortcut " + t("phone.title"),
+        )}
+      >
         <PhoneSettings phone={p.phone} />
+        <CallHistory w={p.w} phone={p.phone} />
       </If>
       <If when={matches("calendar outlook 日历 同步 " + t("calendar.calendarMinutes"))}>
         <NumberPreference name="calendarMinutes" />

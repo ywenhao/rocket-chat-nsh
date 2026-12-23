@@ -197,7 +197,7 @@ export function setupPhone(
     activate(w);
     target.set({ workspace: w, request: req });
   }
-  function start(request: PhoneRequest = { number: "", rawUri: "" }) {
+  function start(request: PhoneRequest = { number: "", rawUri: "" }, workspace?: Workspace) {
     if (stopped || target() || pending || (loaded() && !enabled())) return;
     if (!loaded() || restoring()) {
       pending = request;
@@ -209,7 +209,8 @@ export function setupPhone(
     if (!list.length) return;
     clearTimeout(expiry);
     show();
-    const selected = list.length === 1 ? list[0] : list.find((w) => w.key === preferred());
+    if (workspace && !list.includes(workspace)) return;
+    const selected = workspace ?? (list.length === 1 ? list[0] : list.find((w) => w.key === preferred()));
     if (selected) activate(selected);
     target.set({ request, workspace: selected });
     if (!selected) expiry = setTimeout(cancel, 120000);

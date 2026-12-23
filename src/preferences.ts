@@ -25,6 +25,8 @@ const values = {
   trayMode: ["dot", "number", "blink", "off"],
   "rocket-chat-nsh.idle.v1": ["0", "5", "10", "15", "30"],
   updateChannel: ["stable", "prerelease"],
+  browser: ["system", "chrome", "chromium", "firefox"],
+  authBrowser: ["system", "chrome", "chromium", "firefox"],
   calendarMinutes: Array.from({ length: 60 }, (_, i) => String(i + 1)),
   documentLimit: Array.from({ length: 8 }, (_, i) => String(i + 1)),
 } as const;

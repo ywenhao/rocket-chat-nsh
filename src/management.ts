@@ -1,3 +1,4 @@
+import { AccessApi } from "./access";
 import { RequestError, type CannedResponseItem, type Presence } from "./protocol";
 import { IntegrationApi } from "./integrations";
 import { SupportApi } from "./support";
@@ -284,9 +285,11 @@ function visitName(v: Visitor) {
 export const importFileLimit = 32 * 1024 * 1024;
 
 export class ManagementApi {
+  readonly access: AccessApi;
   readonly support: SupportApi;
   readonly integrations: IntegrationApi;
   constructor(private readonly request: Request) {
+    this.access = new AccessApi(request);
     this.support = new SupportApi(request);
     this.integrations = new IntegrationApi(request);
   }

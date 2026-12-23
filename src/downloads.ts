@@ -196,15 +196,15 @@ export function failDownload(id: string, error: string, cancelled = false) {
 export async function downloadToFile(
   input: Parameters<typeof beginDownload>[0],
   signal: AbortSignal,
-  load: (progress: ReturnType<typeof trackDownload>) => Promise<Uint8Array>,
+  load: (progress: ReturnType<typeof trackDownload>, path: string) => Promise<Uint8Array | number>,
 ) {
   let id: string | undefined;
   try {
     const saved = await saveAttachment(
       input.name,
-      () => {
+      (path) => {
         id = beginDownload(input);
-        return load(trackDownload(id));
+        return load(trackDownload(id), path);
       },
       signal,
     );

@@ -27,7 +27,7 @@ import {
   retryDownload,
   type DownloadStatus,
 } from "./downloads";
-import { maxDownloadBytes, saveAttachment } from "./export";
+import { saveAttachment } from "./export";
 import { isPdf, isMarkdownFile } from "./MediaAttachment";
 import { formatBytes, type AttachmentFile } from "./images";
 import { noticeText, type ErrorKey, type Notice } from "./language";
@@ -959,7 +959,6 @@ function DocumentContent(p: { request: DocumentRequest }) {
   const room = p.request.room;
   const allowed = () => workspace.rooms().some((r) => r.id === room && !r.encrypted);
   const maximum = documentLimit() * 1024 * 1024;
-  const oversized = (file.size ?? 0) > maxDownloadBytes;
   cleanup(() => {
     controller.abort();
     pdfBytes = undefined;
@@ -979,7 +978,6 @@ function DocumentContent(p: { request: DocumentRequest }) {
     }
   }
   if (!allowed()) error.set({ key: "error.forbidden" });
-  else if (oversized) error.set({ key: "error.downloadSize" });
   else if ((file.size ?? 0) > maximum) error.set({ key: "error.previewLimit" });
   else {
     fetching.set(true);
@@ -1006,12 +1004,12 @@ function DocumentContent(p: { request: DocumentRequest }) {
   }
 
   async function saveFile() {
-    if (oversized || saving() || !active() || !allowed()) return;
+    if (saving() || !active() || !allowed()) return;
     saving.set(true);
     try {
       const result = await saveAttachment(
         title,
-        () => workspace.client.downloadFile(file.url, controller.signal),
+        (path) => workspace.client.saveFile(file.url, path, controller.signal, undefined, file.size),
         controller.signal,
       );
       if (active() && result) {
@@ -1051,7 +1049,7 @@ function DocumentContent(p: { request: DocumentRequest }) {
           <Action
             id="doc-save"
             primary
-            disabled={oversized || saving() || !allowed()}
+            disabled={saving() || !allowed()}
             label={t(saving() ? "file.downloading" : "extra.saveAs")}
             action={() => void saveFile()}
           />

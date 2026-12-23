@@ -3,6 +3,7 @@ import { t } from "nsh/i18n";
 import { Input } from "nsh/base";
 import {
   aiSettings,
+  privacyKeys,
   previewNames,
   previewSwitch,
   previewDefaults,
@@ -18,7 +19,7 @@ import { palette as c } from "./theme";
 import { Action } from "./ui";
 import type { Workspace } from "./workspace";
 
-export function SiteOptions(p: { w: Workspace; features?: boolean }) {
+export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boolean }) {
   const task = useTask(),
     client = p.w.client,
     initial = signal<SiteOption[]>([]),
@@ -31,7 +32,11 @@ export function SiteOptions(p: { w: Workspace; features?: boolean }) {
     p.w.sitePermission("edit-privileged-setting") &&
     (!p.features || p.w.sitePermission("manage-feature-preview"));
   const locked = () => !canEdit() || task.busy() || pending();
-  const ids: ConfigId[] = p.features ? [previewSwitch, previewDefaults] : aiSettings.map((s) => s[0]);
+  const ids: ConfigId[] = p.privacy
+    ? [...privacyKeys]
+    : p.features
+      ? [previewSwitch, previewDefaults]
+      : aiSettings.map((s) => s[0]);
   const value = (id: ConfigId) => fields().find((s) => s._id === id)?.value;
   const changes = () =>
     fields().filter((s) => !initial().some((initial) => initial._id === s._id && initial.value === s.value));
@@ -137,7 +142,51 @@ export function SiteOptions(p: { w: Workspace; features?: boolean }) {
           </View>
         </If>
       </If>
-      <If when={!p.features}>
+      <If when={p.privacy}>
+        <Text style={note()}>{t("deploy.visitors")}</Text>
+        <Each of={privacyKeys}>
+          {(key) => (
+            <If when={value(key()) !== undefined}>
+              <View style={row}>
+                <Text style={body()}>
+                  {t(
+                    key() === privacyKeys[0]
+                      ? "deploy.unknown"
+                      : key() === privacyKeys[1]
+                        ? "deploy.unverified"
+                        : "deploy.verification",
+                  )}
+                </Text>
+                <If
+                  when={key() === privacyKeys[2]}
+                  else={
+                    <Action
+                      id={"privacy-" + key()}
+                      primary={!!value(key())}
+                      label={t(value(key()) ? "admin.enabled" : "admin.disabled")}
+                      disabled={locked()}
+                      action={() => edit(key(), !value(key()))}
+                    />
+                  }
+                >
+                  <Each of={["never", "once", "always"] as const}>
+                    {(v) => (
+                      <Action
+                        id={"verify-" + v()}
+                        label={t(`deploy.${v()}`)}
+                        primary={value(key()) === v()}
+                        disabled={locked()}
+                        action={() => edit(key(), v())}
+                      />
+                    )}
+                  </Each>
+                </If>
+              </View>
+            </If>
+          )}
+        </Each>
+      </If>
+      <If when={!p.features && !p.privacy}>
         <Text style={note()}>{t("admin.aiNote")}</Text>
         <Each of={["AI_LLM_", "AI_Intelligent_Search_"]}>
           {(group) => {

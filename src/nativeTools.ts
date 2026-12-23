@@ -7,9 +7,10 @@ export async function runPrivate(
   args: string[],
   input: string,
   signal?: AbortSignal,
+  timeoutMs = 15000,
 ) {
   if (signal?.aborted) throw new Error("Cancelled");
-  const child = process.spawn(command, args, { stdin: "pipe", timeoutMs: 15000 });
+  const child = process.spawn(command, args, { stdin: "pipe", timeoutMs });
   const abort = () => child.kill();
   signal?.addEventListener("abort", abort);
   let output = "",

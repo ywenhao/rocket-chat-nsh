@@ -7171,7 +7171,7 @@ test("local reset requires confirmation and is consumed once before loading sess
   expect(JSON.stringify(app.storage())).toContain("unpublished");
   const reset = await desktop({
     clock: {},
-    storage: { ...app.storage(), "resetOnNextStart:v1": "confirmed" },
+    storage: { ...app.storage(), "transfer:v1:corrupt": "{", "resetOnNextStart:v1": "confirmed" },
     network: routes,
   });
   await reset.waitFor("id:server");
@@ -8858,4 +8858,489 @@ test("phone shortcuts release the registered binding on clear and disable", asyn
   await app.press("id:phone-enable");
   expect(released).toEqual(["mod+shift+j", "mod+shift+h"]);
   expect(app.openedUrls()).toEqual([]);
+});
+
+test("enterprise login binds OAuth to the initiating path and account, requires confirmation and accepts a recovery code", async () => {
+  const sent: unknown[] = [];
+  const app = await desktop({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "settings.oauth"]: {
+        body: { services: [{ service: "company", custom: true, buttonLabelText: "Company" }] },
+      },
+      ["POST " + v1 + "login"]: (req) => {
+        const payload = JSON.parse(req.body!);
+        sent.push(payload);
+        if (!payload.totp)
+          return { status: 401, body: { error: "totp-required", details: { method: "totp" } } };
+        return { body: { data: { userId: "me", authToken: "fixture-only" } } };
+      },
+    },
+  });
+  await app.type("id:server", "https://chat.example.org/tenant");
+  await app.press("id:check-sso");
+  await app.waitFor("id:sso-company");
+  await app.press("id:sso-company");
+  expect(app.openedUrls()).toEqual(["https://chat.example.org/tenant/oauth/company?loginClient=desktop"]);
+  const link = "rocketchat://auth?host=https%3A%2F%2Fchat.example.org&token=callback-test&userId=me";
+  for (const invalid of [
+    link.replace(".org", ".org%2Fother"),
+    link.replace("chat.example.org", "wrong.test"),
+    link + "&userId=me",
+    link + "&type=saml",
+  ])
+    await app.openWithUrl(invalid);
+  expect(sent).toHaveLength(0);
+  await app.openWithUrl(link);
+  await app.waitFor("id:sso-code");
+  await app.openWithUrl(link);
+  expect(sent).toHaveLength(1);
+  await app.type("id:sso-code", "one-time-backup");
+  await app.press("id:sso-verify");
+  await app.waitFor("id:sso-account");
+  expect(sent).toEqual([
+    { resume: "callback-test" },
+    { totp: { login: { resume: "callback-test" }, code: "one-time-backup" } },
+  ]);
+  expect(app.shows("id:composer")).toBe(false);
+  await app.press("id:sso-continue");
+  await app.waitFor("id:composer");
+  expect(JSON.stringify(app.storage())).not.toContain("callback-test");
+  expect(JSON.stringify(app.storage())).not.toContain("one-time-backup");
+});
+test("enterprise login cancels SAML callbacks and keeps CAS separate from OAuth", async () => {
+  const sent: unknown[] = [];
+  const app = await desktop({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "settings.oauth"]: {
+        body: {
+          services: [
+            { service: "saml", clientConfig: { provider: "staff" } },
+            { service: "cas", login_url: "https://cas.example.org/enter" },
+          ],
+        },
+      },
+      ["POST " + v1 + "login"]: (req) => {
+        sent.push(JSON.parse(req.body!));
+        return routes["POST " + v1 + "login"];
+      },
+    },
+  });
+  await app.type("id:server", "https://chat.example.org/tenant");
+  await app.press("id:check-sso");
+  await app.waitFor("id:sso-saml");
+  await app.press("id:sso-saml");
+  expect(app.openedUrls()[0]).toContain("/tenant/_saml/authorize/staff/id-");
+  const result = "rocketchat://auth?type=saml&host=chat.example.org&credentialToken=id-test";
+  await app.press("id:sso-cancel");
+  await app.openWithUrl(result);
+  expect(sent).toHaveLength(0);
+  await app.press("id:sso-cas");
+  const url = new URL(app.openedUrls()[1]);
+  const service = url.searchParams.get("service")!;
+  expect(service).toContain("https://chat.example.org/tenant/_cas/");
+  await app.press("id:sso-cas-done");
+  await app.waitFor("id:sso-account");
+  expect(sent[0]).toEqual({ cas: { credentialToken: service.split("/").pop() } });
+  await app.press("id:sso-cancel");
+  await app.press("id:sso-saml");
+  await app.openWithUrl(result);
+  await app.waitFor("id:sso-account");
+  expect(sent[1]).toEqual({ saml: true, credentialToken: "id-test" });
+  await app.press("id:sso-continue");
+  await app.waitFor("text:Welcome");
+});
+test("enterprise login refuses a mismatched account before loading any private data", async () => {
+  const app = await desktop({
+    clock: {},
+    network: { ...routes, [v1 + "settings.oauth"]: { body: { services: [{ name: "github" }] } } },
+  });
+  await app.type("id:server", "https://chat.example.org/tenant");
+  await app.press("id:check-sso");
+  await app.waitFor("id:sso-github");
+  await app.press("id:sso-github");
+  await app.openWithUrl("rocketchat://auth?host=chat.example.org&token=not-mine&userId=someone");
+  await app.waitFor("text:" + zh.error.account);
+  expect(app.requests().some((r) => r.url === v1 + "me")).toBe(false);
+  expect(app.storage().sessions).toBe(undefined);
+  await app.wait(300001);
+  expect(app.shows("id:sso-dialog")).toBe(false);
+});
+test("enterprise room approval waits for membership, suppresses preview and allows reapplying", async () => {
+  let attempts = 0;
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "directory?*"]: { body: { result: [{ _id: "limited", name: "Restricted", t: "c" }] } },
+      [v1 + "rooms.get"]: () => ({
+        body: {
+          update: [
+            { _id: "one", name: "Lobby", t: "c" },
+            { _id: "limited", name: "Restricted", t: "c" },
+          ],
+        },
+      }),
+      [v1 + "subscriptions.get"]: () => ({
+        body: { update: [{ rid: "one" }, { rid: "limited", status: attempts === 3 ? "JOINED" : "PENDING" }] },
+      }),
+      ["POST " + v1 + "channels.join"]: () =>
+        ++attempts === 2
+          ? { status: 403, body: { errorType: "error-join-request-denied" } }
+          : { body: { channel: { _id: "limited" } } },
+    },
+  });
+  await app.press("id:new-room");
+  await app.press("id:create-new-browse");
+  await app.waitFor("id:join-limited");
+  expect(app.shows("id:preview-limited")).toBe(false);
+  await app.press("id:join-limited");
+  await app.waitFor("text:" + zh.error.pendingRoom);
+  await app.press("id:join-limited");
+  await app.waitFor("text:" + zh.error.joinDenied);
+  expect(app.requests().some((r) => r.url.includes("roomId=limited"))).toBe(false);
+  await app.press("id:join-limited");
+  await app.waitFor("id:room-limited");
+  expect(attempts).toBe(3);
+});
+
+test("native tools keep location opt-in and external applications confirmable per account", async () => {
+  const messages: unknown[] = [];
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      ["POST " + v1 + "chat.sendMessage"]: (req) => {
+        const { message } = JSON.parse(req.body!);
+        messages.push(message);
+        return { body: { message: { ...message, ts: 320, u: user, _id: "pin" } } };
+      },
+    },
+  });
+  await app.type("id:composer", "still editing");
+  await app.press("id:capture-options");
+  await app.press("id:capture-location");
+  await app.type("id:location-lat", "99");
+  await app.type("id:location-lon", "116");
+  expect(app.enabled("id:location-send")).toBe(false);
+  await app.press("id:capture-cancel");
+  expect(messages).toHaveLength(0);
+  await app.press("id:capture-options");
+  await app.press("id:capture-location");
+  await app.type("id:location-lat", "39.9");
+  await app.type("id:location-lon", "116.1");
+  await app.press("id:location-send");
+  await app.waitFor("id:message-pin");
+  expect(messages).toEqual([{ rid: "one", location: { type: "Point", coordinates: [116.1, 39.9] } }]);
+  expect(app.value("id:composer")).toBe("still editing");
+  const link = "text:geo:39.9,116.1";
+  await app.press(link);
+  await app.waitFor("id:link-confirm");
+  await app.press("id:external-cancel");
+  expect(app.openedUrls()).toEqual([]);
+  await app.press(link);
+  await app.press("id:external-remember");
+  await app.press("id:external-proceed");
+  await app.waitUntil(() => !app.shows("id:link-confirm"));
+  await app.press(link);
+  expect(app.openedUrls()).toEqual(["geo:39.9,116.1", "geo:39.9,116.1"]);
+  await preferences(app);
+  await app.press("id:external-forget");
+  await app.keyboard.press("Escape");
+  await app.press(link);
+  await app.waitFor("id:link-confirm");
+});
+test("native tools show call history for the active identity, filter missed calls and prefill without dialing", async () => {
+  const record = {
+    _id: "record",
+    uid: "me",
+    direction: "inbound",
+    state: "not-answered",
+    contactExtension: "+44201000",
+    duration: 0,
+    ts: "2026-01-10T10:10:30.000Z",
+  };
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "call-history.list?*"]: { body: { items: [record], total: 1 } },
+      [v1 + "call-history.info?*"]: { body: { item: record } },
+    },
+  });
+  await preferences(app);
+  await app.type("id:settings-search", "通话记录");
+  await app.press("id:phone-enable");
+  await app.press("id:call-history");
+  await app.waitFor("id:call-record");
+  await app.press("id:calls-missed");
+  await app.waitFor("id:call-record");
+  expect(
+    app.requests().some((r) => r.url.includes("state=not-answered") && r.url.includes("direction=inbound")),
+  ).toBe(true);
+  await app.press("id:call-record");
+  await app.waitFor("id:call-dial");
+  await app.press("id:call-dial");
+  await app.waitFor("id:phone-number");
+  expect(app.value("id:phone-number")).toBe("+44201000");
+  expect(app.openedUrls()).toEqual([]);
+});
+async function editPrivateAccess(revoke: boolean) {
+  const grants = ["edit-room-abac-attributes"];
+  let removed = false,
+    interrupted = false,
+    recovered = false,
+    changes = 0;
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "me"]: { body: { ...user, roles: ["operator"] } },
+      [v1 + "permissions.listAll"]: { body: { update: grants.map((_id) => ({ _id, roles: ["operator"] })) } },
+      [v1 + "settings.public?*"]: { body: { settings: [{ _id: "ABAC_Enabled", value: true }] } },
+      [v1 + "rooms.get"]: () => {
+        if (changes && !revoke && !interrupted) {
+          interrupted = true;
+          return { status: 503, body: { success: false } };
+        }
+        if (interrupted) recovered = true;
+        return {
+          body: {
+            update: removed
+              ? []
+              : [
+                  {
+                    _id: "one",
+                    name: "Classified",
+                    t: "p",
+                    abacAttributes: [{ key: "area", values: changes ? ["A", "B"] : ["A"] }],
+                  },
+                ],
+          },
+        };
+      },
+      [v1 + "subscriptions.get"]: () => ({ body: { update: removed ? [] : [{ rid: "one" }] } }),
+      [v1 + "abac/attributes.listAssignable?rid=one"]: {
+        body: { attributes: [{ key: "area", values: ["A", "B"] }], requiredKeys: ["area"] },
+      },
+      ["POST " + v1 + "abac/rooms.evaluateMembership"]: {
+        body: {
+          checked: 1,
+          count: 1,
+          editor: revoke ? "nonCompliant" : "compliant",
+          members: [{ _id: "me", name: "Editor", verdict: revoke ? "nonCompliant" : "compliant" }],
+        },
+      },
+      ["POST " + v1 + "abac/rooms/one/attributes"]: (req) => {
+        expect(JSON.parse(req.body!)).toEqual({ attributes: { area: ["A", "B"] } });
+        removed = revoke;
+        changes++;
+        return { body: { success: true } };
+      },
+    },
+  });
+  await app.waitFor("text:Welcome");
+  await app.type("id:composer", "keep this draft");
+  await app.press("id:room-more");
+  await app.press("id:room-settings");
+  await app.waitFor("id:access-room-one");
+  await app.press("id:access-room-one");
+  await app.waitFor("id:access-value-area-B");
+  expect(app.enabled("id:access-review")).toBe(false);
+  await app.press("id:access-value-area-B");
+  await app.press("id:access-review");
+  await app.waitFor("id:access-apply");
+  expect(app.texts().includes(zh.access.self)).toBe(revoke);
+  expect(changes).toBe(0);
+  await app.press("id:access-apply");
+  if (revoke) await app.waitUntil(() => !app.shows("id:room-one"));
+  else {
+    await app.waitUntil(() => interrupted);
+    await app.clock!.runFor(1000);
+    await app.waitUntil(() => recovered);
+  }
+  expect(changes).toBe(1);
+  return app;
+}
+test("native tools recheck member access after a private room attribute edit and purge revoked history", async () => {
+  const app = await editPrivateAccess(true);
+  expect(app.texts()).not.toContain("Welcome");
+});
+test("native tools keep the draft when the membership refresh fails after an access edit", async () => {
+  const app = await editPrivateAccess(false);
+  expect(app.shows("id:room-one")).toBe(true);
+  expect(app.value("id:composer")).toBe("keep this draft");
+});
+test("native tools manage attribute definitions with scope and license checks", async () => {
+  const admin = { ...user, roles: ["operator"] };
+  let attempts = 0;
+  const gates = [
+    "view-privileged-setting",
+    "abac-management",
+    "manage-abac-admin-room-attributes",
+    "manage-abac-admin-rooms",
+  ];
+  const network: NonNullable<OpenOptions["network"]> = {
+    ...routes,
+    [v1 + "me"]: { body: admin },
+    [v1 + "permissions.listAll"]: { body: { update: gates.map((_id) => ({ _id, roles: ["operator"] })) } },
+    [v1 + "settings.public?*"]: { body: { settings: [{ _id: "ABAC_Enabled", value: true }] } },
+    [v1 + "licenses.info"]: { body: { license: { activeModules: ["abac"] } } },
+    [v1 + "abac/attributes?*"]: {
+      body: { total: 1, attributes: [{ _id: "a1", key: "site", values: ["A", "B"] }] },
+    },
+    [v1 + "abac/rooms?*"]: {
+      body: { total: 1, rooms: [{ _id: "private", name: "Private", abacAttributesRedacted: true }] },
+    },
+    [v1 + "abac/attributes/a1"]: { body: { _id: "a1", key: "site", values: ["A", "B"] } },
+    [v1 + "abac/attributes/site/is-in-use"]: { body: { inUse: true } },
+    ["PUT " + v1 + "abac/attributes/a1"]: () => {
+      attempts++;
+      return { body: { success: true } };
+    },
+  };
+  const app = await signedIn({ clock: {}, network });
+  await preferences(app);
+  await app.press("id:settings-admin");
+  await app.waitFor("id:admin-access");
+  await app.press("id:admin-access");
+  await app.waitFor("id:attribute-edit-a1");
+  await app.press("id:attribute-edit-a1");
+  await app.clear("id:attribute-values");
+  await app.type("id:attribute-values", "B");
+  await app.press("id:attribute-save");
+  await app.press("id:attribute-confirm");
+  await app.waitFor("text:" + zh.error.attributeUsed);
+  expect(attempts).toBe(0);
+  await app.press("id:attribute-scope-a1");
+  await app.waitFor("text:Private");
+  expect(app.shows("id:access-room-private")).toBe(false);
+  expect(app.shows("id:admin-privacy")).toBe(false);
+  const basic = await signedIn({
+    clock: {},
+    network: { ...network, [v1 + "licenses.info"]: { body: { license: { activeModules: [] } } } },
+  });
+  await preferences(basic);
+  await basic.press("id:settings-admin");
+  await basic.waitFor("id:admin-ai");
+  expect(basic.shows("id:admin-access")).toBe(false);
+});
+
+test("native tools resume the deployment wizard, review before saving, and hide it after completion", async () => {
+  const fields = [
+    { _id: "Site_Name", value: "Example" },
+    { _id: "Organization_Name", value: "Company" },
+    { _id: "Size", value: "0", values: [{ key: "0" }, { key: "1" }] },
+  ];
+  let status = "in_progress";
+  const writes: unknown[] = [];
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "me"]: { body: { ...user, roles: ["admin"] } },
+      [v1 + "settings.public?*"]: () => ({
+        body: { settings: [{ _id: "Show_Setup_Wizard", value: status }] },
+      }),
+      [v1 + "setupWizard.parameters"]: () => ({
+        body: { settings: fields, success: true, serverAlreadyRegistered: false },
+      }),
+      ["POST " + v1 + "settings"]: (req) => {
+        const changes = JSON.parse(req.body!).settings;
+        writes.push(changes);
+        for (const edit of changes) {
+          if (edit._id === "Show_Setup_Wizard") status = edit.value;
+          else fields.find((f) => f._id === edit._id)!.value = edit.value;
+        }
+        return { body: { success: true } };
+      },
+    },
+  });
+  await app.waitFor("id:continue-deployment");
+  await app.press("id:continue-deployment");
+  await app.waitFor("id:setup-Site_Name");
+  await app.clear("id:setup-Site_Name");
+  await app.type("id:setup-Site_Name", "New site");
+  await app.press("id:setup-next");
+  await app.press("id:setup-back");
+  expect(app.value("id:setup-Site_Name")).toBe("New site");
+  expect(writes).toHaveLength(0);
+  await app.press("id:setup-next");
+  await app.press("id:setup-save");
+  await app.waitFor("id:setup-Site_Name");
+  expect(app.value("id:setup-Site_Name")).toBe("New site");
+  await app.press("id:setup-next");
+  await app.press("id:setup-finish");
+  await app.waitUntil(() => !app.shows("id:admin-setup"));
+  expect(writes).toEqual([
+    [{ _id: "Site_Name", value: "New site" }],
+    [{ _id: "Show_Setup_Wizard", value: "completed" }],
+  ]);
+});
+test("native tools keep server identity options private and correctly prefer LDAP over legacy Crowd", async () => {
+  for (const ldap of [true, false]) {
+    let payload: unknown;
+    const app = await desktop({
+      clock: {},
+      network: {
+        ...routes,
+        [v1 + "settings.public?*"]: {
+          body: {
+            settings: [
+              { _id: "LDAP_Enable", value: ldap },
+              { _id: "CROWD_Enable", value: true },
+            ],
+          },
+        },
+        [v1 + "settings.oauth"]: {
+          body: { services: [{ service: ldap ? "ldap" : "crowd", secret: "unused" }] },
+        },
+        ["POST " + v1 + "login"]: (req) => {
+          payload = JSON.parse(req.body!);
+          return routes["POST " + v1 + "login"];
+        },
+      },
+    });
+    await app.type("id:server", "https://chat.example.org/tenant");
+    await app.press("id:check-sso");
+    await app.waitFor("id:sso-providers");
+    await app.type("id:username", "someone");
+    await app.type("id:password", "fixture-password");
+    await app.press("id:connect");
+    await app.waitFor("id:composer");
+    expect(payload).toEqual(
+      ldap
+        ? { ldap: true, username: "someone", ldapPass: "fixture-password", ldapOptions: {} }
+        : { crowd: true, username: "someone", crowdPassword: "fixture-password" },
+    );
+    expect(JSON.stringify(app.storage())).not.toContain("fixture-password");
+  }
+});
+test("native tools reject a duplicate first administrator when deployment changes during registration", async () => {
+  let wizard = "pending";
+  const app = await desktop({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "settings.public?*"]: () => ({
+        body: { settings: [{ _id: "Show_Setup_Wizard", value: wizard }] },
+      }),
+      [v1 + "settings.oauth"]: { body: { services: [] } },
+    },
+  });
+  await app.type("id:server", "https://chat.example.org/tenant");
+  await app.press("id:check-sso");
+  await app.waitFor("id:setup-first");
+  await app.press("id:setup-first");
+  await app.type("id:register-name", "Admin");
+  await app.type("id:username", "tester");
+  await app.type("id:register-email", "admin@example.org");
+  await app.type("id:password", "local-only");
+  wizard = "in_progress";
+  await app.press("id:register-submit");
+  await app.waitFor("text:" + zh.error.staleSetup);
+  expect(app.requests().some((r) => r.url.includes("users.register"))).toBe(false);
 });

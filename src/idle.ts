@@ -1,3 +1,4 @@
+import process, { type ChildProcess } from "process";
 import { managed, readPreference, savePreference } from "./preferences";
 import { cleanup, signal, type Accessor } from "nsh";
 import type { Presence } from "./protocol";
@@ -26,6 +27,8 @@ export class IdleTracker {
   private readonly autoAway = new Set<string>();
   private minutes: AutoAwayMinutes;
   private checking = false;
+  private readonly locks = new Set<string>();
+  private readonly sending = new Set<string>();
 
   constructor(
     private readonly spaces: () => readonly IdleWorkspace[],
@@ -43,6 +46,7 @@ export class IdleTracker {
   setMinutes(next: AutoAwayMinutes) {
     this.minutes = next;
     if (next === 0) {
+      this.locks.clear();
       void this.restoreAll();
     } else {
       this.lastActivity = this.now();
@@ -59,31 +63,46 @@ export class IdleTracker {
     return this.autoAway.has(workspaceKey);
   }
 
+  async systemEvent(source: string, active: boolean) {
+    if (active) {
+      this.locks.add(source);
+      await this.check();
+    } else if (this.locks.delete(source) && !this.locks.size) {
+      this.lastActivity = this.now();
+      await this.restoreAll();
+    }
+  }
+  private due() {
+    return (
+      this.minutes > 0 && (this.locks.size > 0 || this.now() - this.lastActivity >= this.minutes * 60000)
+    );
+  }
   touch() {
+    if (this.locks.size) return;
     this.lastActivity = this.now();
     if (this.autoAway.size > 0) void this.restoreAll();
   }
 
   async check() {
     if (this.checking) return;
-    const limit = this.minutes;
-    if (limit <= 0) return;
-    if (this.now() - this.lastActivity < limit * 60_000) return;
+    if (!this.due()) return;
     this.checking = true;
     try {
       for (const w of this.spaces()) {
-        if (this.now() - this.lastActivity < this.minutes * 60_000 || this.minutes <= 0) break;
+        if (!this.due()) break;
         if (this.autoAway.has(w.key)) continue;
         // Only transition workspaces currently "online". Preserve manual away, busy, offline.
         if (w.presence() !== "online" || !w.canSetStatus("away")) continue;
         this.autoAway.add(w.key);
+        this.sending.add(w.key);
         const ok = await w.changeStatus({ status: "away" }, true).catch(() => false);
+        this.sending.delete(w.key);
         if (!ok) {
           this.autoAway.delete(w.key);
           continue;
         }
         // If user became active while the away request was in flight, restore immediately.
-        if (this.minutes <= 0 || this.now() - this.lastActivity < this.minutes * 60_000) {
+        if (!this.due()) {
           await this.restoreAll();
           break;
         }
@@ -94,8 +113,8 @@ export class IdleTracker {
   }
 
   async restoreAll() {
-    const keys = [...this.autoAway];
-    this.autoAway.clear();
+    const keys = [...this.autoAway].filter((key) => !this.sending.has(key));
+    for (const key of keys) this.autoAway.delete(key);
     if (!keys.length) return;
     const byKey = new Map(this.spaces().map((w) => [w.key, w]));
     for (const key of keys) {
@@ -106,9 +125,60 @@ export class IdleTracker {
   }
 }
 
+export function systemState(line: string, member: "ActiveChanged" | "PrepareForSleep") {
+  const result = /\.(ActiveChanged|PrepareForSleep) \((true|false),?\)/.exec(line);
+  return result && result[1] === member ? result[2] === "true" : undefined;
+}
+function watchSystem(tracker: IdleTracker) {
+  const monitors: ChildProcess[] = [];
+  if (process.platform === "linux" && process.dataDir && process.env.DBUS_SESSION_BUS_ADDRESS) {
+    for (const [bus, service, member] of [
+      ["--session", "org.freedesktop.ScreenSaver", "ActiveChanged"],
+      ["--session", "org.gnome.ScreenSaver", "ActiveChanged"],
+      ["--system", "org.freedesktop.login1", "PrepareForSleep"],
+    ] as const) {
+      try {
+        const child = process.spawn(
+          "/usr/bin/gdbus",
+          [
+            "monitor",
+            bus,
+            "--dest",
+            service,
+            ...(bus === "--system" ? ["--object-path", "/org/freedesktop/login1"] : []),
+          ],
+          { lines: true },
+        );
+        monitors.push(child);
+        child.on("stdout", (line) => {
+          const active = systemState(line, member);
+          if (active !== undefined) void tracker.systemEvent(service, active);
+        });
+      } catch {
+        /* Desktop without a D-Bus session. Idle and wake detection still work. */
+      }
+    }
+  }
+  return () => {
+    for (const child of monitors) {
+      child.kill();
+      child.dispose();
+    }
+    monitors.length = 0;
+  };
+}
+
 export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
   const minutes = signal<AutoAwayMinutes>(5);
   const tracker = new IdleTracker(() => spaces(), 5);
+  let stopWatching: (() => void) | undefined;
+  function watch(value: AutoAwayMinutes) {
+    if (value) stopWatching ??= watchSystem(tracker);
+    else {
+      stopWatching?.();
+      stopWatching = undefined;
+    }
+  }
   let alive = true;
   let picked = false;
 
@@ -119,7 +189,10 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
       minutes.set(saved);
       tracker.setMinutes(saved);
     })
-    .catch(() => {});
+    .catch(() => {})
+    .finally(() => {
+      if (alive) watch(minutes());
+    });
 
   const timer = setInterval(() => {
     if (alive) void tracker.check();
@@ -127,6 +200,8 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
 
   function stop() {
     alive = false;
+    stopWatching?.();
+    stopWatching = undefined;
     clearInterval(timer);
   }
   cleanup(stop);
@@ -136,6 +211,7 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
     picked = true;
     minutes.set(next);
     tracker.setMinutes(next);
+    watch(next);
     savePreference(STORAGE_KEY, String(next));
   }
 
@@ -145,6 +221,7 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
     setMinutes,
     touch: () => tracker.touch(),
     onWake: () => {
+      void tracker.systemEvent("org.freedesktop.login1", false);
       tracker.touch();
       void tracker.check();
     },

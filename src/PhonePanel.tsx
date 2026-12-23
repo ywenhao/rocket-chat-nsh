@@ -1,7 +1,10 @@
 import { Clipboard, openUrl, signal, View, Text, Scroll, windowSize, type ViewRef } from "nsh";
 import { Dialog } from "nsh/base";
 import { t } from "nsh/i18n";
-import { row, body, card, note, Field } from "./ManagementControls";
+import { localStamp } from "./language";
+import { UserCardDialog } from "./RoomPanels";
+import type { CallRecord, CallFilter } from "./protocol";
+import { row, body, card, note, Field, Feedback, useTask } from "./ManagementControls";
 import { useDismiss, useMountDismiss } from "./overlay";
 import {
   associations,
@@ -312,5 +315,148 @@ export function PhoneDialog(p: { phone: Phone }) {
         <Action id="phone-cancel" label={t("message.cancel")} action={phone.cancel} />
       </Scroll>
     </Dialog>
+  );
+}
+
+export function CallHistory(p: { w: Workspace; phone: Phone }) {
+  const filter = signal<CallFilter>("all"),
+    items = signal<CallRecord[]>([]),
+    selected = signal<CallRecord | null>(null);
+  const visible = signal(false),
+    total = signal(0),
+    task = useTask(),
+    contact = signal("");
+  const name = (e: CallRecord) =>
+    e.contactName || e.contactUsername || e.externalContactName || e.contactExtension || t("calls.unknown");
+  function load(next: CallFilter, append = false) {
+    selected.set(null);
+    filter.set(next);
+    if (!append) {
+      items.set([]);
+      total.set(0);
+    }
+    void task.run(
+      (signal) => p.w.client.callHistory(next, items().length, signal),
+      (result) => {
+        total.set(result.items.length ? result.total : items().length);
+        items.update((old) => [...old, ...result.items]);
+      },
+    );
+  }
+  function showContact(item: CallRecord) {
+    if (item.contactUsername) contact.set(item.contactUsername);
+    else if (item.contactId)
+      void task.run(
+        () => p.w.client.userInfo(item.contactId!, true),
+        (user) => {
+          if (user.id === item.contactId) contact.set(user.username);
+        },
+      );
+  }
+  return (
+    <View style={{ gap: 8 }}>
+      <View style={row}>
+        <Action
+          id="call-history"
+          label={t("calls.title")}
+          primary={visible()}
+          action={() => {
+            visible.set(!visible());
+            if (visible()) load("all");
+            else {
+              task.clear();
+              items.set([]);
+              selected.set(null);
+              contact.set("");
+            }
+          }}
+        />
+      </View>
+      <If when={visible()}>
+        <View style={row}>
+          <Each of={["all", "inbound", "outbound", "missed"] as const}>
+            {(kind) => (
+              <Action
+                id={"calls-" + kind()}
+                primary={filter() === kind()}
+                label={t(`calls.${kind()}`)}
+                action={() => load(kind())}
+              />
+            )}
+          </Each>
+        </View>
+        <Feedback task={task} empty={!items().length} />
+        <If
+          when={selected()}
+          else={
+            <>
+              <Each of={items()} key={(e) => e._id}>
+                {(item) => (
+                  <View
+                    testID={"call-" + item()._id}
+                    style={{ ...card(), cursor: "pointer" }}
+                    role="button"
+                    onPress={() =>
+                      void task.run(
+                        (signal) => p.w.client.callRecord(item()._id, signal),
+                        (value) => selected.set(value),
+                      )
+                    }
+                  >
+                    <Text style={body()}>{name(item()) + " · " + t(`calls.${item().direction}`)}</Text>
+                    <Text style={note()}>{localStamp(item().ts) + " · " + t(`calls.${item().state}`)}</Text>
+                  </View>
+                )}
+              </Each>
+              <If when={items().length < total()}>
+                <Action
+                  id="calls-more"
+                  label={t("room.loadMore")}
+                  disabled={task.busy()}
+                  action={() => load(filter(), true)}
+                />
+              </If>
+            </>
+          }
+        >
+          {(item) => (
+            <View style={card()}>
+              <Text style={body()}>{name(item()) + " · " + t(`calls.${item().state}`)}</Text>
+              <Text style={note()}>
+                {localStamp(item().ts) +
+                  " · " +
+                  t("calls.duration", { seconds: Math.max(0, item().duration || 0) })}
+              </Text>
+              <Text style={body()}>{item().contactExtension || item().contactUsername || ""}</Text>
+              <View style={row}>
+                <Action
+                  id="call-back"
+                  label={t("login.back")}
+                  action={() => {
+                    task.clear();
+                    selected.set(null);
+                  }}
+                />
+                <If when={item().contactUsername || item().contactId}>
+                  <Action id="call-contact" label={t("calls.contact")} action={() => showContact(item())} />
+                </If>
+                <Action
+                  id="call-dial"
+                  disabled={!p.phone.enabled()}
+                  label={t("phone.open")}
+                  action={() => {
+                    const number = parsePhoneLink("tel:" + (item().contactExtension ?? ""))?.number ?? "";
+                    p.phone.start({ number, rawUri: "" }, p.w);
+                  }}
+                />
+              </View>
+            </View>
+          )}
+        </If>
+        <If when={contact()}>
+          <UserCardDialog w={p.w} username={contact()} close={() => contact.set("")} />
+        </If>
+      </If>
+    </View>
   );
 }

@@ -1,0 +1,213 @@
+import { test, expect } from "nsh/test";
+import { AccessApi, assignment, permitted, validAttribute } from "./src/access";
+import { RoomActivity } from "./src/activity";
+import { MediaUse, coordinates, captureOptions, defaults, validDevice } from "./src/devices";
+import { IdleTracker, systemState } from "./src/idle";
+import { sanitizeLogText } from "./src/logger";
+import type { Request } from "./src/management";
+import { locationText, roomIndex, reason, type Presence } from "./src/protocol";
+import { appLink, displayMessage } from "./src/richText";
+import { passwordPayload, loginPayload, parseAuthReturn, loginPage } from "./src/sso";
+import { fileValidator, uploadStream } from "./src/transfers";
+import { setupData } from "./src/SetupPanel";
+
+test("trusted login origin and path, challenge payloads and private callback diagnostics", () => {
+  const base = "https://host.example:8800/team";
+  const raw = "rocketchat://auth?type=saml&host=host.example:8800/team&credentialToken=single%2Fvalue";
+  expect(parseAuthReturn(raw, base, "saml")).toEqual({ kind: "saml", token: "single/value" });
+  for (const url of [
+    raw + "&token=extra",
+    raw + "&host=host.example",
+    raw.replace("8800", "8801"),
+    raw.replace("/team", "/foo"),
+    raw.replace("rocketchat:", "https:"),
+    raw + "#part",
+    raw.replace("single", "%0D"),
+  ])
+    expect(parseAuthReturn(url, base)).toBe(undefined);
+  expect(parseAuthReturn(raw, base, "google")).toBe(undefined);
+  expect(sanitizeLogText(raw)).not.toContain("single");
+  expect(passwordPayload("user", "test", undefined, "ldap")).toEqual({
+    ldap: true,
+    username: "user",
+    ldapPass: "test",
+    ldapOptions: {},
+  });
+  expect(passwordPayload("user", "test", "123", "crowd")).toEqual({
+    totp: { code: "123", login: { crowd: true, username: "user", crowdPassword: "test" } },
+  });
+  expect(loginPayload({ kind: "saml", token: "ticket" }, "123")).toEqual({
+    totp: { code: "123", login: { saml: true, credentialToken: "ticket" } },
+  });
+  expect(loginPage(base, { name: "saml", label: "Login", provider: "tenant" }).url).toContain(
+    "/team/_saml/authorize/tenant/",
+  );
+  expect(loginPage(base).url).toBe(base + "/login?loginClient=desktop");
+});
+test("untrusted schemes and encoded line breaks are never forwarded, locations use GeoJSON order", () => {
+  for (const raw of [
+    "file:///bad",
+    "javascript:1",
+    "data:text/plain,test",
+    "mailto:a@b.c?subject=one%0d%0atwo",
+    "mailto:a@b.c?attachment=/tmp",
+    "sms:--dial",
+    "geo:foo",
+    "xmpp://a@b",
+  ])
+    expect(appLink(raw)).toBe(undefined);
+  for (const raw of [
+    "mailto:contact@example.org",
+    "geo:35.6,98",
+    "sms:+12025550100",
+    "xmpp:demo@example.org",
+  ])
+    expect(appLink(raw)).toBe(raw);
+  expect(coordinates("30.125", "-123.4")).toEqual([-123.4, 30.125]);
+  for (const lat of ["", "nan", "-91", "1e8", "90.1"]) expect(coordinates(lat, "42")).toBe(null);
+  expect(coordinates("15", "181")).toBe(null);
+  const display = locationText({ type: "Point", coordinates: [-123.4, 30.125] });
+  expect(JSON.stringify(displayMessage(display))).toContain('"url":"geo:30.125,-123.4"');
+  expect(locationText({ type: "Point", coordinates: [300, 1] })).toBe("");
+});
+test("media activity holds each recording independently and drops all timers when a room closes", () => {
+  const media = new MediaUse();
+  const release = media.begin(["microphone", "camera"]),
+    stop = media.begin(["screen", "microphone"]);
+  expect(media.active()).toEqual(["microphone", "camera", "screen"]);
+  release();
+  release();
+  expect(media.active()).toEqual(["microphone", "screen"]);
+  stop();
+  expect(media.active()).toEqual([]);
+  const sent: string[][] = [];
+  const activity = new RoomActivity((rid, actions) => sent.push([rid, ...actions]));
+  activity.startUpload("one");
+  activity.startRecording("one");
+  activity.typing("one");
+  activity.finishRecording("one");
+  activity.close();
+  expect(sent).toEqual([
+    ["one", "user-uploading"],
+    ["one", "user-recording", "user-uploading"],
+    ["one", "user-uploading"],
+    ["one"],
+  ]);
+  expect(validDevice("microphone", "-bad")).toBe(false);
+  expect(validDevice("microphone", "source.monitor")).toBe(false);
+  expect(validDevice("camera", "../../video0")).toBe(false);
+  expect(captureOptions("audio", defaults, "x.wav")).not.toContain("v4l2");
+  expect(captureOptions("video", { ...defaults, camera: "video2" }, "x.webm")).toContain("/dev/video2");
+});
+test("desktop lock and suspend overlap, preserve manual status and release delayed away requests", async () => {
+  let presence: Presence = "online";
+  const calls: Presence[] = [];
+  let finish!: () => void;
+  const tracker = new IdleTracker(
+    () => [
+      {
+        key: "one",
+        presence: () => presence,
+        canSetStatus: () => true,
+        changeStatus: async (change) => {
+          calls.push(change.status);
+          if (calls.length === 1)
+            await new Promise<void>((r) => {
+              finish = r;
+            });
+          presence = change.status;
+          return true;
+        },
+      },
+    ],
+    5,
+    () => 500,
+  );
+  expect(
+    systemState("/ScreenSaver: org.freedesktop.ScreenSaver.ActiveChanged (true,)", "ActiveChanged"),
+  ).toBe(true);
+  expect(systemState("org.freedesktop.login1.Manager.PrepareForSleep (false,)", "PrepareForSleep")).toBe(
+    false,
+  );
+  expect(systemState("unrelated (true,)", "ActiveChanged")).toBe(undefined);
+  const first = tracker.systemEvent("desktop", true);
+  await tracker.systemEvent("desktop", false);
+  finish();
+  await first;
+  expect(calls).toEqual(["away", "online"]);
+  await tracker.systemEvent("desktop", true);
+  await tracker.systemEvent("suspend", true);
+  await tracker.systemEvent("suspend", false);
+  tracker.touch();
+  expect(calls).toHaveLength(3);
+  tracker.noteManualStatus("one");
+  presence = "busy";
+  await tracker.systemEvent("desktop", false);
+  expect(calls).toHaveLength(3);
+  tracker.setMinutes(0);
+  presence = "online";
+  await tracker.systemEvent("desktop", true);
+  expect(calls).toHaveLength(3);
+});
+test("multipart uploads emit byte-based progress but never claim server confirmation", async () => {
+  const p: number[] = [];
+  const file = new File([new Uint8Array(151000)], 'quoted".txt', { type: "text/plain" });
+  const { body, type } = uploadStream(file, (v) => p.push(v));
+  const all = await new Response(body).bytes();
+  const text = new TextDecoder().decode(all);
+  expect(text).toContain('filename="quoted%22.txt"');
+  expect(text.endsWith("--" + type.split("=")[1] + "--\r\n")).toBe(true);
+  expect(p).toEqual([0, 43, 86, 99]);
+  const headers = new Headers({ ETag: 'W/"weak"', "Last-Modified": "Mon, 21 Dec 2026 10:00:00 GMT" });
+  expect(fileValidator(headers)).toBe(headers.get("last-modified"));
+  headers.set("etag", '"strong"');
+  expect(fileValidator(headers)).toBe('"strong"');
+});
+test("room visibility only follows confirmed subscriptions and the wizard rejects stale select values", () => {
+  const status = ["PENDING", "REQUESTED", "DENIED", "REJECTED", "BANNED", "INVITED", "JOINED"];
+  expect(
+    roomIndex(
+      status.map((_id) => ({ _id, t: "c", name: _id })),
+      status.map((s) => ({ rid: s, status: s })),
+    ).map((r) => r.id),
+  ).toEqual(["JOINED"]);
+  const fields = [
+    { _id: "Site_Name", value: "Site" },
+    { _id: "Size", value: "1", values: [{ key: "1" }, { key: "2" }] },
+  ];
+  expect(setupData(fields, { Site_Name: " Site ", Size: "2" })).toEqual([{ _id: "Size", value: "2" }]);
+  expect(setupData(fields, { Site_Name: " Site ", Size: "3" })).toBe(undefined);
+});
+test("access definitions protect in-use values and preview validates room attributes before replacement", async () => {
+  const attrs = [{ key: "region", values: ["west", "east"] }];
+  expect(validAttribute({ key: "__proto__", values: ["x"] })).toBe(false);
+  expect(assignment([...attrs, ...attrs])).toBe(undefined);
+  expect(permitted([], attrs, ["region"])).toBe(false);
+  expect(permitted(attrs, attrs, ["team"])).toBe(false);
+  expect(permitted([{ key: "region", values: ["invalid"] }], attrs, [])).toBe(false);
+  const definition = { ...attrs[0], _id: "def" };
+  const writes: unknown[] = [];
+  const fake: Request = async <T>(url: string, data?: object, _?: AbortSignal, method?: string) => {
+    if (method || data) writes.push([url, data, method]);
+    if (url.endsWith("is-in-use")) return { inUse: true } as T;
+    if (url.startsWith("abac/attributes.list")) return { attributes: attrs, requiredKeys: ["region"] } as T;
+    if (url === "abac/rooms.evaluateMembership")
+      return { count: 1, checked: 1, members: [{ _id: "user", verdict: "nonCompliant" }] } as T;
+    return definition as T;
+  };
+  const api = new AccessApi(fake),
+    signal = new AbortController().signal;
+  for (const remove of [true, false]) {
+    const e = await api
+      .save({ key: "region", values: ["west"] }, definition, remove, signal)
+      .then(() => null, reason);
+    expect(e?.key).toBe("error.attributeUsed");
+  }
+  expect(writes).toEqual([]);
+  expect((await api.preview("a/b", attrs, signal)).members[0].verdict).toBe("nonCompliant");
+  await api.assign("a/b", attrs, signal);
+  expect(writes).toEqual([
+    ["abac/rooms.evaluateMembership", { rid: "a/b", attributes: { region: ["east", "west"] } }, undefined],
+    ["abac/rooms/a%2Fb/attributes", { attributes: { region: ["east", "west"] } }, undefined],
+  ]);
+});

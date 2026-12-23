@@ -268,12 +268,13 @@ export function RoomDialog(p: {
   const loadingPreview = signal(false);
 
   async function openPreview(item: DirectoryRoom) {
-    if (loadingPreview()) return;
+    if (loadingPreview() || p.w.joinRequests().has(item.id) || item.private) return;
     loadingPreview.set(true);
     error.set(null);
     try {
       const messages = await p.w.client.previewPublicChannel(item.id, 12);
-      if (alive) previewRoom.set({ id: item.id, name: item.name, messages });
+      if (alive && !p.w.joinRequests().has(item.id))
+        previewRoom.set({ id: item.id, name: item.name, messages });
     } catch (e) {
       if (alive) error.set(reason(e));
     } finally {
@@ -386,6 +387,7 @@ export function RoomDialog(p: {
     busy.set(true);
     error.set(null);
     try {
+      previewRoom.set(null);
       const id = await p.w.joinChannel(roomId, code);
       if (alive) {
         if (id) p.openRoom(id);
@@ -813,7 +815,18 @@ export function RoomDialog(p: {
                         </Text>
                       </If>
                     </View>
-                    <If when={!joined() && !item().private}>
+                    <If when={!joined() && p.w.joinRequests().get(item().id) === "pending"}>
+                      <Action
+                        id={"check-join-" + item().id}
+                        label={t("rooms.checkJoin")}
+                        disabled={busy()}
+                        action={() => {
+                          error.set(null);
+                          void p.w.refreshRooms();
+                        }}
+                      />
+                    </If>
+                    <If when={!joined() && !item().private && !p.w.joinRequests().has(item().id)}>
                       <Action
                         id={"preview-" + item().id}
                         disabled={loadingPreview()}
@@ -825,7 +838,13 @@ export function RoomDialog(p: {
                       id={(joined() ? "open-" : "join-") + item().id}
                       primary={!joined()}
                       disabled={busy()}
-                      label={t(joined() ? "rooms.open" : "rooms.join")}
+                      label={t(
+                        joined()
+                          ? "rooms.open"
+                          : p.w.joinRequests().has(item().id)
+                            ? "rooms.reapply"
+                            : "rooms.join",
+                      )}
                       action={() => {
                         if (joined()) {
                           p.openRoom(item().id);

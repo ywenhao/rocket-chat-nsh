@@ -1,3 +1,4 @@
+import { MediaUse } from "./devices";
 import { AccountCalendar } from "./calendar";
 import { batch, computed, signal } from "nsh";
 import type { RichNodeJSON } from "nsh/base";
@@ -41,6 +42,7 @@ import {
   reason,
   RequestError,
   workspaceURL,
+  type JoinState,
   type AccountPolicy,
   type CustomEmojiItem,
   type CustomStatusItem,
@@ -119,6 +121,8 @@ function reconcileReceipts(then: Room, live: Room, incoming: Room) {
 
 export class Workspace {
   readonly rooms = signal<Room[]>([]);
+  readonly joinRequests = signal(new Map<string, JoinState>());
+  private joining = new Set<string>();
   readonly selected = signal("");
   readonly mailUnsubscribed = signal("");
   readonly groups = signal<SidebarGroup[]>([]);
@@ -161,6 +165,8 @@ export class Workspace {
   readonly changingStatus = signal(false);
   readonly statusError = signal<Notice | null>(null);
   readonly calendar: AccountCalendar;
+  readonly abacEnabled = signal(false);
+  readonly setupPending = signal(false);
   readonly serverVersion = signal("");
   readonly brandIcon = signal("");
   private iconPath = "";
@@ -203,7 +209,13 @@ export class Workspace {
   readonly file = signal<File | null>(null);
   readonly fileCaption = signal("");
   readonly fileName = signal("");
-  readonly uploading = signal<{ rid: string; index: number; total: number; name: string } | null>(null);
+  readonly uploading = signal<{
+    rid: string;
+    index: number;
+    total: number;
+    name: string;
+    percent?: number;
+  } | null>(null);
   private uploadControllers = new Map<string, AbortController>();
   readonly siteName = signal("");
   readonly autoTranslateEnabled = signal(false);
@@ -219,6 +231,7 @@ export class Workspace {
   readonly threadLoading = signal(false);
   readonly threadHasMore = signal(false);
   readonly threadSending = signal(false);
+  readonly threadProgress = signal<{ tmid: string; percent: number } | null>(null);
   readonly threadList = signal<Message[]>([]);
   readonly threadParticipants = signal<Record<string, { username: string; name: string }>>({});
   private readonly readingThreads = new Set<string>();
@@ -241,6 +254,7 @@ export class Workspace {
   private permissionRequest = 0;
   private cache: WorkspaceCache | null = null;
   private cacheTimer?: number;
+  readonly mediaUse = new MediaUse();
   readonly activity = new RoomActivity((rid, actions) => {
     this.connection?.publishActivity(rid, this.activityName(), actions);
   });
@@ -345,9 +359,29 @@ export class Workspace {
     return this.allowed(permission, undefined, this.isAdmin() && !this.permissions()?.grants?.size);
   }
 
+  accessAdmin(scope: "rooms" | "definitions") {
+    return (
+      this.abacEnabled() &&
+      this.sitePermission("abac-management") &&
+      this.sitePermission(scope === "rooms" ? "manage-abac-admin-rooms" : "manage-abac-admin-room-attributes")
+    );
+  }
+  manageAccess(room: Room) {
+    return (
+      this.abacEnabled() &&
+      room.private &&
+      !room.prid &&
+      !room.federated &&
+      !room.abacAttributesRedacted &&
+      room.section !== "direct" &&
+      (this.accessAdmin("rooms") || this.allowed("edit-room-abac-attributes", room))
+    );
+  }
   canOpenConsole() {
     return (
       this.isLivechatAgent() ||
+      this.accessAdmin("definitions") ||
+      this.accessAdmin("rooms") ||
       [
         "view-statistics",
         "access-permissions",
@@ -575,6 +609,8 @@ export class Workspace {
       this.minimumDesktopVersion.set(info.minimumDesktop);
     }
     if (pub) {
+      this.abacEnabled.set(pub.abac === true);
+      this.setupPending.set(!!pub.setupWizard);
       if (pub.siteName) this.siteName.set(pub.siteName);
       this.autoTranslateEnabled.set(pub.autoTranslateEnabled);
     }
@@ -788,6 +824,20 @@ export class Workspace {
     return canPostInRoom(this.me, room, this.permissions(), this.roomE2EReady(room));
   }
 
+  async shareLocation(rid: string, point: [number, number]) {
+    const room = this.room();
+    if (
+      !room ||
+      room.id !== rid ||
+      room.encrypted ||
+      room.federated ||
+      !this.canPost() ||
+      this.cachedOffline()
+    )
+      throw new RequestError(403, "error.forbidden");
+    const message = await this.client.sendLocation(rid, point);
+    if (!this.disposed && this.selected() === rid && !this.room()?.encrypted) this.receive([message]);
+  }
   canEdit(message: Message) {
     if (
       this.disposed ||
@@ -1303,7 +1353,7 @@ export class Workspace {
       workspace.cachedOffline.set(true);
     } else {
       const [fetchedRooms, fetchedPolicy] = await Promise.all([
-        client.rooms(),
+        client.rooms((states) => workspace.joinRequests.set(states)),
         client.policy().catch(() => ({})), // Older servers may omit public settings.
       ]);
       rooms = fetchedRooms;
@@ -1493,11 +1543,18 @@ export class Workspace {
     return workspace;
   }
 
-  static async open(address: string, user: string, password: string, code?: string, hooks?: WorkspaceHooks) {
+  static async open(
+    address: string,
+    user: string,
+    password: string,
+    code?: string,
+    hooks?: WorkspaceHooks,
+    directory?: "ldap" | "crowd",
+  ) {
     const base = workspaceURL(address);
     const client = new Client(base);
     try {
-      const me = await client.login(user.trim(), password, code, address);
+      const me = await client.login(user.trim(), password, code, address, directory);
       if (!me.profile.username || me.requirePasswordChange) throw new AccountSetupRequired(client, me);
       return await Workspace.connect(client, me, undefined, hooks);
     } catch (error) {
@@ -1997,9 +2054,12 @@ export class Workspace {
   async refreshRooms(forcePresence = false) {
     if (this.disposed || this.status() === "expired") return false;
     const request = ++this.roomRequest;
+    let restrictions = new Map<string, JoinState>();
     const initial = this.rooms();
     try {
-      const rooms = await this.client.rooms();
+      const rooms = await this.client.rooms((states) => {
+        restrictions = states;
+      });
       if (request !== this.roomRequest || this.disposed || this.status() === "expired") return false;
       const previous = this.room();
       const previousRooms = this.rooms();
@@ -2018,6 +2078,9 @@ export class Workspace {
       this.rooms.set(rooms);
       this.updateHistory();
       const roomIds = new Map(rooms.map((room) => [room.id, room]));
+      const waiting = new Map([...this.joinRequests(), ...restrictions]);
+      for (const id of roomIds.keys()) waiting.delete(id);
+      this.joinRequests.set(waiting);
       for (const old of previousRooms) {
         const next = roomIds.get(old.id);
         if (!next) this.purgeRoomLocalState(old.id);
@@ -2669,12 +2732,33 @@ export class Workspace {
   }
 
   async joinChannel(roomId: string, joinCode?: string) {
-    if (this.disposed) return "";
-    const id = await this.client.joinChannel(roomId, joinCode);
-    if (this.disposed) return "";
-    await this.refreshRooms();
-    if (!this.disposed && this.rooms().some((r) => r.id === id)) this.select(id);
-    return id;
+    if (this.disposed || this.joining.has(roomId)) return "";
+    this.joining.add(roomId);
+    try {
+      if (!this.rooms().some((r) => r.id === roomId)) await this.client.joinChannel(roomId, joinCode);
+      if (this.disposed) return "";
+      await this.refreshRooms();
+      if (this.disposed) return "";
+      if (!this.rooms().some((r) => r.id === roomId)) {
+        if (this.joinRequests().get(roomId) === "rejected") throw new RequestError(403, "error.joinDenied");
+        throw new RequestError(0, "error.pendingRoom");
+      }
+      this.select(roomId);
+      return roomId;
+    } catch (e) {
+      if (
+        !this.disposed &&
+        e instanceof RequestError &&
+        (e.key === "error.pendingRoom" || e.key === "error.joinDenied" || e.status === 403)
+      ) {
+        const denied = e.key !== "error.pendingRoom";
+        this.joinRequests.set(new Map(this.joinRequests()).set(roomId, denied ? "rejected" : "pending"));
+        if (denied) throw new RequestError(403, "error.joinDenied");
+      }
+      throw e;
+    } finally {
+      this.joining.delete(roomId);
+    }
   }
 
   async leaveRoom(room: Room) {
@@ -3039,7 +3123,11 @@ export class Workspace {
     this.threadSending.set(true);
     this.error.set(null);
     try {
-      const message = await this.client.upload(rid, file, description.trim(), tmid);
+      const message = await this.client.upload(rid, file, description.trim(), tmid, {
+        progress: (percent) => {
+          if (!this.disposed && this.activeThread()?.id === tmid) this.threadProgress.set({ tmid, percent });
+        },
+      });
       if (this.disposed || this.status() === "expired") return false;
       if (description.trim() && this.threadDraft(tmid).trim() === description.trim())
         this.setThreadDraft(tmid, "");
@@ -3067,6 +3155,7 @@ export class Workspace {
       return false;
     } finally {
       this.pendingThreads.delete(tmid);
+      if (this.threadProgress()?.tmid === tmid) this.threadProgress.set(null);
       if (!this.disposed) {
         this.threadSending.set(
           this.activeThread() ? this.pendingThreads.has(this.activeThread()!.id) : false,
@@ -3665,6 +3754,12 @@ export class Workspace {
             name: entry.name,
             description: entry.caption,
             signal: controller.signal,
+            progress: (percent) => {
+              if (!this.disposed && !controller.signal.aborted)
+                this.uploading.update((current) =>
+                  current?.rid === rid && current.index === index + 1 ? { ...current, percent } : current,
+                );
+            },
           });
           if (this.disposed || this.status() === "expired") return;
           // The first successful upload already consumed its caption, even if a later file fails.

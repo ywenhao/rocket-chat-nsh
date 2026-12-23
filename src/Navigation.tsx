@@ -8,7 +8,6 @@ import {
   Image,
   network,
   Picker,
-  openUrl,
   platform,
   signal,
   Scroll,
@@ -23,6 +22,7 @@ import {
 import { Dialog, Input, Popover } from "nsh/base";
 import { currentWindow, Menu } from "nsh/desktop";
 import { t } from "nsh/i18n";
+import { EnterpriseLogin } from "./EnterpriseLogin";
 import { parseLoginLink } from "./accountLinks";
 import { downloadItems, transferProgress } from "./downloads";
 import {
@@ -166,7 +166,7 @@ export function TabStrip(p: {
   function listWorkspaces() {
     void Menu.popup(
       p.spaces.map((w) => ({
-        label: w.displayName() + " · @" + w.me.profile.username + " · " + w.client.base,
+        label: workspaceLabel(w),
         checked: p.current === w,
         onSelect: () => {
           if (p.spaces.includes(w)) p.activate(w);
@@ -254,18 +254,9 @@ export function TabStrip(p: {
                 ).catch(() => {});
               }}
               testID={"tab-" + w().me.name}
+              accessibilityLabel={workspaceLabel(w())}
               accessibilityState={{ selected: !p.adding && w() === p.current }}
-              tooltip={
-                <Tip
-                  text={
-                    (w().siteName().trim() ? w().siteName().trim() + " · " : "") +
-                    w().client.base +
-                    " · " +
-                    w().me.name
-                  }
-                  placement="bottom"
-                />
-              }
+              tooltip={<Tip text={workspaceLabel(w())} placement="bottom" />}
               style={{
                 width: tabWidth(),
                 height: 32,
@@ -307,6 +298,7 @@ export function TabStrip(p: {
                   return title + " · " + w().name;
                 })()}
               </Text>
+              <MediaIndicator w={w()} />
               <If when={!!w().unread()}>
                 <Badge count={w().unread()} />
               </If>
@@ -434,6 +426,38 @@ export function TabStrip(p: {
   );
 }
 
+function workspaceLabel(w: Workspace) {
+  return [
+    w.displayName(),
+    "@" + w.me.profile.username,
+    w.client.base,
+    w.unread() ? unreadLabel(w.unread()) : "",
+    ...w.mediaUse.active().map((k) => t(`capture.${k}`)),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+function MediaIndicator(p: { w: Workspace }) {
+  return (
+    <If when={p.w.mediaUse.active().length}>
+      <View
+        testID="workspace-media"
+        accessibilityLabel={workspaceLabel(p.w)}
+        style={{ flexDirection: "row", gap: 2 }}
+      >
+        <Each of={p.w.mediaUse.active()}>
+          {(device) => (
+            <Icon
+              name={device() === "camera" ? "video" : device() === "screen" ? "monitor" : "microphone"}
+              color={c().accent}
+              size={13}
+            />
+          )}
+        </Each>
+      </View>
+    </If>
+  );
+}
 export function WorkspaceRail(p: {
   spaces: Workspace[];
   current: Workspace;
@@ -460,10 +484,8 @@ export function WorkspaceRail(p: {
               }}
               focusStyle={{ borderWidth: 2, borderColor: c().accent }}
               accessibilityState={{ selected: w() === p.current }}
-              accessibilityLabel={w().displayName() + " @" + w().me.profile.username}
-              tooltip={
-                <Tip text={w().displayName() + " · @" + w().me.profile.username + " · " + w().client.base} />
-              }
+              accessibilityLabel={workspaceLabel(w())}
+              tooltip={<Tip text={workspaceLabel(w())} />}
               onPress={() => keyboard.select(w())}
               style={{
                 width: 38,
@@ -489,6 +511,7 @@ export function WorkspaceRail(p: {
                   onError={() => w().brandIcon.set("")}
                 />
               </If>
+              <MediaIndicator w={w()} />
               <If when={!!w().unread()}>
                 <View style={{ position: "absolute", right: -3, top: -3 }}>
                   <Badge count={w().unread()} />
@@ -1835,8 +1858,10 @@ export function SignIn(p: {
   const code = signal("");
   const codeSent = signal(false);
   const resending = signal(false);
+  const enterprise = signal<{ base: string; service?: OAuthProvider } | null>(null);
   const ssoLoading = signal(false);
   const ssoChecked = signal(false);
+  let registeringAdmin = false;
   const ssoProviders = signal<OAuthProvider[]>([]);
   const ssoBase = signal("");
   const authMode = signal<"login" | "register" | "forgot">("login");
@@ -1885,6 +1910,8 @@ export function SignIn(p: {
     oneTime.set("");
     usingLink.set(false);
     address.set(value);
+    enterprise.set(null);
+    registeringAdmin = false;
     ssoChecked.set(false);
     ssoProviders.set([]);
     ssoBase.set("");
@@ -1993,7 +2020,8 @@ export function SignIn(p: {
     code.set("");
     oneTime.set("");
   });
-  function switchAuthMode(next: "login" | "register" | "forgot") {
+  function switchAuthMode(next: "login" | "register" | "forgot", firstAdmin = false) {
+    registeringAdmin = firstAdmin;
     batch(() => {
       oneTime.set("");
       usingLink.set(false);
@@ -2087,6 +2115,8 @@ export function SignIn(p: {
         user(),
         password(),
         twoFactor() ? code().trim() : undefined,
+        undefined,
+        publicMeta()?.ldap ? "ldap" : publicMeta()?.crowd ? "crowd" : undefined,
       );
       if (cancelled) {
         workspace.close();
@@ -2178,6 +2208,15 @@ export function SignIn(p: {
     try {
       const client = new Client(workspaceURL(address()));
       const meta = publicMeta();
+      if (registeringAdmin) {
+        const status = await client.publicSettings();
+        if (cancelled) return;
+        if (status.setupWizard !== "pending") {
+          publicMeta.set(status);
+          switchAuthMode("login");
+          throw new RequestError(409, "error.staleSetup");
+        }
+      }
       const result = await client.registerUser({
         name: regName().trim(),
         username: user().trim(),
@@ -2194,6 +2233,7 @@ export function SignIn(p: {
           : {}),
       });
       if (!cancelled) {
+        if (meta?.setupWizard === "pending") publicMeta.set({ ...meta, setupWizard: "in_progress" });
         const approve = result.user?.active === false || meta?.approval;
         const verify = meta?.verification && !result.user?.emails?.some((mail) => mail.verified);
         authInfo.set(
@@ -2680,6 +2720,19 @@ export function SignIn(p: {
             </If>
           </If>
           <If when={!usingLink() && !setup() && twoFactor() === null && authMode() === "login"}>
+            <If when={publicMeta()?.setupWizard}>
+              <Text testID="setup-intro" style={{ fontSize: 13, color: c().infoText }}>
+                {t(publicMeta()?.setupWizard === "pending" ? "deploy.first" : "deploy.resume")}
+              </Text>
+              <If when={publicMeta()?.setupWizard === "pending"}>
+                <Action
+                  id="setup-first"
+                  label={t("deploy.register")}
+                  disabled={busy()}
+                  action={() => switchAuthMode("register", true)}
+                />
+              </If>
+            </If>
             <If when={publicMeta()?.ldap}>
               <Text style={{ color: c().muted, fontSize: 13 }}>{t("login.ldap")}</Text>
             </If>
@@ -2809,27 +2862,24 @@ export function SignIn(p: {
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                       <Each of={ssoProviders()} key={(item) => item.name}>
                         {(item) => (
-                          <View
-                            style={{
-                              paddingHorizontal: 8,
-                              paddingVertical: 4,
-                              borderRadius: 6,
-                              backgroundColor: c().panel,
-                              borderWidth: 1,
-                              borderColor: c().border,
+                          <Action
+                            id={"sso-" + item().name}
+                            label={item().label}
+                            action={() => {
+                              if (["ldap", "crowd"].includes(item().name)) {
+                                username?.focus();
+                                return;
+                              }
+                              enterprise.set({ base: ssoBase(), service: item() });
                             }}
-                          >
-                            <Text style={{ fontSize: 12, fontWeight: 600, color: c().ink }}>
-                              {item().label}
-                            </Text>
-                          </View>
+                          />
                         )}
                       </Each>
                     </View>
                     <Action
                       id="sso-open-browser"
                       label={t("login.ssoOpen")}
-                      action={() => void openUrl(ssoBase())}
+                      action={() => enterprise.set({ base: ssoBase() })}
                     />
                   </View>
                 </If>
@@ -2838,6 +2888,17 @@ export function SignIn(p: {
           </If>
         </View>
       </Scroll>
+      <If when={enterprise()}>
+        {(request) => (
+          <EnterpriseLogin
+            base={request().base}
+            service={request().service}
+            connected={p.connected}
+            setup={(value) => setup.set(value)}
+            close={() => enterprise.set(null)}
+          />
+        )}
+      </If>
       <If when={legalModal()}>
         {(doc) => {
           const dlg = dialogMotion();
