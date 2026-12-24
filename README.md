@@ -67,7 +67,15 @@ Previews support PNG, JPEG, GIF and WebP served directly by the workspace, up to
 
 For files over 8 MiB, the client needs a known size and a system curl with response header support (7.84 or later). After an interruption, retry the original attachment with the same account and select the same destination. Resuming requires HTTP Range and an unchanged strong ETag or Last-Modified value. The client checks the response and file length before replacing the destination. Sign-out clears that account’s partial files.
 
+### Encrypted attachments
+
+Unlock the room and enable `E2E_Enable_Encrypt_Files` on the server to attach files in a room or thread. Each file is limited to 8 MiB or the workspace limit, whichever is lower. The client uses Rocket.Chat’s AES-CTR file format and encrypts filenames, descriptions and keys inside the room payload. It checks the plaintext length and SHA-256 before showing or saving a file. Encrypted images open on request.
+
+**Save as** writes a decrypted copy to the location you choose. Poppler temporarily uses private files for PDF rendering. The viewer removes these after each page and checks for interrupted renders on startup. Locking the room closes the preview. Encrypted attachments stay out of download history. For regular downloads, the list shows only records belonging to the selected account and workspace. Signing out clears that account’s records and leaves saved files in place. Older records without an account identifier stay hidden.
+
 ## Export messages
+
+For emailed archives, Rocket.Chat 9.1 accepts dates only. Its inclusive end boundary includes messages at exactly midnight UTC on the following day on a UTC server.
 
 Open **… → Export messages** at the top right of a conversation. The [export panel](docs/export-en.png) opens beside the messages. The workspace must grant `mail-messages` for this room. Direct messages, groups, channels and teams use the same controls.
 
@@ -125,14 +133,14 @@ Tray tooltips prioritize a lost connection over offline presence and can still s
 
 ## PDF, calendar and phone links
 
-- **Document preview** opens an unencrypted PDF in a separate native window with page controls. Install Poppler’s `pdfinfo` and `pdftoppm` on the executable path. The viewer removes its temporary files after each render. Text and Markdown display up to 512 KiB. The preview size preference (`documentLimit`, 1–8 MiB, default 8) applies before rendering. You can still save the original file without Poppler or above the preview limit.
+- **Document preview** opens a PDF in a separate native window with page controls. Install Poppler’s `pdfinfo` and `pdftoppm` on the executable path. The viewer removes its temporary files after each render. Text and Markdown display up to 512 KiB. The preview size preference (`documentLimit`, 1–8 MiB, default 8) applies before rendering. You can still save the original file without Poppler or above the preview limit.
 - Open **More → Calendar** in a room to browse dates and event details. **Connect Outlook** appears when the workspace or account advertises an Exchange Web Services (EWS) endpoint. Check the address before entering your Exchange credentials. Sync copies today’s events into that Rocket.Chat account and reconciles external IDs. A partial result stops deletions. Sync needs a curl build with NTLM support and uses the system certificate store for HTTPS. The interval (`calendarMinutes`) defaults to 60 minutes and accepts 1–60. Administrators can lock both numeric preferences. Remembering Exchange credentials requires the Linux keyring.
 - Enable **Phone links** in **Preferences** to prefill a number manually, from a link, or from the clipboard on request. A global shortcut is optional. On Linux the installed app can register a separate handler for `tel:` and `callto:`. Choose the default handler in system settings. The workspace selection controls which workspace opens. Only explicit confirmation passes the number to your system SIP app, which chooses the outgoing account. Windows and macOS do not register these schemes automatically.
 - Open **Preferences → Call history** to filter incoming, outgoing and missed calls. Details include contact information when available. Enable phone links to prefill a number for the same workspace. You must confirm before the system SIP app opens.
 
 ## Data and compatibility
 
-This client targets Rocket.Chat 9.1. The app stores the last room, window placement, drafts and pending sends for unencrypted conversations, and a small snapshot for each workspace in its private storage. Offline restarts open cached rooms read-only. Rocket.Chat passwords, E2EE private keys and encrypted message bodies stay out of this storage. The app supports encrypted text via WebCrypto (`rc.v2.aes-sha2` and `rc.v1.aes-sha2`). Encrypted attachments, in-app meetings, screen sharing and in-app SIP calls remain on the [checklist](TODO.md).
+This client targets Rocket.Chat 9.1. The app stores the last room, window placement, drafts and pending sends for unencrypted conversations, and a small snapshot for each workspace in its private storage. Offline restarts open cached rooms read-only. Rocket.Chat passwords, E2EE private keys and encrypted message bodies stay out of this storage. The app supports encrypted text via WebCrypto (`rc.v2.aes-sha2` and `rc.v1.aes-sha2`). Interoperability tests with the official desktop client, in-app meetings, screen sharing and in-app SIP calls remain on the [checklist](TODO.md).
 
 The snapshot keeps up to 40 messages in each of the 10 most recently cached rooms. On Linux with `/usr/bin/sqlite3`, each account also has a private SQLite database of downloaded, unencrypted history for paging and search while offline. The database contains readable local data. Clearing the account cache or signing out removes it. The small snapshot remains available without SQLite.
 
@@ -149,6 +157,12 @@ On Linux, the stock NSH development host loads GTK 4 and WebKitGTK 6 libraries e
 Use `pnpm dev` to run with a separate data directory and a `.development` application ID. This leaves the installed app’s `rocketchat:` registration intact. Running `nsh run` directly from the repository root uses the product configuration.
 
 Settings show where each preference comes from. The [policy included in the build](src/overridden-settings.json) takes precedence over `overridden-settings.json` in the NSH app data directory, then personal choices and defaults. A policy is a JSON object such as `{"appearance":"system","notificationsPreview":"off","trayMode":"dot"}`. Only valid [desktop preference values](src/preferences.ts) are locked. Remove a policy and restart to restore personal choices. Two rotating snapshots preserve desktop preferences without storing tokens, drafts or messages. The app offers a retry when saving fails.
+
+Add `"servers":[{"title":"Team","url":"https://chat.example.org/team"}]` to either policy to prefill the sign-in list. The packaged list applies to everyone using that build. The data-directory list applies to the current OS user. A packaged entry takes precedence for the same normalized URL. Neither policy signs users in automatically. Deploy company CA certificates through the operating system’s trust store and restart the app after changes. On managed Linux machines use the distribution’s system CA bundle. Windows and macOS administrators can deploy trusted roots at the machine or user level. Do not put certificates, private keys or passwords in the JSON file.
+
+A distributor can include an HTTPS `errorReportUrl` in the packaged policy to enable **Diagnostics → Review error counts**. The dialog shows the destination and exact JSON before each send. Only the app version, platform and counts by category are included. There is no default endpoint or automatic upload. NSH 0.11 reports render failures via the app error boundary. Runtime-wide event handling depends on host support.
+
+**Administration → Customer service → Business hours** edits the default weekly schedule in its service time zone. The workspace also needs business hours enabled. Managers can save after a fresh settings check. The editor covers weekly hours only. With `view-logs` and an available `stdout.queue` route, **Server logs** offers a five-second refresh and displays the latest 100 entries. This route is absent on Rocket.Chat 9.1.
 
 Before packaging, distributors can set `canUpdate` to `false` in [update settings](src/update.json) to disable updates. Store builds set `store` to an object with a `type` of `apple`, `microsoft`, `snap` or `flatpak` and the product’s actual listing `id`. For an enterprise feed, replace `updater.github` in [nsh.json](nsh.json) with an HTTPS `url` and `publicKey` and publish a signed manifest. Failed enterprise checks stay on that feed. The included release workflow targets the default GitHub channel.
 
