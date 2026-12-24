@@ -8,6 +8,13 @@ body = """
 {%- else %}
 ## [Unreleased]
 {%- endif %}
+{% if version == "v0.3.7" %}
+### Known issue on Linux
+
+On GTK 4.24.2, the Fcitx or IBus GTK module can retain closed text fields as you switch rooms or search. This affects X11 and Wayland sessions that force those modules. See the [Wayland workaround](https://github.com/ywenhao/rocket-chat-nsh/blob/v0.3.7/README.md#linux-input-method-memory-usage) and [upstream report](https://github.com/longbridge/nsh/issues/7797).
+
+Linux 上使用 GTK 4.24.2 搭配部分 Fcitx 或 IBus 模块时，频繁切换房间或搜索可能导致内存增长，详见[中文说明与临时解决办法](https://github.com/ywenhao/rocket-chat-nsh/blob/v0.3.7/README.zh-CN.md#linux-输入法与内存占用)。
+{% endif %}
 {% for group, commits in commits | group_by(attribute="group") %}
 ### {{ group | striptags | trim | upper_first }}
 {% for commit in commits %}

@@ -26,7 +26,7 @@ On first launch the app opens directly to the **workspace sign-in** screen with 
 1. Enter a trusted Rocket.Chat address including any deployment subpath. HTTPS is the default. Use an explicit HTTP address for an intranet deployment that requires it. Sign in with a username or email and password. The sign-in screen also supports registration, invitations, required profile fields, password changes and recovery, two-factor authentication and workspace legal documents. Use **+** to add an account. Right-click a tab to copy the address, reconnect, clear the cache, reorder or remove the account.
 2. Switch workspaces in the tab bar or workspace sidebar, reorder them by dragging, import their addresses from JSON, or open `rocketchat://` and `https://go.rocket.chat/` deep links (unknown hosts prompt for confirmation). Click **+** in the toolbar to start a 1:1 or group DM, create a public/private/read-only channel or team, or preview and join directory channels; click the Directory button to search channels, users and teams across the workspace. Create and reorder sidebar groups, enable last-message and timestamp previews, star rooms to pin them to Favorites, or manage Room Files, Mentions, Discussions, Meeting History, Team Channels, Room Settings (invites, auto-translate, 2-step history prune, delete & notifications), Hide and Leave from Room Info.
 3. Press Enter to send and Shift+Enter to add a line. Type `@`, `#` or `/` for member, `@all`/`@here`, channel and slash-command autocomplete. Search workspace custom emojis and recent emojis in the picker. Attach files via the paperclip, clipboard image paste or drag-and-drop. Rename each file and add a description before sending. Site restrictions apply up to the client limit of 16 MiB per file. Failed unencrypted text sends can retry with the original message ID.
-4. Use **Search workspace messages** next to the room search to search unencrypted conversations in the current workspace sidebar. Open a result to jump to its message or thread reply, then reopen the panel to return to the same results. Use Ctrl+K to find a room and Ctrl+F to search loaded messages (with Prev/Next navigation, Jump-to-Date, Back-to-Latest and one-click Server Search across full history). On macOS use Command. Hover over a message to react, quote, reply in a thread or DM, start a discussion, translate inline, forward, star, pin, copy text or permalink, mark unread, inspect read receipts, report, edit or delete. Click any member or author to open their profile card (DM, ignore, block).
+4. Click **Search messages** in a room header to search that room. If the server's search provider enables **Global search**, the panel offers a switch. It starts off. Turn it on to include other accessible, unencrypted rooms. Open a result to jump to the message or thread reply. Ctrl+K finds rooms and users. Ctrl+F searches loaded messages with previous and next matches and a date shortcut. On macOS use Command. Hover over a message to react, quote, reply in a thread or DM, start a discussion, translate inline, forward, star, pin, copy text or permalink, mark unread, inspect read receipts, report, edit or delete. Click any member or author to open their profile card (DM, ignore, block).
 
    In **Forward**, select several messages to quote in their original order. Public channels can forward to other writable rooms. Private groups, direct messages, discussions and support chats keep multi-message quotes in the original conversation. Encrypted rooms use single-message replies.
 
@@ -42,6 +42,8 @@ On first launch the app opens directly to the **workspace sign-in** screen with 
 ## Rich text
 
 In the [native editor](docs/rich-text.png), select text and choose a format, or choose a format before typing. The toolbar offers bold, italic, strikethrough, inline code, code blocks, bulleted and numbered lists, quotes and links. Scroll the toolbar horizontally in narrow windows. Use the link button to add an HTTP or HTTPS address to the selection.
+
+Choose **Code block** and pick a language above the editor, or type ` ```sql ` on its own line and press Enter. Pasting a fenced snippet also works. NSH highlights code as you type. The language travels with drafts and sent messages. Choose **Plain text** to keep the code block without coloring it.
 
 **Enter** sends and **Shift+Enter** adds a line or continues a list. Sending trims surrounding whitespace while preserving internal spaces and line breaks. Without an attachment, blank messages and empty formatting blocks disable Send and Enter has no effect. Drafts retain their formatting across room changes and failed requests.
 
@@ -221,6 +223,22 @@ The [Linux packaging script](scripts/package-linux.ts) writes `rocketchatnsh.des
 [Desktop CI](.github/workflows/ci.yml) installs the pinned NSH CLI with [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) and runs quality checks plus headless tests and builds across Linux, macOS (`macos-15-intel`) and Windows on branch pushes and pull requests. [Desktop Release](.github/workflows/release.yml) runs only when a `v*` tag is pushed (for example via `pnpm release`), verifies the tag matches `package.json` and `nsh.json`, packages Linux x64, macOS arm64/x64 (ad-hoc signed with `--sign -`) and Windows x64 archives, generates `SHA256SUMS.txt` and release notes via `git-cliff` ([cliff.toml](cliff.toml)), and publishes the GitHub Release. Archives have no Developer ID notarization or Authenticode signing yet.
 
 Release assets include `latest.json`, with version-specific URLs and SHA-256 digests for the four desktop targets. NSH uses the Linux and Windows download archives and its signed macOS update archives. [NSH App Updates](https://nsh.dev/docs/app-updates/)
+
+### Linux input method memory usage
+
+On GTK 4.24.2 with fcitx5-gtk4 5.1.8 or ibus-gtk4 1.5.35, closing text fields can leave the widgets in memory. Repeated room changes or opening and closing search can increase memory usage. We reproduced this on X11 and on Wayland when forcing either GTK input method module.
+
+On a Wayland desktop with input method integration enabled, quit the app from the tray and try this command from the extracted `rocket-chat-nsh` directory. It uses the compositor's input method for this launch only.
+
+```sh
+env -u GTK_IM_MODULE GDK_BACKEND=wayland ./RocketChatNSH
+```
+
+Check that your language input still works before saving the command in a launcher. On an X11-only desktop, keep your input method enabled and install the GTK input method fixes when available. Until then, fully quitting from the tray and restarting releases the memory. Closing the window only hides it.
+
+For an X11 diagnostic run only, `env GTK_IM_MODULE=gtk-im-context-simple ./RocketChatNSH` avoids both modules. This can disable Chinese and other input methods. Close the app and launch it normally to restore them. Keep this setting out of your global environment.
+
+Track [NSH #7797](https://github.com/longbridge/nsh/issues/7797), [Fcitx #53](https://github.com/fcitx/fcitx5-gtk/issues/53) and [IBus #2968](https://github.com/ibus/ibus/issues/2968) with [its proposed fix](https://github.com/ibus/ibus/pull/3014).
 
 ### Linux GJS runtime dependency
 
