@@ -583,7 +583,8 @@
     "channelDuplicate": "已存在同名频道，请换一个名称。",
     "lastOwner": "你是该频道最后一名所有者，无法直接退出。",
     "joinCode": "加入该频道需要正确的口令。",
-    "e2eNoKeys": "服务器尚未初始化端到端加密密钥。"
+    "e2eNoKeys": "服务器尚未初始化端到端加密密钥。",
+    "appAction": "应用未完成此次操作，请检查权限后重试。"
   },
   "account": {
     "conflict": "以下资料已在其他设备上修改，请核对服务器当前值再保存。",
@@ -1450,5 +1451,73 @@
   "preview": {
     "collapse": "收起",
     "expand": "展开"
+  },
+  "composeTools": {
+    "undo": "撤销",
+    "redo": "重做",
+    "paste": "粘贴",
+    "cut": "剪切",
+    "all": "全选",
+    "more": "更多拼写建议",
+    "conflict": "另一个窗口已修改此草稿",
+    "mine": "保留本窗口",
+    "other": "使用另一份",
+    "empty": "（已清空）",
+    "offline": "搜索本地消息"
+  },
+  "desk": {
+    "reply": "快捷回复",
+    "replyTo": "回复 %{name}",
+    "open": "打开会话",
+    "lost": "连接中断",
+    "calls": "来电 · %{count}",
+    "dismiss": "停止提醒",
+    "review": "会议详情",
+    "ready": "会前检查"
+  },
+  "share": {
+    "title": "屏幕预览",
+    "choose": "选择屏幕或窗口",
+    "window": "窗口",
+    "screen": "屏幕",
+    "noSources": "暂无可用来源",
+    "permission": "仅为本次预览读取所选内容，不会发送或保存图片。",
+    "failed": "已取消或无法预览。请检查系统隐私设置中的录屏权限、桌面门户、GJS 和 GStreamer。",
+    "deviceDenied": "请在系统隐私设置中检查麦克风和摄像头权限，并确认所选设备可用。",
+    "stale": "所选来源已消失，请重新选择。",
+    "busy": "等待选择…",
+    "clear": "清除预览",
+    "room": "工作区",
+    "meeting": "会议",
+    "note": "可在本机测试设备与预览屏幕。当前客户端暂不支持接入会议音视频。",
+    "ended": "会议已结束或失效。",
+    "invalid": "当前工作区或账号无权访问该会议，或会议已失效。",
+    "retry": "重新检查"
+  },
+  "integrated": {
+    "app": "应用操作",
+    "component": "工作区工具",
+    "support": "外部客服工具",
+    "share": "将向此应用发送当前草稿，是否继续？",
+    "url": "确认在系统浏览器中打开此地址？",
+    "customer": "打开此工具仅传递账号编号和咨询编号。需要时请在外部工具中单独登录。",
+    "invalid": "有不支持的选项或必填字段为空。",
+    "submit": "提交",
+    "back": "返回",
+    "open": "在外部打开",
+    "restricted": "客户端暂不支持该应用视图。"
+  },
+  "supportCycle": {
+    "expired": "服务端支持期已结束",
+    "days": "服务端支持期还剩 %{days} 天",
+    "cached": "已验证的本地副本",
+    "verified": "已验证的支持期限",
+    "unavailable": "暂无可验证的支持期限清单",
+    "dismiss": "12 小时后提醒",
+    "check": "重新检查支持期限",
+    "details": "详情",
+    "official": "向 Rocket.Chat 查询",
+    "confirm": "是否将主机名 %{domain} 和工作区编号 %{id} 发送给 releases.rocket.chat 进行本次查询？",
+    "failed": "无法验证支持期限清单，保留之前已验证的数据。"
   }
 }

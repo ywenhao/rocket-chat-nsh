@@ -1024,17 +1024,19 @@ export function ServerSearchPanel(p: {
   const hits = computed(() => results().filter((message) => rooms().has(message.rid)));
   const panelId = p.room ? "server-search-panel" : "workspace-search-panel";
   const inputId = p.room ? "server-search-input" : "workspace-search-input";
-  const title = p.room ? "room.serverSearch" : "room.workspaceSearch";
-  const unavailable = () => p.w.cachedOffline() || p.w.status() === "expired";
+  const title = () =>
+    p.w.cachedOffline() ? "composeTools.offline" : p.room ? "room.serverSearch" : "room.workspaceSearch";
+  const unavailable = () => p.w.status() === "expired";
   let pages: { rid: string; offset: number }[] = [];
   let resultList: ListRef | undefined;
   let resultsPosition: { id: string; offset: number } | undefined;
   let requestId = 0;
   let alive = true;
 
-  let submitted = "";
+  let submitted = "",
+    local = p.w.cachedOffline();
   effect(() => {
-    if (filteredQuery() === submitted) return;
+    if (filteredQuery() === submitted && local === p.w.cachedOffline()) return;
     ++requestId;
     loading.set(false);
     results.set([]);
@@ -1050,6 +1052,7 @@ export function ServerSearchPanel(p: {
     const req = ++requestId;
     if (reset) {
       submitted = q;
+      local = p.w.cachedOffline();
       deletions = [];
       pages = [...rooms().keys()].map((rid) => ({ rid, offset: 0 }));
       resultsPosition = undefined;
@@ -1059,7 +1062,7 @@ export function ServerSearchPanel(p: {
     const pending = pages;
     const next: typeof pages = [];
     const all = new Map(hits().map((message) => [message.id, message]));
-    const isCurrent = () => alive && req === requestId;
+    const isCurrent = () => alive && req === requestId && local === p.w.cachedOffline();
     loading.set(true);
     error.set(null);
     for (let i = 0; i < pending.length && isCurrent(); i += 3) {
@@ -1068,7 +1071,16 @@ export function ServerSearchPanel(p: {
         pending.slice(i, i + 3).map(async (cursor) => {
           if (!rooms().has(cursor.rid)) return;
           try {
-            const page = await p.w.client.searchMessages(cursor.rid, q, cursor.offset);
+            const page = local
+              ? await p.w.searchOffline(cursor.rid, {
+                  query: query().trim(),
+                  author: author().trim(),
+                  date: date(),
+                  kind: kind(),
+                  filename: filename().trim(),
+                  offset: cursor.offset,
+                })
+              : await p.w.client.searchMessages(cursor.rid, q, cursor.offset);
             if (!isCurrent() || !rooms().has(cursor.rid)) return;
             const before = all.size;
             for (const message of page.messages) {
@@ -1143,7 +1155,7 @@ export function ServerSearchPanel(p: {
 
   return (
     <If when={p.open ?? true}>
-      <PanelShell testID={panelId} title={t(title)} close={p.close}>
+      <PanelShell testID={panelId} title={t(title())} close={p.close}>
         <View
           style={{
             padding: 10,
@@ -1161,7 +1173,7 @@ export function ServerSearchPanel(p: {
             onSubmit={() => void run(true)}
             autoFocus
             placeholder={t(p.room ? "room.serverSearchHint" : "room.workspaceSearchHint")}
-            accessibilityLabel={t(title)}
+            accessibilityLabel={t(title())}
             style={{
               flex: 1,
               minWidth: 0,

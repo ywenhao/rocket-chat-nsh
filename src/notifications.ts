@@ -1,3 +1,6 @@
+import config from "../nsh.json";
+import { desktopAlerts, notificationIcon, Ringing, type RingEvent } from "./desktopAlerts";
+import { requestWindowAttention } from "./desktop";
 import { managed, readPreference, savePreference } from "./preferences";
 import { cleanup, computed, effect, Notifications, signal, type Accessor } from "nsh";
 import { t } from "nsh/i18n";
@@ -5,7 +8,7 @@ import { combineBadges, hasRoomUnread, type IncomingNotification, type Presence 
 import type { SavedNotification } from "./sessions";
 import type { Workspace } from "./workspace";
 
-interface NotificationTarget extends SavedNotification {
+export interface NotificationTarget extends SavedNotification {
   workspaceKey: string;
 }
 
@@ -92,6 +95,14 @@ export function notificationRoutes(options: {
     options.close(id);
   }
 
+  function take(id: string) {
+    const target = targets.get(id);
+    if (!target) return;
+    targets.delete(id);
+    options.saveTargets();
+    return target;
+  }
+
   function openNotification(id: string) {
     if (!ready) {
       if (id.startsWith("rc-") && pendingPresses.size < 100) pendingPresses.add(id);
@@ -171,6 +182,7 @@ export function notificationRoutes(options: {
   return {
     remember,
     forget,
+    take,
     has: (id: string) => targets.has(id),
     openNotification,
     clearWorkspace,
@@ -194,11 +206,28 @@ export function setupNotifications(options: {
   openTarget: (target: NotificationTarget) => void;
   saveTargets: () => void;
 }) {
+  const reply = signal<{ w: Workspace; target: NotificationTarget } | null>(null);
+  const calls = signal<{ w: Workspace; call: RingEvent }[]>([]);
+  const ringing = new Ringing<Workspace>(requestWindowAttention, (list) => calls.set(list));
+  const desktop = desktopAlerts((id, event) => {
+    if (event === "default") {
+      routing.openNotification(id);
+      return;
+    }
+    const target = routing.take(id);
+    if (event !== "reply" || !target || !alive || !enabled() || reply()) return;
+    const w = options.spaces().find((item) => item.key === target.workspaceKey);
+    if (!w || !w.canQuickReply(target.rid)) return;
+    options.openTarget(target);
+    reply.set({ w, target });
+  });
   const enabled = signal(true);
   const preview = signal(true);
   const routing = notificationRoutes({
     ...options,
-    close: (id) => void Notifications.close(id).catch(() => {}),
+    close: (id) => {
+      if (!desktop.close(id)) void Notifications.close(id).catch(() => {});
+    },
   });
   const {
     remember,
@@ -218,6 +247,9 @@ export function setupNotifications(options: {
     if (!alive) return;
     alive = false;
     stopPress?.();
+    desktop.stop();
+    ringing.clear();
+    reply.set(null);
     void Notifications.setBadge(0).catch(() => {});
   }
   cleanup(stop);
@@ -300,10 +332,23 @@ export function setupNotifications(options: {
       if (!(await ensurePermission()) || !routing.has(id) || !canShow()) return false;
       const safeIncoming = room()?.encrypted ? { ...incoming, encrypted: true } : incoming;
       const { title, body } = formatNotification(safeIncoming, workspace.name, preview());
-      shown = await Notifications.show({ id, title, body });
+      if (desktop.available()) {
+        const current = room();
+        const avatar = current && preview() && !current.encrypted ? workspace.roomAvatarOf(current) : "";
+        shown = await desktop.show({
+          id,
+          title: title.slice(0, 180),
+          body: body.slice(0, 1024),
+          app: config.id,
+          open: t("desk.open"),
+          reply: preview() && incoming.id && workspace.canQuickReply(incoming.rid) ? t("desk.reply") : "",
+          icon: notificationIcon(avatar),
+        });
+      }
+      if (!shown && routing.has(id) && canShow()) shown = await Notifications.show({ id, title, body });
       if (!shown) return false;
       if (!routing.has(id) || !canShow()) {
-        void Notifications.close(id).catch(() => {});
+        if (!desktop.close(id)) void Notifications.close(id).catch(() => {});
         routing.forget(id);
         return false;
       }
@@ -316,6 +361,27 @@ export function setupNotifications(options: {
     }
   }
 
+  effect(() => {
+    const item = reply();
+    if (
+      item &&
+      (!enabled() ||
+        options.active() !== item.w ||
+        item.w.selected() !== item.target.rid ||
+        !item.w.canQuickReply(item.target.rid))
+    )
+      reply.set(null);
+    for (const { w, call } of calls())
+      if (
+        !enabled() ||
+        !options.spaces().includes(w) ||
+        w.status() === "expired" ||
+        w.status() === "reconnecting" ||
+        w.presence() === "busy" ||
+        !allowsDesktop(w, call.rid)
+      )
+        ringing.clear(w, call.rid);
+  });
   const totalUnread = computed(() => {
     const badge = combineBadges(options.spaces().map((w) => w.unread()));
     return typeof badge === "number" ? badge : badge === "dot" ? 1 : 0;
@@ -334,6 +400,13 @@ export function setupNotifications(options: {
 
   return {
     stop,
+    reply,
+    calls,
+    ringing,
+    onRing(w: Workspace, event: RingEvent) {
+      if (!alive || !options.spaces().includes(w)) return;
+      ringing.update(w, event, w.me.id, enabled() && w.presence() !== "busy" && allowsDesktop(w, event.rid));
+    },
     enabled: () => enabled(),
     preview: () => preview(),
     setEnabled(next: boolean) {

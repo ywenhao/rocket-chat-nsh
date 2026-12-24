@@ -1,3 +1,6 @@
+import type { SiteVersion } from "./lifecycle";
+import { decodeRing, type RingEvent } from "./desktopAlerts";
+import type { AppButton, ComponentLink, Control } from "./appActions";
 import type { Attribute } from "./access";
 import { uploadStream, largeDownload, fileValidator, type Progress } from "./transfers";
 import { loginPayload, passwordPayload, type ExternalLogin } from "./sso";
@@ -194,6 +197,8 @@ export interface OutlookConfig {
 }
 export interface PublicWorkspaceMeta {
   abac?: boolean;
+  supportTool?: string;
+  uniqueId?: string;
   outlook?: OutlookConfig;
   customFields: RegistrationField[];
   approval: boolean;
@@ -404,6 +409,7 @@ export interface Message {
   tlm?: number;
   replies?: string[];
   tcount?: number;
+  blocks?: Control[];
   attachments?: WireAttachment[];
   reactions?: ReactionMap;
   pinned?: boolean;
@@ -874,6 +880,7 @@ interface WireMessage {
   mentions?: unknown;
   bot?: unknown;
   file?: WireFile;
+  blocks?: Control[];
   attachments?: WireAttachment[];
   urls?: {
     url?: string;
@@ -1074,6 +1081,10 @@ export function decodeMessage(m: WireMessage): Message {
     tlm: m.tlm ? timestamp(m.tlm) : undefined,
     replies: m.replies,
     tcount: m.tcount,
+    blocks:
+      m.t !== "e2e" && Array.isArray(m.blocks)
+        ? m.blocks.slice(0, 100).filter((b) => b && typeof b.type === "string")
+        : undefined,
     attachments: m.t !== "e2e" && Array.isArray(m.attachments) ? m.attachments : undefined,
     reactions: m.t === "e2e" ? undefined : decodeReactions(m.reactions),
     pinned: !!m.pinned,
@@ -1088,7 +1099,12 @@ export function decodeMessage(m: WireMessage): Message {
     placeholder:
       m.t === "e2e"
         ? "message.encrypted"
-        : !text && !m.file && !images && !files && !(Array.isArray(m.attachments) && m.attachments.length)
+        : !text &&
+            !m.file &&
+            !images &&
+            !files &&
+            !m.blocks?.length &&
+            !(Array.isArray(m.attachments) && m.attachments.length)
           ? "message.system"
           : undefined,
     attachment:
@@ -1339,7 +1355,7 @@ export class Client {
       !data
     )
       cancel = cancel ? AbortSignal.any([this.grants.signal, cancel]) : this.grants.signal;
-    const headers = this.authHeaders();
+    const headers: Record<string, string> = path === "info" ? {} : this.authHeaders();
     if (verification) {
       headers["X-2FA-Method"] = verification.method;
       if (verification.method === "password") {
@@ -2709,13 +2725,34 @@ export class Client {
     );
   }
 
-  async serverInfo(): Promise<{ version: string; minimumDesktop?: string }> {
+  async serverInfo(): Promise<SiteVersion> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.readServerInfo();
+      } catch (e) {
+        if (
+          attempt >= 2 ||
+          this.abort.signal.aborted ||
+          (e instanceof RequestError && e.status > 0 && e.status < 500)
+        )
+          throw e;
+        await new Promise<void>((done) => setTimeout(done, 2000));
+        this.abort.signal.throwIfAborted();
+      }
+    }
+  }
+  private async readServerInfo(): Promise<SiteVersion> {
     const info = await this.request<{
       version?: string;
       minimumClientVersions?: { desktop?: string };
+      supportedVersions?: { signed?: string };
+      commit?: { hash?: string };
+      info?: { commit?: { hash?: string } };
     }>("info");
     return {
       version: typeof info.version === "string" ? info.version : "",
+      signed: info.supportedVersions?.signed,
+      hash: info.commit?.hash ?? info.info?.commit?.hash,
       minimumDesktop:
         typeof info.minimumClientVersions?.desktop === "string"
           ? info.minimumClientVersions.desktop
@@ -2723,9 +2760,19 @@ export class Client {
     };
   }
 
+  async legacySiteId() {
+    const query = encodeURIComponent(JSON.stringify({ _id: "uniqueID" }));
+    const result = await this.request<{ settings?: { _id: string; value: unknown }[] }>(
+      "v1/settings.public?query=" + query,
+    );
+    const id = result.settings?.find((entry) => entry._id === "uniqueID")?.value;
+    return typeof id === "string" ? id : undefined;
+  }
+
   async publicSettings(): Promise<PublicWorkspaceMeta> {
     const ids = [
       "Site_Name",
+      "uniqueID",
       "Outlook_Calendar_Enabled",
       "Outlook_Calendar_Exchange_Url",
       "Accounts_RegistrationForm",
@@ -2744,6 +2791,8 @@ export class Client {
       "VideoConf_Default_Provider",
       "Livechat_enabled",
       "AutoTranslate_Enabled",
+      "Omnichannel_External_Frame_URL",
+      "Omnichannel_External_Frame_Enabled",
     ];
     const params = new URLSearchParams({ _id: ids.join(","), count: String(ids.length) });
     const res = await this.request<{ settings?: { _id: string; value?: unknown }[] }>(
@@ -2754,6 +2803,7 @@ export class Client {
       if (typeof s?._id === "string") map.set(s._id, s.value);
     }
     return {
+      uniqueId: typeof map.get("uniqueID") === "string" ? String(map.get("uniqueID")) : undefined,
       siteName: typeof map.get("Site_Name") === "string" ? (map.get("Site_Name") as string) : "",
       outlook: {
         Enabled: map.has("Outlook_Calendar_Enabled")
@@ -2768,6 +2818,11 @@ export class Client {
       verification: map.get("Accounts_EmailVerification") === true,
       ldap: map.get("LDAP_Enable") === true,
       abac: map.get("ABAC_Enabled") === true,
+      supportTool:
+        map.get("Omnichannel_External_Frame_Enabled") === true &&
+        typeof map.get("Omnichannel_External_Frame_URL") === "string"
+          ? String(map.get("Omnichannel_External_Frame_URL"))
+          : "",
       crowd: map.get("CROWD_Enable") === true,
       setupWizard:
         map.get("Show_Setup_Wizard") === "pending"
@@ -3651,6 +3706,53 @@ export class Client {
     return this.request(enable ? "v1/users.2fa.enableEmail" : "v1/users.2fa.disableEmail", {});
   }
 
+  appButtons() {
+    return this.request<AppButton[]>("apps/actionButtons");
+  }
+  async externalComponents() {
+    const result = await this.request<{ externalComponents: ComponentLink[] }>("apps/externalComponents");
+    return result.externalComponents;
+  }
+  interact(id: string, data: object, signal: AbortSignal) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new RequestError(403, "error.forbidden");
+    return this.request<Record<string, unknown>>(
+      "apps/ui.interaction/" + id,
+      data,
+      undefined,
+      undefined,
+      undefined,
+      AbortSignal.any([this.grants.signal, signal]),
+    );
+  }
+  async conference(callId: string, signal: AbortSignal) {
+    if (!/^[\w-]{1,160}$/.test(callId)) throw new RequestError(400, "error.invalidResponse");
+    const info = await this.request<{
+      _id: string;
+      rid: string;
+      title?: string;
+      status: number;
+      providerName?: string;
+    }>(
+      "v1/video-conference.info?callId=" + encodeURIComponent(callId),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      signal,
+    );
+    if (
+      info._id !== callId ||
+      typeof info.rid !== "string" ||
+      !info.rid ||
+      ![0, 1, 2, 3, 4].includes(info.status)
+    )
+      throw new RequestError(400, "error.invalidResponse");
+    return {
+      ...info,
+      title: typeof info.title === "string" ? info.title : undefined,
+      providerName: typeof info.providerName === "string" ? info.providerName : undefined,
+    };
+  }
   // Video Conferences
   async listVideoConferences(roomId: string): Promise<VideoConferenceItem[]> {
     const res = await this.request<{
@@ -3835,6 +3937,9 @@ interface ChatEvents {
   deletedBatch?: (event: MessageDeletion) => void;
   threadMessage?: (message: Message) => void;
   notification?: (notification: IncomingNotification) => void;
+  ring?: (event: RingEvent) => void;
+  interaction?: (event: unknown) => void;
+  appsChanged?: () => void;
   avatarUpdated?: (username: string) => void;
   roomAvatarUpdated?: (rid: string) => void;
   peerPresence?: (change: { id?: string; username?: string; status?: Presence; text?: string }) => void;
@@ -4140,6 +4245,22 @@ export class LiveConnection {
         id: "rooms",
         params: [this.uid + "/rooms-changed", false],
       });
+      if (this.events.interaction)
+        this.write({
+          msg: "sub",
+          name: "stream-notify-user",
+          id: "ui-actions",
+          params: [this.uid + "/uiInteraction", false],
+        });
+      if (this.events.appsChanged)
+        this.write({ msg: "sub", name: "stream-apps", id: "app-changes", params: ["apps", false] });
+      if (this.events.ring)
+        this.write({
+          msg: "sub",
+          name: "stream-notify-user",
+          id: "ring",
+          params: [this.uid + "/video-conference", false],
+        });
       this.write({
         msg: "sub",
         name: "stream-notify-user",
@@ -4279,6 +4400,19 @@ export class LiveConnection {
       const scope = typeof role?.scope === "string" ? role.scope : undefined;
       if (role?.u?._id === this.uid) this.events.accessChanged?.(scope);
       else if (scope && scope === this.rid) this.events.accessChanged?.(scope, true);
+    }
+    if (f.collection === "stream-notify-user" && fields?.eventName === this.uid + "/uiInteraction")
+      this.events.interaction?.(fields.args?.[0]);
+    if (
+      f.collection === "stream-apps" &&
+      fields?.eventName === "apps" &&
+      Array.isArray(fields.args?.[0]) &&
+      fields.args[0][0] === "actions/changed"
+    )
+      this.events.appsChanged?.();
+    if (f.collection === "stream-notify-user" && fields?.eventName === this.uid + "/video-conference") {
+      const event = decodeRing(fields.args?.[0]);
+      if (event) this.events.ring?.(event);
     }
     if (f.collection === "stream-notify-user" && fields?.eventName === this.uid + "/notification") {
       const incoming = decodeNotification(fields.args?.[0]);

@@ -3,7 +3,7 @@ import config from "../nsh.json";
 
 // Sensitive arguments go through stdin. No shell or user-defined executable.
 export async function runPrivate(
-  command: "/usr/bin/secret-tool" | "/usr/bin/curl" | "curl.exe",
+  command: "/usr/bin/sqlite3" | "/usr/bin/hunspell" | "/usr/bin/secret-tool" | "/usr/bin/curl" | "curl.exe",
   args: string[],
   input: string,
   signal?: AbortSignal,
@@ -27,18 +27,42 @@ export async function runPrivate(
           }
           output += chunk;
         });
-        child.on("exit", resolve);
-        try {
-          child.write(input);
-          child.end();
-        } catch {
-          child.kill();
-          reject(new Error("Cannot write input"));
-        }
+        // NSH limits queued stdin to 1 MiB. The offline SQL stream is ASCII
+        // (including hex-encoded text) and can span several MiB on reconnect.
+        let retry: number | undefined,
+          offset = 0;
+        child.on("exit", (result) => {
+          clearTimeout(retry);
+          resolve(result);
+        });
+        const write = () => {
+          try {
+            if (command === "/usr/bin/sqlite3") {
+              while (offset < input.length) {
+                const chunk = input.slice(offset, offset + 65536);
+                child.write(chunk);
+                offset += chunk.length;
+              }
+            } else child.write(input);
+            child.end();
+          } catch (e) {
+            if (
+              command === "/usr/bin/sqlite3" &&
+              (e as { code?: string }).code === "ERR_NSH_QUOTA_EXCEEDED"
+            ) {
+              retry = setTimeout(write, 8);
+              return;
+            }
+            child.kill();
+            reject(new Error("Cannot write input"));
+          }
+        };
+        write();
       },
     );
     if (tooLarge || signal?.aborted) throw new Error("Cancelled");
-    if (result.errorCode) throw new Error("Native command stopped");
+    if (result.errorCode)
+      throw Object.assign(new Error("Native command stopped"), { code: result.errorCode });
     return { code: result.code, output };
   } finally {
     signal?.removeEventListener("abort", abort);

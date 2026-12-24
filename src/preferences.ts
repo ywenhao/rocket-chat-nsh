@@ -53,6 +53,21 @@ const files = process.dataDir ? preferenceFiles(process.dataDir) : null;
 const personal: Preferences = {};
 const localPolicy: Preferences = {};
 const packaged = parsePreferences(installedPolicy);
+let policyActions: unknown;
+export function hiddenAppActions(context: "roomAction" | "messageAction" | "messageBoxAction") {
+  const field =
+    context === "roomAction"
+      ? "roomToolbox"
+      : context === "messageAction"
+        ? "messageToolbox"
+        : "composerToolbox";
+  const hidden: string[] = [];
+  for (const source of [installedPolicy, policyActions]) {
+    const items = (source as { hideActions?: Record<string, unknown> } | undefined)?.hideActions?.[field];
+    if (Array.isArray(items)) hidden.push(...items.filter((s): s is string => typeof s === "string"));
+  }
+  return hidden;
+}
 const changed = signal(0);
 const pending = new Map<PreferenceKey, string>();
 const failed = new Map<PreferenceKey, string>();
@@ -216,7 +231,8 @@ export async function prepareLocalStore(parsePlacement: ParsePlacement, beforeRe
     Object.assign(personal, parsePreferences(data));
     if (damaged) logEvent("warn", "app", "A desktop preferences snapshot was unavailable");
     try {
-      Object.assign(localPolicy, parsePreferences(await files.policy()));
+      policyActions = await files.policy();
+      Object.assign(localPolicy, parsePreferences(policyActions));
     } catch {
       logEvent("warn", "app", "Invalid desktop preferences policy");
     }

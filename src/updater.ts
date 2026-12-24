@@ -54,7 +54,7 @@ function safeReleaseUrl(raw: unknown): string {
   return releasesFallbackUrl;
 }
 
-function parseSemver(version: string): ParsedSemver | null {
+export function parseSemver(version: string): ParsedSemver | null {
   const withoutBuild = version.trim().replace(/^v/i, "").split("+", 1)[0];
   const dash = withoutBuild.indexOf("-");
   const core = dash >= 0 ? withoutBuild.slice(0, dash) : withoutBuild;

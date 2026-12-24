@@ -1,4 +1,5 @@
 import { managed, readPreference, savePreference } from "./preferences";
+import process, { type ChildProcess } from "process";
 import { platform } from "os";
 import { cleanup, computed, effect, keymap, OffscreenCanvas, signal, type Accessor } from "nsh";
 import { Application, currentWindow, focusedWindow, Tray, type TrayOptions } from "nsh/desktop";
@@ -64,6 +65,56 @@ async function drawTrayIcon(badge: Badge | "transparent") {
   return "data:image/png;base64," + Buffer.from(await png.arrayBuffer()).toString("base64");
 }
 
+export function traySummary(
+  list: readonly Pick<Workspace, "cachedOffline" | "status" | "presence">[],
+  total: Badge,
+  display: boolean,
+) {
+  const lost = list.some(
+    (w) => w.status() === "reconnecting" || w.status() === "expired" || w.status() === "limited",
+  );
+  const offline = list.some((w) => w.cachedOffline() || w.presence() === "offline");
+  return [
+    "Rocket Chat NSH",
+    lost ? t("desk.lost") : offline ? t("presence.offline") : "",
+    display ? unreadLabel(total) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+export function watchTrayHost(restart: () => void) {
+  if (process.platform !== "linux" || !process.dataDir || !process.env.DBUS_SESSION_BUS_ADDRESS)
+    return () => {};
+  let watcher: ChildProcess | undefined;
+  try {
+    watcher = process.spawn(
+      "/usr/bin/gdbus",
+      ["monitor", "--session", "--dest", "org.kde.StatusNotifierWatcher"],
+      { lines: true },
+    );
+    let last = "",
+      initial = true;
+    watcher.on("stdout", (line) => {
+      if (
+        !line.includes("org.kde.StatusNotifierWatcher") ||
+        line.startsWith("/") ||
+        line.includes("Monitoring")
+      )
+        return;
+      const owner = line.match(/:\d+\.\d+/)?.[0];
+      if (owner && owner !== last && !initial) restart();
+      last = owner ?? "";
+      initial = false;
+    });
+  } catch {
+    /* Host without an SNI watcher */
+  }
+  return () => {
+    watcher?.kill();
+    watcher?.dispose();
+    watcher = undefined;
+  };
+}
 export function setupTray(
   spaces: Accessor<Workspace[]>,
   active: Accessor<Workspace | null>,
@@ -124,8 +175,17 @@ export function setupTray(
   // whenever the menu structure, presence, status permissions or language
   // changes (while keeping unread/blink icon updates flicker-free).
   let lastMenuKey: string | null = null;
+  const host = signal(0);
+  const unwatch = watchTrayHost(() => {
+    if (!stopped()) {
+      Tray.set(null);
+      lastMenuKey = null;
+      host.update((n) => n + 1);
+    }
+  });
   effect(() => {
     if (stopped()) return;
+    host();
     const display = mode() ?? "off";
     const total = display === "off" ? 0 : unread();
     const frame = trayFrame(display, total, blinkOn());
@@ -142,7 +202,7 @@ export function setupTray(
       : ["none", t("tray.show"), t("tray.quit")].join("|");
     const options: TrayOptions = {
       onClick: show,
-      tooltip: display === "off" ? "Rocket Chat NSH" : "Rocket Chat NSH · " + unreadLabel(total),
+      tooltip: traySummary(spaces(), total, display !== "off"),
       menu: [
         ...(workspace
           ? [
@@ -193,6 +253,7 @@ export function setupTray(
   function stop() {
     if (stopped()) return;
     stopped.set(true);
+    unwatch();
     lastMenuKey = null;
     Tray.set(null);
   }

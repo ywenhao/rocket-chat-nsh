@@ -1,3 +1,4 @@
+import { openMeeting } from "./Meeting";
 import { localStamp, formatLocalTime } from "./language";
 import { cleanup, Clipboard, effect, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { Dialog, Input } from "nsh/base";
@@ -1347,6 +1348,13 @@ export function VideoConfPanel(p: { w: Workspace; room: Room; close: () => void 
               }}
             >
               <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>{call().providerName}</Text>
+              <If when={call().rid === p.room.id && call().status < 2}>
+                <Action
+                  id={"prepare-" + call().id}
+                  label={t("desk.ready")}
+                  action={() => openMeeting(p.w, call().id, p.room.id)}
+                />
+              </If>
               <If when={call().createdAt}>
                 <Text style={{ fontSize: 11, color: c().muted }}>{localStamp(call().createdAt)}</Text>
               </If>

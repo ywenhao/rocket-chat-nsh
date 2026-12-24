@@ -60,6 +60,7 @@ import {
   type UpdateResult,
 } from "./updater";
 import type { Workspace } from "./workspace";
+import type { SiteVersion } from "./lifecycle";
 
 const row = { flexDirection: "row", alignItems: "center", gap: 8 } as const;
 
@@ -639,6 +640,8 @@ export function DiagnosticsDialog(p: {
           </If>
           <Each of={p.workspaces} key={(w) => w.key}>
             {(w) => {
+              const cycle = () => w().supportPolicy.result(Date.now());
+              const confirmSite = signal<SiteVersion | null>(null);
               const compat = () =>
                 evaluateServerCompatibility(w().serverVersion(), w().minimumDesktopVersion());
               return (
@@ -671,6 +674,64 @@ export function DiagnosticsDialog(p: {
                     {t("diagnostics.connectionState", { state: t(`status.${w().status()}`) })} · E2EE:{" "}
                     {w().e2e.state()}
                   </Text>
+                  <Text style={{ color: c().muted, fontSize: 12 }}>
+                    {!cycle()
+                      ? t("supportCycle.unavailable")
+                      : (cycle()?.cached ? t("supportCycle.cached") : t("supportCycle.verified")) +
+                        (cycle()?.expires ? " · " + localStamp(cycle()!.expires!) : "")}
+                  </Text>
+                  <Action
+                    id="diag-check-support"
+                    label={t("supportCycle.check")}
+                    disabled={w().supportPolicy.busy() || w().cachedOffline()}
+                    action={() => void w().loadServerMeta(true)}
+                  />
+                  <If
+                    when={
+                      w().cachedOffline() || w().status() === "expired" ? null : w().supportPolicy.cloudSite()
+                    }
+                  >
+                    {(site) => (
+                      <View style={{ gap: 5 }}>
+                        <If
+                          when={confirmSite() === site()}
+                          else={
+                            <Action
+                              id="diag-official-support"
+                              disabled={w().supportPolicy.busy()}
+                              label={t("supportCycle.official")}
+                              action={() => confirmSite.set(site())}
+                            />
+                          }
+                        >
+                          <Text style={{ fontSize: 12, color: c().text }}>
+                            {t("supportCycle.confirm", {
+                              domain: new URL(w().client.base).hostname,
+                              id: site().uniqueId!,
+                            })}
+                          </Text>
+                          <Action
+                            id="diag-confirm-support"
+                            disabled={w().supportPolicy.busy()}
+                            label={t("supportCycle.check")}
+                            action={() => {
+                              const chosen = confirmSite();
+                              confirmSite.set(null);
+                              if (chosen) void w().supportPolicy.checkOfficial(chosen);
+                            }}
+                          />
+                          <Action
+                            id="diag-cancel-support"
+                            label={t("message.cancel")}
+                            action={() => confirmSite.set(null)}
+                          />
+                        </If>
+                        <If when={w().supportPolicy.cloudFailed()}>
+                          <Text style={{ fontSize: 12, color: c().accent }}>{t("supportCycle.failed")}</Text>
+                        </If>
+                      </View>
+                    )}
+                  </If>
                   <If when={w().disconnectCause()}>
                     <Text style={{ color: c().accent, fontSize: 12 }}>
                       {t(

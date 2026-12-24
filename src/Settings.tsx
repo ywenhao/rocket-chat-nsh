@@ -3,6 +3,8 @@ import { Dialog, Input, Radio, RadioGroup } from "nsh/base";
 import { Application, isAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { DeviceSettings } from "./Capture";
+import { ScreenCheck } from "./Meeting";
+import process from "process";
 import { BrowserSettings } from "./ExternalLinks";
 import { CallHistory, PhoneSettings } from "./PhonePanel";
 import type { Phone } from "./phone";
@@ -517,6 +519,13 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
         )}
       >
         <DeviceSettings w={p.w} />
+      </If>
+      <If
+        when={
+          process.platform === "linux" && matches("屏幕 共享 预览 设备 测试 screen share preview device test")
+        }
+      >
+        <ScreenCheck w={p.w} rid="" />
       </If>
       <If when={matches("浏览器 浏览器选择 企业 登录 链接 协议 browser links enterprise sso mailto")}>
         <BrowserSettings w={p.w} />

@@ -13,7 +13,7 @@ An unofficial desktop client for [Rocket.Chat](https://www.rocket.chat/). It dra
 
 ## Try it
 
-Install pnpm 12.29.0 and [NSH 0.10.1](https://github.com/longbridge/nsh/releases/tag/v0.10.1) for Linux, macOS or Windows. Run these commands in the repository root. pnpm downloads Node.js 26.15.1 for project scripts if needed.
+Install pnpm 12.29.0 and [NSH 0.11.0](https://github.com/longbridge/nsh/releases/tag/v0.11.0) for Linux, macOS or Windows. Run these commands in the repository root. pnpm downloads Node.js 26.15.1 for project scripts if needed.
 
 ```sh
 nsh --version
@@ -31,7 +31,7 @@ On first launch the app opens directly to the **workspace sign-in** screen with 
    In **Forward**, select several messages to quote in their original order. Public channels can forward to other writable rooms. Private groups, direct messages, discussions and support chats keep multi-message quotes in the original conversation. Encrypted rooms use single-message replies.
 
 5. In encrypted rooms, initialize or unlock Rocket.Chat 9.1 E2EE (standard EJSON `$binary` keys interoperable with official clients, legacy v2 unwrap, 150-bit recovery passphrases, `RSA-2048-OAEP` room keys, `rc.v2.aes-sha2` / `rc.v1.aes-sha2` messages) to decrypt and send messages natively, and lock or reset keys from Account Security at any time.
-6. The interface uses NSH 0.10.1 native UI-thread animations (`src/motion.tsx`): crisp modal/panel/popover entrances, error-shake feedback on login & E2EE passphrase mismatch, spring zoom in the image lightbox, animated typing dots, pulsing reconnect indicator, loading shimmers, collapsible group layout animations and smooth wheel scrolling, all automatically honoring the system `reduceMotion` setting.
+6. The interface uses NSH 0.11.0 native UI-thread animations (`src/motion.tsx`): crisp modal/panel/popover entrances, error-shake feedback on login & E2EE passphrase mismatch, spring zoom in the image lightbox, animated typing dots, pulsing reconnect indicator, loading shimmers, collapsible group layout animations and smooth wheel scrolling, all automatically honoring the system `reduceMotion` setting.
 
 ## Enterprise sign-in and room access
 
@@ -46,6 +46,10 @@ In the [native editor](docs/rich-text.png), select text and choose a format, or 
 **Enter** sends and **Shift+Enter** adds a line or continues a list. Sending trims surrounding whitespace while preserving internal spaces and line breaks. Without an attachment, blank messages and empty formatting blocks disable Send and Enter has no effect. Drafts retain their formatting across room changes and failed requests.
 
 The client sends Rocket.Chat markup and reads messages with the [official message parser](https://www.npmjs.com/package/@rocket.chat/message-parser). Unsupported markup appears as source text. In **Preferences**, choose separate browsers for message links and enterprise sign-in on Linux and macOS. Windows and unavailable browsers use the system default. Mail, SMS, map and XMPP links ask before opening another app. You can remember that choice for the current account and revoke it in Preferences.
+
+Type `@` and the name of a custom sidebar group to preview the people in it. Selecting the group inserts editable mentions for its one-to-one chats. It skips channels, your account and broadcast aliases. Rocket.Chat team mentions still follow the workspace setting. If another window changes a room or thread draft while you edit it, compare both versions before choosing which one to keep.
+
+Right-click in the composer for selection, clipboard, undo and link actions. On Linux, selecting an English word in an unencrypted room also offers local spelling suggestions when `hunspell` and an English dictionary are available.
 
 ## Typing, uploads and image previews
 
@@ -110,6 +114,15 @@ Click your avatar and choose **Preferences → Tray unread indicator**. The defa
 
 Hover over the icon in the first three modes for the full unread total. The setting leaves room and workspace badges unchanged. A hidden window does not mark incoming messages as read.
 
+Tray tooltips prioritize a lost connection over offline presence and can still show the unread count. Linux uses `gdbus` to detect a restarted StatusNotifierWatcher. With GJS, GdkPixbuf and an action-capable notification service, Linux notifications can show a small room avatar and open a native **Quick reply** dialog. The client verifies the original account, room, thread, message and posting rights again before sending. Other configurations keep standard NSH notifications.
+
+## Workspace tools and meeting setup
+
+- Installed apps can add actions to room and message menus and to the room or thread composer. The composer shows the draft before sharing it. NSH renders buttons, text fields and static choices. Unsupported required fields prevent submission. Encrypted rooms exclude these actions.
+- **More → Workspace tools** lists external components. Review the destination before opening it in the system browser. In an assigned support room, the external customer tool can receive the agent and conversation IDs after confirmation. It receives no Rocket.Chat session token and may require its own login.
+- Meeting records, scheduled `rocketchat://conference` links and incoming call alerts lead to **Meeting setup**. The client checks the meeting and room on the selected site. Alerts stop independently for each call. A media connection and remote screen transmission are still pending.
+- On Linux, test your devices or preview a screen in **Preferences** or **Meeting setup**. A preview captures one local frame after selection and discards it on close. It requires GJS and GStreamer with the app, video conversion and JPEG plugins. Wayland uses the desktop portal and PipeWire. X11 uses `xrandr`, `xprop` and the GStreamer X11 source.
+
 ## PDF, calendar and phone links
 
 - **Document preview** opens an unencrypted PDF in a separate native window with page controls. Install Poppler’s `pdfinfo` and `pdftoppm` on the executable path. The viewer removes its temporary files after each render. Text and Markdown display up to 512 KiB. The preview size preference (`documentLimit`, 1–8 MiB, default 8) applies before rendering. You can still save the original file without Poppler or above the preview limit.
@@ -119,7 +132,11 @@ Hover over the icon in the first three modes for the full unread total. The sett
 
 ## Data and compatibility
 
-This client targets Rocket.Chat 9.1. The app stores the last room, window placement, drafts and pending sends for unencrypted conversations, and a bounded per-workspace cache in its private storage. Offline restarts open cached rooms read-only. Rocket.Chat passwords, E2EE private keys and encrypted message bodies stay out of this storage. The app supports encrypted text via WebCrypto (`rc.v2.aes-sha2` and `rc.v1.aes-sha2`). Encrypted attachments, in-app meetings, screen sharing and in-app SIP calls remain on the [checklist](TODO.md).
+This client targets Rocket.Chat 9.1. The app stores the last room, window placement, drafts and pending sends for unencrypted conversations, and a small snapshot for each workspace in its private storage. Offline restarts open cached rooms read-only. Rocket.Chat passwords, E2EE private keys and encrypted message bodies stay out of this storage. The app supports encrypted text via WebCrypto (`rc.v2.aes-sha2` and `rc.v1.aes-sha2`). Encrypted attachments, in-app meetings, screen sharing and in-app SIP calls remain on the [checklist](TODO.md).
+
+The snapshot keeps up to 40 messages in each of the 10 most recently cached rooms. On Linux with `/usr/bin/sqlite3`, each account also has a private SQLite database of downloaded, unencrypted history for paging and search while offline. The database contains readable local data. Clearing the account cache or signing out removes it. The small snapshot remains available without SQLite.
+
+**Diagnostics → Server** checks the signed support schedule from your site and caches verified results. A reminder can be dismissed for 12 hours per site. If a site supplies its installation ID but lacks a valid schedule, you can explicitly confirm a one-time lookup at `releases.rocket.chat`. Only the hostname, installation ID and desktop source are sent.
 
 On Linux with a session bus, the client uses Secret Service through `/usr/bin/secret-tool` for sign-in tokens. It migrates existing tokens after restoring the account. If the keyring is locked, unlock it and retry. A failed migration keeps the previous record. New sign-ins can be temporary if saving fails. Signing out or confirming an expired session removes the account and queues a retry if the keyring cannot clear its token. Windows, macOS and Linux without a session bus retain app-private storage for unprotected sessions. Accounts already in the keyring always require it.
 
@@ -136,6 +153,18 @@ Settings show where each preference comes from. The [policy included in the buil
 Before packaging, distributors can set `canUpdate` to `false` in [update settings](src/update.json) to disable updates. Store builds set `store` to an object with a `type` of `apple`, `microsoft`, `snap` or `flatpak` and the product’s actual listing `id`. For an enterprise feed, replace `updater.github` in [nsh.json](nsh.json) with an HTTPS `url` and `publicKey` and publish a signed manifest. Failed enterprise checks stay on that feed. The included release workflow targets the default GitHub channel.
 
 Each release includes a `quality-*.json` report and JUnit XML per target. Reports identify the host, build, archive hashes and test results, distinguishing simulated server responses from live workspace checks.
+
+To hide app actions, add `hideActions` to either policy file. Both lists apply. Each entry matches an action ID or an `appId/actionId` pair.
+
+```json
+{
+  "hideActions": {
+    "roomToolbox": ["example/admin"],
+    "messageToolbox": ["example/vote"],
+    "composerToolbox": ["example/insert"]
+  }
+}
+```
 
 ## Develop and package
 

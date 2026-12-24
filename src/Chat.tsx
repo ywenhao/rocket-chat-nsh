@@ -1,3 +1,5 @@
+import { AppComposer, ExternalTools, AppForm, MessageBlocks } from "./AppTools";
+import { editorMenu, mentionGroups } from "./composerTools";
 import { localStamp, formatLocalTime, formatLocalDate } from "./language";
 import { readFile, stat } from "fs/promises";
 import {
@@ -190,7 +192,11 @@ function Composer(p: {
   const remoteSuggestions = signal<SuggestionItem[]>([]);
   const suggestionIndex = signal(0);
   const locked = () => !w.canPost() || w.sending();
-  const disabled = () => locked() || linking() || (!w.outgoing() && !w.file() && !w.extraFiles().length);
+  const disabled = () =>
+    locked() ||
+    linking() ||
+    (!w.editing() && w.collisions().has("room:" + rid)) ||
+    (!w.outgoing() && !w.file() && !w.extraFiles().length);
   const revision = signal(0);
   const contentHeight = signal(0);
   let composing = false;
@@ -327,13 +333,24 @@ function Composer(p: {
     const push = (item: SuggestionItem) => {
       const key = item.value.toLowerCase();
       if (!key || seen.has(key)) return;
-      if (q && !key.includes(q) && !(item.detail ?? "").toLowerCase().includes(q)) return;
+      if (
+        q &&
+        !key.includes(q) &&
+        !item.label.toLowerCase().includes(q) &&
+        !(item.detail ?? "").toLowerCase().includes(q)
+      )
+        return;
       seen.add(key);
       list.push(item);
     };
     if (current.kind === "canned") {
       for (const item of remoteSuggestions()) if (item.kind === "canned") push(item);
     } else if (current.kind === "mention") {
+      if (q)
+        for (const group of mentionGroups(w.groups(), w.rooms(), w.me.profile.username)) {
+          // A member name alone must never select the entire group.
+          if (group.label.slice(1).toLowerCase().includes(q)) push(group);
+        }
       for (const item of remoteSuggestions()) if (item.kind === "mention") push(item);
       for (const m of w.items()) {
         if (m.username) {
@@ -414,7 +431,7 @@ function Composer(p: {
       rememberEmoji(`:${item.value}:`);
     } else {
       const prefix = item.kind === "mention" ? "@" : item.kind === "command" ? "/" : "#";
-      editor.run(replaceSuggestion(prefix + item.value + " ", item.kind));
+      editor.run(replaceSuggestion(item.insert ?? prefix + item.value + " ", item.kind));
     }
     remoteSuggestions.set([]);
     suggestionIndex.set(0);
@@ -777,6 +794,33 @@ function Composer(p: {
         }}
         focusWithinStyle={{ borderColor: c().accent }}
       >
+        <If when={w.editing() ? null : w.collisions().get("room:" + rid)}>
+          {(conflict) => (
+            <View style={{ gap: 4, padding: 8, backgroundColor: c().tint }}>
+              <Text style={{ fontSize: 13, color: c().ink, numberOfLines: 2 }}>
+                {t("composeTools.conflict") +
+                  " · " +
+                  (messageSource(conflict().doc ?? null) || t("composeTools.empty"))}
+              </Text>
+              <View style={{ flexDirection: "row", gap: 6 }}>
+                <Action
+                  id="draft-mine"
+                  label={t("composeTools.mine")}
+                  action={() => {
+                    if (!editor.composing) w.resolveDraft("room:" + rid, false);
+                  }}
+                />
+                <Action
+                  id="draft-other"
+                  label={t("composeTools.other")}
+                  action={() => {
+                    if (!editor.composing) w.resolveDraft("room:" + rid, true);
+                  }}
+                />
+              </View>
+            </View>
+          )}
+        </If>
         <If when={p.w.editing()}>
           <View
             style={{
@@ -1027,6 +1071,16 @@ function Composer(p: {
         <RichEditor
           editor={editor}
           testID="composer"
+          onContextMenu={(e) => {
+            if (!composing)
+              void editorMenu(
+                editor,
+                () => !locked(),
+                () => alive && w.selected() === rid && w.composerVersion() === version,
+                e.pagePosition,
+                !p.room.encrypted,
+              ).catch(() => {});
+          }}
           accessibilityLabel={t("composer.message")}
           showOnlyWhenEditable={false}
           editable={!locked()}
@@ -1181,6 +1235,7 @@ function Composer(p: {
               action={openLink}
             />
           </Scroll>
+          <AppComposer w={w} room={p.room} value={w.outgoing()} disabled={locked() || !!w.editing()} />
           <If when={!p.room.encrypted}>
             <CaptureAction w={w} disabled={locked() || !!w.editing() || w.cachedOffline()} />
           </If>
@@ -1597,6 +1652,16 @@ function Row(p: {
       });
     }
 
+    if (!isSystem() && !p.message.placeholder) {
+      for (const a of p.w.apps.available("messageAction", p.room, !!p.message.tmid)) {
+        interaction.push({
+          id: "message-app-" + a.appId + "/" + a.actionId,
+          label: a.labelI18n,
+          icon: "more",
+          action: closeAnd(() => void p.w.apps.start(a, p.room.id, p.message)),
+        });
+      }
+    }
     const management: MessageMenuEntry[] = [];
     if (p.w.canEdit(p.message)) {
       management.push({
@@ -1940,6 +2005,9 @@ function Row(p: {
                 </View>
               )}
             </Each>
+            <If when={p.message.blocks?.length && !p.room.encrypted}>
+              <MessageBlocks w={p.w} message={p.message} />
+            </If>
             <If when={displayText()}>
               <Body
                 message={p.message}
@@ -2616,6 +2684,7 @@ export function Chat(p: {
 }) {
   const owner = p.w;
   const info = signal(false);
+  const external = signal<"apps" | "support" | null>(null);
   const headerWidth = signal(0);
   const leaving = signal(false);
   const archiving = signal(false);
@@ -3146,6 +3215,36 @@ export function Chat(p: {
         active: false,
         action: () => openPanel("settings"),
       });
+    }
+    if (!p.room.encrypted && !p.w.cachedOffline()) {
+      if (p.w.apps.links().length)
+        list.push({
+          id: "workspace-tools",
+          label: t("integrated.component"),
+          icon: "link",
+          group: "apps",
+          active: false,
+          action: () => external.set("apps"),
+        });
+      if (p.room.livechat && p.w.isLivechatAgent() && p.w.apps.support())
+        list.push({
+          id: "customer-tool",
+          label: t("integrated.support"),
+          icon: "link",
+          group: "apps",
+          active: false,
+          action: () => external.set("support"),
+        });
+      for (const a of p.w.apps.available("roomAction", p.room)) {
+        list.push({
+          id: "room-app-" + a.appId + "/" + a.actionId,
+          label: a.labelI18n,
+          icon: "more",
+          group: "apps",
+          active: false,
+          action: () => void p.w.apps.start(a, p.room.id),
+        });
+      }
     }
     return list;
   });
@@ -4192,6 +4291,17 @@ export function Chat(p: {
       <If when={p.tool() === "calendar"}>
         <CalendarPanel w={p.w} close={() => p.tool.set(null)} />
       </If>
+      <If when={external()}>
+        <ExternalTools
+          w={p.w}
+          room={p.room}
+          support={external() === "support"}
+          close={() => external.set(null)}
+        />
+      </If>
+      <Each of={p.w.apps.surface() ? [p.w.apps.surface()!] : []} key={(s) => s.version}>
+        {(item) => <AppForm w={p.w} view={item().view} />}
+      </Each>
       <If when={p.tool() === "videoconf"}>
         <VideoConfPanel w={p.w} room={p.room} close={() => p.tool.set(null)} />
       </If>

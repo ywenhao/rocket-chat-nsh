@@ -1,6 +1,6 @@
 import { exists, readFile, unlink, writeFile } from "fs/promises";
 import type { NotificationPermission, ShowNotificationOptions } from "nsh";
-import type { PickSavePathOptions } from "nsh/desktop";
+import type { SaveFileOptions } from "nsh/desktop";
 import { expect, open, test, type App, type OpenOptions, type Platform } from "nsh/test";
 import { homedir, platform as hostOS } from "os";
 import en from "./locales/en.json";
@@ -680,7 +680,7 @@ test("image header downloads the original while the thumbnail is collapsed", asy
   const app = await signedIn({
     modules: {
       "nsh/desktop": {
-        pickSavePath: ({ fileName }: PickSavePathOptions) => {
+        "FileDialog.saveFile": ({ fileName }: SaveFileOptions) => {
           suggested.push(fileName ?? "");
           return suggested.length === 1 ? null : path;
         },
@@ -2348,7 +2348,7 @@ test("export rechecks the current room membership before writing a local file", 
     clock: {},
     modules: {
       "nsh/desktop": {
-        pickSavePath: ({ fileName }: PickSavePathOptions) => {
+        "FileDialog.saveFile": ({ fileName }: SaveFileOptions) => {
           expect(fileName).toMatch(/\.json$/);
           if (++choices === 1) return null;
           if (revokeAtSave) membership = false;
@@ -2844,7 +2844,7 @@ test("renders file attachments with authenticated download, oversize protection 
   const savedFile = fixtureFile("selected.pdf");
   let fileAttempts = 0;
   const app = await desktop({
-    modules: { "nsh/desktop": { pickSavePath: () => savedFile } },
+    modules: { "nsh/desktop": { "FileDialog.saveFile": () => savedFile } },
     network: {
       ...routes,
       [v1 + "rooms.history?*"]: {
@@ -3901,6 +3901,14 @@ test("hydrates cached messages offline on restart and clears cache on sign out",
   await app2.waitFor("id:offline-banner");
   await app2.waitFor("text:Welcome");
 
+  await app2.press("id:workspace-search-open");
+  await app2.type("id:workspace-search-input", "Welcome");
+  await app2.press("id:workspace-search-go");
+  await app2.waitFor("id:workspace-search-hit-a");
+  expect(app2.requests().some((r) => r.url.includes("chat.search"))).toBe(false);
+  await app2.press("id:workspace-search-hit-jump-a");
+  await app2.waitFor("text:Welcome");
+
   // Sign out wipes the workspace cache cleanly
   await app2.press("id:account");
   await app2.press("id:logout");
@@ -4128,7 +4136,7 @@ test("supports room files, mentions, discussions, meeting history, room settings
   const app = await desktop({
     modules: {
       "nsh/desktop": {
-        pickSavePath: ({ fileName }: PickSavePathOptions) => {
+        "FileDialog.saveFile": ({ fileName }: SaveFileOptions) => {
           expect(fileName).toBe("arch.pdf");
           return savePath;
         },
@@ -4501,7 +4509,7 @@ test("downloads a stable NSH update, preserves drafts and retries an install fai
     clock: {},
     modules: {
       "nsh/updater": {
-        shellInfo: { version: config.version, nshVersion: "0.10.1", packages: false },
+        shellInfo: { version: config.version, nshVersion: "0.11.0", packages: false },
         checkForUpdate: (options: unknown) => {
           checks.push(options);
           return {
@@ -4527,7 +4535,7 @@ test("downloads a stable NSH update, preserves drafts and retries an install fai
   await preferences(app);
   await app.press("id:settings-diagnostics");
   await app.press("id:diag-tab-about");
-  expect(app.texts().some((text) => text.includes("NSH 0.10.1"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("NSH 0.11.0"))).toBe(true);
   await app.press("id:update-check");
   await app.waitFor("text:New stable release");
   expect(checks).toEqual([{ locale: "zh-CN" }]);
@@ -4552,7 +4560,7 @@ test("keeps prerelease checks and older releases available as manual downloads",
     clock: {},
     modules: {
       "nsh/updater": {
-        shellInfo: { version: config.version, nshVersion: "0.10.1", packages: false },
+        shellInfo: { version: config.version, nshVersion: "0.11.0", packages: false },
         checkForUpdate: () => {
           nativeChecks++;
           throw new Error("Manifest not found");
@@ -6315,7 +6323,7 @@ test("transfer handling strips credentials on redirects and renews expired signe
     newLink = "https://objects.example.org/blob?sig=new";
   const path = fixtureFile("signed-download.png");
   const app = await signedIn({
-    modules: { "nsh/desktop": { pickSavePath: () => path } },
+    modules: { "nsh/desktop": { "FileDialog.saveFile": () => path } },
     network: {
       ...routes,
       [v1 + "me"]: { body: { ...user, settings: { preferences: { collapseMediaByDefault: true } } } },
@@ -9343,4 +9351,240 @@ test("native tools reject a duplicate first administrator when deployment change
   await app.press("id:register-submit");
   await app.waitFor("text:" + zh.error.staleSetup);
   expect(app.requests().some((r) => r.url.includes("users.register"))).toBe(false);
+});
+
+test("desktop extensions open native app forms and deliver the current draft and form state once", async () => {
+  const events: { type: string; rid: string; payload: { message?: string; view?: unknown } }[] = [];
+  const app = await signedIn({
+    network: {
+      ...routes,
+      [base + "apps/actionButtons"]: {
+        body: [
+          {
+            appId: "forms",
+            actionId: "survey",
+            labelI18n: "Survey",
+            context: "messageBoxAction",
+            when: { roomTypes: ["public_channel"] },
+          },
+          {
+            appId: "forms",
+            actionId: "forbidden",
+            labelI18n: "Managers",
+            context: "messageBoxAction",
+            when: { hasOneRole: ["admin"] },
+          },
+        ],
+      },
+      ["POST " + base + "apps/ui.interaction/forms"]: (req) => {
+        const value = JSON.parse(req.body!);
+        events.push(value);
+        const info = { appId: "forms", triggerId: value.triggerId };
+        if (value.type === "viewSubmit") return { body: { ...info, type: "modal.close", viewId: "form" } };
+        return {
+          body: {
+            ...info,
+            type: "modal.open",
+            view: {
+              appId: "forms",
+              id: "form",
+              title: { text: "Survey title" },
+              blocks: [
+                {
+                  type: "input",
+                  blockId: "answer",
+                  label: { text: "Response" },
+                  element: { type: "plain_text_input", actionId: "response" },
+                },
+              ],
+              submit: { type: "button", text: { text: "Submit" } },
+            },
+          },
+        };
+      },
+    },
+  });
+  await app.type("id:composer", "Keep this draft");
+  await app.waitFor("id:composer-apps");
+  await app.press("id:composer-apps");
+  await app.waitFor("id:run-forms/survey");
+  expect(app.shows("id:run-forms/forbidden")).toBe(false);
+  await app.press("id:run-forms/survey");
+  await app.waitFor("id:app-input-response");
+  expect(events[0]).toMatchObject({
+    rid: "one",
+    type: "actionButton",
+    payload: { message: "Keep this draft", context: "messageBoxAction" },
+  });
+  await app.type("id:app-input-response", "Selected answer");
+  await app.press("id:app-submit");
+  await app.waitUntil(() => !app.shows("id:app-form"));
+  expect(events.length).toBe(2);
+  expect(events[1]).toMatchObject({
+    rid: "one",
+    type: "viewSubmit",
+    payload: { view: { id: "form", state: { answer: { response: "Selected answer" } } } },
+  });
+  expect(app.value("id:composer")).toBe("Keep this draft");
+});
+
+test("desktop extensions filter disabled components and support returning to the list", async () => {
+  const app = await signedIn({
+    network: {
+      ...routes,
+      [base + "apps/externalComponents"]: {
+        body: {
+          externalComponents: [
+            { appId: "tool", name: "Workspace handbook", url: "https://tools.example.org/docs" },
+            { appId: "blocked", name: "Private", url: "https://tools.example.org/?token=secret" },
+          ],
+        },
+      },
+    },
+  });
+  await app.waitFor("text:Welcome");
+  await app.press("id:room-more");
+  await app.waitFor("id:workspace-tools");
+  await app.press("id:workspace-tools");
+  await app.waitFor("id:component-tool");
+  expect(app.shows("id:component-blocked")).toBe(false);
+  await app.press("id:component-tool");
+  await app.waitFor("text:https://tools.example.org/docs");
+  await app.press("id:tools-back");
+  await app.waitFor("id:component-tool");
+  await app.press("id:tools-close");
+  expect(app.shows("id:external-tools")).toBe(false);
+});
+
+test("desktop extensions scope customer tools to the agent and current guest room", async () => {
+  const app = await signedIn({
+    network: {
+      ...routes,
+      [v1 + "me"]: { body: { ...user, roles: ["livechat-agent"] } },
+      [v1 + "permissions.listAll"]: { body: { update: [{ _id: "view-l-room", roles: ["livechat-agent"] }] } },
+      [v1 + "settings.public?*"]: {
+        body: {
+          settings: [
+            { _id: "Omnichannel_External_Frame_URL", value: "https://support.example.org/console" },
+            { _id: "Omnichannel_External_Frame_Enabled", value: true },
+          ],
+        },
+      },
+      [v1 + "rooms.get"]: {
+        body: {
+          update: [
+            { _id: "lc", t: "l", fname: "Guest", v: { _id: "v9", token: "private-guest" } },
+            { _id: "one", name: "Lobby", t: "c" },
+          ],
+        },
+      },
+      [v1 + "subscriptions.get"]: { body: { update: [{ rid: "lc" }, { rid: "one" }] } },
+      [v1 + "rooms.history?*"]: { body: { messages: [] } },
+    },
+  });
+  await app.press("id:room-lc");
+  await app.press("id:room-more");
+  await app.waitFor("id:customer-tool");
+  await app.press("id:customer-tool");
+  await app.waitFor("id:tools-open");
+  expect(app.texts()).toContain("https://support.example.org/console?uid=me&rid=lc");
+  expect(app.texts().join(" ")).not.toContain("private-guest");
+  expect(app.texts().join(" ")).not.toContain("fixture-only");
+  await app.press("id:tools-close");
+  await app.press("id:room-one");
+  await app.press("id:room-more");
+  expect(app.shows("id:customer-tool")).toBe(false);
+});
+
+test("desktop extensions validate conference links and leave the active conversation intact", async () => {
+  const app = await signedIn({
+    network: {
+      ...routes,
+      [v1 + "video-conference.info?callId=abc"]: {
+        body: { _id: "abc", rid: "one", title: "Daily standup", status: 1 },
+      },
+      [v1 + "video-conference.info?callId=other"]: { body: { _id: "other", rid: "not-a-member", status: 1 } },
+    },
+  });
+  await app.type("id:composer", "Draft to preserve");
+  await app.openWithUrl(
+    "rocketchat://conference?host=chat.example.org/tenant&path=conference%2Fabc%3Fscheduled%3Dtrue",
+  );
+  await app.waitFor("id:meeting-preflight");
+  await app.waitUntil(() => app.texts().some((s) => s.includes("Daily standup")));
+  expect(app.texts()).toContain(zh.share.note);
+  await app.press("id:meeting-close");
+  expect(app.value("id:composer")).toBe("Draft to preserve");
+  await app.openWithUrl("rocketchat://conference?host=chat.example.org/tenant&callId=other");
+  await app.waitFor("id:recheck-meeting");
+  expect(app.texts()).toContain(zh.share.invalid);
+  expect(app.requests().some((r) => r.url.includes("video-conference.join"))).toBe(false);
+  await app.press("id:meeting-close");
+});
+
+test("desktop extensions expand a local group into editable mentions and expose selection actions", async () => {
+  const initial = await signedIn();
+  const storage = initial.storage();
+  const sessions = JSON.parse(storage.sessions);
+  sessions.sessions[0].groups = [{ id: "dev", name: "Devs", roomIds: ["dm1", "one", "dm2"] }];
+  const app = await desktop({
+    storage: { ...storage, sessions: JSON.stringify(sessions) },
+    network: {
+      ...routes,
+      [v1 + "rooms.get"]: {
+        body: {
+          update: [
+            { _id: "one", t: "c", name: "Lobby" },
+            { _id: "dm1", t: "d", usernames: ["sample", "ada"], uids: ["me", "a"] },
+            { _id: "dm2", t: "d", usernames: ["sample", "bob"], uids: ["me", "b"] },
+          ],
+        },
+      },
+      [v1 + "subscriptions.get"]: {
+        body: { update: [{ rid: "one" }, { rid: "dm1", name: "ada" }, { rid: "dm2", name: "bob" }] },
+      },
+    },
+  });
+  await app.waitFor("id:composer");
+  await app.type("id:composer", "@devs");
+  await app.waitFor("id:suggestion-group-dev");
+  await app.press("id:suggestion-group-dev");
+  expect(app.value("id:composer")?.trim()).toBe("@ada @bob");
+  await app.rightClick("id:composer");
+  expect(app.menu()?.find((m) => m.label === zh.composeTools.cut)?.disabled).toBe(true);
+  await app.chooseMenuItem(zh.composeTools.all);
+  await app.rightClick("id:composer");
+  expect(app.menu()?.find((m) => m.label === zh.message.copy)?.disabled).toBe(false);
+  await app.closeMenu();
+  expect(app.requests().some((r) => r.url.endsWith("chat.sendMessage"))).toBe(false);
+});
+
+test("desktop extensions ask before an official support lookup and reject unsigned schedules", async () => {
+  const official = "https://releases.rocket.chat/v2/server/supportedVersions";
+  const app = await signedIn({
+    network: {
+      ...routes,
+      [v1 + "settings.public?*"]: { body: { settings: [{ _id: "uniqueID", value: "workspace-id" }] } },
+      [official + "?*"]: { body: { signed: "invalid" } },
+    },
+  });
+  const requests = () => app.requests().filter((req) => req.url.startsWith(official));
+  await preferences(app);
+  await app.press("id:settings-diagnostics");
+  await app.press("id:diag-tab-server");
+  await app.waitFor("id:diag-official-support");
+  await app.press("id:diag-official-support");
+  await app.waitFor("id:diag-cancel-support");
+  expect(app.texts().some((text) => text.includes("workspace-id") && text.includes("chat.example.org"))).toBe(
+    true,
+  );
+  await app.press("id:diag-cancel-support");
+  expect(requests().length).toBe(0);
+  await app.press("id:diag-official-support");
+  await app.press("id:diag-confirm-support");
+  await app.waitFor("text:" + zh.supportCycle.failed);
+  expect(requests().length).toBe(1);
+  expect(requests()[0].url).toBe(official + "?domain=chat.example.org&uniqueId=workspace-id&source=desktop");
+  expect(JSON.stringify(requests()[0])).not.toContain("fixture-only");
+  expect(app.storage()["server-support:v1:https://chat.example.org/tenant"]).toBe(undefined);
 });

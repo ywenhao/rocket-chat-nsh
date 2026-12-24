@@ -1,7 +1,7 @@
 import { stat, writeFile } from "fs/promises";
 import { homedir, platform } from "os";
 import { localeSettings } from "nsh";
-import { pickSavePath } from "nsh/desktop";
+import { FileDialog } from "nsh/desktop";
 import { imageURL, safeFileName, type WireAttachment } from "./images";
 import { RequestError, type Identity, type Message, type Room } from "./protocol";
 
@@ -144,7 +144,7 @@ async function saveWithPicker(
   signal.throwIfAborted();
   const directory = await saveDialogDirectory();
   signal.throwIfAborted();
-  const path = await pickSavePath({ fileName: safeFileName(name), directory }).catch(() => {
+  const path = await FileDialog.saveFile({ fileName: safeFileName(name), directory }).catch(() => {
     throw new RequestError(0, "error.saveDialog");
   });
   signal.throwIfAborted();

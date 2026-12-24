@@ -10,6 +10,7 @@ import {
 } from "./src/protocol";
 import { messageDocument } from "./src/richText";
 import { Workspace } from "./src/workspace";
+import { observeDrafts, saveWorkspaceDrafts, type DraftBundle } from "./src/drafts";
 import { notificationRoutes } from "./src/notifications";
 
 const room: Room = {
@@ -674,4 +675,184 @@ test("an old subscription response cannot reintroduce acknowledged timeline or t
   await newer;
   expect(w.unread()).toBe(2);
   w.close();
+});
+
+test("desktop actions keep both draft variants until the editor decides, independently for a thread", async () => {
+  const w = workspace();
+  w.draft.set(messageDocument("你好é👩‍💻"));
+  w.activeThread.set(root);
+  w.setThreadDraft(root.id, "mine");
+  const remote = {
+    rooms: { [room.id]: messageDocument("from the other window") },
+    threads: { [root.id]: { rid: room.id, text: "other" } },
+  };
+  w.reconcileDrafts(remote);
+  w.reconcileDrafts(remote);
+  expect(w.collisions().size).toBe(2);
+  expect(w.draft()).toEqual(messageDocument("你好é👩‍💻"));
+  expect(w.threadDraft(root.id)).toBe("mine");
+  expect(await w.sendThreadReply(root, "mine", false)).toBe(false);
+  w.resolveDraft("thread:" + root.id, false);
+  expect(w.threadDraft(root.id)).toBe("mine");
+  expect(w.collisions().size).toBe(1);
+  w.resolveDraft("room:" + room.id, true);
+  expect(w.draft()).toEqual(remote.rooms[room.id]);
+  expect(w.collisions().size).toBe(0);
+  w.reconcileDrafts({ rooms: {}, threads: {} });
+  expect(w.collisions().has("room:" + room.id)).toBe(true);
+  w.resolveDraft("room:" + room.id, true);
+  expect(w.draft()).toBe(null);
+  w.close();
+});
+
+test("desktop actions consume dismissal and reply ids exactly once without touching other rooms", () => {
+  const w = workspace(),
+    opened: string[] = [];
+  const targets = notificationRoutes({
+    spaces: () => [w],
+    openTarget: (t) => opened.push(t.id),
+    saveTargets: () => {},
+    close: () => {},
+  });
+  targets.finishRestore();
+  const a = { id: "rc-first", rid: room.id, messageId: root.id, tmid: "t", workspaceKey: w.key };
+  const b = { ...a, id: "rc-other", rid: "other" };
+  targets.remember(a);
+  targets.remember(b);
+  expect(targets.take(a.id)).toEqual(a);
+  expect(targets.take(a.id)).toBe(undefined);
+  targets.openNotification(a.id);
+  expect(opened).toEqual([]);
+  expect(targets.has(b.id)).toBe(true);
+  w.close();
+});
+
+test("desktop actions recheck reply ownership, message thread and grants before sending", async () => {
+  const w = workspace();
+  w.status.set("connected");
+  const target = { rid: room.id, messageId: root.id, workspaceKey: w.key, tmid: "thread" };
+  const sent: string[] = [];
+  w.draft.set(messageDocument("unrelated"));
+  let allowed = true,
+    tmid = "elsewhere";
+  w.refreshRooms = async () => true;
+  w.refreshAccess = async () => allowed;
+  w.client.getMessage = async () => ({ ...root, tmid });
+  w.client.send = async (rid, id, text, opts) => {
+    sent.push([rid, id, text, opts?.tmid].join("/"));
+    return { ...root, id, text };
+  };
+  const attempt = (dest = target, valid = true) =>
+    w
+      .quickReply(dest, "local-id", "  reply  ", () => valid)
+      .then(
+        () => true,
+        () => false,
+      );
+  expect(await attempt({ ...target, workspaceKey: "another-workspace" })).toBe(false);
+  expect(await attempt()).toBe(false);
+  tmid = target.tmid;
+  allowed = false;
+  expect(await attempt()).toBe(false);
+  allowed = true;
+  expect(await attempt(target, false)).toBe(false);
+  expect(sent).toEqual([]);
+  expect(await attempt()).toBe(true);
+  expect(sent).toEqual(["general/local-id/reply/thread"]);
+  expect(w.draft()).toEqual(messageDocument("unrelated"));
+  w.rooms.set([{ ...room, encrypted: true }]);
+  expect(await attempt()).toBe(false);
+  w.close();
+});
+
+test("desktop actions ignore duplicate votes across windows and discard a late app callback", async () => {
+  const w = workspace(),
+    second = workspace();
+  const calls: { triggerId: string; type: string }[] = [];
+  const button = { type: "button", actionId: "up", text: "Vote", value: "1" };
+  const block = { type: "actions", blockId: "poll", elements: [button] };
+  const source = { rid: room.id, mid: root.id, appId: "poll" };
+  w.client.interact = second.client.interact = async (_, data) => {
+    calls.push(data as (typeof calls)[number]);
+    return {};
+  };
+  await Promise.all([w.apps.block(source, block, button), second.apps.block(source, block, button)]);
+  expect(calls.length).toBe(1);
+  expect(calls[0].type).toBe("blockAction");
+  expect(w.apps.busy()).toBe(false);
+  const event = {
+    type: "modal.open",
+    triggerId: calls[0].triggerId,
+    appId: "poll",
+    view: { appId: "poll", id: "view", blocks: [] },
+  };
+  w.apps.accept({ ...event, appId: "wrong" });
+  expect(w.apps.surface()).toBe(null);
+  w.apps.accept(event);
+  expect(w.apps.surface()?.view.id).toBe("view");
+  w.apps.accept({ ...event, view: { ...event.view, id: "duplicate" } });
+  expect(w.apps.surface()?.view.id).toBe("view");
+  w.apps.cancel();
+  w.apps.accept(event);
+  expect(w.apps.surface()).toBe(null);
+  w.close();
+  second.close();
+});
+
+test("desktop actions submit server validation errors and recover on a second attempt", async () => {
+  const w = workspace();
+  const action = { appId: "forms", context: "roomAction" as const, actionId: "review", labelI18n: "Review" };
+  w.apps.actions.set([action]);
+  const view = { appId: "forms", id: "red", blocks: [] };
+  let n = 0;
+  w.client.interact = async (appId, data) => {
+    const common = { appId, triggerId: (data as { triggerId: string }).triggerId };
+    n++;
+    if (n === 1) return { ...common, type: "modal.open", view };
+    if (n === 2)
+      return { ...common, type: "errors", viewId: view.id, errors: [{ field: "Please try again" }] };
+    return { ...common, type: "modal.close", viewId: view.id };
+  };
+  await w.apps.start(action, room.id);
+  expect(w.apps.surface()?.view).toEqual(view);
+  await w.apps.submit(view, {});
+  expect(w.apps.error()).toBe("Please try again");
+  await w.apps.submit(view, {});
+  expect(w.apps.surface()).toBe(null);
+  expect(n).toBe(3);
+  w.close();
+});
+
+test("desktop actions share a draft between native windows without echoing or crossing accounts", async () => {
+  const key = "https://chat.example.org/tenant|alice";
+  const received: DraftBundle[] = [];
+  let echoes = 0;
+  const own = () => {
+    echoes++;
+  };
+  const stop = [
+    observeDrafts(key, own),
+    observeDrafts(key, (data) => received.push(data)),
+    observeDrafts(key + "2", own),
+  ];
+  try {
+    const doc = messageDocument("你好é👩‍💻");
+    await saveWorkspaceDrafts(
+      key,
+      new Map([
+        ["one", doc],
+        ["private", doc],
+      ]),
+      new Map(),
+      new Set(["private"]),
+      new Map(),
+      new Map(),
+      own,
+    );
+    expect(echoes).toBe(0);
+    expect(received.length).toBe(1);
+    expect(received[0].rooms).toEqual({ one: doc });
+  } finally {
+    for (const dispose of stop) dispose();
+  }
 });

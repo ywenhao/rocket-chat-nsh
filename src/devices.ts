@@ -6,14 +6,17 @@ import { runPrivate } from "./nativeTools";
 export const supportsCapture = process.platform === "linux";
 export type Source = "microphone" | "camera" | "screen";
 export class MediaUse {
-  private readonly owners = signal(new Map<symbol, readonly Source[]>());
+  private readonly owners = signal(new Map<symbol, { sources: readonly Source[]; meeting?: string }>());
   active() {
-    const sources = new Set([...this.owners().values()].flat());
+    const sources = new Set([...this.owners().values()].flatMap((item) => item.sources));
     return (["microphone", "camera", "screen"] as const).filter((k) => sources.has(k));
   }
-  begin(sources: readonly Source[]) {
+  details() {
+    return [...this.owners().values()];
+  }
+  begin(sources: readonly Source[], meeting?: string) {
     const key = Symbol();
-    this.owners.update((old) => new Map(old).set(key, sources));
+    this.owners.update((old) => new Map(old).set(key, { sources, meeting }));
     return () =>
       this.owners.update((old) => {
         const next = new Map(old);

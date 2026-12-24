@@ -6,6 +6,7 @@ import {
   effect,
   ErrorBoundary,
   keymap,
+  locale,
   mount,
   network,
   signal,
@@ -50,7 +51,7 @@ import { AdminConsoleDialog, DirectoryDialog } from "./src/EnterprisePanels";
 import { setupIdle } from "./src/idle";
 import { animateLayout } from "./src/motion";
 import { PhoneDialog } from "./src/PhonePanel";
-import { externalPrompt, ExternalPrompt, forgetLinks } from "./src/ExternalLinks";
+import { openWeb, externalPrompt, ExternalPrompt, forgetLinks } from "./src/ExternalLinks";
 import { receiveLogin } from "./src/sso";
 import { resetPhoneHandler, setupPhone } from "./src/phone";
 import { Settings } from "./src/Settings";
@@ -67,9 +68,13 @@ import {
   WorkspaceRail,
 } from "./src/Navigation";
 import { clearCaptures, restoreDevices, stopCaptures } from "./src/devices";
+import { clearDatabase } from "./src/offline";
 import { clearPartials, flushTransfers } from "./src/transfers";
 import { cleanPreviews, flushPreviews } from "./src/pdfPreview";
 import { cleanPlaybackFiles, stopMedia } from "./src/MediaAttachment";
+import { meeting, openMeeting, MeetingPanel } from "./src/Meeting";
+import { screenQueue } from "./src/screen";
+import { QuickReply } from "./src/QuickReply";
 import { setupNotifications } from "./src/notifications";
 import { dismissTopOverlay, hasOpenDialog } from "./src/overlay";
 import { reason, RequestError, type Message, type SpotlightResult } from "./src/protocol";
@@ -160,7 +165,9 @@ function App() {
       showDiagnostics() ||
       showWorkspaceSearch() ||
       dirProfile() ||
-      pendingDeepLink()
+      pendingDeepLink() ||
+      !!meeting() ||
+      !!notifications.reply()
     );
   function cancelLogin() {
     batch(() => {
@@ -194,6 +201,15 @@ function App() {
       if (next === "custom") current()?.statusError.set(null);
     });
   }
+  const clock = signal(Date.now());
+  const refreshWarnings = setInterval(() => clock.set(Date.now()), 60000);
+  cleanup(() => clearInterval(refreshWarnings));
+  const supportWarning = computed(() => {
+    const w = current();
+    return !signingIn() && w
+      ? w.supportPolicy.warning(clock(), locale(), w.displayName(), w.me.roles ?? [])
+      : undefined;
+  });
   const warning = signal<Notice | null>(null);
   const alertText = computed(() => {
     const active = current();
@@ -385,6 +401,7 @@ function App() {
   }
   const idle = setupIdle(spaces);
   const hooks: WorkspaceHooks = {
+    onRing: (workspace, event) => notifications.onRing(workspace, event),
     onNotification: (workspace, item) => {
       void notifications.notify(workspace, item).then((shown) => {
         if (shown) requestWindowAttention();
@@ -418,7 +435,11 @@ function App() {
       showDirectory.set(false);
       dirProfile.set(null);
       showAdmin.set(false);
-      if (current() !== workspace) workspaceSearch.set(null);
+      if (current() !== workspace) {
+        current()?.apps.cancel();
+        screenQueue.cancel();
+        workspaceSearch.set(null);
+      }
       showWorkspaceSearch.set(false);
       searchHit.set(null);
       current.set(workspace);
@@ -452,6 +473,8 @@ function App() {
     activate(workspace);
     const invite = waitingInvitation;
     waitingInvitation = null;
+    if (invite?.action === "conference" && invite.base === workspace.client.base && invite.callId)
+      openMeeting(workspace, invite.callId, invite.rid);
     if (invite?.base === workspace.client.base && invite.invitation)
       openCreateRoom("browse", invite.invitation);
     void notifications.ensurePermission();
@@ -530,6 +553,12 @@ function App() {
       openCreateRoom("browse", target.invitation);
       return;
     }
+    if (target.action === "conference" && target.callId && candidates.length) {
+      const w = candidates[0];
+      activate(w);
+      openMeeting(w, target.callId, target.rid);
+      return;
+    }
     const slug = target.roomPath?.split("/").pop()?.toLowerCase();
     for (const workspace of candidates) {
       const room = workspace
@@ -557,7 +586,7 @@ function App() {
       return;
     }
     openLogin(target.base);
-    if (target.kind === "invite") waitingInvitation = target;
+    if (target.kind === "invite" || target.action === "conference") waitingInvitation = target;
   }
   function choose(id?: string) {
     const active = current();
@@ -647,6 +676,10 @@ function App() {
         }
       });
     },
+  });
+  effect(() => {
+    const m = meeting();
+    if (m && (current() !== m.w || signingIn())) meeting.set(null);
   });
   const retryingAccounts = signal(false);
   let retryTimer: number | undefined;
@@ -879,6 +912,8 @@ function App() {
     const media = stopMedia();
     const phoneStop = phone.stop();
     notifications.stop();
+    meeting.set(null);
+    screenQueue.cancel();
     idle.stop();
     tray.stop();
     const downloads = stopDownloads();
@@ -1002,6 +1037,38 @@ function App() {
             <Action id="retry-initialization" label={t("login.retryRestore")} action={resumeWorkspaces} />
           </If>
         </View>
+      </If>
+      <If when={supportWarning()}>
+        {(info) => (
+          <View
+            testID="support-warning"
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              padding: 8,
+              gap: 7,
+              backgroundColor: c().tint,
+            }}
+          >
+            <Text style={{ fontSize: 13, color: c().ink, flex: 1, numberOfLines: 3 }}>
+              {info().text ||
+                (info().expired ? t("supportCycle.expired") : t("supportCycle.days", { days: info().days }))}
+            </Text>
+            <Action
+              label={t("supportCycle.details")}
+              action={() =>
+                void openWeb(info().link || "https://docs.rocket.chat/docs/version-durability").catch(
+                  () => {},
+                )
+              }
+            />
+            <Action
+              id="snooze-support"
+              label={t("supportCycle.dismiss")}
+              action={() => current()?.supportPolicy.dismiss()}
+            />
+          </View>
+        )}
       </If>
       <If when={hasUnsavedPreferences() && !page()}>
         <View
@@ -1229,6 +1296,47 @@ function App() {
                     />
                   </View>
                 </If>
+                <If when={notifications.calls().length}>
+                  <View style={{ padding: 8, backgroundColor: c().tint, gap: 4 }}>
+                    <Text style={{ fontWeight: 600, fontSize: 13, color: c().ink }}>
+                      {t("desk.calls", { count: notifications.calls().length })}
+                    </Text>
+                    <Each
+                      of={notifications.calls()}
+                      key={(item) => JSON.stringify([item.w.key, item.call.callId, item.call.rid])}
+                    >
+                      {(item) => (
+                        <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
+                          <Text style={{ fontSize: 13, color: c().ink, flex: 1, numberOfLines: 1 }}>
+                            {item().w.displayName() +
+                              " · @" +
+                              item().w.me.profile.username +
+                              " · " +
+                              item()
+                                .w.rooms()
+                                .find((r) => r.id === item().call.rid)?.name}
+                          </Text>
+                          <Action
+                            id={"review-" + item().call.callId}
+                            label={t("desk.review")}
+                            action={() => {
+                              const { w, call } = item();
+                              activate(w);
+                              openMeeting(w, call.callId, call.rid);
+                              notifications.ringing.clear(w, call.rid, call.callId);
+                            }}
+                          />
+                          <Action
+                            label={t("desk.dismiss")}
+                            action={() =>
+                              notifications.ringing.clear(item().w, item().call.rid, item().call.callId)
+                            }
+                          />
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </If>
                 <If when={alertText()}>
                   <View
                     style={{
@@ -1338,6 +1446,12 @@ function App() {
           </View>
         )}
       </If>
+      <Each of={meeting() ? [meeting()!] : []} key={(m) => JSON.stringify([m.w.key, m.id])}>
+        {(item) => <MeetingPanel item={item()} />}
+      </Each>
+      <If when={notifications.reply()}>
+        {(item) => <QuickReply current={item()} close={() => notifications.reply.set(null)} />}
+      </If>
       <If when={externalPrompt()}>{(target) => <ExternalPrompt target={target()} />}</If>
       <If when={phone.target()}>
         <PhoneDialog phone={phone} />
@@ -1416,6 +1530,7 @@ function Bootstrap() {
     error.set(false);
     void prepareLocalStore(parsePlacement, async () => {
       await clearPartials();
+      await clearDatabase();
       await forgetSavedAccounts();
       await resetPhoneHandler();
     })

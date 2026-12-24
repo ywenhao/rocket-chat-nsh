@@ -1,3 +1,4 @@
+import { Storage } from "nsh";
 import { readAccountData, writeAccountData } from "./accountStorage";
 import type { RichNodeJSON } from "nsh/base";
 import type { Message } from "./protocol";
@@ -20,7 +21,7 @@ interface StoredThreadDraft {
   text: string;
 }
 
-interface DraftBundle {
+export interface DraftBundle {
   context?: Record<string, DraftContext>;
   rooms: Record<string, RichNodeJSON>;
   threads: Record<string, StoredThreadDraft>;
@@ -31,8 +32,33 @@ function keyFor(workspaceKey: string): string {
 }
 
 export async function loadWorkspaceDrafts(workspaceKey: string): Promise<DraftBundle> {
+  const raw = await readAccountData(keyFor(workspaceKey)).catch(() => null);
+  return parseDrafts(raw);
+}
+// Native NSH windows share one engine. Storage notifies other storage
+// contexts only, so notify editors in this engine when queuing the write.
+type DraftObserver = (next: DraftBundle) => void;
+const editors = new Map<string, Set<DraftObserver>>();
+export function observeDrafts(key: string, receive: DraftObserver) {
+  const peers = editors.get(key) ?? new Set<DraftObserver>();
+  editors.set(key, peers);
+  peers.add(receive);
+  const stop = Storage.on("change", (e) => {
+    if (e.key === keyFor(key)) receive(parseDrafts(e.value ?? null));
+  });
+  return () => {
+    stop();
+    peers.delete(receive);
+    if (!peers.size && editors.get(key) === peers) editors.delete(key);
+  };
+}
+function queueDraft(key: string, value: string | null, writer?: DraftObserver) {
+  const result = writeAccountData(keyFor(key), value);
+  for (const peer of editors.get(key) ?? []) if (peer !== writer) peer(parseDrafts(value));
+  return result;
+}
+function parseDrafts(raw: string | null): DraftBundle {
   try {
-    const raw = await readAccountData(keyFor(workspaceKey));
     if (!raw) return { rooms: {}, threads: {} };
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object") return { rooms: {}, threads: {} };
@@ -95,6 +121,7 @@ export function saveWorkspaceDrafts(
   encryptedRooms: ReadonlySet<string>,
   cursors: ReadonlyMap<string, DraftCursor>,
   quotes: ReadonlyMap<string, Message[]>,
+  writer?: DraftObserver,
 ) {
   const roomEntries: [string, RichNodeJSON][] = [];
   for (const [rid, doc] of roomsMap) {
@@ -127,7 +154,7 @@ export function saveWorkspaceDrafts(
       threads: Object.fromEntries(trimmedThreads),
     });
     if (new TextEncoder().encode(serialized).byteLength <= maxPayloadBytes) {
-      return writeAccountData(keyFor(workspaceKey), serialized);
+      return queueDraft(workspaceKey, serialized, writer);
     }
     if (trimmedThreads.length) trimmedThreads.shift();
     else if (trimmedRooms.length) {
@@ -136,9 +163,9 @@ export function saveWorkspaceDrafts(
       if (idx >= 0) trimmedContext.splice(idx, 1);
     } else trimmedContext.shift();
   }
-  return writeAccountData(keyFor(workspaceKey), null);
+  return queueDraft(workspaceKey, null, writer);
 }
 
 export function clearWorkspaceDrafts(workspaceKey: string) {
-  void writeAccountData(keyFor(workspaceKey), null);
+  void queueDraft(workspaceKey, null);
 }

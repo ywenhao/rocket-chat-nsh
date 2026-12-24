@@ -75,7 +75,35 @@ export function parseDeepLink(raw: string): DeepLinkTarget | null {
     const rid = params.get("rid")?.trim() || undefined;
     const roomPath = params.get("path")?.trim() || params.get("name")?.trim() || undefined;
     const msgId = params.get("msg")?.trim() || params.get("messageId")?.trim() || undefined;
-    const callId = params.get("callId")?.trim() || undefined;
+    let callId = params.get("callId") || undefined;
+    if (action === "conference") {
+      if (
+        parsed.username ||
+        parsed.password ||
+        parsed.hash ||
+        parsed.port ||
+        params.has("callUrl") ||
+        params.getAll("host").length !== 1 ||
+        params.getAll("path").length > 1 ||
+        params.getAll("callId").length > 1 ||
+        params.has("name") ||
+        params.getAll("rid").length > 1 ||
+        (params.has("path") && !roomPath)
+      )
+        return null;
+      if (
+        parsed.protocol === "rocketchat:" &&
+        (!/^conference$/i.test(parsed.hostname) || !["", "/"].includes(parsed.pathname))
+      )
+        return null;
+      if (parsed.protocol === "https:" && !/^\/conference\/?$/.test(parsed.pathname)) return null;
+      if (roomPath) {
+        const found = /^\/?conference\/([\w-]{1,160})\/?(?:\?scheduled=(?:true|1))?$/.exec(roomPath);
+        if (!found || (callId && callId !== found[1])) return null;
+        callId = found[1];
+      }
+      if (!callId || !/^([\w-]{1,160})$/.test(callId)) return null;
+    }
     if (!rid && !roomPath && !callId) return null;
     const target: DeepLinkTarget = { kind: "room", action, base, rawUrl: input };
     if (rid) target.rid = rid;

@@ -1,3 +1,4 @@
+import { AppComposer } from "./AppTools";
 import { localStamp, formatLocalTime } from "./language";
 import {
   cleanup,
@@ -463,7 +464,11 @@ export function ThreadPanel(p: {
     });
   }
   const locked = () =>
-    !p.w.canPost() || (p.room.encrypted && !p.w.roomKeyReady()) || p.w.threadSending() || savingEdit();
+    (!editingReply() && p.w.collisions().has("thread:" + p.w.activeThread()?.id)) ||
+    !p.w.canPost() ||
+    (p.room.encrypted && !p.w.roomKeyReady()) ||
+    p.w.threadSending() ||
+    savingEdit();
 
   const filteredThreads = computed(() => {
     const q = listSearch().trim().toLowerCase();
@@ -953,6 +958,28 @@ export function ThreadPanel(p: {
                 backgroundColor: c().panel,
               }}
             >
+              <If when={editingReply() ? null : p.w.collisions().get("thread:" + root().id)}>
+                {(conflict) => (
+                  <View style={{ gap: 4 }}>
+                    <Text style={{ fontSize: 12, color: c().ink, numberOfLines: 2 }}>
+                      {t("composeTools.conflict") + " · " + (conflict().text || t("composeTools.empty"))}
+                    </Text>
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
+                      <Action
+                        label={t("composeTools.mine")}
+                        action={() => p.w.resolveDraft("thread:" + root().id, false)}
+                      />
+                      <Action
+                        label={t("composeTools.other")}
+                        action={() => {
+                          p.w.resolveDraft("thread:" + root().id, true);
+                          draft.set(p.w.threadDraft(root().id));
+                        }}
+                      />
+                    </View>
+                  </View>
+                )}
+              </If>
               <If when={editingReply()}>
                 <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
                   <Text style={{ fontSize: 11, fontWeight: 600, color: c().accent }}>
@@ -979,6 +1006,13 @@ export function ThreadPanel(p: {
                 </View>
               </If>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <AppComposer
+                  w={p.w}
+                  room={p.room}
+                  thread={root().id}
+                  value={draft()}
+                  disabled={locked() || !!editingReply()}
+                />
                 <EmojiPickerButton
                   id="thread-emoji"
                   w={p.w}

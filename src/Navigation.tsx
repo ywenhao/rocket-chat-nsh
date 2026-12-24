@@ -432,7 +432,14 @@ function workspaceLabel(w: Workspace) {
     "@" + w.me.profile.username,
     w.client.base,
     w.unread() ? unreadLabel(w.unread()) : "",
-    ...w.mediaUse.active().map((k) => t(`capture.${k}`)),
+    ...w.mediaUse
+      .details()
+      .map(
+        (item) =>
+          (item.meeting ? t("share.meeting") + " " + item.meeting : t("share.room")) +
+          " · " +
+          item.sources.map((k) => t(`capture.${k}`)).join(", "),
+      ),
   ]
     .filter(Boolean)
     .join(" · ");

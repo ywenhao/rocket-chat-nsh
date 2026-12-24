@@ -1,3 +1,11 @@
+import {
+  archive,
+  clearDatabase,
+  forgetArchived,
+  localPage,
+  recoverRooms,
+  type OfflineQuery,
+} from "./offline";
 import { Storage } from "nsh";
 import { decodeUserMentions, type Message, type Room } from "./protocol";
 
@@ -268,14 +276,26 @@ function enqueueCacheOp(fn: () => Promise<void>): Promise<void> {
 export async function loadWorkspaceCache(workspaceKey: string): Promise<WorkspaceCache | null> {
   await cacheQueue;
   const raw = await Storage.getItem(cacheKey(workspaceKey)).catch(() => null);
-  return parseWorkspaceCache(raw);
+  return (
+    parseWorkspaceCache(raw) ??
+    parseWorkspaceCache((await recoverRooms(workspaceKey).catch(() => null)) ?? null)
+  );
 }
 
-export async function saveWorkspaceCache(workspaceKey: string, cache: WorkspaceCache): Promise<void> {
+export async function saveWorkspaceCache(
+  workspaceKey: string,
+  cache: WorkspaceCache,
+  changes: Message[] = [],
+): Promise<void> {
   const epoch = workspaceEpochs.get(workspaceKey) ?? 0;
   const encoded = serializeWorkspaceCache(cache);
   return enqueueCacheOp(async () => {
     if ((workspaceEpochs.get(workspaceKey) ?? 0) !== epoch) return;
+    await archive(
+      workspaceKey,
+      cache,
+      changes.flatMap((m) => sanitizeMessage(m, m.rid) ?? []),
+    ).catch(() => clearDatabase(workspaceKey).catch(() => {}));
     try {
       await Storage.setItem(cacheKey(workspaceKey), encoded);
       const index = await readIndex();
@@ -291,6 +311,7 @@ export async function saveWorkspaceCache(workspaceKey: string, cache: WorkspaceC
 export async function clearWorkspaceCache(workspaceKey: string): Promise<boolean> {
   workspaceEpochs.set(workspaceKey, (workspaceEpochs.get(workspaceKey) ?? 0) + 1);
   return enqueueCacheOp(async () => {
+    await clearDatabase(workspaceKey);
     await Storage.removeItem(cacheKey(workspaceKey));
     const index = await readIndex();
     if (index.includes(workspaceKey)) {
@@ -309,6 +330,7 @@ export async function clearAllCaches(): Promise<boolean> {
     workspaceEpochs.set(key, (workspaceEpochs.get(key) ?? 0) + 1);
   }
   return enqueueCacheOp(async () => {
+    await clearDatabase();
     const keys = (await Storage.keys()).filter((key) => key.startsWith(CACHE_PREFIX));
     for (const key of keys) {
       const workspace = key.slice(CACHE_PREFIX.length);
@@ -319,4 +341,18 @@ export async function clearAllCaches(): Promise<boolean> {
     () => true,
     () => false,
   );
+}
+export function dropLocalMessages(key: string, rid: string, ids?: Set<string>) {
+  return enqueueCacheOp(async () => {
+    await forgetArchived(key, rid, ids).catch(() => clearDatabase(key).catch(() => {}));
+  });
+}
+export async function offlineHistory(key: string, rid: string, filter: OfflineQuery) {
+  await cacheQueue;
+  const rows = await localPage(key, rid, filter).catch(() => undefined);
+  if (!rows) return;
+  const items = rows
+    .map((r) => sanitizeMessage(r, rid))
+    .filter((m): m is Message => !!m && m.rid === rid && m.systemType !== "rm");
+  return { messages: items.slice(0, 40), hasMore: rows.length > 40 };
 }

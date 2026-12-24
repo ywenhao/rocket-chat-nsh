@@ -583,7 +583,8 @@
     "channelDuplicate": "A channel with that name already exists.",
     "lastOwner": "You are the last owner of this room and cannot leave.",
     "joinCode": "Enter a valid join code to join this channel.",
-    "e2eNoKeys": "No E2EE keys found on this server."
+    "e2eNoKeys": "No E2EE keys found on this server.",
+    "appAction": "The app did not complete this action. Check access and try again."
   },
   "account": {
     "conflict": "These fields changed on the server. Review the current values before saving.",
@@ -1450,5 +1451,73 @@
   "preview": {
     "collapse": "Collapse",
     "expand": "Expand"
+  },
+  "composeTools": {
+    "undo": "Undo",
+    "redo": "Redo",
+    "paste": "Paste",
+    "cut": "Cut",
+    "all": "Select all",
+    "more": "More suggestions",
+    "conflict": "Another window changed this draft",
+    "mine": "Keep mine",
+    "other": "Use other draft",
+    "empty": "(cleared)",
+    "offline": "Search downloaded messages"
+  },
+  "desk": {
+    "reply": "Quick reply",
+    "replyTo": "Reply to %{name}",
+    "open": "Open conversation",
+    "lost": "Connection lost",
+    "calls": "Incoming calls · %{count}",
+    "dismiss": "Dismiss",
+    "review": "Meeting details",
+    "ready": "Meeting setup"
+  },
+  "share": {
+    "title": "Screen preview",
+    "choose": "Choose a screen or window",
+    "window": "Windows",
+    "screen": "Displays",
+    "noSources": "No available sources",
+    "permission": "Allow one local preview of your selection. No image will be sent or saved.",
+    "failed": "Selection cancelled or unavailable. Check screen capture in system privacy settings, the desktop portal, GJS and GStreamer.",
+    "deviceDenied": "Check microphone and camera access in system privacy settings and confirm the selected device is available.",
+    "stale": "The selected source disappeared. Choose another source.",
+    "busy": "Waiting for selection…",
+    "clear": "Clear preview",
+    "room": "Workspace",
+    "meeting": "Meeting",
+    "note": "You can check devices and the screen locally. This client cannot join the media session yet.",
+    "ended": "This meeting is no longer active.",
+    "invalid": "This meeting is unavailable for the selected workspace and account.",
+    "retry": "Check again"
+  },
+  "integrated": {
+    "app": "App actions",
+    "component": "Workspace tools",
+    "support": "External customer support",
+    "share": "This app will receive the current draft. Continue?",
+    "url": "Open the verified address in your system browser?",
+    "customer": "Opening this service shares only your account ID and conversation ID. Sign in separately if needed.",
+    "invalid": "An option is unsupported or a required field is empty.",
+    "submit": "Submit",
+    "back": "Back",
+    "open": "Open externally",
+    "restricted": "This app view is unavailable in this client."
+  },
+  "supportCycle": {
+    "expired": "Server support period ended",
+    "days": "Server support ends in %{days} days",
+    "cached": "Verified local copy",
+    "verified": "Verified support schedule",
+    "unavailable": "No verified support schedule available",
+    "dismiss": "Remind me in 12 hours",
+    "check": "Recheck support",
+    "details": "Details",
+    "official": "Check with Rocket.Chat",
+    "confirm": "Send hostname %{domain} and workspace ID %{id} to releases.rocket.chat for this check?",
+    "failed": "Could not verify the support schedule. Any previously verified schedule is unchanged."
   }
 }

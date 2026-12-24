@@ -1,4 +1,5 @@
 import { cleanup, effect, signal, Text, View, Video, Scroll, windowSize } from "nsh";
+import { currentWindow } from "nsh/desktop";
 import { Dialog } from "nsh/base";
 import { t } from "nsh/i18n";
 import {
@@ -61,7 +62,7 @@ function DeviceList(p: { auto?: boolean }) {
     </View>
   );
 }
-export function DeviceSettings(p: { w: Workspace }) {
+export function DeviceSettings(p: { w: Workspace; meeting?: string }) {
   const test = signal<CaptureKind | null>(null),
     details = signal(""),
     checking = signal(false);
@@ -89,7 +90,7 @@ export function DeviceSettings(p: { w: Workspace }) {
           <Action id="test-camera" label={t("capture.testVideo")} action={() => test.set("video")} />
         </View>
         <If when={test()}>
-          {(kind) => <CaptureDialog w={p.w} test={kind()} close={() => test.set(null)} />}
+          {(kind) => <CaptureDialog w={p.w} meeting={p.meeting} test={kind()} close={() => test.set(null)} />}
         </If>
       </If>
       <View style={row}>
@@ -123,7 +124,7 @@ export function CaptureAction(p: { w: Workspace; disabled: boolean }) {
   );
 }
 
-function CaptureDialog(p: { w: Workspace; test?: CaptureKind; close: () => void }) {
+function CaptureDialog(p: { w: Workspace; meeting?: string; test?: CaptureKind; close: () => void }) {
   const w = p.w,
     rid = w.selected(),
     test = p.test;
@@ -164,6 +165,11 @@ function CaptureDialog(p: { w: Workspace; test?: CaptureKind; close: () => void 
     void old?.close();
   }
   useMountDismiss(p.close, 40);
+  const win = currentWindow();
+  cleanup(win.on("closePress", p.close));
+  effect(() => {
+    if (win.state()?.visible === false || win.state()?.minimized) p.close();
+  });
   cleanup(() => {
     alive = false;
     reset();
@@ -179,7 +185,7 @@ function CaptureDialog(p: { w: Workspace; test?: CaptureKind; close: () => void 
     try {
       await take.start(() => {
         if (!alive || recorder !== take) return;
-        release = w.mediaUse.begin(mode === "video" ? ["microphone", "camera"] : ["microphone"]);
+        release = w.mediaUse.begin(mode === "video" ? ["microphone", "camera"] : ["microphone"], p.meeting);
         if (!test) w.activity.startRecording(rid);
         stage.set("recording");
         timer = setInterval(() => seconds.update((n) => n + 1), 1000);
@@ -366,7 +372,9 @@ function CaptureDialog(p: { w: Workspace; test?: CaptureKind; close: () => void 
         </If>
         <If when={failed()}>
           <Text style={{ ...note(), color: c().accent }}>
-            {t(kind() === "location" ? "capture.sendFailed" : "capture.failed")}
+            {kind() === "location"
+              ? t("capture.sendFailed")
+              : t("capture.failed") + " " + t("share.deviceDenied")}
           </Text>
         </If>
         <Action id="capture-cancel" label={t("message.cancel")} action={p.close} />
