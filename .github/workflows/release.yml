@@ -69,13 +69,13 @@ jobs:
             label: macos-arm64
             icon: Rocket Chat NSH.app/Contents/Resources/AppIcon.icns
             artifact: rocket-chat-nsh-macos-arm64.zip
-            update_archive: Rocket-Chat-NSH-*-macos-aarch64.tar.gz
+            update_arch: aarch64
           - os: macos-15-intel
             target: macos
             label: macos-x64
             icon: Rocket Chat NSH.app/Contents/Resources/AppIcon.icns
             artifact: rocket-chat-nsh-macos-x64.zip
-            update_archive: Rocket-Chat-NSH-*-macos-x86_64.tar.gz
+            update_arch: x86_64
           - os: windows-latest
             target: windows
             label: windows-x64
@@ -126,11 +126,20 @@ jobs:
         env:
           ICON_FILE: ${{ matrix.icon }}
         run: test -s "dist/$ICON_FILE"
-      - name: Archive macOS app bundle
+      - name: Archive macOS app and normalize the updater filename
+        id: macos
         if: runner.os == 'macOS'
         env:
           ARTIFACT_NAME: ${{ matrix.artifact }}
-        run: ditto -c -k --keepParent "dist/Rocket Chat NSH.app" "dist/$ARTIFACT_NAME"
+          UPDATE_ARCH: ${{ matrix.update_arch }}
+        run: |
+          ditto -c -k --keepParent "dist/Rocket Chat NSH.app" "dist/$ARTIFACT_NAME"
+          version=$(node -p 'require("./nsh.json").version')
+          suffix="$version-macos-$UPDATE_ARCH.tar.gz"
+          # Use an intermediate name on case-insensitive macOS volumes.
+          mv "dist/Rocket-Chat-NSH-$suffix" dist/updater.tar.gz
+          mv dist/updater.tar.gz "dist/rocket-chat-nsh-$suffix"
+          echo "archive=dist/rocket-chat-nsh-$suffix" >> "$GITHUB_OUTPUT"
       - name: Rename Windows archive
         if: runner.os == 'Windows'
         shell: bash
@@ -155,7 +164,7 @@ jobs:
         if: runner.os == 'macOS'
         with:
           name: updater-${{ matrix.label }}
-          path: dist/${{ matrix.update_archive }}
+          path: ${{ steps.macos.outputs.archive }}
           if-no-files-found: error
           retention-days: 7
 
@@ -195,7 +204,7 @@ jobs:
       - name: Generate and verify SHA-256 checksums
         working-directory: release-assets
         run: |
-          sha256sum rocket-chat-nsh-* Rocket-Chat-NSH-*-macos-*.tar.gz quality-*.json quality-*.xml latest.json > SHA256SUMS.txt
+          sha256sum rocket-chat-nsh-* quality-*.json quality-*.xml latest.json > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
@@ -205,7 +214,6 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             release-assets/rocket-chat-nsh-*
-            release-assets/Rocket-Chat-NSH-*-macos-*.tar.gz
             release-assets/quality-*.json
             release-assets/quality-*.xml
             release-assets/latest.json

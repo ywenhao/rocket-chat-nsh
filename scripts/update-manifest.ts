@@ -15,19 +15,20 @@ if (
 )
   throw new Error("The public release workflow requires the project GitHub feed");
 const baseUrl = `https://github.com/${config.updater.github}/releases/download/${encodeURIComponent(tag)}`;
-const prefix = config.name.replace(/[^a-z0-9]/gi, "-") + "-" + config.version;
+const prefix = config.name.replace(/[^a-z0-9]/gi, "-");
+const publishedPrefix = prefix.toLowerCase() + "-" + config.version;
 const archives = [
   { platform: "linux-x86_64", extension: "tar.gz", published: "rocket-chat-nsh-linux-x64.tar.gz" },
   { platform: "windows-x86_64", extension: "zip", published: "rocket-chat-nsh-windows-x64.zip" },
-  { platform: "macos-aarch64", extension: "tar.gz", published: `${prefix}-macos-aarch64.tar.gz` },
-  { platform: "macos-x86_64", extension: "tar.gz", published: `${prefix}-macos-x86_64.tar.gz` },
+  { platform: "macos-aarch64", extension: "tar.gz", published: `${publishedPrefix}-macos-aarch64.tar.gz` },
+  { platform: "macos-x86_64", extension: "tar.gz", published: `${publishedPrefix}-macos-x86_64.tar.gz` },
 ];
 const temporary = mkdtempSync(join(assets, ".manifest-"));
 try {
-  // The NSH CLI infers each platform from its archive name. Keep the existing
-  // Linux and Windows download names by giving the CLI temporary aliases.
+  // NSH infers the platform from its own archive naming convention. Keep
+  // the display-name prefix only in temporary aliases for the CLI.
   const inputs = archives.map(({ platform, extension, published }) => {
-    const alias = join(temporary, `${prefix}-${platform}.${extension}`);
+    const alias = join(temporary, `${prefix}-${config.version}-${platform}.${extension}`);
     linkSync(join(assets, published), alias);
     return alias;
   });
