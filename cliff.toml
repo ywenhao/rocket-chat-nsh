@@ -8,12 +8,19 @@ body = """
 {%- else %}
 ## [Unreleased]
 {%- endif %}
-{% if version == "v0.3.7" %}
+{% if version == "v0.3.8" %}
+### Encrypted rooms
+
+New rooms use the Rocket.Chat 9.1 key format. Members can receive their room key after an invitation or after enabling encryption. On Linux, we verified encrypted text, PNG images and PDF files in both directions with Rocket.Chat Desktop 4.20.0.
+
+新房间采用 Rocket.Chat 9.1 的密钥格式。修复了官方端新建的加密房间无法解锁、邀请成员后需要切换房间才能获得密钥的问题。已在 Linux 与官方桌面端 4.20.0 [双向验证加密消息、图片和 PDF](https://github.com/ywenhao/rocket-chat-nsh/blob/{{ version }}/TODO.md#加密附件双端验证)。
+{% endif %}
+{% if version == "v0.3.7" or version == "v0.3.8" %}
 ### Known issue on Linux
 
-On GTK 4.24.2, the Fcitx or IBus GTK module can retain closed text fields as you switch rooms or search. This affects X11 and Wayland sessions that force those modules. See the [Wayland workaround](https://github.com/ywenhao/rocket-chat-nsh/blob/v0.3.7/README.md#linux-input-method-memory-usage) and [upstream report](https://github.com/longbridge/nsh/issues/7797).
+On GTK 4.24.2, the Fcitx or IBus GTK module can retain closed text fields as you switch rooms or search. This affects X11 and Wayland sessions that force those modules. See the [Wayland workaround](https://github.com/ywenhao/rocket-chat-nsh/blob/{{ version }}/README.md#linux-input-method-memory-usage) and [upstream report](https://github.com/longbridge/nsh/issues/7797).
 
-Linux 上使用 GTK 4.24.2 搭配部分 Fcitx 或 IBus 模块时，频繁切换房间或搜索可能导致内存增长，详见[中文说明与临时解决办法](https://github.com/ywenhao/rocket-chat-nsh/blob/v0.3.7/README.zh-CN.md#linux-输入法与内存占用)。
+Linux 上使用 GTK 4.24.2 搭配部分 Fcitx 或 IBus 模块时，频繁切换房间或搜索可能导致内存增长，详见[中文说明与临时解决办法](https://github.com/ywenhao/rocket-chat-nsh/blob/{{ version }}/README.zh-CN.md#linux-输入法与内存占用)。
 {% endif %}
 {% for group, commits in commits | group_by(attribute="group") %}
 ### {{ group | striptags | trim | upper_first }}
