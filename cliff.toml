@@ -15,7 +15,14 @@ New rooms use the Rocket.Chat 9.1 key format. Members can receive their room key
 
 新房间采用 Rocket.Chat 9.1 的密钥格式。修复了官方端新建的加密房间无法解锁、邀请成员后需要切换房间才能获得密钥的问题。已在 Linux 与官方桌面端 4.20.0 [双向验证加密消息、图片和 PDF](https://github.com/ywenhao/rocket-chat-nsh/blob/{{ version }}/TODO.md#加密附件双端验证)。
 {% endif %}
-{% if version == "v0.3.7" or version == "v0.3.8" %}
+{% if version == "v0.3.9" %}
+### Workspace sign-in
+
+Confirm the workspace address to see the sign-in methods enabled by its administrator. Nextcloud opens the workspace’s OAuth flow directly. Register and Forgot password remain below the sign-in button. We verified Nextcloud sign-in with two accounts and an authenticator code on Linux.
+
+确认工作区地址后，地址框下只显示站点启用且允许显示的登录方式。点击 Nextcloud 直接授权，登录按钮下只保留「注册」和「忘记密码」。已在 Linux 验证[单点登录、二次验证、账号切换和聊天活动](https://github.com/ywenhao/rocket-chat-nsh/blob/{{ version }}/TODO.md#单点登录和聊天活动验证)。
+{% endif %}
+{% if version == "v0.3.7" or version == "v0.3.8" or version == "v0.3.9" %}
 ### Known issue on Linux
 
 On GTK 4.24.2, the Fcitx or IBus GTK module can retain closed text fields as you switch rooms or search. This affects X11 and Wayland sessions that force those modules. See the [Wayland workaround](https://github.com/ywenhao/rocket-chat-nsh/blob/{{ version }}/README.md#linux-input-method-memory-usage) and [upstream report](https://github.com/longbridge/nsh/issues/7797).
