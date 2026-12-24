@@ -357,7 +357,7 @@ export type CallFilter = "all" | "inbound" | "outbound" | "missed";
 export interface OAuthProvider {
   provider?: string;
   casURL?: string;
-  custom?: boolean;
+  popup?: boolean;
   name: string;
   label: string;
 }
@@ -1647,7 +1647,8 @@ export class Client {
         name?: string;
         service?: string;
         buttonLabelText?: string;
-        custom?: boolean;
+        showButton?: boolean;
+        loginStyle?: string;
         clientConfig?: { provider?: string };
         login_url?: string;
         enabled?: boolean;
@@ -1661,7 +1662,15 @@ export class Client {
         (typeof item?.service === "string" && item.service) ||
         (typeof item?.name === "string" && item.name) ||
         "";
-      if (!/^[\w.-]{1,128}$/.test(name) || item.enabled === false || seen.has(name)) continue;
+      // hideButtonOnMobile does not apply to the desktop client.
+      if (
+        !/^[\w.-]{1,128}$/.test(name) ||
+        /^\.+$/.test(name) ||
+        item.enabled === false ||
+        item.showButton === false ||
+        seen.has(name)
+      )
+        continue;
       seen.add(name);
       const label =
         (typeof item?.buttonLabelText === "string" && item.buttonLabelText.trim()) ||
@@ -1669,12 +1678,12 @@ export class Client {
       list.push({
         name,
         label,
-        custom: item.custom === true,
+        popup: item.loginStyle === "popup",
         provider: typeof item.clientConfig?.provider === "string" ? item.clientConfig.provider : undefined,
         casURL: typeof item.login_url === "string" ? item.login_url : undefined,
       });
     }
-    return list;
+    return list.sort((a, b) => a.name.localeCompare(b.name));
   }
 
   async me(): Promise<Identity> {

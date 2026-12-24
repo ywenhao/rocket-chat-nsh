@@ -36,13 +36,19 @@ export function loginPage(base: string, service?: OAuthProvider) {
     url.searchParams.set("service", base + "/_cas/" + nonce);
     return { url: url.href, cas: nonce };
   }
+  // Built-in providers such as Nextcloud use the same redirect route as custom OAuth.
+  // Popup providers need the workspace login page to receive the popup response.
   const path =
     service?.name === "saml" &&
     service.provider &&
     /^[\w.-]+$/.test(service.provider) &&
     !/^\.+$/.test(service.provider)
       ? "_saml/authorize/" + encodeURIComponent(service.provider) + "/id-" + nonce
-      : service?.custom && /^[\w-]+$/.test(service.name)
+      : service &&
+          !service.popup &&
+          !["saml", "cas", "ldap", "crowd"].includes(service.name) &&
+          /^[\w.-]+$/.test(service.name) &&
+          !/^\.+$/.test(service.name)
         ? "oauth/" + encodeURIComponent(service.name)
         : "login";
   return {

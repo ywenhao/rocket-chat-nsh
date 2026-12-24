@@ -12,6 +12,7 @@ import {
   signal,
   Scroll,
   Text,
+  untracked,
   View,
   windowSize,
   type InputRef,
@@ -1815,25 +1816,16 @@ export function SignIn(p: {
   const address = signal(p.initial);
   const usingLink = signal(false),
     oneTime = signal("");
-  effect(() => {
-    if (p.initial) {
-      address.set(p.initial);
-      oneTime.set("");
-      usingLink.set(false);
-    }
-  });
   const user = signal(p.initialUsername ?? "");
   const password = signal("");
   const twoFactor = signal<"totp" | "email" | null>(null);
   const code = signal("");
   const codeSent = signal(false);
   const resending = signal(false);
-  const enterprise = signal<{ base: string; service?: OAuthProvider } | null>(null);
-  const ssoLoading = signal(false);
-  const ssoChecked = signal(false);
+  const enterprise = signal<{ base: string; service: OAuthProvider } | null>(null);
+  const settingsLoading = signal(false);
   let registeringAdmin = false;
   const ssoProviders = signal<OAuthProvider[]>([]);
-  const ssoBase = signal("");
   const authMode = signal<"login" | "register" | "forgot">("login");
   const regName = signal("");
   const regEmail = signal("");
@@ -1843,7 +1835,7 @@ export function SignIn(p: {
   const destination = signal("");
   const addresses = signal<WorkspaceAddress[]>([]),
     preview = signal<WorkspaceAddress[]>([]);
-  let metadataRequest = 0;
+  let metadataClient: Client | undefined;
   const setup = signal<AccountSetupRequired | null>(null),
     setupName = signal(""),
     newPassword = signal(""),
@@ -1878,18 +1870,17 @@ export function SignIn(p: {
     if (pending) void pending.client.logout().catch(() => {});
   }
   function changeAddress(value: string) {
-    ++metadataRequest;
+    metadataClient?.dispose();
+    metadataClient = undefined;
     oneTime.set("");
     usingLink.set(false);
     address.set(value);
     enterprise.set(null);
     registeringAdmin = false;
-    ssoChecked.set(false);
     ssoProviders.set([]);
-    ssoBase.set("");
     publicMeta.set(null);
     legalModal.set(null);
-    ssoLoading.set(false);
+    settingsLoading.set(false);
     authInfo.set("");
     error.set(null);
     destination.set("");
@@ -1991,6 +1982,7 @@ export function SignIn(p: {
   );
   cleanup(() => {
     cancelled = true;
+    metadataClient?.dispose();
     clearSetup();
     password.set("");
     code.set("");
@@ -2007,9 +1999,9 @@ export function SignIn(p: {
       custom.set({});
       regReason.set("");
       destination.set("");
-      if (next === "register" && !publicMeta()) void checkSso();
       error.set(null);
       authInfo.set("");
+      if (next !== "forgot" && !publicMeta()) loadSignInOptions();
     });
   }
   const disabled = () =>
@@ -2022,7 +2014,7 @@ export function SignIn(p: {
     (twoFactor() !== null && !code().trim());
   const registerDisabled = () =>
     busy() ||
-    ssoLoading() ||
+    settingsLoading() ||
     !address().trim() ||
     !regName().trim() ||
     !user().trim() ||
@@ -2149,32 +2141,44 @@ export function SignIn(p: {
     }
   }
 
-  async function checkSso() {
-    if (ssoLoading() || !address().trim()) return;
-    const request = ++metadataRequest;
-    ssoLoading.set(true);
-    error.set(null);
+  // Fetch only after the user confirms an address, never for partially typed hosts.
+  function loadSignInOptions() {
+    if (cancelled || metadataClient || !address().trim() || authMode() === "forgot") return;
+    let base: string;
     try {
-      const base = workspaceURL(address());
-      const client = new Client(base);
-      const [list, meta] = await Promise.all([
-        client.oauthProviders().catch(() => []),
-        client.publicSettings().catch(() => null),
-      ]);
-      if (!cancelled && request === metadataRequest) {
-        batch(() => {
-          ssoBase.set(base);
-          ssoProviders.set(list);
-          ssoChecked.set(true);
-          if (meta) publicMeta.set(meta);
-        });
-      }
+      base = workspaceURL(address());
     } catch (e) {
-      if (!cancelled) error.set(reason(e));
-    } finally {
-      if (!cancelled && request === metadataRequest) ssoLoading.set(false);
+      if (authMode() === "register") error.set(reason(e));
+      return;
     }
+    const client = new Client(base);
+    metadataClient = client;
+    const current = () => !cancelled && metadataClient === client;
+    settingsLoading.set(true);
+    // A slow or unavailable provider list must not hold up password login or registration.
+    const providers = client.oauthProviders().then((list) => {
+      if (current()) ssoProviders.set(list.filter(({ name }) => name !== "ldap" && name !== "crowd"));
+    });
+    const settings = client
+      .publicSettings()
+      .then((meta) => {
+        if (current()) publicMeta.set(meta);
+      })
+      .finally(() => {
+        if (current()) settingsLoading.set(false);
+      });
+    void Promise.allSettled([providers, settings]).then((results) => {
+      if (current() && results.some((result) => result.status === "rejected")) metadataClient = undefined;
+    });
   }
+  function selectAddress(value: string) {
+    changeAddress(value);
+    loadSignInOptions();
+  }
+  effect(() => {
+    const initial = p.initial;
+    if (initial) untracked(() => selectAddress(initial));
+  });
 
   async function submitRegister() {
     if (registerDisabled()) return;
@@ -2296,7 +2300,10 @@ export function SignIn(p: {
       <Scroll
         smoothWheel
         style={{ flex: 1 }}
-        contentStyle={{ alignItems: "center", paddingVertical: windowSize().height > 650 ? 64 : 14 }}
+        contentStyle={{
+          alignItems: "center",
+          paddingVertical: windowSize().height > (authMode() === "register" ? 820 : 650) ? 64 : 14,
+        }}
       >
         <View
           style={{
@@ -2306,7 +2313,7 @@ export function SignIn(p: {
             borderWidth: 1,
             borderColor: c().border,
             borderRadius: 14,
-            gap: 11,
+            gap: authMode() === "register" ? 8 : 11,
             ...cardMotion.style,
           }}
         >
@@ -2342,13 +2349,115 @@ export function SignIn(p: {
             readonly={busy() || twoFactor() !== null || !!setup()}
             autoCapitalize="none"
             autoCorrect={false}
+            onBlur={loadSignInOptions}
             onSubmit={() => {
               if (authMode() === "forgot") void submitForgot();
-              else username?.focus();
+              else {
+                loadSignInOptions();
+                username?.focus();
+              }
             }}
             style={field()}
             focusStyle={{ borderColor: c().accent }}
           />
+          <If when={!usingLink() && !setup() && twoFactor() === null && authMode() === "login"}>
+            <If when={ssoProviders().length > 0}>
+              <View testID="sso-providers" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                <Each of={ssoProviders()} key={(item) => item.name}>
+                  {(item) => (
+                    <Action
+                      id={"sso-" + item().name}
+                      label={item().label}
+                      disabled={busy()}
+                      action={() => enterprise.set({ base: workspaceURL(address()), service: item() })}
+                    />
+                  )}
+                </Each>
+              </View>
+            </If>
+            <If when={publicMeta()?.setupWizard}>
+              <Text testID="setup-intro" style={{ fontSize: 13, color: c().infoText }}>
+                {t(publicMeta()?.setupWizard === "pending" ? "deploy.first" : "deploy.resume")}
+              </Text>
+              <If when={publicMeta()?.setupWizard === "pending"}>
+                <Action
+                  id="setup-first"
+                  label={t("deploy.register")}
+                  disabled={busy()}
+                  action={() => switchAuthMode("register", true)}
+                />
+              </If>
+            </If>
+            <If when={publicMeta()?.ldap}>
+              <Text style={{ color: c().muted, fontSize: 13 }}>{t("login.ldap")}</Text>
+            </If>
+            <If when={preview().length}>
+              <Each of={preview()} key={(entry) => entry.url}>
+                {(entry) => (
+                  <Text style={{ fontSize: 12, color: c().ink }}>
+                    {entry().title} · {entry().url}
+                  </Text>
+                )}
+              </Each>
+              <View style={{ flexDirection: "row", gap: 6 }}>
+                <Action
+                  id="addresses-save"
+                  primary
+                  label={t("login.saveSites")}
+                  disabled={busy()}
+                  action={() => void saveAddresses([...addresses(), ...preview()])}
+                />
+                <Action label={t("message.cancel")} disabled={busy()} action={() => preview.set([])} />
+              </View>
+            </If>
+            <Each of={addresses()} key={(entry) => entry.url}>
+              {(entry, index) => (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <View
+                    role="button"
+                    testID={"address-select-" + index()}
+                    onPress={() => {
+                      if (!busy()) selectAddress(entry().url);
+                    }}
+                    style={{ flex: 1, minWidth: 0, cursor: "pointer", padding: 6, borderRadius: 6 }}
+                    hoverStyle={{ backgroundColor: c().hover }}
+                  >
+                    <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
+                      {entry().title}
+                    </Text>
+                    <Text style={{ fontSize: 12, color: c().muted }}>{entry().url}</Text>
+                  </View>
+                  <If
+                    when={entry().policy}
+                    else={
+                      <Action
+                        id={"address-remove-" + index()}
+                        label={t("login.forgetSite")}
+                        disabled={busy()}
+                        action={() =>
+                          void saveAddresses(addresses().filter((site) => site.url !== entry().url))
+                        }
+                      />
+                    }
+                  >
+                    <Text style={{ fontSize: 12, color: c().muted }}>
+                      {t(entry().policy === "installed" ? "prefs.installed" : "prefs.managed")}
+                    </Text>
+                  </If>
+                </View>
+              )}
+            </Each>
+            {/*
+            <View style={{ flexDirection: "row" }}>
+              <Action
+                id="addresses-import"
+                label={t("login.importSites")}
+                disabled={busy()}
+                action={() => void importAddresses()}
+              />
+            </View>
+            */}
+          </If>
           <If when={destination()}>
             <Text style={{ fontSize: 13, color: c().ink }}>{t("login.siteChanged")}</Text>
             <Text testID="destination-url" style={{ fontSize: 14, fontWeight: 600, color: c().ink }}>
@@ -2359,7 +2468,7 @@ export function SignIn(p: {
                 id="destination-confirm"
                 primary
                 label={t("login.confirmSite")}
-                action={() => changeAddress(destination())}
+                action={() => selectAddress(destination())}
               />
               <Action label={t("message.cancel")} action={() => destination.set("")} />
             </View>
@@ -2599,6 +2708,36 @@ export function SignIn(p: {
               focusStyle={{ borderColor: c().accent }}
             />
           </If>
+          <If
+            when={
+              authMode() === "register" &&
+              (publicMeta()?.terms || publicMeta()?.privacy || publicMeta()?.legal)
+            }
+          >
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              <If when={publicMeta()?.terms}>
+                <Action
+                  id="legal-terms"
+                  label={t("login.terms")}
+                  action={() => legalModal.set({ title: t("login.terms"), body: publicMeta()!.terms })}
+                />
+              </If>
+              <If when={publicMeta()?.privacy}>
+                <Action
+                  id="legal-privacy"
+                  label={t("login.privacy")}
+                  action={() => legalModal.set({ title: t("login.privacy"), body: publicMeta()!.privacy })}
+                />
+              </If>
+              <If when={publicMeta()?.legal}>
+                <Action
+                  id="legal-notice"
+                  label={t("login.legal")}
+                  action={() => legalModal.set({ title: t("login.legal"), body: publicMeta()!.legal })}
+                />
+              </If>
+            </View>
+          </If>
           <If when={twoFactor() !== null}>
             <View
               testID="login-2fa-panel"
@@ -2696,102 +2835,17 @@ export function SignIn(p: {
               />
             </If>
           </If>
-          <If when={!usingLink() && !setup() && twoFactor() === null && authMode() === "login"}>
-            <If when={publicMeta()?.setupWizard}>
-              <Text testID="setup-intro" style={{ fontSize: 13, color: c().infoText }}>
-                {t(publicMeta()?.setupWizard === "pending" ? "deploy.first" : "deploy.resume")}
-              </Text>
-              <If when={publicMeta()?.setupWizard === "pending"}>
-                <Action
-                  id="setup-first"
-                  label={t("deploy.register")}
-                  disabled={busy()}
-                  action={() => switchAuthMode("register", true)}
-                />
-              </If>
-            </If>
-            <If when={publicMeta()?.ldap}>
-              <Text style={{ color: c().muted, fontSize: 13 }}>{t("login.ldap")}</Text>
-            </If>
-            <If when={preview().length}>
-              <Each of={preview()} key={(entry) => entry.url}>
-                {(entry) => (
-                  <Text style={{ fontSize: 12, color: c().ink }}>
-                    {entry().title} · {entry().url}
-                  </Text>
-                )}
-              </Each>
-              <View style={{ flexDirection: "row", gap: 6 }}>
-                <Action
-                  id="addresses-save"
-                  primary
-                  label={t("login.saveSites")}
-                  disabled={busy()}
-                  action={() => void saveAddresses([...addresses(), ...preview()])}
-                />
-                <Action label={t("message.cancel")} disabled={busy()} action={() => preview.set([])} />
-              </View>
-            </If>
-            <Each of={addresses()} key={(entry) => entry.url}>
-              {(entry, index) => (
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                  <View
-                    role="button"
-                    testID={"address-select-" + index()}
-                    onPress={() => {
-                      if (!busy()) changeAddress(entry().url);
-                    }}
-                    style={{ flex: 1, minWidth: 0, cursor: "pointer", padding: 6, borderRadius: 6 }}
-                    hoverStyle={{ backgroundColor: c().hover }}
-                  >
-                    <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
-                      {entry().title}
-                    </Text>
-                    <Text style={{ fontSize: 12, color: c().muted }}>{entry().url}</Text>
-                  </View>
-                  <If
-                    when={entry().policy}
-                    else={
-                      <Action
-                        id={"address-remove-" + index()}
-                        label={t("login.forgetSite")}
-                        disabled={busy()}
-                        action={() =>
-                          void saveAddresses(addresses().filter((site) => site.url !== entry().url))
-                        }
-                      />
-                    }
-                  >
-                    <Text style={{ fontSize: 12, color: c().muted }}>
-                      {t(entry().policy === "installed" ? "prefs.installed" : "prefs.managed")}
-                    </Text>
-                  </If>
-                </View>
-              )}
-            </Each>
-            {/*
-            <View style={{ flexDirection: "row" }}>
-              <Action
-                id="addresses-import"
-                label={t("login.importSites")}
-                disabled={busy()}
-                action={() => void importAddresses()}
-              />
-            </View>
-            */}
-          </If>
           <If
             when={
               !usingLink() && !setup() && twoFactor() === null && authMode() === "login" && address().trim()
             }
           >
-            <View style={{ gap: 8, paddingTop: 4 }}>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                {/*
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingTop: 4 }}>
+              {/*
                 <Action
                   id="open-login-link"
                   label={t("login.loginLink")}
-                  disabled={busy() || ssoLoading()}
+                  disabled={busy() || settingsLoading()}
                   action={() => {
                     switchAuthMode("login");
                     usingLink.set(true);
@@ -2800,82 +2854,22 @@ export function SignIn(p: {
                 <Action
                   id="check-sso"
                   label={t("login.checkSso")}
-                  disabled={ssoLoading() || busy()}
-                  action={() => void checkSso()}
+                  disabled={settingsLoading() || busy()}
+                  action={loadSignInOptions}
                 />
                 */}
-                <Action
-                  id="open-register"
-                  label={t("login.register")}
-                  disabled={busy()}
-                  action={() => switchAuthMode("register")}
-                />
-                <Action
-                  id="open-forgot"
-                  label={t("login.forgotPassword")}
-                  disabled={busy()}
-                  action={() => switchAuthMode("forgot")}
-                />
-              </View>
-              <If when={publicMeta()?.terms || publicMeta()?.privacy || publicMeta()?.legal}>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                  <If when={publicMeta()?.terms}>
-                    <Action
-                      id="legal-terms"
-                      label={t("login.terms")}
-                      action={() => legalModal.set({ title: t("login.terms"), body: publicMeta()!.terms })}
-                    />
-                  </If>
-                  <If when={publicMeta()?.privacy}>
-                    <Action
-                      id="legal-privacy"
-                      label={t("login.privacy")}
-                      action={() =>
-                        legalModal.set({ title: t("login.privacy"), body: publicMeta()!.privacy })
-                      }
-                    />
-                  </If>
-                  <If when={publicMeta()?.legal}>
-                    <Action
-                      id="legal-notice"
-                      label={t("login.legal")}
-                      action={() => legalModal.set({ title: t("login.legal"), body: publicMeta()!.legal })}
-                    />
-                  </If>
-                </View>
-              </If>
-              <If when={ssoChecked()}>
-                <If
-                  when={ssoProviders().length > 0}
-                  else={<Text style={{ fontSize: 12, color: c().muted }}>{t("login.ssoNone")}</Text>}
-                >
-                  <View testID="sso-providers" style={{ gap: 6 }}>
-                    <Text style={{ fontSize: 12, color: c().muted }}>{t("login.ssoHint")}</Text>
-                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                      <Each of={ssoProviders()} key={(item) => item.name}>
-                        {(item) => (
-                          <Action
-                            id={"sso-" + item().name}
-                            label={item().label}
-                            action={() => {
-                              if (["ldap", "crowd"].includes(item().name)) {
-                                username?.focus();
-                                return;
-                              }
-                              enterprise.set({ base: ssoBase(), service: item() });
-                            }}
-                          />
-                        )}
-                      </Each>
-                    </View>
-                    <Action
-                      id="sso-open-browser"
-                      label={t("login.ssoOpen")}
-                      action={() => enterprise.set({ base: ssoBase() })}
-                    />
-                  </View>
-                </If>
-              </If>
+              <Action
+                id="open-register"
+                label={t("login.register")}
+                disabled={busy()}
+                action={() => switchAuthMode("register")}
+              />
+              <Action
+                id="open-forgot"
+                label={t("login.forgotPassword")}
+                disabled={busy()}
+                action={() => switchAuthMode("forgot")}
+              />
             </View>
           </If>
         </View>

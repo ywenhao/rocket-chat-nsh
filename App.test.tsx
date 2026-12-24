@@ -243,7 +243,7 @@ test("formats, edits and deletes a message only after confirmation", async () =>
 
 test("normalizes subpaths and accepts HTTP and HTTPS workspaces while rejecting unsafe URLs", () => {
   expect(workspaceURL(" chat.example.org/tenant/ ")).toBe("https://chat.example.org/tenant");
-  expect(workspaceURL("http://chat.test.com/")).toBe("http://chat.test.com");
+  expect(workspaceURL("http://plain.example.org/")).toBe("http://plain.example.org");
   expect(workspaceURL("http://127.0.0.1:8123/")).toBe("http://127.0.0.1:8123");
   for (const value of ["ftp://example.org", "file:///tmp", "https://user:pass@host", "https://host/?x=s"]) {
     expect(() => workspaceURL(value)).toThrow();
@@ -332,23 +332,158 @@ const routes = {
   ["POST " + v1 + "logout"]: { status: 200, body: "" },
 } satisfies OpenOptions["network"];
 
-// Registration still requests the site's sign-in options and legal information.
-async function loadRegistrationOptions(app: App) {
-  await app.press("id:open-register");
-  await app.press("text:" + zh.login.back);
-}
-
-test("sign-in hides workspace import, one-time links and SSO discovery", async () => {
+test("sign-in keeps only registration and password recovery below the form and does not query partial addresses", async () => {
   for (const locale of ["zh-CN", "en"]) {
     const app = await desktop({ locale, clock: {}, network: routes });
     expect(app.shows("id:addresses-import")).toBe(false);
     await app.type("id:server", "http://chat.example.org");
-    for (const id of ["addresses-import", "open-login-link", "check-sso"])
+    for (const id of [
+      "addresses-import",
+      "open-login-link",
+      "check-sso",
+      "sso-open-browser",
+      "sso-providers",
+      "legal-terms",
+      "legal-privacy",
+      "legal-notice",
+    ])
       expect(app.shows("id:" + id)).toBe(false);
     for (const id of ["username", "password", "connect", "open-register", "open-forgot"])
       expect(app.shows("id:" + id)).toBe(true);
-    expect(app.requests().some((req) => req.url.endsWith("/settings.oauth"))).toBe(false);
+    expect(app.requests().some((req) => req.url.includes("/settings."))).toBe(false);
   }
+});
+
+test("sign-in shows only the current workspace's visible providers below its address", async () => {
+  const app = await desktop({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "settings.oauth"]: {
+        body: {
+          services: [
+            { name: "nextcloud", custom: false, hideButtonOnMobile: true, buttonLabelText: "Nextcloud" },
+            { service: "nextcloud", buttonLabelText: "Duplicate" },
+            { service: "hidden", showButton: false },
+            { name: "disabled", enabled: false },
+            { name: "../other" },
+            { service: ".." },
+            null,
+          ],
+        },
+      },
+      [v1 + "settings.public?*"]: {
+        body: {
+          settings: [
+            { _id: "Accounts_RegistrationForm", value: "Public" },
+            { _id: "Layout_Terms_of_Service", value: "Site terms" },
+            { _id: "Layout_Privacy_Policy", value: "Private site" },
+            { _id: "Layout_Legal_Notice", value: "Legal text" },
+          ],
+        },
+      },
+      "https://plain.example.org/api/v1/settings.oauth": { body: { services: [] } },
+      "https://plain.example.org/api/v1/settings.public?*": { body: { settings: [] } },
+    },
+  });
+  await app.type("id:server", "https://chat.example.org/tenant/");
+  await app.submit("id:server");
+  await app.waitFor("id:sso-nextcloud");
+  const provider = app.layout("id:sso-nextcloud")!;
+  expect(provider.y > app.layout("id:server")!.y && provider.y < app.layout("id:username")!.y).toBe(true);
+  expect(app.texts()).toContain("Nextcloud");
+  expect(app.texts()).not.toContain("Duplicate");
+  for (const id of [
+    "sso-disabled",
+    "sso-hidden",
+    "sso-open-browser",
+    "sso-..",
+    "legal-privacy",
+    "legal-notice",
+  ])
+    expect(app.shows("id:" + id)).toBe(false);
+  await app.press("id:sso-nextcloud");
+  expect(app.openedUrls()).toEqual(["https://chat.example.org/tenant/oauth/nextcloud?loginClient=desktop"]);
+  await app.press("id:sso-cancel");
+  await app.press("id:open-register");
+  await app.waitFor("id:legal-privacy");
+  expect(app.shows("id:legal-notice")).toBe(true);
+  expect(app.layout("id:register-submit")!.clipped).toBe(false);
+  expect(app.shows("id:sso-providers")).toBe(false);
+  await app.press("id:language-en");
+  expect(app.layout("id:register-submit")!.clipped).toBe(false);
+  await app.press("text:" + en.login.back);
+  expect(app.shows("id:legal-privacy")).toBe(false);
+  expect(app.shows("id:sso-nextcloud")).toBe(true);
+  expect(app.requests().filter((r) => r.url === v1 + "settings.oauth")).toHaveLength(1);
+  await app.clear("id:server");
+  expect(app.shows("id:sso-providers")).toBe(false);
+  await app.type("id:server", "plain.example.org");
+  await app.submit("id:server");
+  await app.wait(50);
+  expect(app.requests().some((r) => r.url === "https://plain.example.org/api/v1/settings.oauth")).toBe(true);
+  expect(app.shows("id:sso-providers")).toBe(false);
+  expect(app.shows("id:open-register")).toBe(true);
+  expect(app.shows("id:open-forgot")).toBe(true);
+});
+
+test("sign-in checks a selected workspace and retries unavailable services on confirmation", async () => {
+  let attempts = 0;
+  const app = await desktop({
+    clock: {},
+    storage: {
+      "workspaceAddresses:v1": JSON.stringify([{ title: "Saved", url: "https://chat.example.org/tenant" }]),
+    },
+    network: {
+      ...routes,
+      [v1 + "settings.oauth"]: () =>
+        ++attempts === 1
+          ? { status: 503, body: { success: false } }
+          : { body: { services: [{ service: "company", loginStyle: "popup", buttonLabelText: "Company" }] } },
+    },
+  });
+  await app.waitFor("id:address-select-0");
+  expect(attempts).toBe(0);
+  await app.press("id:address-select-0");
+  await app.wait(40);
+  expect(attempts).toBe(1);
+  expect(app.shows("id:sso-providers")).toBe(false);
+  await app.submit("id:server");
+  await app.waitFor("id:sso-company");
+  expect(attempts).toBe(2);
+  await app.press("id:sso-company");
+  expect(app.openedUrls()).toEqual(["https://chat.example.org/tenant/login?loginClient=desktop"]);
+});
+
+test("sign-in ignores late responses from a previous site and allows password login if discovery fails", async () => {
+  const app = await desktop({
+    clock: {},
+    network: {
+      ...routes,
+      "https://old.example.org/api/v1/settings.oauth": {
+        delay: 500,
+        body: { services: [{ name: "nextcloud" }] },
+      },
+      "https://old.example.org/api/v1/settings.public?*": {
+        delay: 400,
+        body: { settings: [{ _id: "LDAP_Enable", value: true }] },
+      },
+      [v1 + "settings.oauth"]: { status: 503, body: { success: false } },
+    },
+  });
+  await app.type("id:server", "https://old.example.org");
+  await app.submit("id:server");
+  await app.clear("id:server");
+  await app.type("id:server", "https://chat.example.org/tenant");
+  await app.submit("id:server");
+  await app.wait(600);
+  expect(app.shows("id:sso-providers")).toBe(false);
+  expect(app.texts()).not.toContain(zh.login.ldap);
+  expect(app.texts()).not.toContain(zh.error.network);
+  await app.type("id:username", "sample");
+  await app.type("id:password", "test-only");
+  await app.press("id:connect");
+  await app.waitFor("id:composer");
 });
 
 async function login(app: App) {
@@ -4334,7 +4469,7 @@ test("handles login 2FA email challenge with resend/retry and discovers workspac
   });
 
   await app.type("id:server", "https://chat.example.org/tenant/");
-  await loadRegistrationOptions(app);
+  await app.submit("id:server");
   await app.waitFor("id:sso-providers");
   expect(app.texts()).toContain("GitHub");
   expect(app.texts()).toContain("Keycloak SSO");
@@ -5056,12 +5191,14 @@ test("supports sign-in register/forgot/legal docs, security sessions/PATs/email2
 
   // Sign-In: check server metadata -> legal doc, forgot password, and register
   await app.type("id:server", "https://chat.example.org/tenant/");
-  await loadRegistrationOptions(app);
+  await app.press("id:open-register");
   await app.waitFor("id:legal-terms");
   await app.press("id:legal-terms");
   await app.waitFor("id:legal-dialog");
   await app.waitFor("text:Workspace Terms of Service Content");
   await app.keyboard.press("Escape");
+  await app.press("text:" + zh.login.back);
+  expect(app.shows("id:legal-terms")).toBe(false);
 
   await app.press("id:open-forgot");
   await app.type("id:forgot-email", "user@example.org");
@@ -9329,7 +9466,7 @@ test("enterprise login binds OAuth to the initiating path and account, requires 
     },
   });
   await app.type("id:server", "https://chat.example.org/tenant");
-  await loadRegistrationOptions(app);
+  await app.submit("id:server");
   await app.waitFor("id:sso-company");
   await app.press("id:sso-company");
   expect(app.openedUrls()).toEqual(["https://chat.example.org/tenant/oauth/company?loginClient=desktop"]);
@@ -9380,7 +9517,7 @@ test("enterprise login cancels SAML callbacks and keeps CAS separate from OAuth"
     },
   });
   await app.type("id:server", "https://chat.example.org/tenant");
-  await loadRegistrationOptions(app);
+  await app.submit("id:server");
   await app.waitFor("id:sso-saml");
   await app.press("id:sso-saml");
   expect(app.openedUrls()[0]).toContain("/tenant/_saml/authorize/staff/id-");
@@ -9415,7 +9552,7 @@ test("enterprise login refuses a mismatched account before loading any private d
     network: { ...routes, [v1 + "settings.oauth"]: { body: { services: [{ name: "github" }] } } },
   });
   await app.type("id:server", "https://chat.example.org/tenant");
-  await loadRegistrationOptions(app);
+  await app.submit("id:server");
   await app.waitFor("id:sso-github");
   await app.press("id:sso-github");
   await app.openWithUrl("rocketchat://auth?host=chat.example.org&token=not-mine&userId=someone");
@@ -9761,8 +9898,9 @@ test("native tools keep server identity options private and correctly prefer LDA
       },
     });
     await app.type("id:server", "https://chat.example.org/tenant");
-    await loadRegistrationOptions(app);
-    await app.waitFor("id:sso-providers");
+    await app.submit("id:server");
+    if (ldap) await app.waitFor("text:" + zh.login.ldap);
+    expect(app.shows("id:sso-providers")).toBe(false);
     await app.type("id:username", "someone");
     await app.type("id:password", "fixture-password");
     await app.press("id:connect");
@@ -9788,7 +9926,7 @@ test("native tools reject a duplicate first administrator when deployment change
     },
   });
   await app.type("id:server", "https://chat.example.org/tenant");
-  await loadRegistrationOptions(app);
+  await app.submit("id:server");
   await app.waitFor("id:setup-first");
   await app.press("id:setup-first");
   await app.type("id:register-name", "Admin");
@@ -10189,7 +10327,7 @@ test("cancelled SAML challenges cannot resume after retry, second factor, logout
     await app.waitFor("id:server");
     await app.clear("id:server");
     await app.type("id:server", "https://chat.example.org/tenant");
-    await loadRegistrationOptions(app);
+    await app.submit("id:server");
     await app.waitFor("id:sso-saml");
   }
   async function callback() {
