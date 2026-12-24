@@ -67,6 +67,40 @@ function workspace(initial = room) {
   return w;
 }
 
+test("bounds names from reactions, evicts old signatures and drops late results on cache clear", async () => {
+  const w = workspace();
+  const message = (id: string): Message => ({
+    ...root,
+    id,
+    reactions: { ":smile:": { usernames: ["other"] } },
+  });
+  let reads = 0;
+  w.client.getMessage = async (id) => {
+    reads++;
+    return {
+      ...root,
+      id,
+      reactions: { ":smile:": { usernames: ["member-" + id], names: ["Member " + id] } },
+    };
+  };
+  for (let i = 0; i < 2100; i++) await w.loadReactionNames(message(String(i)));
+  expect(w.displayNameOf("member-0")).toBe(undefined);
+  expect(w.displayNameOf("member-2099")).toBe("Member 2099");
+  await w.loadReactionNames(message("2099"));
+  expect(reads).toBe(2100);
+  await w.loadReactionNames(message("0"));
+  expect(reads).toBe(2101);
+  const pending = w.loadReactionNames(message("late"));
+  w.discardCachedHistory();
+  await pending;
+  expect(w.displayNameOf("member-late")).toBe(undefined);
+  expect(w.displayNameOf("member-0")).toBe(undefined);
+  await w.loadReactionNames(message("0"));
+  expect(w.displayNameOf("member-0")).toBe("Member 0");
+  w.close();
+  expect(w.displayNameOf("member-0")).toBe(undefined);
+});
+
 test("live presence wins over a late snapshot and an omitted offline peer", async () => {
   const dm: Room = { ...room, section: "direct", peerId: "peer", username: "bob" };
   const w = workspace(dm);

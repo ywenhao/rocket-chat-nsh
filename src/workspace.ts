@@ -196,7 +196,7 @@ export class Workspace {
   readonly extraFiles = signal<StagedAttachment[]>([]);
   private commandsLoaded = false;
   private emojisLoaded = false;
-  private reactionNamesFetched = new Map<string, string>();
+  private readonly reactionNamesFetched = new Map<string, string>();
   private reactionNamesPending = new Set<string>();
   private readonly knownNames = new Map<string, string>();
   private readonly userProfiles = new Map<string, { request: Promise<UserProfileInfo>; expiresAt: number }>();
@@ -1145,6 +1145,8 @@ export class Workspace {
   discardCachedHistory() {
     clearTimeout(this.cacheTimer);
     this.cache = null;
+    this.reactionNamesFetched.clear();
+    this.knownNames.clear();
     this.archiveChanges.clear();
     this.cachePaused = true;
     this.cacheVersion++;
@@ -1913,7 +1915,7 @@ export class Workspace {
       }
     if (account) {
       this.peerIdToUsername.set(uid, account);
-      if (name) this.knownNames.set(account, name);
+      if (name) this.rememberName(account, name);
     }
     const update = (m: Message): Message => {
       const next =
@@ -3781,7 +3783,7 @@ export class Workspace {
       const map: Record<string, string[]> = {};
       for (const entry of entries) {
         if (entry.username && entry.name && entry.name !== entry.username) {
-          this.knownNames.set(entry.username, entry.name);
+          this.rememberName(entry.username, entry.name);
         }
         const formatted = [...new Set(entry.roles.map((r) => Workspace.formatRole(r)))];
         if (formatted.length) map[entry.uid] = formatted;
@@ -3793,6 +3795,14 @@ export class Workspace {
     }
   }
 
+  // Room roles, old messages and reactions can introduce new names indefinitely.
+  private rememberName(username: string, name: string) {
+    if (this.disposed) return;
+    this.knownNames.delete(username);
+    this.knownNames.set(username, name);
+    if (this.knownNames.size > 2048) this.knownNames.delete(this.knownNames.keys().next().value!);
+  }
+
   displayNameOf(username: string): string | undefined {
     if (!username) return undefined;
     if (this.me.profile.username === username && this.me.name) return this.me.name;
@@ -3800,13 +3810,13 @@ export class Workspace {
     if (cached) return cached;
     for (const m of this.items()) {
       if (m.username === username && m.author && m.author !== username) {
-        this.knownNames.set(username, m.author);
+        this.rememberName(username, m.author);
         return m.author;
       }
     }
     for (const m of this.threadItems()) {
       if (m.username === username && m.author && m.author !== username) {
-        this.knownNames.set(username, m.author);
+        this.rememberName(username, m.author);
         return m.author;
       }
     }
@@ -3871,17 +3881,21 @@ export class Workspace {
       return;
     }
     this.reactionNamesPending.add(message.id);
+    const version = this.cacheVersion;
     try {
       const full = await this.client.getMessage(message.id);
-      if (this.disposed) return;
-      this.reactionNamesFetched.set(message.id, sig);
+      if (this.disposed || version !== this.cacheVersion) return;
+      this.reactionNamesFetched.delete(message.id);
+      if (sig.length <= 4096) this.reactionNamesFetched.set(message.id, sig);
+      if (this.reactionNamesFetched.size > 256)
+        this.reactionNamesFetched.delete(this.reactionNamesFetched.keys().next().value!);
       if (!full?.reactions) return;
       for (const [, data] of Object.entries(full.reactions)) {
         if (!data.names) continue;
         for (let i = 0; i < data.usernames.length; i++) {
           const u = data.usernames[i];
           const n = data.names[i];
-          if (u && n && n !== u) this.knownNames.set(u, n);
+          if (u && n && n !== u) this.rememberName(u, n);
         }
       }
       const current = this.items().find((m) => m.id === message.id);
@@ -4250,6 +4264,11 @@ export class Workspace {
     this.apps.close();
     this.stopDraftWatch?.();
     this.userProfiles.clear();
+    this.knownNames.clear();
+    this.reactionNamesFetched.clear();
+    this.reactionNamesPending.clear();
+    this.roomRolesCache.clear();
+    this.roomRolesLoaded.clear();
     for (const item of this.uploadControllers.values()) item.abort();
     this.uploadControllers.clear();
     clearTimeout(this.statusExpiryTimer);
