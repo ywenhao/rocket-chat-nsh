@@ -182,11 +182,6 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
-      - name: Generate SHA-256 checksums
-        working-directory: release-assets
-        run: |
-          sha256sum rocket-chat-nsh-* Rocket-Chat-NSH-*-macos-*.tar.gz quality-*.json quality-*.xml > SHA256SUMS.txt
-          cat SHA256SUMS.txt
       - name: Generate release notes with git-cliff
         id: changelog
         uses: orhun/git-cliff-action@v4
@@ -197,6 +192,11 @@ jobs:
         env:
           RELEASE_NOTES: ${{ steps.changelog.outputs.content }}
         run: node scripts/update-manifest.ts release-assets
+      - name: Generate and verify SHA-256 checksums
+        working-directory: release-assets
+        run: |
+          sha256sum rocket-chat-nsh-* Rocket-Chat-NSH-*-macos-*.tar.gz quality-*.json quality-*.xml latest.json > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:

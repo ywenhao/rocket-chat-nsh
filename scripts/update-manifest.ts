@@ -1,4 +1,6 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { linkSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import config from "../nsh.json" with { type: "json" };
@@ -6,6 +8,7 @@ import config from "../nsh.json" with { type: "json" };
 const assets = resolve(process.argv[2] ?? "release-assets");
 const tag = process.env.GITHUB_REF_NAME ?? `v${config.version}`;
 if (
+  tag !== "v" + config.version ||
   !("github" in config.updater) ||
   config.updater.github !== "ywenhao/rocket-chat-nsh" ||
   "publicKey" in config.updater
@@ -45,10 +48,27 @@ try {
     { stdio: "inherit" },
   );
   const manifest = JSON.parse(readFileSync(join(temporary, "latest.json"), "utf8")) as {
-    platforms: Record<string, { url: string }>;
+    version: string;
+    id: string;
+    platforms: Record<string, { url: string; sha256: string; size: number }>;
   };
+  if (
+    manifest.version !== config.version ||
+    manifest.id !== config.id ||
+    Object.keys(manifest.platforms).length !== archives.length
+  )
+    throw new Error("Update manifest identity or platform count does not match the release");
   for (const { platform, published } of archives) {
-    manifest.platforms[platform].url = `${baseUrl}/${encodeURIComponent(published)}`;
+    const hash = createHash("sha256");
+    let size = 0;
+    for await (const chunk of createReadStream(join(assets, published))) {
+      size += chunk.length;
+      hash.update(chunk);
+    }
+    const item = manifest.platforms[platform];
+    if (!size || item?.size !== size || item.sha256 !== hash.digest("hex"))
+      throw new Error("Invalid NSH update metadata for " + published);
+    item.url = `${baseUrl}/${encodeURIComponent(published)}`;
   }
   writeFileSync(join(assets, "latest.json"), JSON.stringify(manifest, null, 2) + "\n");
 } finally {
