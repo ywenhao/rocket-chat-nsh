@@ -883,6 +883,11 @@ test("default schedule uses the selected zone and excludes the exact closing min
   expect(at("2025-01-06T08:59:59Z")).toBe(true);
   expect(at("2025-01-06T09:00:00Z")).toBe(false);
   expect(at("2025-01-07T01:00:00Z")).toBe(false);
+  const newYork = { ...s, timezone: "America/New_York" };
+  // The same UTC time falls before opening in January and at opening in July.
+  expect(scheduleStatus(newYork, new Date("2025-01-06T12:00:00Z"))).toBe(false);
+  expect(scheduleStatus(newYork, new Date("2025-07-07T12:00:00Z"))).toBe(true);
+  expect(scheduleStatus({ ...s, timezone: "Africa/Abidjan" }, new Date("2025-01-06T08:00:00Z"))).toBe(true);
   expect(scheduleStatus({ ...s, timezone: "wrong/place" })).toBe(null);
 });
 

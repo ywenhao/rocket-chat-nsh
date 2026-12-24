@@ -44,4 +44,6 @@ commit_parsers = [
 protect_breaking_commits = false
 filter_commits = false
 tag_pattern = "v[0-9].*"
+# This tag failed before publication. Include its commits in the next release.
+ignore_tags = '^v0\.3\.5$'
 sort_commits = "newest"
