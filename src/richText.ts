@@ -97,7 +97,7 @@ function block(node: Root[number]): Node {
     case "CODE":
       return {
         type: "codeBlock",
-        attrs: { language: node.language ?? null },
+        attrs: { language: node.language === "none" ? null : (node.language ?? null) },
         content: text(node.value.map((line) => line.value.value).join("\n")),
       };
     case "ORDERED_LIST":
@@ -161,9 +161,12 @@ function inlineSource(nodes: Node[]): string {
     .join("");
 }
 
-function codeLanguage(node: Node) {
-  const language = node.attrs?.language;
-  return typeof language === "string" && /^[\w.+#-]+$/.test(language) ? language : "";
+export function codeLanguage(language: unknown) {
+  if (typeof language !== "string" || !/^[\w.+#-]+$/.test(language) || language === "none") return "";
+  // Rocket.Chat's fence parser accepts the aliases, but not '+' or '#'.
+  if (language.toLowerCase() === "c++") return "cpp";
+  if (language.toLowerCase() === "c#") return "csharp";
+  return language;
 }
 
 function blockSource(node: Node): string {
@@ -172,7 +175,9 @@ function blockSource(node: Node): string {
     case "blockquote":
       return children.map(blockSource).join("\n").replace(/^/gm, "> ");
     case "codeBlock":
-      return "```" + codeLanguage(node) + "\n" + children.map((n) => n.text).join("") + "\n```";
+      return (
+        "```" + codeLanguage(node.attrs?.language) + "\n" + children.map((n) => n.text).join("") + "\n```"
+      );
     case "orderedList":
     case "bulletList":
       return children
@@ -237,7 +242,7 @@ function displayBlock(node: Node): TextViewBlock {
       return {
         type: "codeBlock",
         code: children.map((n) => n.text).join(""),
-        language: codeLanguage(node),
+        language: codeLanguage(node.attrs?.language),
         wrap: true,
       };
     case "blockquote":
@@ -431,7 +436,7 @@ function displayAstBlock(node: Root[number], linkBareUrls: boolean): TextViewBlo
       return {
         type: "codeBlock",
         code: node.value.map((line) => line.value.value).join("\n"),
-        language: typeof node.language === "string" && /^[\w.+#-]+$/.test(node.language) ? node.language : "",
+        language: codeLanguage(node.language),
         wrap: !node.value.some((line) => line.value.value.length > 95),
       };
     case "TASKS":

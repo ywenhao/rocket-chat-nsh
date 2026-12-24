@@ -2008,7 +2008,7 @@ export class Client {
     return Array.isArray(messages) ? messages.map(decodeMessage) : [];
   }
 
-  async searchMessages(roomId: string, searchText: string, offset = 0, count = 25) {
+  async searchMessages(roomId: string, searchText: string, offset = 0, count = 25, cancel?: AbortSignal) {
     const params = new URLSearchParams({
       roomId,
       searchText: searchText.trim(),
@@ -2017,6 +2017,11 @@ export class Client {
     });
     const res = await this.request<{ messages?: WireMessage[]; total?: number }>(
       "v1/chat.search?" + params.toString(),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      cancel,
     );
     const messages = Array.isArray(res.messages) ? res.messages.map(decodeMessage) : [];
     const hasMore =
@@ -4109,6 +4114,11 @@ export function decodeDeletion(rid: string, data: unknown): MessageDeletion | un
   };
 }
 
+export interface MessageSearchProvider {
+  global: boolean;
+  pageSize: number;
+}
+
 interface Frame {
   msg: string;
   session?: string;
@@ -4122,6 +4132,7 @@ interface Frame {
 
 export class LiveConnection {
   private socket?: WebSocket;
+  private readonly searchRequests = new Map<string, (frame?: Frame) => void>();
   private authenticated = false;
   private sequence = 0;
   private rid = "";
@@ -4148,6 +4159,63 @@ export class LiveConnection {
 
   private write(frame: object) {
     if (this.socket?.readyState === 1) this.socket.send(JSON.stringify(frame));
+  }
+
+  private searchMethod(
+    method: "rocketchatSearch.getProvider" | "rocketchatSearch.search",
+    params: unknown[],
+    signal: AbortSignal,
+  ) {
+    return new Promise<unknown>((resolve, reject) => {
+      if (!this.authenticated || this.socket?.readyState !== 1 || signal.aborted) {
+        reject(new RequestError(0, "error.network"));
+        return;
+      }
+      const id = "search-" + ++this.sequence;
+      const abort = () => finish();
+      const timer = setTimeout(abort, 15000);
+      const finish = (frame?: Frame) => {
+        if (!this.searchRequests.delete(id)) return;
+        clearTimeout(timer);
+        signal.removeEventListener("abort", abort);
+        if (!frame) reject(new RequestError(0, "error.network"));
+        else if (frame.error) {
+          const code = (frame.error as { error?: unknown }).error;
+          const status = typeof code === "number" ? code : code === "too-many-requests" ? 429 : 400;
+          reject(new RequestError(status, errorKey(status, String(code))));
+        } else resolve(frame.result);
+      };
+      this.searchRequests.set(id, finish);
+      signal.addEventListener("abort", abort);
+      try {
+        this.write({ msg: "method", id, method, params });
+      } catch {
+        abort();
+      }
+    });
+  }
+
+  async messageSearchProvider(signal: AbortSignal): Promise<MessageSearchProvider | null> {
+    const provider = (await this.searchMethod("rocketchatSearch.getProvider", [], signal)) as
+      | { settings?: { GlobalSearchEnabled?: unknown; PageSize?: number } }
+      | undefined;
+    if (!provider?.settings) return null;
+    const size = provider.settings.PageSize;
+    return {
+      global: provider.settings.GlobalSearchEnabled === true,
+      pageSize: size && Number.isSafeInteger(size) && size > 0 ? Math.min(size, 100) : 10,
+    };
+  }
+
+  async searchMessages(rid: string, text: string, limit: number, searchAll: boolean, signal: AbortSignal) {
+    const data = (await this.searchMethod(
+      "rocketchatSearch.search",
+      [text, { uid: this.uid, rid }, { limit, searchAll }],
+      signal,
+    )) as { message?: { docs?: WireMessage[] } } | undefined;
+    const docs = data?.message?.docs;
+    if (!Array.isArray(docs)) throw new RequestError(0, "error.invalidResponse");
+    return { messages: docs.slice(0, limit).map(decodeMessage), hasMore: docs.length >= limit };
   }
 
   select(rid: string) {
@@ -4288,6 +4356,10 @@ export class LiveConnection {
   }
 
   private receive(f: Frame) {
+    if (f.msg === "result" && f.id && this.searchRequests.has(f.id)) {
+      this.searchRequests.get(f.id)?.(f);
+      return;
+    }
     if (f.msg === "ping") this.write({ msg: "pong", id: f.id });
     if (f.msg === "connected") {
       this.sessionId = f.session ?? "";
@@ -4536,6 +4608,7 @@ export class LiveConnection {
   }
 
   private disconnect() {
+    for (const finish of this.searchRequests.values()) finish();
     clearTimeout(this.watchdog);
     clearInterval(this.heartbeat);
     const socket = this.socket;

@@ -79,7 +79,7 @@ import { setupNotifications } from "./src/notifications";
 import { dismissTopOverlay, hasOpenDialog } from "./src/overlay";
 import { reason, RequestError, type Message, type SpotlightResult } from "./src/protocol";
 import { clearQueuedMessages } from "./src/queue";
-import { ServerSearchPanel, UserCardDialog, type RoomTool } from "./src/RoomPanels";
+import { UserCardDialog, type RoomTool } from "./src/RoomPanels";
 import { RoomDialog, type RoomDialogTab } from "./src/Rooms";
 import { removeCalendarBinding } from "./src/calendar";
 import {
@@ -150,8 +150,6 @@ function App() {
   const dirProfile = signal<string | null>(null);
   const pendingDeepLink = signal<DeepLinkTarget | null>(null);
   const roomTool = signal<RoomTool>(null);
-  const workspaceSearch = signal<string | null>(null);
-  const showWorkspaceSearch = signal(false);
   const searchHit = signal<Pick<Message, "rid" | "id" | "tmid"> | null>(null);
   const page = signal<AccountPage | null>(null);
   const modalOpen = () =>
@@ -163,7 +161,6 @@ function App() {
       showAdmin() ||
       showDownloads() ||
       showDiagnostics() ||
-      showWorkspaceSearch() ||
       dirProfile() ||
       pendingDeepLink() ||
       !!meeting() ||
@@ -184,7 +181,6 @@ function App() {
     else if (dirProfile()) dirProfile.set(null);
     else if (showAdmin()) showAdmin.set(false);
     else if (showDirectory()) showDirectory.set(false);
-    else if (showWorkspaceSearch()) showWorkspaceSearch.set(false);
     else if (page()) page.set(null);
     else if (creatingRoom()) creatingRoom.set(false);
     else if (account()) account.set(false);
@@ -224,12 +220,10 @@ function App() {
     if (compact !== narrow()) showSidebar.set(null);
     compact = narrow();
   });
-  const compactExport = () =>
-    (showWorkspaceSearch() || (roomTool() !== null && roomTool() !== "more")) && windowSize().width < 925;
+  const compactExport = () => roomTool() !== null && roomTool() !== "more" && windowSize().width < 925;
   const visible = () => !compactExport() && (showSidebar() ?? !narrow());
   function revealSidebar() {
     if (compactExport()) roomTool.set(null);
-    showWorkspaceSearch.set(false);
     showSidebar.set(true);
   }
   let search: InputRef | undefined;
@@ -438,9 +432,7 @@ function App() {
       if (current() !== workspace) {
         current()?.apps.cancel();
         screenQueue.cancel();
-        workspaceSearch.set(null);
       }
-      showWorkspaceSearch.set(false);
       searchHit.set(null);
       current.set(workspace);
       adding.set(false);
@@ -594,24 +586,10 @@ function App() {
     if (!id || !active) return;
     showHome.set(false);
     roomTool.set(null);
-    showWorkspaceSearch.set(false);
     searchHit.set(null);
     active.select(id);
     query.set("");
     if (narrow()) showSidebar.set(false);
-  }
-  function toggleWorkspaceSearch() {
-    if (showWorkspaceSearch()) {
-      showWorkspaceSearch.set(false);
-      return;
-    }
-    const text = query().trim();
-    batch(() => {
-      roomTool.set(null);
-      if (workspaceSearch() === null || text) workspaceSearch.set(text);
-      query.set("");
-      showWorkspaceSearch.set(true);
-    });
   }
   function openSearchHit(message: Message) {
     const room = current()
@@ -639,7 +617,6 @@ function App() {
       showDirectory.set(false);
       dirProfile.set(null);
       showAdmin.set(false);
-      showWorkspaceSearch.set(false);
       searchHit.set(null);
       account.set(false);
       page.set(null);
@@ -1172,8 +1149,6 @@ function App() {
                 if (value) revealSidebar();
               }}
               open={submitSearch}
-              messageSearchOpen={showWorkspaceSearch()}
-              openMessageSearch={toggleWorkspaceSearch}
               onSearchKeyDown={handleSearchKeyDown}
               onRef={(ref) => {
                 search = ref;
@@ -1427,21 +1402,13 @@ function App() {
                       tool={roomTool}
                       hide={tray.escape}
                       blocked={modalOpen()}
-                      canAutoRead={!!tray.inForeground() && !page() && !showWorkspaceSearch()}
+                      canAutoRead={!!tray.inForeground() && !page() && roomTool() !== "search"}
+                      openSearchHit={openSearchHit}
                       searchHit={searchHit()}
                       consumeSearchHit={() => searchHit.set(null)}
                     />
                   )}
                 </Each>
-                <If when={workspaceSearch() !== null}>
-                  <ServerSearchPanel
-                    w={active()}
-                    open={showWorkspaceSearch()}
-                    initialQuery={workspaceSearch() ?? ""}
-                    close={() => showWorkspaceSearch.set(false)}
-                    onJump={openSearchHit}
-                  />
-                </If>
               </View>
             </View>
           </View>

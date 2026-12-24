@@ -2410,6 +2410,12 @@ export class Workspace {
     }
   }
 
+  get messageSearch(): Pick<LiveConnection, "messageSearchProvider" | "searchMessages"> | undefined {
+    return !this.disposed && !this.cachedOffline() && this.status() === "connected"
+      ? this.connection
+      : undefined;
+  }
+
   async searchOffline(rid: string, filter: OfflineQuery) {
     const version = this.cacheVersion;
     if (!this.cachedOffline() || this.disposed || !this.rooms().some((r) => r.id === rid && !r.encrypted))

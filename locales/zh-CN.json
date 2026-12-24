@@ -150,6 +150,8 @@
     "legal": "法律声明"
   },
   "format": {
+    "codeLanguage": "代码语言",
+    "plainText": "纯文本",
     "bold": "加粗",
     "italic": "斜体",
     "strike": "删除线",
@@ -369,10 +371,7 @@
     "searchAuthor": "发件人用户名",
     "searchDate": "发送日期",
     "invalidFilter": "请检查日期、用户名和文件名，文件名中不能含双引号。",
-    "serverSearch": "服务端全文搜索",
-    "serverSearchHint": "在服务端搜索整个会话历史",
-    "workspaceSearch": "搜索工作区消息",
-    "workspaceSearchHint": "搜索当前工作区的会话消息",
+    "globalSearch": "全局搜索",
     "searchAction": "搜索",
     "loadMore": "加载更多",
     "noPinned": "暂无置顶消息",

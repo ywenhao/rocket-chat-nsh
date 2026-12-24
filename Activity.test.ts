@@ -136,6 +136,52 @@ test("subscribes after DDP login, isolates room events and sends only activity s
   }
 });
 
+test("releases pending DDP searches on abort and disconnect and ignores late responses", async () => {
+  const sent: { id: string; method?: string }[] = [];
+  const socket = {
+    readyState: 1,
+    onmessage: (_event: { data: string }) => {},
+    send: (data: string) => sent.push(JSON.parse(data)),
+    close: () => {},
+  };
+  const result = (id: string, value: unknown) =>
+    socket.onmessage({ data: JSON.stringify({ msg: "result", id, result: value }) });
+  const original = WebSocket;
+  let live: LiveConnection | undefined;
+  try {
+    Reflect.set(globalThis, "WebSocket", function () {
+      return socket;
+    });
+    live = new LiveConnection("https://chat.example.org", "me", "fixture-only", {
+      activity: () => {},
+      status: () => {},
+      presence: () => {},
+      authenticated: () => {},
+      message: () => {},
+      ready: () => {},
+      refreshRooms: () => {},
+    });
+    result("login", { id: "me" });
+    const cancel = new AbortController();
+    const pending = live.messageSearchProvider(cancel.signal);
+    const old = sent.at(-1)!.id;
+    cancel.abort();
+    await expect(pending).rejects.toMatchObject({ key: "error.network" });
+    const active = new AbortController();
+    const next = live.messageSearchProvider(active.signal);
+    result(old, { settings: { GlobalSearchEnabled: true } });
+    result(sent.at(-1)!.id, { settings: { GlobalSearchEnabled: "true", PageSize: -1 } });
+    expect(await next).toEqual({ global: false, pageSize: 10 });
+    const room = live.searchMessages("general", "word", 10, false, active.signal);
+    live.stop();
+    await expect(room).rejects.toMatchObject({ key: "error.network" });
+    expect(Reflect.get(live, "searchRequests").size).toBe(0);
+  } finally {
+    live?.stop();
+    Reflect.set(globalThis, "WebSocket", original);
+  }
+});
+
 test("ignores activity echoes, thread events and malformed frames", () => {
   for (const args of [
     ["Alice", ["user-typing"], {}],

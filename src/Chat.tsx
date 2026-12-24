@@ -31,22 +31,28 @@ import {
   TextView,
   RichEditorPlugin,
   createRichEditor,
+  defineExtension,
+  StarterKit,
+  Bold,
+  Italic,
+  Strike,
+  Code,
+  Select,
+  updateAttributes,
+  deleteRange,
+  setBlockType,
   toggleMark,
   toggleList,
   toggleNode,
   toggleWrap,
-  history,
   inputRules,
   keymap as editorKeymap,
   first,
   focus,
   selectAll,
   splitListItem,
-  starterKeymap,
-  baseKeymap,
   markRule,
   wrappingRule,
-  textblockRule,
   setLink,
   setTextSelection,
   unsetLink,
@@ -59,7 +65,7 @@ import {
   type RichEditorPastedFiles,
   type TextViewDocument,
 } from "nsh/base";
-import { displayMessage, messageSource, webLink } from "./richText";
+import { codeLanguage, displayMessage, messageDocument, messageSource, webLink } from "./richText";
 import { activityText } from "./activity";
 import { EmojiPicker, EmojiPickerButton, emojiPopupStyle, rememberEmoji } from "./EmojiPicker";
 import { ExportPanel, panelWidth, useExportSelection } from "./ExportPanel";
@@ -157,6 +163,35 @@ function timeLabel(ts: number) {
   return prefix + formatLocalTime(date);
 }
 
+const codeLanguages = [
+  "SQL",
+  "JavaScript",
+  "TypeScript",
+  "TSX",
+  "JSX",
+  "JSON",
+  "HTML",
+  "CSS",
+  "Python",
+  "Go",
+  "Rust",
+  "Java",
+  "C",
+  "C++",
+  "C#",
+  "PHP",
+  "Ruby",
+  "Kotlin",
+  "Swift",
+  "Bash",
+  "PowerShell",
+  "YAML",
+  "XML",
+  "Markdown",
+  "Dockerfile",
+  "Diff",
+].map((title) => ({ title, value: codeLanguage(title.toLowerCase()) }));
+
 const formats = [
   { icon: "bold", type: "bold", command: toggleMark("bold") },
   { icon: "italic", type: "italic", command: toggleMark("italic") },
@@ -212,6 +247,7 @@ function Composer(p: {
   };
   const submit = new RichEditorPlugin("chat-submit").captureKeys(["Enter", "Escape", "ArrowUp"], (key) => {
     if (!alive || composing || editor.composing) return key === "ArrowUp" ? false : true;
+    if (key === "Enter" && !locked() && startCodeFence()) return true;
     const currentSuggestion = activeSuggestion();
     if (key === "ArrowUp") {
       if (
@@ -259,17 +295,26 @@ function Composer(p: {
     return true;
   });
   submit.capturing = true;
-  const editor = createRichEditor({
-    doc: w.draft(),
-    plugins: [
+  submit.handlePaste((_slice, clipboard) => {
+    if (!alive || locked() || editor.isActive("codeBlock") || !clipboard.text.includes("```")) return false;
+    const source = clipboard.text.replace(/\r\n?/g, "\n");
+    const doc = messageDocument(source);
+    if (!doc.content?.some((n) => n.type === "codeBlock") || messageSource(doc) !== source.trim())
+      return false;
+    return editor.insertContent(doc.content);
+  });
+  // Chat owns Enter, suggestions and shortcuts ahead of the native editor keymap.
+  const bindings = defineExtension({
+    name: "chatBindings",
+    priority: 1000,
+    addProseMirrorPlugins: () => [
       suggestion({ key: "mention", char: "@", captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"] }),
       suggestion({ key: "channel", char: "#", captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"] }),
       suggestion({ key: "command", char: "/", captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"] }),
       suggestion({ key: "canned", char: "!", captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"] }),
       suggestion({ key: "emoji", char: ":", captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"] }),
       submit,
-      history(),
-      // Bind Mod-a and Mod-e ahead of starterKeymap/baseKeymap so cross-platform
+      // Bind Mod-a and Mod-e ahead of the platform defaults so cross-platform
       // Select All and inline-code shortcuts always take precedence over host
       // Ctrl-a/Ctrl-e bindings (especially on macOS).
       editorKeymap({
@@ -277,8 +322,6 @@ function Composer(p: {
         "Mod-e": toggleMark("code"),
         "Shift-Enter": first([{ command: "newlineInCode" }, splitListItem("listItem")]),
       }),
-      starterKeymap(),
-      baseKeymap(),
       inputRules([
         // Only recognize a delimiter at a word boundary. Keep URLs,
         // identifiers such as file_name_id and "2 * 3 * 4" intact.
@@ -291,9 +334,49 @@ function Composer(p: {
         wrappingRule("^>\\s$", "blockquote"),
         wrappingRule("^[-*]\\s$", "bulletList"),
         wrappingRule("^1\\.\\s$", "orderedList"),
-        textblockRule("^```$", "codeBlock"),
       ]),
     ],
+  });
+  const kit = StarterKit.configure({
+    codeBlockHighlight: true,
+    bold: false,
+    italic: false,
+    strike: false,
+    code: false,
+    highlight: false,
+    typography: false,
+    trailingNode: false,
+    link: { autolink: false, linkOnPaste: false, openOnClick: false },
+  });
+  const marks = [Bold, Italic, Strike, Code].map((mark) =>
+    mark.extend({ addInputRules: () => [], addPasteRules: () => [] }),
+  );
+  const editor = createRichEditor({ doc: w.draft(), extensions: [kit, ...marks, bindings] });
+  function startCodeFence() {
+    const { anchor, head, type } = editor.selection;
+    if (type !== "text" || !head || anchor !== head) return false;
+    const { start, end, parent } = editor.resolve(head) as { start: number; end: number; parent: string };
+    if (parent !== "paragraph" || head !== end || end - start > 51) return false;
+    const line = editor.textBetween(start, end);
+    const fence = /^```([\w.+#-]{0,48})$/.exec(line);
+    if (!fence) return false;
+    return editor.run(
+      chain([
+        deleteRange({ from: start, to: end }),
+        setBlockType("codeBlock", { language: codeLanguage(fence[1]) || null }),
+      ]),
+    );
+  }
+  const language = computed(() => {
+    revision();
+    const attrs = editor.getAttributes("codeBlock") as { language?: string } | null;
+    return codeLanguage(attrs?.language);
+  });
+  const languageItems = computed(() => {
+    const value = language();
+    const items = [{ value: "", title: t("format.plainText") }, ...codeLanguages];
+    if (!items.some((item) => item.value === value)) items.push({ value, title: value });
+    return items;
   });
   if (w.draft()) {
     const cursor = w.draftCursor(rid);
@@ -306,7 +389,7 @@ function Composer(p: {
   if (w.focusedComposerRoom === rid) p.focusTarget(refocus);
   const activeSuggestion = computed(() => {
     revision();
-    if (locked()) return null;
+    if (locked() || editor.isActive("codeBlock")) return null;
     const quick = editor.suggestion("canned");
     if (quick?.active && p.room.livechat && w.allowed("view-canned-responses", p.room, w.isLivechatAgent()))
       return { kind: "canned" as const, state: quick };
@@ -580,9 +663,10 @@ function Composer(p: {
       editor.run(setSuggestionOpen(shouldOpen, current.kind));
     }
   });
-  editor.on("revision", ({ revision: next }) => {
+  const unsubscribeRevision = editor.on("revision", ({ revision: next }) => {
+    if (!alive) return;
     revision.set(next);
-    if (!alive || locked()) return;
+    if (locked()) return;
     const current = activeSuggestion();
     if (!current || current.state.keyCount <= seenKeys[current.kind]) return;
     seenKeys[current.kind] = current.state.keyCount;
@@ -600,8 +684,12 @@ function Composer(p: {
     alive = false;
     clearTimeout(lookupTimer);
     w.activity.stopTyping();
+    unsubscribeRevision();
     editor.dispose();
     submit.dispose();
+    bindings.dispose();
+    kit.dispose();
+    for (const mark of marks) mark.dispose();
   });
   function sync(changed = false) {
     if (alive && w.selected() === rid && w.composerVersion() === version && !w.sending()) {
@@ -1065,6 +1153,67 @@ function Composer(p: {
             </View>
           )}
         </Each>
+        <If when={active("codeBlock")}>
+          <View
+            style={{
+              flexDirection: "row",
+              paddingHorizontal: 12,
+              paddingTop: 6,
+              alignItems: "center",
+              gap: 8,
+            }}
+          >
+            <Icon name="codeBlock" size={15} color={c().muted} />
+            <Select
+              testID="code-language"
+              accessibilityLabel={t("format.codeLanguage")}
+              items={languageItems()}
+              value={language()}
+              disabled={locked()}
+              onChange={({ value }) => {
+                if (!alive || locked() || !editor.isActive("codeBlock")) return;
+                editor.run(updateAttributes("codeBlock", { language: value || null }));
+                sync(true);
+                editor.focus();
+              }}
+              trigger={
+                <View
+                  style={{
+                    flexDirection: "row",
+                    gap: 6,
+                    alignItems: "center",
+                    paddingHorizontal: 8,
+                    height: 26,
+                    borderRadius: 6,
+                    cursor: "pointer",
+                    backgroundColor: c().panel,
+                  }}
+                >
+                  <Text style={{ fontSize: 12, color: c().text, numberOfLines: 1 }}>
+                    {languageItems().find((item) => item.value === language())?.title}
+                  </Text>
+                  <Icon name="down" size={12} color={c().muted} />
+                </View>
+              }
+              popupStyle={{
+                backgroundColor: c().paper,
+                borderColor: c().border,
+                borderWidth: 1,
+                borderRadius: 8,
+                padding: 4,
+                minWidth: 154,
+                maxHeight: 260,
+              }}
+              itemStyle={{
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                fontSize: 13,
+                color: c().text,
+                borderRadius: 5,
+              }}
+            />
+          </View>
+        </If>
         <RichEditor
           editor={editor}
           testID="composer"
@@ -2671,6 +2820,7 @@ export function Chat(p: {
   blocked: boolean;
   canAutoRead: boolean;
   searchHit: Pick<Message, "rid" | "id" | "tmid"> | null;
+  openSearchHit: (message: Message) => void;
   consumeSearchHit: () => void;
 }) {
   const owner = p.w;
@@ -2684,6 +2834,7 @@ export function Chat(p: {
   const newBelowCount = signal(0);
   let lastMessageId = "";
   const search = signal(false);
+  let searchSeed = "";
   let findInput: InputRef | undefined;
   let restoreFocus: (() => void) | undefined;
   let findAnchor: { id: string; offset: number } | undefined;
@@ -2691,7 +2842,7 @@ export function Chat(p: {
   let previouslyBlocked = false;
   function refocusChat() {
     queueMicrotask(() => {
-      if (!alive || p.blocked) return;
+      if (!alive || p.blocked || p.tool() === "search") return;
       if (search()) findInput?.focus();
       else restoreFocus?.();
     });
@@ -3004,6 +3155,7 @@ export function Chat(p: {
   }
   function toggleSearch() {
     if (p.blocked) return;
+    if (p.tool() === "search") p.tool.set(null);
     if (search()) {
       closeSearch();
       return;
@@ -3022,6 +3174,15 @@ export function Chat(p: {
         .catch(() => {});
     query.set("");
     search.set(true);
+  }
+  function openMessageSearch() {
+    if (p.room.encrypted || exporting()) {
+      toggleSearch();
+      return;
+    }
+    searchSeed = query().trim();
+    if (search()) closeSearch();
+    openPanel("search");
   }
   async function handleFileDrop(e: {
     uris: string[];
@@ -3120,8 +3281,8 @@ export function Chat(p: {
       label: t("room.find"),
       icon: "search",
       group: "search",
-      active: search(),
-      action: toggleSearch,
+      active: search() || p.tool() === "search",
+      action: openMessageSearch,
     });
     if (!p.room.encrypted && !isDirect) {
       list.push({
@@ -3267,7 +3428,7 @@ export function Chat(p: {
     }
     return sections;
   });
-  cleanup(keymap.bind("mod+f", toggleSearch));
+  cleanup(keymap.bind("mod+f", toggleSearch, { when: "always", overFocused: true }));
   return (
     <View
       testID="chat-drop-zone"
@@ -3875,12 +4036,8 @@ export function Chat(p: {
                     paddingHorizontal: 8,
                   }}
                 />
-                <If when={!p.room.encrypted}>
-                  <Action
-                    id="server-search-open"
-                    label={t("room.serverSearch")}
-                    action={() => openPanel("search")}
-                  />
+                <If when={!p.room.encrypted && !exporting()}>
+                  <Action id="server-search-open" label={t("room.find")} action={openMessageSearch} />
                 </If>
               </View>
             </View>
@@ -4260,13 +4417,17 @@ export function Chat(p: {
       <If when={p.tool() === "starred"}>
         <StarredPanel w={p.w} room={p.room} close={() => p.tool.set(null)} onJump={(m) => jumpTo(m.id)} />
       </If>
-      <If when={p.tool() === "search"}>
+      <If when={p.tool() === "search" && !p.room.encrypted}>
         <ServerSearchPanel
           w={p.w}
           room={p.room}
-          initialQuery={query()}
+          initialQuery={searchSeed}
           close={() => p.tool.set(null)}
-          onJump={(m) => void jumpToSearchHit(m)}
+          onJump={(m) => {
+            if (m.rid !== p.room.id) return p.openSearchHit(m);
+            if (windowSize().width < 925) p.tool.set(null);
+            void jumpToSearchHit(m);
+          }}
         />
       </If>
       <If when={p.tool() === "files"}>

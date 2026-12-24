@@ -150,6 +150,8 @@
     "legal": "Legal Notice"
   },
   "format": {
+    "codeLanguage": "Code language",
+    "plainText": "Plain text",
     "bold": "Bold",
     "italic": "Italic",
     "strike": "Strikethrough",
@@ -369,10 +371,7 @@
     "searchAuthor": "Sender username",
     "searchDate": "Sent on",
     "invalidFilter": "Check the date and username. File names cannot include double quotes.",
-    "serverSearch": "Server search",
-    "serverSearchHint": "Search full room history on server",
-    "workspaceSearch": "Search workspace messages",
-    "workspaceSearchHint": "Search in your workspace conversations",
+    "globalSearch": "Global search",
     "searchAction": "Search",
     "loadMore": "Load more",
     "noPinned": "No pinned messages",

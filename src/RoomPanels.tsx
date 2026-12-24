@@ -14,7 +14,7 @@ import {
   type JSX,
   type ListRef,
 } from "nsh";
-import { Dialog, Input, TextView } from "nsh/base";
+import { Dialog, Input, Switch, TextView } from "nsh/base";
 import { t } from "nsh/i18n";
 import { DateField, panelWidth } from "./ExportPanel";
 import { validDates } from "./export";
@@ -27,6 +27,7 @@ import {
   RequestError,
   type Message,
   type MessageDeletion,
+  type MessageSearchProvider,
   withoutAttachments,
   type Room,
   type RoomMember,
@@ -947,8 +948,7 @@ export function StarredPanel(p: {
 
 export function ServerSearchPanel(p: {
   w: Workspace;
-  room?: Room;
-  open?: boolean;
+  room: Room;
   initialQuery: string;
   close: () => void;
   onJump: (message: Message) => void;
@@ -1011,6 +1011,9 @@ export function ServerSearchPanel(p: {
   const hasMore = signal(false);
   const searched = signal(false);
   const error = signal<Notice | null>(null);
+  const provider = signal<MessageSearchProvider | null>(null);
+  const global = signal(false);
+  const useGlobal = () => !!provider()?.global && global() && !p.w.cachedOffline();
   const rooms = computed(
     () =>
       new Map(
@@ -1018,304 +1021,328 @@ export function ServerSearchPanel(p: {
           ? []
           : p.w
               .rooms()
-              .filter((room) => !room.encrypted && (!p.room || room.id === p.room.id))
+              .filter((room) => !room.encrypted && (useGlobal() || room.id === p.room.id))
               .map((room) => [room.id, room]),
       ),
   );
   const hits = computed(() => results().filter((message) => rooms().has(message.rid)));
-  const panelId = p.room ? "server-search-panel" : "workspace-search-panel";
-  const inputId = p.room ? "server-search-input" : "workspace-search-input";
-  const title = () =>
-    p.w.cachedOffline() ? "composeTools.offline" : p.room ? "room.serverSearch" : "room.workspaceSearch";
-  const unavailable = () => p.w.status() === "expired";
-  let pages: { rid: string; offset: number }[] = [];
+  const panelId = "server-search-panel";
+  const title = () => (p.w.cachedOffline() ? "composeTools.offline" : "room.find");
+  const unavailable = () => !rooms().has(p.room.id);
+  let offset = 0;
+  let debounce: number | undefined;
+  let request: AbortController | undefined;
   let resultList: ListRef | undefined;
-  let resultsPosition: { id: string; offset: number } | undefined;
-  let requestId = 0;
+  let discovery: Promise<void> | undefined;
   let alive = true;
 
-  let submitted = "",
-    local = p.w.cachedOffline();
   effect(() => {
-    if (filteredQuery() === submitted && local === p.w.cachedOffline()) return;
-    ++requestId;
+    const connection = p.w.messageSearch;
+    const controller = new AbortController();
+    provider.set(null);
+    global.set(false);
+    discovery = connection
+      ?.messageSearchProvider(controller.signal)
+      .then((settings) => {
+        if (!controller.signal.aborted) provider.set(settings);
+      })
+      .catch(() => {
+        // Older deployments may only expose the room-scoped REST endpoint.
+      });
+    cleanup(() => controller.abort());
+  });
+
+  function invalidate() {
+    clearTimeout(debounce);
+    request?.abort();
+    request = undefined;
+    offset = 0;
+    deletions = [];
     loading.set(false);
     results.set([]);
     error.set(null);
     hasMore.set(false);
     searched.set(false);
-    resultsPosition = undefined;
-  });
-
-  async function run(reset: boolean) {
-    const q = filteredQuery();
-    if (!q || invalidFilter() || unavailable() || (!reset && loading())) return;
-    const req = ++requestId;
-    if (reset) {
-      submitted = q;
-      local = p.w.cachedOffline();
-      deletions = [];
-      pages = [...rooms().keys()].map((rid) => ({ rid, offset: 0 }));
-      resultsPosition = undefined;
-      results.set([]);
-      resultList?.scrollToOffset({ offset: 0, animated: false });
-    }
-    const pending = pages;
-    const next: typeof pages = [];
-    const all = new Map(hits().map((message) => [message.id, message]));
-    const isCurrent = () => alive && req === requestId && local === p.w.cachedOffline();
-    loading.set(true);
-    error.set(null);
-    for (let i = 0; i < pending.length && isCurrent(); i += 3) {
-      let rateLimited = false;
-      await Promise.all(
-        pending.slice(i, i + 3).map(async (cursor) => {
-          if (!rooms().has(cursor.rid)) return;
-          try {
-            const page = local
-              ? await p.w.searchOffline(cursor.rid, {
-                  query: query().trim(),
-                  author: author().trim(),
-                  date: date(),
-                  kind: kind(),
-                  filename: filename().trim(),
-                  offset: cursor.offset,
-                })
-              : await p.w.client.searchMessages(cursor.rid, q, cursor.offset);
-            if (!isCurrent() || !rooms().has(cursor.rid)) return;
-            const before = all.size;
-            for (const message of page.messages) {
-              if (
-                message.id &&
-                message.rid === cursor.rid &&
-                message.systemType !== "rm" &&
-                message.placeholder !== "message.encrypted"
-              ) {
-                all.set(message.id, message);
-              }
-            }
-            if (page.hasMore && (cursor.offset === 0 || all.size > before)) {
-              next.push({ rid: cursor.rid, offset: cursor.offset + page.messages.length });
-            }
-          } catch (e) {
-            if (!isCurrent() || !rooms().has(cursor.rid)) return;
-            if (e instanceof RequestError && (e.key === "error.forbidden" || e.status === 404)) {
-              for (const [id, message] of all) if (message.rid === cursor.rid) all.delete(id);
-            } else {
-              next.push(cursor);
-            }
-            rateLimited ||= e instanceof RequestError && e.status === 429;
-            if (rateLimited || !error()) error.set(reason(e, rooms().get(cursor.rid)?.name));
-          }
-        }),
-      );
-      if (!isCurrent()) return;
-      const merged = deletions.reduce(applyRemoval, [...all.values()]);
-      if (!p.room) merged.sort((a, b) => b.time - a.time || a.id.localeCompare(b.id));
-      results.set(merged);
-      if (rateLimited) {
-        next.push(...pending.slice(i + 3));
-        break;
-      }
-    }
-    if (!isCurrent()) return;
-    pages = next;
-    hasMore.set(pages.some((cursor) => rooms().has(cursor.rid)));
-    searched.set(true);
-    loading.set(false);
   }
-
   effect(() => {
-    const initial = p.initialQuery.trim();
-    if (!initial) return;
+    const text = filteredQuery();
+    const invalid = invalidFilter();
+    const offline = p.w.cachedOffline();
+    const all = global();
+    const expired = p.w.status() === "expired";
     untracked(() => {
-      query.set(initial);
-      void run(true);
+      invalidate();
+      if (text && !invalid && !expired && (!all || !offline))
+        debounce = setTimeout(() => void run(true), 300);
     });
   });
   cleanup(() => {
     alive = false;
+    clearTimeout(debounce);
+    request?.abort();
   });
 
-  async function rememberResultsPosition() {
-    const ref = resultList;
-    if (!ref) return;
-    const req = requestId;
-    const visible = hits();
-    const position = await ref.measureScrollPosition().catch(() => null);
-    if (!alive || requestId !== req || resultList !== ref || !position) return;
-    const id = visible[position.index]?.id;
-    if (id) resultsPosition = { id, offset: position.offset };
-  }
-
-  async function jump(message: Message) {
-    const req = requestId;
-    await rememberResultsPosition();
-    if (alive && req === requestId && (p.open ?? true) && rooms().has(message.rid)) p.onJump(message);
+  async function run(reset: boolean) {
+    clearTimeout(debounce);
+    const q = filteredQuery();
+    if (!alive || !q || invalidFilter() || unavailable() || loading()) return;
+    if (reset) {
+      invalidate();
+      resultList?.scrollToOffset({ offset: 0, animated: false });
+    }
+    const controller = new AbortController();
+    request = controller;
+    const signal = controller.signal;
+    const rid = p.room.id;
+    const local = p.w.cachedOffline();
+    const current = () => alive && !signal.aborted && local === p.w.cachedOffline() && !unavailable();
+    loading.set(true);
+    error.set(null);
+    try {
+      if (discovery) await discovery;
+      if (!current()) return;
+      const settings = provider();
+      const all = useGlobal();
+      const limit = offset + (settings?.pageSize ?? 25);
+      const connection = p.w.messageSearch;
+      if ((all || settings) && !connection) throw new RequestError(0, "error.network");
+      // DDP takes a growing limit. REST and the offline archive take a page offset.
+      const page = local
+        ? await p.w.searchOffline(rid, {
+            query: query().trim(),
+            author: author().trim(),
+            date: date(),
+            kind: kind(),
+            filename: filename().trim(),
+            offset,
+          })
+        : settings && connection
+          ? await connection.searchMessages(rid, q, limit, all, signal)
+          : await p.w.client.searchMessages(rid, q, offset, 25, signal);
+      if (!current() || all !== useGlobal() || settings !== provider()) return;
+      const merged = new Map((settings ? [] : hits()).map((m) => [m.id, m]));
+      for (const message of page.messages) {
+        if (
+          message.id &&
+          rooms().has(message.rid) &&
+          message.systemType !== "rm" &&
+          message.placeholder !== "message.encrypted"
+        )
+          merged.set(message.id, message);
+      }
+      const next = settings ? page.messages.length : offset + page.messages.length;
+      hasMore.set(
+        page.hasMore && next > offset && (settings !== null || !offset || merged.size > hits().length),
+      );
+      offset = next;
+      results.set(deletions.reduce(applyRemoval, [...merged.values()]));
+      searched.set(true);
+    } catch (e) {
+      if (!current()) return;
+      if (e instanceof RequestError && (e.key === "error.forbidden" || e.status === 404)) {
+        results.set([]);
+        hasMore.set(false);
+      }
+      error.set(reason(e));
+    } finally {
+      if (request === controller && alive) {
+        request = undefined;
+        loading.set(false);
+      }
+    }
   }
 
   return (
-    <If when={p.open ?? true}>
-      <PanelShell testID={panelId} title={t(title())} close={p.close}>
-        <View
+    <PanelShell testID={panelId} title={t(title())} close={p.close}>
+      <View
+        style={{
+          padding: 10,
+          flexDirection: "row",
+          gap: 6,
+          alignItems: "center",
+          borderBottomWidth: 1,
+          borderBottomColor: c().border,
+        }}
+      >
+        <Input
+          testID="server-search-input"
+          value={query()}
+          onChange={(e) => query.set(e.value)}
+          onSubmit={() => void run(true)}
+          autoFocus
+          placeholder={t(title())}
+          accessibilityLabel={t(title())}
           style={{
-            padding: 10,
-            flexDirection: "row",
-            gap: 6,
+            flex: 1,
+            minWidth: 0,
+            height: 34,
+            borderWidth: 1,
+            borderColor: c().line,
+            borderRadius: 7,
+            paddingHorizontal: 10,
+            fontSize: 13,
+            color: c().ink,
+            placeholderColor: c().muted,
+            backgroundColor: c().paper,
+          }}
+        />
+        <Tool
+          id={panelId + "-filters"}
+          label={t("room.filters")}
+          icon="sort"
+          active={showFilters() || filteredQuery() !== query().trim()}
+          action={() => showFilters.update((value) => !value)}
+        />
+        <Action
+          id="server-search-go"
+          primary
+          label={t("room.searchAction")}
+          disabled={!filteredQuery() || invalidFilter() || loading() || unavailable()}
+          action={() => void run(true)}
+        />
+      </View>
+      <If when={provider()?.global && !p.w.cachedOffline()}>
+        <Switch
+          testID="global-search"
+          checked={useGlobal()}
+          onChange={({ checked }) => global.set(checked)}
+          accessibilityLabel={t("room.globalSearch")}
+          style={{
+            flexDirection: "row-reverse",
+            justifyContent: "space-between",
             alignItems: "center",
+            paddingHorizontal: 12,
+            height: 42,
+            cursor: "pointer",
             borderBottomWidth: 1,
             borderBottomColor: c().border,
           }}
+          trackStyle={{
+            width: 34,
+            height: 20,
+            borderRadius: 10,
+            padding: 3,
+            backgroundColor: useGlobal() ? c().solid : c().line,
+          }}
+          thumbStyle={{
+            width: 14,
+            height: 14,
+            borderRadius: 7,
+            backgroundColor: "#fff",
+            translate: [useGlobal() ? 14 : 0, 0],
+          }}
         >
-          <Input
-            testID={inputId}
-            value={query()}
-            onChange={(e) => query.set(e.value)}
-            onSubmit={() => void run(true)}
-            autoFocus
-            placeholder={t(p.room ? "room.serverSearchHint" : "room.workspaceSearchHint")}
-            accessibilityLabel={t(title())}
-            style={{
-              flex: 1,
-              minWidth: 0,
-              height: 34,
-              borderWidth: 1,
-              borderColor: c().line,
-              borderRadius: 7,
-              paddingHorizontal: 10,
-              fontSize: 13,
-              color: c().ink,
-              placeholderColor: c().muted,
-              backgroundColor: c().paper,
-            }}
-          />
-          <Tool
-            id={panelId + "-filters"}
-            label={t("room.filters")}
-            icon="sort"
-            active={showFilters() || filteredQuery() !== query().trim()}
-            action={() => showFilters.update((value) => !value)}
-          />
-          <Action
-            id={p.room ? "server-search-go" : "workspace-search-go"}
-            primary
-            label={t("room.searchAction")}
-            disabled={!filteredQuery() || invalidFilter() || loading() || unavailable()}
-            action={() => void run(true)}
-          />
-        </View>
-        <If when={showFilters()}>
-          <View style={{ padding: 10, gap: 8, borderBottomColor: c().border, borderBottomWidth: 1 }}>
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              <Input
-                testID={panelId + "-author"}
-                value={author()}
-                placeholder={t("room.searchAuthor")}
-                accessibilityLabel={t("room.searchAuthor")}
-                style={filterStyle()}
-                onChange={(e) => author.set(e.value)}
-                onSubmit={() => void run(true)}
-              />
-              <Input
-                testID={panelId + "-filename"}
-                value={filename()}
-                placeholder={t("composer.fileName")}
-                accessibilityLabel={t("composer.fileName")}
-                style={filterStyle()}
-                onChange={(e) => filename.set(e.value)}
-                onSubmit={() => void run(true)}
-              />
-            </View>
-            <DateField
-              id={panelId + "-date"}
-              label={t("room.searchDate")}
-              value={date}
-              placeholder="YYYY-MM-DD"
-              disabled={false}
+          <Text style={{ fontSize: 14, color: c().ink }}>{t("room.globalSearch")}</Text>
+        </Switch>
+      </If>
+      <If when={showFilters()}>
+        <View style={{ padding: 10, gap: 8, borderBottomColor: c().border, borderBottomWidth: 1 }}>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Input
+              testID={panelId + "-author"}
+              value={author()}
+              placeholder={t("room.searchAuthor")}
+              accessibilityLabel={t("room.searchAuthor")}
+              style={filterStyle()}
+              onChange={(e) => author.set(e.value)}
+              onSubmit={() => void run(true)}
             />
-            <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-              <Each of={kinds}>
-                {(value) => (
-                  <Action
-                    id={panelId + "-" + value()}
-                    primary={kind() === value()}
-                    label={
-                      value() === "link"
-                        ? t("format.link")
-                        : value() === "starred"
-                          ? t("message.starred")
-                          : t("message.pinned")
-                    }
-                    action={() => kind.set(kind() === value() ? null : value())}
-                  />
-                )}
-              </Each>
+            <Input
+              testID={panelId + "-filename"}
+              value={filename()}
+              placeholder={t("composer.fileName")}
+              accessibilityLabel={t("composer.fileName")}
+              style={filterStyle()}
+              onChange={(e) => filename.set(e.value)}
+              onSubmit={() => void run(true)}
+            />
+          </View>
+          <DateField
+            id={panelId + "-date"}
+            label={t("room.searchDate")}
+            value={date}
+            placeholder="YYYY-MM-DD"
+            disabled={false}
+          />
+          <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+            <Each of={kinds}>
+              {(value) => (
+                <Action
+                  id={panelId + "-" + value()}
+                  primary={kind() === value()}
+                  label={
+                    value() === "link"
+                      ? t("format.link")
+                      : value() === "starred"
+                        ? t("message.starred")
+                        : t("message.pinned")
+                  }
+                  action={() => kind.set(kind() === value() ? null : value())}
+                />
+              )}
+            </Each>
+            <Action
+              id={panelId + "-reset"}
+              label={t("room.clearFilters")}
+              action={() => {
+                author.set("");
+                date.set("");
+                filename.set("");
+                kind.set(null);
+              }}
+            />
+          </View>
+          <If when={invalidFilter()}>
+            <Text style={{ color: c().accent, fontSize: 12 }}>{t("room.invalidFilter")}</Text>
+          </If>
+        </View>
+      </If>
+      <List
+        testID={panelId + "-results"}
+        each={hits()}
+        keyExtractor={(m) => m.id}
+        estimatedItemSize={116}
+        style={{ flex: 1 }}
+        contentStyle={{ padding: 10, gap: 8 }}
+        maintainVisibleContentPosition={{}}
+        ref={(ref) => {
+          resultList = ref;
+        }}
+        footer={
+          <View style={{ gap: 6 }}>
+            <If when={error()}>
+              <Text style={{ fontSize: 13, color: c().accent }}>{noticeText(error())}</Text>
+            </If>
+            <If when={searched() && !loading() && hits().length === 0 && !error()}>
+              <Text style={{ fontSize: 13, color: c().muted, padding: 12 }}>{t("room.noMatches")}</Text>
+            </If>
+            <If when={hasMore() && !loading()}>
               <Action
-                id={panelId + "-reset"}
-                label={t("room.clearFilters")}
-                action={() => {
-                  author.set("");
-                  date.set("");
-                  filename.set("");
-                  kind.set(null);
-                }}
+                id="server-search-more"
+                label={t("room.loadMore")}
+                disabled={unavailable()}
+                action={() => void run(false)}
               />
-            </View>
-            <If when={invalidFilter()}>
-              <Text style={{ color: c().accent, fontSize: 12 }}>{t("room.invalidFilter")}</Text>
+            </If>
+            <If when={loading()}>
+              <Text style={{ fontSize: 12, color: c().muted, padding: 8 }}>{t("export.searching")}</Text>
             </If>
           </View>
-        </If>
-        <List
-          testID={panelId + "-results"}
-          each={hits()}
-          keyExtractor={(m) => m.id}
-          estimatedItemSize={116}
-          style={{ flex: 1 }}
-          contentStyle={{ padding: 10, gap: 8 }}
-          maintainVisibleContentPosition={{}}
-          ref={(ref) => {
-            resultList = ref;
-            const bookmark = resultsPosition;
-            const index = bookmark ? hits().findIndex((m) => m.id === bookmark.id) : -1;
-            if (index >= 0 && bookmark)
-              ref.scrollToIndex({ index, viewOffset: -bookmark.offset, animated: false });
-          }}
-          onScrollEnd={() => void rememberResultsPosition()}
-          footer={
-            <View style={{ gap: 6 }}>
-              <If when={error()}>
-                <Text style={{ fontSize: 13, color: c().accent }}>{noticeText(error())}</Text>
-              </If>
-              <If when={searched() && !loading() && hits().length === 0 && !error()}>
-                <Text style={{ fontSize: 13, color: c().muted, padding: 12 }}>{t("room.noMatches")}</Text>
-              </If>
-              <If when={hasMore() && !loading()}>
-                <Action
-                  id={p.room ? "server-search-more" : "workspace-search-more"}
-                  label={t("room.loadMore")}
-                  disabled={unavailable()}
-                  action={() => void run(false)}
-                />
-              </If>
-              <If when={loading()}>
-                <Text style={{ fontSize: 12, color: c().muted, padding: 8 }}>{t("export.searching")}</Text>
-              </If>
-            </View>
-          }
-        >
-          {(m) => (
-            <MessageCard
-              w={p.w}
-              message={m()}
-              roomName={p.room ? undefined : rooms().get(m().rid)?.name}
-              testIDPrefix={p.room ? "search-hit" : "workspace-search-hit"}
-              onJump={(m) => void jump(m)}
-            />
-          )}
-        </List>
-      </PanelShell>
-    </If>
+        }
+      >
+        {(m) => (
+          <MessageCard
+            w={p.w}
+            message={m()}
+            roomName={useGlobal() ? rooms().get(m().rid)?.name : undefined}
+            testIDPrefix="search-hit"
+            onJump={(m) => {
+              if (rooms().has(m.rid)) p.onJump(m);
+            }}
+          />
+        )}
+      </List>
+    </PanelShell>
   );
 }
 

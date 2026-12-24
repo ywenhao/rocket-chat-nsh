@@ -194,7 +194,7 @@ test("keeps drafts separate across rooms and searches rooms and loaded messages"
   await app.type("id:composer", "新消息");
   await app.submit("id:composer");
   await app.waitFor("text:新消息");
-  await app.press("id:find");
+  await app.keyboard.press("mod+f");
   await app.type("id:find-input", "新消息");
   expect(app.texts()).toContain("1 条");
   await app.press("id:room-one");
@@ -1615,9 +1615,75 @@ test("rich toolbar sends Rocket.Chat marks and blocks from visible text", async 
 
   const sql = "```sql\nSELECT name FROM projects;\n```";
   await app.paste("id:composer", { text: sql });
+  expect(app.value("id:composer")).toBe("SELECT name FROM projects;");
+  await app.waitFor("id:code-language");
+  await app.waitUntil(
+    () => {
+      const keyword = app.spanStyle("id:composer >> text:SELECT")?.color;
+      const punctuation = app.spanStyle("id:composer >> text:;")?.color;
+      return !!keyword && !!punctuation && keyword !== punctuation;
+    },
+    { timeout: 5000 },
+  );
   await app.press("id:send");
   await app.waitUntil(() => sent.length === cases.length + 1);
   expect(sent.at(-1)).toBe(sql);
+});
+
+test("highlights code while composing and keeps code languages through drafts and edits", async () => {
+  const { app, sent, updates } = await richChat();
+  await app.press("id:format-codeBlock");
+  await app.press("id:code-language");
+  await app.press("text:JavaScript");
+  const source = 'const name = "示例";';
+  await app.type("id:composer", source);
+  await app.waitUntil(
+    () => {
+      const keyword = app.spanStyle("id:composer >> text:const")?.color;
+      const literal = app.spanStyle("id:composer >> text:示例")?.color;
+      return !!keyword && !!literal && keyword !== literal;
+    },
+    { timeout: 5000 },
+  );
+  await app.press("id:room-two");
+  await app.press("id:room-one");
+  await app.waitFor("id:code-language >> text:JavaScript");
+  expect(app.value("id:composer")).toBe(source);
+  await app.press("id:send");
+  await app.waitUntil(() => sent.length === 1);
+  expect(sent[0]).toBe("```javascript\n" + source + "\n```");
+  await app.waitUntil(() => !app.shows("id:code-language"));
+  await app.keyboard.press("ArrowUp");
+  await app.waitFor("id:code-language >> text:JavaScript");
+  await app.press("id:code-language");
+  await app.press("text:TypeScript");
+  await app.press("id:send");
+  await app.waitUntil(() => updates.length === 1);
+  expect(updates[0]).toBe("```typescript\n" + source + "\n```");
+});
+
+test("typed code languages create a block without sending its fence", async () => {
+  const { app, sent } = await richChat();
+  await app.type("id:composer", "```sql");
+  await app.keyboard.press("Enter");
+  expect(sent).toHaveLength(0);
+  await app.waitFor("id:code-language >> text:SQL");
+  await app.type("id:composer", "SELECT 1");
+  await app.keyboard.press("Shift+Enter");
+  await app.type("id:composer", "FROM dual;");
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => sent.length === 1);
+  expect(sent[0]).toBe("```sql\nSELECT 1\nFROM dual;\n```");
+  await app.waitUntil(() => app.value("id:composer") === "");
+  await app.type("id:composer", "```javascript");
+  await app.keyboard.press("Shift+Enter");
+  await app.waitFor("id:code-language >> text:JavaScript");
+  await app.type("id:composer", "const size = 2 * 3 * 4;");
+  await app.press("id:code-language");
+  await app.press("text:" + zh.format.plainText);
+  await app.press("id:send");
+  await app.waitUntil(() => sent.length === 2);
+  expect(sent[1]).toBe("```\nconst size = 2 * 3 * 4;\n```");
 });
 
 test("keeps formatted drafts when changing rooms and restores them after editing a message", async () => {
@@ -1701,6 +1767,7 @@ test("room history renders native blocks and preserves literal content without f
     expect(displayMessage(fenced).blocks).toEqual([{ type: "codeBlock", language, code, wrap: true }]);
     expect(messageSource(messageDocument(fenced))).toBe(fenced);
   }
+  expect(messageSource(messageDocument("```\n  raw\n```"))).toBe("```\n  raw\n```");
   const image = "![photo](https://example.org/pixel)";
   expect(messageSource(messageDocument(image))).toBe(image);
   expect(webLink("javascript:alert(1)")).toBe(undefined);
@@ -2623,7 +2690,7 @@ test("export selection follows search results and keeps the narrow timeline usab
   expect(app.shows("id:export-emails")).toBe(false);
   expect(app.layout("id:export-submit")!.clipped).toBe(false);
   expect(app.layout("id:timeline")!.width > 300).toBe(true);
-  await app.press("id:find");
+  await app.keyboard.press("mod+f");
   await app.type("id:find-input", "Welcome");
   await app.press("id:export-all");
   expect(app.texts()).toContain("Selected messages · 1");
@@ -3598,10 +3665,10 @@ test("runs server-side full-text search with pagination and opens member list an
   await login(app);
   await app.waitFor("text:Welcome");
 
-  // Open room search -> switch to server search panel
+  expect(app.shows("id:workspace-search-open")).toBe(false);
   await app.press("id:find");
-  await app.press("id:server-search-open");
   await app.waitFor("id:server-search-panel");
+  expect(app.shows("id:global-search")).toBe(false);
   await app.type("id:server-search-input", "quarterly");
   await app.press("id:server-search-go");
   await app.waitFor("id:search-hit-a");
@@ -3629,83 +3696,149 @@ test("runs server-side full-text search with pagination and opens member list an
   expect(createdDms).toEqual(["bob"]);
 });
 
-test("workspace message search pages across rooms and keeps the results at the same position after a jump", async () => {
-  const target = { _id: "cross-room", rid: "other", msg: "A result in another room", ts: 2900, u: user };
-  const firstPage = Array.from({ length: 25 }, (_, i) => ({
-    _id: "match-" + i,
-    rid: "one",
-    msg: "Search match " + i,
-    ts: 1000 + i * 100,
-    u: user,
-  }));
-  const last = { ...firstPage[0], _id: "more", ts: 50, msg: "Result on the second page" };
-  const requests: string[] = [];
-  const app = await signedIn({
+const providerRoute = "POST https://ddp.invalid/rocketchatSearch.getProvider";
+const messageSearchRoute = "POST https://ddp.invalid/rocketchatSearch.search";
+async function searchDesktop(network: Exclude<OpenOptions["network"], "live" | null | undefined>) {
+  const app = await open("./SearchApp.fixture.tsx", {
+    platform: hostPlatform,
+    locale: "zh-CN",
+    width: 1170,
+    height: 780,
     clock: {},
-    network: {
-      ...routes,
-      [v1 + "rooms.get"]: {
+    network: { ...routes, ...network },
+  });
+  await login(app);
+  await app.waitFor("id:composer");
+  await app.press("id:find");
+  await app.waitFor("id:server-search-panel");
+  return app;
+}
+
+test("message search hides the global toggle unless the provider explicitly enables it", async () => {
+  const calls: unknown[] = [];
+  const app = await searchDesktop({
+    [providerRoute]: { body: { settings: { GlobalSearchEnabled: false, PageSize: 10 } } },
+    [messageSearchRoute]: (req) => {
+      calls.push(JSON.parse(req.body!));
+      return {
         body: {
-          update: [
-            { _id: "one", t: "c", name: "Lobby" },
-            { _id: "other", t: "c", name: "Release Notes" },
-            { _id: "two", t: "p", name: "Secret", encrypted: true },
-          ],
-        },
-      },
-      [v1 + "subscriptions.get"]: { body: { update: [{ rid: "one" }, { rid: "other" }, { rid: "two" }] } },
-      [v1 + "chat.search?*"]: (req) => {
-        const p = new URL(req.url).searchParams;
-        requests.push(`${p.get("roomId")}:${p.get("searchText")}:${p.get("offset")}`);
-        return {
-          body: {
-            messages: p.get("roomId") === "other" ? [target] : p.get("offset") === "0" ? firstPage : [last],
+          message: {
+            docs: [
+              { _id: "local", rid: "one", msg: "local", ts: 20, u: user },
+              { _id: "wrong", rid: "two", msg: "wrong", ts: 20, u: user },
+            ],
           },
-        };
-      },
-      [v1 + "chat.getMessage?msgId=cross-room"]: { body: { message: target } },
-      [v1 + "rooms.history?*"]: (req) => ({
-        body: {
-          messages: new URL(req.url).searchParams.has("aroundId")
-            ? [target]
-            : [
-                {
-                  ...target,
-                  rid: new URL(req.url).searchParams.get("roomId"),
-                  _id: "latest-in-room",
-                  msg: "Latest",
-                  ts: 4000,
-                },
-              ],
         },
-      }),
+      };
     },
   });
-  await app.type("id:search", "match");
-  await app.press("id:workspace-search-open");
-  const list = "id:workspace-search-panel-results";
-  const hit = "id:workspace-search-hit-cross-room";
-  await app.waitFor("id:workspace-search-hit-match-24");
-  expect(requests.slice().sort()).toEqual(["one:match:0", "other:match:0"]);
-  await app.wheel(list, { y: 390 });
-  await app.waitFor(hit + " >> text:Release Notes");
-  const originalY = app.layout(hit)!.y;
-  await app.press("id:workspace-search-hit-jump-cross-room");
-  await app.waitFor("id:message-cross-room");
-  expect(app.shows("id:workspace-search-panel")).toBe(false);
-  expect(app.requests().some((req) => req.url.includes("aroundId=cross-room"))).toBe(true);
-  await app.press("id:workspace-search-open");
-  await app.waitFor(hit);
-  expect(app.value("id:workspace-search-input")).toBe("match");
-  expect(Math.abs(app.layout(hit)!.y - originalY)).toBeLessThan(2);
-  await app.wheel(list, { y: 10_000 });
-  await app.press("id:workspace-search-more");
-  await app.wheel(list, { y: 500 });
-  await app.waitFor("id:workspace-search-hit-more");
-  expect(requests).toContain("one:match:25");
+  await app.type("id:server-search-input", "term");
+  await app.wait(200);
+  expect(calls).toHaveLength(0);
+  await app.waitFor("id:search-hit-local");
+  expect(app.shows("id:global-search")).toBe(false);
+  expect(app.shows("id:search-hit-wrong")).toBe(false);
+  expect(calls).toEqual([["term", { uid: "me", rid: "one" }, { limit: 10, searchAll: false }]]);
 });
 
-test("workspace search opens a thread around its matching reply and pages from the server offset", async () => {
+test("global search follows the provider, expands the limit and jumps to a different room", async () => {
+  const target = { _id: "cross-room", rid: "other", msg: "A result in another room", ts: 2900, u: user };
+  const first = { _id: "first", rid: "one", msg: "First match", ts: 3000, u: user };
+  const calls: unknown[] = [];
+  const app = await searchDesktop({
+    [providerRoute]: { body: { settings: { GlobalSearchEnabled: true, PageSize: 2 } } },
+    [messageSearchRoute]: (req) => {
+      const params = JSON.parse(req.body!);
+      calls.push(params);
+      const docs = params[2].searchAll
+        ? [first, { ...target, _id: "excluded", rid: "two" }, target]
+        : [first];
+      return { body: { message: { docs: docs.slice(0, params[2].limit) } } };
+    },
+    [v1 + "rooms.get"]: {
+      body: {
+        update: [
+          { _id: "one", t: "c", name: "Lobby" },
+          { _id: "other", t: "c", name: "Release Notes" },
+          { _id: "two", t: "p", name: "Secret", encrypted: true },
+        ],
+      },
+    },
+    [v1 + "subscriptions.get"]: { body: { update: [{ rid: "one" }, { rid: "other" }, { rid: "two" }] } },
+    [v1 + "chat.getMessage?msgId=cross-room"]: { body: { message: target } },
+    [v1 + "rooms.history?*"]: (req) => ({
+      body: {
+        messages: new URL(req.url).searchParams.has("aroundId")
+          ? [target]
+          : [
+              {
+                ...target,
+                rid: new URL(req.url).searchParams.get("roomId"),
+                _id: "latest",
+                msg: "Latest",
+                ts: 4000,
+              },
+            ],
+      },
+    }),
+  });
+  await app.waitFor("id:global-search");
+  expect(app.accessibility("id:global-search")?.checked).toBe("false");
+  await app.type("id:server-search-input", "match");
+  await app.submit("id:server-search-input");
+  await app.waitFor("id:search-hit-first");
+  await app.press("id:global-search");
+  await app.waitFor("id:server-search-more");
+  expect(app.shows("id:search-hit-excluded")).toBe(false);
+  await app.press("id:server-search-more");
+  await app.waitFor("id:search-hit-cross-room >> text:Release Notes");
+  expect(calls).toEqual([
+    ["match", { uid: "me", rid: "one" }, { limit: 2, searchAll: false }],
+    ["match", { uid: "me", rid: "one" }, { limit: 2, searchAll: true }],
+    ["match", { uid: "me", rid: "one" }, { limit: 4, searchAll: true }],
+  ]);
+  expect(app.requests().some((r) => r.url.includes("chat.search"))).toBe(false);
+  await app.press("id:search-hit-jump-cross-room");
+  await app.waitFor("id:message-cross-room");
+  expect(app.shows("id:server-search-panel")).toBe(false);
+  expect(app.requests().some((req) => req.url.includes("aroundId=cross-room"))).toBe(true);
+  await app.press("id:find");
+  await app.waitFor("id:global-search");
+  expect(app.accessibility("id:global-search")?.checked).toBe("false");
+  expect(app.value("id:server-search-input")).toBe("");
+});
+
+test("changing or closing a search ignores delayed replies and cancels its debounce", async () => {
+  const calls: string[] = [];
+  const app = await searchDesktop({
+    [providerRoute]: { body: { settings: { GlobalSearchEnabled: true } } },
+    [messageSearchRoute]: (req) => {
+      const [text] = JSON.parse(req.body!);
+      calls.push(text);
+      return {
+        delay: text === "old" ? 1700 : 0,
+        body: { message: { docs: [{ _id: text, rid: "one", msg: text, ts: 100, u: user }] } },
+      };
+    },
+  });
+  await app.waitFor("id:global-search");
+  await app.type("id:server-search-input", "old");
+  await app.wait(360);
+  await app.clear("id:server-search-input");
+  await app.type("id:server-search-input", "current");
+  await app.submit("id:server-search-input");
+  await app.waitFor("id:search-hit-current");
+  await app.wait(1800);
+  expect(app.shows("id:search-hit-old")).toBe(false);
+  expect(app.shows("id:search-hit-current")).toBe(true);
+  await app.type("id:server-search-input", "-cancel");
+  await app.press("id:server-search-panel-close");
+  await app.wait(500);
+  expect(calls).toEqual(["old", "current"]);
+  expect(app.shows("id:server-search-panel")).toBe(false);
+});
+
+test("room search opens a thread around its matching reply and pages from the server offset", async () => {
   const root = { _id: "root", rid: "one", msg: "Thread starter", ts: 100, u: user };
   const reply = { ...root, _id: "match", tmid: "root", msg: "Matching reply", ts: 500 };
   const next = { ...reply, _id: "next-reply", msg: "A later reply", ts: 800 };
@@ -3725,10 +3858,10 @@ test("workspace search opens a thread around its matching reply and pages from t
       },
     },
   });
-  await app.press("id:workspace-search-open");
-  await app.type("id:workspace-search-input", "Matching");
-  await app.press("id:workspace-search-go");
-  await app.press("id:workspace-search-hit-jump-match");
+  await app.press("id:find");
+  await app.type("id:server-search-input", "Matching");
+  await app.press("id:server-search-go");
+  await app.press("id:search-hit-jump-match");
   await app.waitFor("id:thread-reply-match");
   expect(app.layout("id:thread-reply-match")?.clipped).toBe(false);
   expect(app.shows("id:message-match")).toBe(false);
@@ -4143,12 +4276,12 @@ test("hydrates cached messages offline on restart and clears cache on sign out",
   await app2.waitFor("id:offline-banner");
   await app2.waitFor("text:Welcome");
 
-  await app2.press("id:workspace-search-open");
-  await app2.type("id:workspace-search-input", "Welcome");
-  await app2.press("id:workspace-search-go");
-  await app2.waitFor("id:workspace-search-hit-a");
+  await app2.press("id:find");
+  await app2.type("id:server-search-input", "Welcome");
+  await app2.press("id:server-search-go");
+  await app2.waitFor("id:search-hit-a");
   expect(app2.requests().some((r) => r.url.includes("chat.search"))).toBe(false);
-  await app2.press("id:workspace-search-hit-jump-a");
+  await app2.press("id:search-hit-jump-a");
   await app2.waitFor("text:Welcome");
 
   // Sign out wipes the workspace cache cleanly
@@ -5142,7 +5275,7 @@ test("dismisses stacked overlays LIFO on Escape and blocks unsafe E2EE uploads a
   expect(slashCalls).toBe(0);
 
   // Escape closes inline Find bar without hiding main window
-  await app.press("id:find");
+  await app.keyboard.press("mod+f");
   await app.waitFor("id:find-input");
   await app.keyboard.press("Escape");
   await app.waitUntil(() => !app.shows("id:find-input"));
@@ -5465,7 +5598,7 @@ test("supports Find Prev/Next, Jump-to-Date, Back-to-Latest, channel preview and
   await app.waitFor("text:needle one");
 
   // Find Prev/Next navigation
-  await app.press("id:find");
+  await app.keyboard.press("mod+f");
   await app.type("id:find-input", "needle");
   await app.waitFor("id:find-cursor");
   expect(app.texts().some((s) => s.includes("1/2"))).toBe(true);
@@ -8277,7 +8410,7 @@ test("closing local find, settings, downloads and logs restores the editor selec
   await app.wait(450);
   const pos = () => app.layout("id:message-history27")!.y;
   const y = pos();
-  await app.press("id:find");
+  await app.keyboard.press("mod+f");
   await app.type("id:find-input", "missing from this conversation");
   expect(app.shows("id:timeline")).toBe(false);
   await app.keyboard.press("Escape");
