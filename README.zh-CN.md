@@ -4,6 +4,8 @@
 
 这是一个非官方 [Rocket.Chat](https://www.rocket.chat/) 桌面客户端。工作区标签、会话列表、聊天记录和输入框都使用 [Native Shell](https://github.com/longbridge/nsh) 原生控件。客户端用 TypeScript 通过 REST 和 WebSocket（DDP）直连服务器，无需嵌入网页。应用代码只用 TS 和 TSX，没有自编写的 Rust 模块。
 
+**v1.0 之前处于全力开发阶段。** 功能和交互以官方 Rocket.Chat 客户端为准，协议和数据格式以对应版本的官方服务端为准。项目不要求向下兼容 Rocket Chat NSH 的旧版本。
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/dark.png">
   <img src="docs/light.png" alt="原生桌面客户端主界面，顶部为工作区标签和搜索栏，左侧为分组会话，右侧为消息和输入框">
@@ -183,6 +185,12 @@ Linux 下 NSH 预编译开发宿主会加载 GTK 4 和 WebKitGTK 6 运行库。F
   }
 }
 ```
+
+## 版本与发布约定
+
+未指定版本号时，“发布下版本”“发布一次”和“发布小版本”都默认递增末位版本号（`patch`），例如 `v0.3.7` → `v0.3.8`。只有明确要求“发布大版本”时才递增主版本号（`major`）。明确指定版本号时使用指定值。
+
+发布时同步更新 `package.json` 和 `nsh.json`，使用英文提交信息。将主分支和对应的 `v*` 标签一次推送，由 GitHub Actions 构建并发布安装包。
 
 ## 开发与打包
 

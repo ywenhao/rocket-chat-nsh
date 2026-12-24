@@ -4,6 +4,8 @@
 
 An unofficial desktop client for [Rocket.Chat](https://www.rocket.chat/). It draws the workspace tabs, room list, timeline and composer with [Native Shell](https://github.com/longbridge/nsh) controls. The TypeScript client talks directly to the server over REST and WebSocket (DDP). The app contains no WebView, Electron shell or custom Rust code.
 
+**Rocket Chat NSH is in active development until v1.0.** The official Rocket.Chat client defines the target features and interactions. The corresponding Rocket.Chat server defines the protocol and data formats. Backward compatibility with earlier Rocket Chat NSH releases is optional.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/dark-en.png">
   <img src="docs/light-en.png" alt="The native desktop client with a workspace tab bar, a grouped room list and a conversation timeline">
@@ -183,6 +185,12 @@ To hide app actions, add `hideActions` to either policy file. Both lists apply. 
   }
 }
 ```
+
+## Version and release policy
+
+A release request without a version number defaults to a patch release, for example `v0.3.7` → `v0.3.8`. Only an explicit request for a major release increments the major version. An explicit version number takes precedence.
+
+Keep the versions in `package.json` and `nsh.json` in sync. Write commit messages in English and push the main branch and its `v*` tag together. GitHub Actions builds and publishes the packages.
 
 ## Develop and package
 
