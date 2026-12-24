@@ -1,3 +1,4 @@
+import { imageURL, validUploadName, type AttachmentFile } from "./images";
 import { signal } from "nsh";
 import { logEvent } from "./logger";
 
@@ -223,8 +224,11 @@ export async function encryptE2EContent(
   keyId: string,
   text: string,
 ): Promise<EncryptedContent> {
+  return encryptPayload(roomKey, keyId, { msg: text });
+}
+async function encryptPayload(roomKey: E2ECryptoKey, keyId: string, data: object): Promise<EncryptedContent> {
   const iv = toArrayBuffer(crypto.getRandomValues(new Uint8Array(16)));
-  const payload = toArrayBuffer(enc.encode(JSON.stringify({ msg: text })));
+  const payload = toArrayBuffer(enc.encode(JSON.stringify(data)));
   const cipher = await crypto.subtle.encrypt({ name: "AES-CBC", iv }, roomKey, payload);
   return {
     algorithm: "rc.v2.aes-sha2",
@@ -239,6 +243,32 @@ export async function decryptE2EContent(
   fallbackKey: E2ECryptoKey | undefined,
   input: string | EncryptedContent,
 ): Promise<string | null> {
+  const data = await decryptPayload(keysById, fallbackKey, input);
+  return data ? messageText(data) : null;
+}
+
+interface Payload {
+  msg?: string;
+  text?: string;
+  files?: { _id: string; name: string; type: string; size: number }[];
+  attachments?: {
+    fileId: string;
+    title: string;
+    title_link: string;
+    image_alt?: string;
+    description?: string;
+    encryption: { key: E2EJsonWebKey; iv: string };
+    hashes: { sha256: string };
+  }[];
+}
+function messageText(data: Payload) {
+  return typeof data.msg === "string" ? data.msg : typeof data.text === "string" ? data.text : "";
+}
+async function decryptPayload(
+  keysById: ReadonlyMap<string, E2ECryptoKey>,
+  fallbackKey: E2ECryptoKey | undefined,
+  input: string | EncryptedContent,
+): Promise<Payload | null> {
   let kid = "";
   let iv: Uint8Array<ArrayBuffer>;
   let ciphertext: Uint8Array<ArrayBuffer>;
@@ -264,13 +294,26 @@ export async function decryptE2EContent(
     return null;
   }
 
-  const key = (kid ? keysById.get(kid) : undefined) ?? fallbackKey;
+  const key = kid ? keysById.get(kid) : fallbackKey;
   if (!key) return null;
   const plain = await crypto.subtle.decrypt({ name: "AES-CBC", iv }, key, ciphertext);
-  const parsed = JSON.parse(dec.decode(new Uint8Array(plain))) as { msg?: unknown; text?: unknown };
-  if (typeof parsed.msg === "string") return parsed.msg;
-  if (typeof parsed.text === "string") return parsed.text;
-  return "";
+  const parsed = JSON.parse(dec.decode(new Uint8Array(plain))) as Payload;
+  return parsed && typeof parsed === "object" ? parsed : null;
+}
+
+export interface SealedFile extends AttachmentFile {
+  fileId: string;
+}
+interface AttachmentSecret {
+  roomKey: E2ECryptoKey;
+  rid: string;
+  url: string;
+  key: E2EJsonWebKey;
+  iv: string;
+  hash: string;
+}
+async function sha256(buffer: ArrayBuffer) {
+  return Buffer.from(await crypto.subtle.digest("SHA-256", buffer)).toString("hex");
 }
 
 export function generateRecoveryPassphrase(): string {
@@ -292,6 +335,7 @@ export class WorkspaceE2E {
   readonly state = signal<"locked" | "ready" | "uninitialized">("locked");
   private privateKey: E2ECryptoKey | null = null;
   private lockVersion = 0;
+  private secrets = new WeakMap<SealedFile, AttachmentSecret>();
   publicJwkString = "";
   private roomKeys = new Map<
     string,
@@ -362,22 +406,32 @@ export class WorkspaceE2E {
     return { publicKey: prepared.publicKey, privateKey: prepared.privateKey };
   }
 
-  async importRoomKey(rid: string, e2eKey: string, oldKeys?: { E2EKey?: string }[]): Promise<boolean> {
+  async importRoomKey(
+    rid: string,
+    e2eKey: string,
+    oldKeys?: { E2EKey?: string }[],
+    expected?: string,
+    valid = () => true,
+    accept?: () => Promise<unknown>,
+  ): Promise<boolean> {
     const owner = this.privateKey;
     if (!owner || !e2eKey) return false;
     try {
       const current = await unwrapRoomKey(owner, e2eKey);
+      if (expected && current.keyId !== expected) return false;
       const map = new Map<string, E2ECryptoKey>([[current.keyId, current.key]]);
       for (const old of oldKeys ?? []) {
         if (!old.E2EKey) continue;
         try {
           const unwrapped = await unwrapRoomKey(owner, old.E2EKey);
-          map.set(unwrapped.keyId, unwrapped.key);
+          if (!map.has(unwrapped.keyId)) map.set(unwrapped.keyId, unwrapped.key);
         } catch {
           // ignore undecipherable historical keys
         }
       }
-      if (this.privateKey !== owner) return false;
+      if (this.privateKey !== owner || !valid()) return false;
+      if (accept) await accept();
+      if (this.privateKey !== owner || !valid()) return false;
       this.roomKeys.set(rid, {
         currentKeyId: current.keyId,
         currentKey: current.key,
@@ -385,13 +439,8 @@ export class WorkspaceE2E {
         allKeys: map,
       });
       return true;
-    } catch (error) {
-      logEvent(
-        "warn",
-        "e2e",
-        `Failed to import room key for ${rid}: ${error instanceof Error ? error.message : String(error)}`,
-        this.workspaceName,
-      );
+    } catch {
+      logEvent("warn", "e2e", "Failed to import room key", this.workspaceName);
       return false;
     }
   }
@@ -437,7 +486,7 @@ export class WorkspaceE2E {
   hasRoomKey(rid: string, expectedKeyId?: string): boolean {
     const entry = this.roomKeys.get(rid);
     if (!entry) return false;
-    if (expectedKeyId && entry.currentKeyId !== expectedKeyId && !entry.allKeys.has(expectedKeyId)) {
+    if (expectedKeyId && entry.currentKeyId !== expectedKeyId) {
       return false;
     }
     return true;
@@ -451,21 +500,163 @@ export class WorkspaceE2E {
   async encryptForRoom(rid: string, text: string): Promise<EncryptedContent | null> {
     const entry = this.roomKeys.get(rid);
     if (!entry) return null;
-    return encryptE2EContent(entry.currentKey, entry.currentKeyId, text);
+    const encrypted = await encryptE2EContent(entry.currentKey, entry.currentKeyId, text);
+    return this.roomKeys.get(rid) === entry ? encrypted : null;
   }
 
   async decryptForRoom(rid: string, payload: string | EncryptedContent): Promise<string | null> {
     const entry = this.roomKeys.get(rid);
     if (!entry) return null;
     try {
-      return await decryptE2EContent(entry.allKeys, entry.currentKey, payload);
+      const text = await decryptE2EContent(entry.allKeys, entry.currentKey, payload);
+      return this.roomKeys.get(rid) === entry ? text : null;
     } catch {
       return null;
     }
   }
 
+  // Keep the attachment key in this account's memory only, never on the message object.
+  async openMessage(rid: string, payload: string | EncryptedContent, base: string) {
+    const entry = this.roomKeys.get(rid);
+    if (!entry) return null;
+    try {
+      const data = await decryptPayload(entry.allKeys, entry.currentKey, payload);
+      if (!data || this.roomKeys.get(rid) !== entry) return null;
+      const sealed: SealedFile[] = [];
+      if (Array.isArray(data.attachments) && Array.isArray(data.files)) {
+        for (const item of data.attachments.slice(0, 20)) {
+          const id = item?.fileId;
+          if (typeof id !== "string" || !/^[-\w]+$/.test(id) || typeof item.title_link !== "string") continue;
+          const url = imageURL(base, item.title_link);
+          const file = data.files.find((f) => f?._id === id);
+          const { key, iv } = item.encryption ?? {};
+          const hash = item.hashes?.sha256;
+          if (
+            !file ||
+            !url?.startsWith(base + "/file-upload/" + id + "/") ||
+            typeof file.name !== "string" ||
+            !validUploadName(file.name) ||
+            file.name.length > 512 ||
+            !Number.isSafeInteger(file.size) ||
+            file.size <= 0 ||
+            typeof file.type !== "string" ||
+            key?.kty !== "oct" ||
+            key.alg !== "A256CTR" ||
+            typeof key.k !== "string" ||
+            !/^[\w-]{43}$/.test(key.k) ||
+            typeof iv !== "string" ||
+            !/^[A-Za-z0-9+/]{22}==$/.test(iv) ||
+            typeof hash !== "string" ||
+            !/^([0-9a-f]{64})$/.test(hash) ||
+            sealed.some((f) => f.fileId === id)
+          )
+            continue;
+          const desc = item.image_alt ?? item.description;
+          const view: SealedFile = {
+            fileId: id,
+            title: file.name,
+            url,
+            type: file.type,
+            size: file.size,
+            description: typeof desc === "string" ? desc : undefined,
+          };
+          this.secrets.set(view, { roomKey: entry.currentKey, rid, url, key, iv, hash });
+          sealed.push(view);
+        }
+      }
+      return { text: messageText(data), sealed: sealed.length ? sealed : undefined };
+    } catch {
+      return null;
+    }
+  }
+
+  canOpenFile(rid: string, file: SealedFile) {
+    const record = this.secrets.get(file);
+    return (
+      !!record &&
+      record.rid === rid &&
+      record.url === file.url &&
+      this.roomKeys.get(rid)?.currentKey === record.roomKey
+    );
+  }
+
+  async openFile(rid: string, file: SealedFile, bytes: Uint8Array) {
+    const secret = this.secrets.get(file);
+    if (!secret || !this.canOpenFile(rid, file) || bytes.length !== file.size) return null;
+    try {
+      const key = await crypto.subtle.importKey("jwk", secret.key, { name: "AES-CTR" }, false, ["decrypt"]);
+      const plain = await crypto.subtle.decrypt(
+        { name: "AES-CTR", counter: fromBase64(secret.iv), length: 64 },
+        key,
+        toArrayBuffer(bytes),
+      );
+      const ok = (await sha256(plain)) === secret.hash;
+      const result = new Uint8Array(plain);
+      if (ok && this.canOpenFile(rid, file)) return result;
+      result.fill(0);
+    } catch {
+      /* Invalid metadata or a stale key must never yield bytes. */
+    }
+    return null;
+  }
+
+  async prepareFile(rid: string, source: File, name: string, caption: string) {
+    const entry = this.roomKeys.get(rid);
+    if (!entry || !validUploadName(name)) return null;
+    const valid = () => this.roomKeys.get(rid) === entry;
+    const seal = (data: object) => encryptPayload(entry.currentKey, entry.currentKeyId, data);
+    const bytes = await source.arrayBuffer();
+    const counter = toArrayBuffer(crypto.getRandomValues(new Uint8Array(16)));
+    const key = await crypto.subtle.generateKey({ name: "AES-CTR", length: 256 }, true, [
+      "encrypt",
+      "decrypt",
+    ]);
+    const cipher = await crypto.subtle.encrypt({ name: "AES-CTR", counter, length: 64 }, key, bytes);
+    const hashes = { sha256: await sha256(bytes) };
+    new Uint8Array(bytes).fill(0);
+    const encryption = { key: await crypto.subtle.exportKey("jwk", key), iv: toBase64(counter) };
+    const type = source.type,
+      size = source.size,
+      typeGroup = type.split("/")[0];
+    const format = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : "";
+    const raw = { name, type, typeGroup, encryption, hashes };
+    const content = await seal(raw);
+    const file = new File([cipher], await sha256(toArrayBuffer(enc.encode(name)).buffer));
+    if (!valid()) return null;
+    return {
+      file,
+      content,
+      valid,
+      async confirm(id: string, url: string, msg: string, tmid?: string) {
+        const descriptor = { _id: id, name, type, size, format };
+        const media = ["image", "video", "audio"].includes(typeGroup)
+          ? { [typeGroup + "_url"]: url, [typeGroup + "_type"]: type, [typeGroup + "_size"]: size }
+          : { size, format };
+        const attachment = {
+          fileId: id,
+          title: name,
+          type: "file",
+          title_link: url,
+          title_link_download: true,
+          encryption,
+          hashes,
+          ...media,
+          ...(caption ? (typeGroup === "image" ? { image_alt: caption } : { description: caption }) : {}),
+        };
+        const body = await seal({ msg, file: descriptor, files: [descriptor], attachments: [attachment] });
+        const fileContent = await seal(raw);
+        if (!valid()) return null;
+        return { tmid, t: "e2e", msg: "", content: body, fileContent };
+      },
+    };
+  }
+
+  forgetRoom(rid: string) {
+    this.roomKeys.delete(rid);
+  }
   lock() {
     ++this.lockVersion;
+    this.secrets = new WeakMap();
     this.privateKey = null;
     this.publicJwkString = "";
     this.roomKeys.clear();

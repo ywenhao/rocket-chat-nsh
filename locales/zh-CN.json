@@ -313,7 +313,7 @@
     "start": "最早的消息",
     "end": "今天",
     "clearDate": "清除日期",
-    "dates": "使用 YYYY-MM-DD 格式。留空表示不限制对应日期。",
+    "dates": "日期格式为 YYYY-MM-DD，留空表示不限。Rocket.Chat 9.1 还会包含截止日次日 UTC 零点的消息。",
     "fileHint": "服务器将按日期打包此会话的消息和附件，把下载链接发送到你的账号邮箱。",
     "hint": "点击会话里的消息进行选择。",
     "selectAll": "全选已加载消息",
@@ -584,7 +584,11 @@
     "lastOwner": "你是该频道最后一名所有者，无法直接退出。",
     "joinCode": "加入该频道需要正确的口令。",
     "e2eNoKeys": "服务器尚未初始化端到端加密密钥。",
-    "appAction": "应用未完成此次操作，请检查权限后重试。"
+    "appAction": "应用未完成此次操作，请检查权限后重试。",
+    "hoursChanged": "排班已变化，请刷新后重新编辑。",
+    "hoursUnsupported": "当前客户端无法安全编辑此排班。",
+    "fileIntegrity": "加密附件校验失败，未保存文件。",
+    "sealedSize": "加密附件最大为 8 MiB。"
   },
   "account": {
     "conflict": "以下资料已在其他设备上修改，请核对服务器当前值再保存。",
@@ -1341,7 +1345,31 @@
     "noInvites": "暂无邀请链接。",
     "revokeInvite": "撤销",
     "noReports": "暂无待处理举报。",
-    "dismissReports": "忽略举报"
+    "dismissReports": "忽略举报",
+    "hours": "营业时间",
+    "hoursZone": "时区，例如 Asia/Shanghai",
+    "hoursActive": "排班已启用",
+    "hoursInactive": "排班已停用",
+    "hoursHint": "默认每周排班，工作区还需开启营业时间功能。请按所选时区填写 HH:mm。",
+    "hoursStart": "开始时间",
+    "hoursEnd": "结束时间",
+    "hoursPreview": "当前在排班时间内",
+    "hoursAway": "当前不在排班时间内",
+    "hoursSaved": "排班已保存",
+    "hoursInvalid": "请检查时区和时间。结束时间须晚于同一天的开始时间。",
+    "Monday": "周一",
+    "Tuesday": "周二",
+    "Wednesday": "周三",
+    "Thursday": "周四",
+    "Friday": "周五",
+    "Saturday": "周六",
+    "Sunday": "周日",
+    "serverLogs": "服务端日志",
+    "logsFollow": "每 5 秒刷新",
+    "logsPause": "暂停刷新",
+    "logsMissing": "此工作区不提供服务端日志。如有统计权限，可查看使用统计。",
+    "dayOpen": "营业",
+    "dayClosed": "休息"
   },
   "system": {
     "joined": "%{user} 加入了房间",
@@ -1422,7 +1450,12 @@
     "removeMod": "取消版主",
     "removeOwner": "取消所有者",
     "roomAnnouncement": "房间公告",
-    "roomEditTitle": "编辑房间"
+    "roomEditTitle": "编辑房间",
+    "report": "查看错误统计",
+    "reportConfirm": "将以下错误计数、应用版本和系统类型发送到 %{url}？",
+    "sendReport": "发送报告",
+    "reportOk": "报告已发送",
+    "reportFailed": "报告发送失败"
   },
   "date": {
     "today": "今天",

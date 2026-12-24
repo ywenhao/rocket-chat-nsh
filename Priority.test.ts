@@ -3,7 +3,8 @@ import { AccessApi, assignment, permitted, validAttribute } from "./src/access";
 import { RoomActivity } from "./src/activity";
 import { MediaUse, coordinates, captureOptions, defaults, validDevice } from "./src/devices";
 import { IdleTracker, systemState } from "./src/idle";
-import { sanitizeLogText } from "./src/logger";
+import { combineWorkspaceAddresses } from "./src/workspaceAddresses";
+import { errorSummary, logEvent, listenForErrors, reportEndpoint, sanitizeLogText } from "./src/logger";
 import type { Request } from "./src/management";
 import { locationText, roomIndex, reason, type Presence } from "./src/protocol";
 import { appLink, displayMessage } from "./src/richText";
@@ -210,4 +211,56 @@ test("access definitions protect in-use values and preview validates room attrib
     ["abac/rooms.evaluateMembership", { rid: "a/b", attributes: { region: ["east", "west"] } }, undefined],
     ["abac/rooms/a%2Fb/attributes", { attributes: { region: ["east", "west"] } }, undefined],
   ]);
+});
+
+test("deployment addresses retain package priority without importing credentials or unrelated policy", () => {
+  const personal = { url: "https://company.example/one", title: "local" };
+  const list = combineWorkspaceAddresses(
+    [personal, { ...personal, url: "http://intranet" }],
+    [
+      [
+        { url: personal.url + "/", title: "Company", token: "not imported" },
+        "https://bad:pass@host.test",
+        "javascript:invalid",
+      ],
+      [personal, { url: "https://company.example/two", title: "Team" }],
+    ],
+  );
+  expect(list).toEqual([
+    { ...personal, title: "Company", policy: "installed" },
+    { url: "https://company.example/two", title: "Team", policy: "managed" },
+    { ...personal, url: "http://intranet" },
+  ]);
+  expect(combineWorkspaceAddresses([], ["ignored", null])).toEqual([]);
+});
+test("error reporting is opt-in and includes only counts, platform and version", () => {
+  expect(reportEndpoint()).toBe(undefined);
+  for (const url of [
+    "https://x.example/?secret=value",
+    "http://x.example",
+    "https://name:pass@x.example",
+    "https://x.example/#part",
+  ])
+    expect(reportEndpoint({ errorReportUrl: url })).toBe(undefined);
+  expect(reportEndpoint({ errorReportUrl: "https://x.example/errors" })).toBe("https://x.example/errors");
+  const handlers = new Map<string, () => void>();
+  const stop = listenForErrors({
+    addEventListener: (name, fn) => handlers.set(name, fn),
+    removeEventListener: (name) => handlers.delete(name),
+  });
+  const before = errorSummary().counts.app ?? 0;
+  handlers.get("error")?.();
+  handlers.get("unhandledrejection")?.();
+  logEvent("error", "app", "private text", "https://internal.example");
+  expect(errorSummary().counts.app).toBe(before + 3);
+  expect(JSON.stringify(errorSummary())).not.toContain("private");
+  expect(JSON.stringify(errorSummary())).not.toContain("internal");
+  expect(
+    sanitizeLogText(
+      JSON.stringify({ "X-Auth-Token": "private", authorization: "Bearer private", k: "private" }),
+    ),
+  ).not.toContain("private");
+  stop();
+  expect(handlers.size).toBe(0);
+  listenForErrors({})();
 });

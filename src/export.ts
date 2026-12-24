@@ -52,6 +52,7 @@ export function selectable(message: Message, rid: string) {
     message.rid === rid &&
     !message.placeholder &&
     !message.decrypted &&
+    !message.sealed &&
     !message.encryptedRaw &&
     message.systemType !== "e2e" &&
     !!message.id

@@ -1,9 +1,10 @@
 import { localStamp, formatLocalTime, localNumber } from "./language";
-import { cleanup, signal, Text, View } from "nsh";
+import { cleanup, computed, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { DateField } from "./ExportPanel";
 import { validDates } from "./export";
 import { row, body, note, card, Field, Feedback, useTask } from "./ManagementControls";
+import { weekdays, scheduleStatus, type Schedule } from "./management";
 import type { ServiceField, ManagementApi, AgentUser, SiteStatistics } from "./management";
 import { Action } from "./ui";
 import type { Workspace } from "./workspace";
@@ -31,11 +32,13 @@ type Mode =
   | "appearance"
   | "hooks"
   | "report"
+  | "hours"
   | "monitor";
 export function serviceAccess(w: Workspace, licensed = false) {
   return (
     (licensed && !!availableCatalogs(w).length) ||
     departmentAccess(w) ||
+    w.sitePermission("view-livechat-business-hours") ||
     w.sitePermission("view-livechat-manager") ||
     w.sitePermission("manage-livechat-agents") ||
     w.sitePermission("manage-livechat-managers")
@@ -47,6 +50,7 @@ export function ServiceAdmin(p: { w: Workspace; licensed: boolean }) {
   const manager = () => can("view-livechat-manager");
   const choices = () => {
     const items: { mode: Mode; label: string }[] = [];
+    if (can("view-livechat-business-hours")) items.push({ mode: "hours", label: t("admin.hours") });
     if (departmentAccess(p.w)) items.push({ mode: "departments", label: t("admin.departmentTitle") });
     if (manager() && can("view-livechat-rooms")) {
       items.push(
@@ -89,6 +93,9 @@ export function ServiceAdmin(p: { w: Workspace; licensed: boolean }) {
         </Each>
         <If when={view() === "departments"}>
           <Departments w={p.w} />
+        </If>
+        <If when={view() === "hours"}>
+          <BusinessHours w={p.w} />
         </If>
         <If when={view() === "monitor"}>
           <Monitor w={p.w} />
@@ -623,6 +630,120 @@ function Fields(p: { w: Workspace }) {
       <If when={fields().length < total()}>
         <Action disabled={task.busy()} label={t("room.loadMore")} action={() => load(true)} />
       </If>
+    </View>
+  );
+}
+
+function BusinessHours(p: { w: Workspace }) {
+  const task = useTask(),
+    original = signal<Schedule | null>(null),
+    zone = signal(""),
+    active = signal(false),
+    saved = signal(false),
+    now = signal(Date.now());
+  const rows = weekdays.map((day) => ({ day, open: signal(false), start: signal(""), finish: signal("") }));
+  const draft = (): Schedule => ({
+    ...original()!,
+    timezone: zone().trim(),
+    active: active(),
+    days: rows.map((d) => ({
+      day: d.day,
+      open: d.open(),
+      start: d.start().trim(),
+      finish: d.finish().trim(),
+    })),
+  });
+  const status = computed(() => (original() ? scheduleStatus(draft(), new Date(now())) : null));
+  const changed = () => JSON.stringify(draft()) !== JSON.stringify(original());
+  const canEdit = () =>
+    p.w.sitePermission("view-livechat-business-hours") && p.w.sitePermission("view-livechat-manager");
+  function run(save = false) {
+    const old = original();
+    if (
+      task.busy() ||
+      !p.w.sitePermission("view-livechat-business-hours") ||
+      (save && (!old || !canEdit() || status() === null || !changed()))
+    )
+      return;
+    const api = p.w.client.management;
+    saved.set(false);
+    void task.run(
+      (cancel) => (save && old ? api.saveBusinessHours(old, draft(), cancel) : api.businessHours(cancel)),
+      (data) => {
+        zone.set(data.timezone);
+        active.set(data.active);
+        data.days.forEach((day, i) => {
+          rows[i].open.set(day.open);
+          rows[i].start.set(day.start);
+          rows[i].finish.set(day.finish);
+        });
+        original.set(data);
+        saved.set(save);
+      },
+    );
+  }
+  const locked = () => task.busy() || !canEdit();
+  run();
+  const timer = setInterval(() => now.set(Date.now()), 15000);
+  cleanup(() => clearInterval(timer));
+  return (
+    <View style={card()}>
+      <Text style={note()}>{t("admin.hoursHint")}</Text>
+      <If when={original()}>
+        <View style={row}>
+          <Action
+            id="hours-active"
+            label={t(active() ? "admin.hoursActive" : "admin.hoursInactive")}
+            primary={active()}
+            disabled={locked()}
+            action={() => active.set(!active())}
+          />
+          <Field id="hours-zone" label={t("admin.hoursZone")} value={zone} disabled={locked()} />
+        </View>
+        <Each of={rows} key={(d) => d.day}>
+          {(d) => (
+            <View style={row}>
+              <Action
+                id={"hours-" + d().day}
+                label={t(`admin.${d().day}`) + " · " + t(d().open() ? "admin.dayOpen" : "admin.dayClosed")}
+                primary={d().open()}
+                disabled={locked()}
+                action={() => d().open.set(!d().open())}
+              />
+              <Field
+                id={"start-" + d().day}
+                label={t("admin.hoursStart")}
+                value={d().start}
+                disabled={locked()}
+              />
+              <Text style={note()}>–</Text>
+              <Field
+                id={"finish-" + d().day}
+                label={t("admin.hoursEnd")}
+                value={d().finish}
+                disabled={locked()}
+              />
+            </View>
+          )}
+        </Each>
+        <Text style={body()}>
+          {t(status() === null ? "admin.hoursInvalid" : status() ? "admin.hoursPreview" : "admin.hoursAway")}
+        </Text>
+        <If when={saved() && !changed()}>
+          <Text style={note()}>{t("admin.hoursSaved")}</Text>
+        </If>
+        <If when={canEdit()}>
+          <Action
+            id="hours-save"
+            label={t("admin.save")}
+            primary
+            disabled={task.busy() || status() === null || !changed()}
+            action={() => run(true)}
+          />
+        </If>
+      </If>
+      <Feedback task={task} />
+      <Action id="hours-refresh" label={t("nav.refresh")} disabled={task.busy()} action={() => run()} />
     </View>
   );
 }

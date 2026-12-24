@@ -54,6 +54,11 @@ const personal: Preferences = {};
 const localPolicy: Preferences = {};
 const packaged = parsePreferences(installedPolicy);
 let policyActions: unknown;
+export function provisionedServers() {
+  return [installedPolicy, policyActions].map(
+    (source) => (source as { servers?: unknown } | undefined)?.servers,
+  );
+}
 export function hiddenAppActions(context: "roomAction" | "messageAction" | "messageBoxAction") {
   const field =
     context === "roomAction"

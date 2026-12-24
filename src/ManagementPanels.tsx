@@ -523,6 +523,7 @@ export function ManagementPanel(p: { w: Workspace; license: SubscriptionInfo | n
     | "privacy"
     | "features"
     | "ai"
+    | "logs"
     | "usage"
     | "service"
     | "oauth"
@@ -605,6 +606,14 @@ export function ManagementPanel(p: { w: Workspace; license: SubscriptionInfo | n
             label={t("admin.aiOptions")}
             primary={view() === "ai"}
             action={() => view.set("ai")}
+          />
+        </If>
+        <If when={p.w.sitePermission("view-logs")}>
+          <Action
+            id="admin-logs"
+            label={t("admin.serverLogs")}
+            primary={view() === "logs"}
+            action={() => view.set("logs")}
           />
         </If>
         <If when={p.w.sitePermission("view-statistics")}>
@@ -783,6 +792,9 @@ export function ManagementPanel(p: { w: Workspace; license: SubscriptionInfo | n
       </If>
       <If when={view() === "ai" && p.w.sitePermission("view-privileged-setting")}>
         <SiteOptions w={p.w} />
+      </If>
+      <If when={view() === "logs" && p.w.sitePermission("view-logs")}>
+        <ServerLogs w={p.w} />
       </If>
       <If when={view() === "usage" && p.w.sitePermission("view-statistics")}>
         <ReportPanel w={p.w} />
@@ -1942,6 +1954,67 @@ function AssetPanel(p: { w: Workspace; kind: AssetKind }) {
           action={() => refresh(true)}
         />
       </If>
+    </View>
+  );
+}
+
+function ServerLogs(p: { w: Workspace }) {
+  const task = useTask(),
+    lines = signal<string[] | null>([]),
+    follow = signal(false);
+  let timer: number | undefined,
+    closed = false;
+  function stop() {
+    clearTimeout(timer);
+    follow.set(false);
+  }
+  async function refresh() {
+    if (closed || task.busy() || !p.w.sitePermission("view-logs")) return;
+    clearTimeout(timer);
+    await task.run(
+      (cancel) => p.w.client.management.serverLogs(cancel),
+      (result) => lines.set(result),
+    );
+    if (closed) return;
+    if (task.error()) lines.set([]);
+    if (!lines() || task.error() || !p.w.sitePermission("view-logs")) stop();
+    else if (follow()) timer = setTimeout(() => void refresh(), 5000);
+  }
+  cleanup(() => {
+    closed = true;
+    clearTimeout(timer);
+  });
+  void refresh();
+  return (
+    <View style={card()}>
+      <View style={row}>
+        <Action
+          id="server-log-refresh"
+          label={t("nav.refresh")}
+          disabled={task.busy()}
+          action={() => void refresh()}
+        />
+        <If when={lines() && !task.error()}>
+          <Action
+            id="server-log-follow"
+            label={t(follow() ? "admin.logsPause" : "admin.logsFollow")}
+            primary={follow()}
+            disabled={task.busy() && !follow()}
+            action={() => {
+              if (follow()) stop();
+              else {
+                follow.set(true);
+                void refresh();
+              }
+            }}
+          />
+        </If>
+      </View>
+      <Feedback task={task} empty={lines()?.length === 0} />
+      <If when={!lines()}>
+        <Text style={note()}>{t("admin.logsMissing")}</Text>
+      </If>
+      <Text style={note()}>{lines()?.join("\n") ?? ""}</Text>
     </View>
   );
 }

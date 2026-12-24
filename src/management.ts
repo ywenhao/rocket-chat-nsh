@@ -2,6 +2,7 @@ import { AccessApi } from "./access";
 import { RequestError, type CannedResponseItem, type Presence } from "./protocol";
 import { IntegrationApi } from "./integrations";
 import { SupportApi } from "./support";
+import { sanitizeLogText } from "./logger";
 import { validDates } from "./export";
 
 export type Request = <T>(
@@ -284,6 +285,81 @@ function visitName(v: Visitor) {
 }
 export const importFileLimit = 32 * 1024 * 1024;
 
+export const weekdays = [
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+  "Sunday",
+] as const;
+type HoursDay = (typeof weekdays)[number];
+interface ServiceHours {
+  _id: string;
+  _updatedAt?: string;
+  type: "default";
+  name: string;
+  active: boolean;
+  timezone: { name: string };
+  departments?: { _id: string }[];
+  workHours: { day: HoursDay; open: boolean; start: { time: string }; finish: { time: string } }[];
+}
+export interface Schedule {
+  id: string;
+  revision?: string;
+  name: string;
+  active: boolean;
+  timezone: string;
+  departments: string;
+  days: { day: HoursDay; open: boolean; start: string; finish: string }[];
+}
+const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+export function scheduleStatus(value: Schedule, now = new Date()) {
+  if (
+    !value.timezone ||
+    value.days.length !== weekdays.length ||
+    value.days.some(
+      (d, i) =>
+        d.day !== weekdays[i] ||
+        !clockPattern.test(d.start) ||
+        !clockPattern.test(d.finish) ||
+        (d.open && d.start >= d.finish),
+    )
+  )
+    return null;
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: value.timezone,
+      weekday: "long",
+      hourCycle: "h23",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).formatToParts(now);
+    const part = (name: string) => parts.find((p) => p.type === name)?.value;
+    const row = value.days.find((d) => d.day === part("weekday"));
+    const time = part("hour") + ":" + part("minute");
+    if (!row || !clockPattern.test(time)) return null;
+    return value.active && row.open && row.start <= time && time < row.finish;
+  } catch {
+    return null;
+  }
+}
+export function schedulePayload(s: Schedule) {
+  if (!s.id || scheduleStatus(s) === null) throw new RequestError(400, "error.hoursUnsupported");
+  return {
+    _id: s.id,
+    name: s.name,
+    type: "default",
+    active: s.active,
+    timezoneName: s.timezone,
+    timezone: s.timezone,
+    departmentsToApplyBusinessHour: s.departments,
+    daysOpen: s.days.filter((d) => d.open).map((d) => d.day),
+    workHours: s.days,
+  };
+}
+
 export class ManagementApi {
   readonly access: AccessApi;
   readonly support: SupportApi;
@@ -292,6 +368,79 @@ export class ManagementApi {
     this.access = new AccessApi(request);
     this.support = new SupportApi(request);
     this.integrations = new IntegrationApi(request);
+  }
+
+  async businessHours(cancel: AbortSignal): Promise<Schedule> {
+    const { businessHour: b } = await this.request<{ businessHour: ServiceHours }>(
+      "livechat/business-hour?type=default",
+      undefined,
+      cancel,
+    );
+    if (
+      !b?._id ||
+      b.type !== "default" ||
+      typeof b.active !== "boolean" ||
+      !b.timezone?.name ||
+      !Array.isArray(b.workHours) ||
+      b.workHours.some(
+        (h) => !weekdays.includes(h.day) || typeof h.open !== "boolean" || !h.start?.time || !h.finish?.time,
+      ) ||
+      new Set(b.workHours.map((h) => h.day)).size !== b.workHours.length
+    )
+      throw new RequestError(400, "error.hoursUnsupported");
+    return {
+      id: b._id,
+      revision: b._updatedAt,
+      name: b.name,
+      active: b.active,
+      timezone: b.timezone.name,
+      departments: b.departments?.map((dep) => dep._id).join(",") ?? "",
+      days: weekdays.map((day) => {
+        const row = b.workHours.find((h) => h.day === day);
+        return {
+          day,
+          open: row?.open ?? false,
+          start: row?.start.time ?? "08:00",
+          finish: row?.finish.time ?? "20:00",
+        };
+      }),
+    };
+  }
+  async saveBusinessHours(old: Schedule, next: Schedule, cancel: AbortSignal) {
+    const data = schedulePayload(next);
+    const current = await this.businessHours(cancel);
+    if (cancel.aborted || next.id !== old.id || JSON.stringify(current) !== JSON.stringify(old))
+      throw new RequestError(409, "error.hoursChanged");
+    await this.request("livechat/business-hours.save", data, cancel);
+    const saved = await this.businessHours(cancel);
+    if (JSON.stringify(schedulePayload(saved)) !== JSON.stringify(data))
+      throw new RequestError(409, "error.hoursChanged");
+    return saved;
+  }
+  async serverLogs(cancel: AbortSignal) {
+    try {
+      const { queue } = await this.request<{ queue: { string: string; ts: string }[] }>(
+        "stdout.queue",
+        undefined,
+        cancel,
+      );
+      if (!Array.isArray(queue)) return null;
+      return queue
+        .slice(-100)
+        .flatMap((item) => {
+          if (typeof item?.string !== "string") return [];
+          const time = Date.parse(item.ts);
+          return [
+            (Number.isFinite(time) ? new Date(time).toISOString() + " " : "") +
+              // oxlint-disable-next-line no-control-regex -- Strip ANSI terminal color sequences.
+              sanitizeLogText(item.string.slice(0, 8192).replace(/\x1b\[[\d;]*m/g, "")),
+          ];
+        })
+        .reverse();
+    } catch (e) {
+      if (e instanceof RequestError && [404, 405, 410].includes(e.status)) return null;
+      throw e;
+    }
   }
 
   async sounds(offset: number, query: string, cancel: AbortSignal) {

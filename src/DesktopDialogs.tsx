@@ -27,6 +27,7 @@ import {
   retryDownload,
   type DownloadStatus,
 } from "./downloads";
+import type { SealedFile } from "./e2e";
 import { saveAttachment } from "./export";
 import { isPdf, isMarkdownFile } from "./MediaAttachment";
 import { formatBytes, type AttachmentFile } from "./images";
@@ -34,6 +35,9 @@ import { noticeText, type ErrorKey, type Notice } from "./language";
 import {
   clearLogs,
   filterLogs,
+  errorSummary,
+  reportEndpoint,
+  sendErrorSummary,
   formatLogsText,
   logEntries,
   logEvent,
@@ -64,7 +68,7 @@ import type { SiteVersion } from "./lifecycle";
 
 const row = { flexDirection: "row", alignItems: "center", gap: 8 } as const;
 
-export function DownloadsDialog(p: { close: () => void }) {
+export function DownloadsDialog(p: { account: string; close: () => void }) {
   const query = signal("");
   const status = signal<DownloadStatus | "all">("all");
   const error = signal<Notice | null>(null);
@@ -74,7 +78,9 @@ export function DownloadsDialog(p: { close: () => void }) {
   cleanup(() => {
     alive = false;
   });
-  const filtered = computed(() => filterDownloads(downloadItems(), { query: query(), status: status() }));
+  const filtered = computed(() =>
+    filterDownloads(downloadItems(p.account), { query: query(), status: status() }),
+  );
   const statuses: (DownloadStatus | "all")[] = [
     "all",
     "downloading",
@@ -146,7 +152,7 @@ export function DownloadsDialog(p: { close: () => void }) {
             <Action
               id="downloads-clear"
               label={t("downloads.clear")}
-              disabled={!downloadItems().some((item) => item.status !== "downloading")}
+              disabled={!downloadItems(p.account).some((item) => item.status !== "downloading")}
               action={() => confirmClear.set(true)}
             />
           }
@@ -157,7 +163,7 @@ export function DownloadsDialog(p: { close: () => void }) {
               primary
               label={t("downloads.confirmClear")}
               action={() => {
-                clearDownloadHistory();
+                clearDownloadHistory(p.account);
                 confirmClear.set(false);
               }}
             />
@@ -281,6 +287,30 @@ export function DiagnosticsDialog(p: {
   const tab = signal<"logs" | "server" | "about">(p.initialTab ?? "logs");
   const level = signal<LogLevel | "all">("all");
   const category = signal<LogCategory | "all">("all");
+  const endpoint = reportEndpoint();
+  const report = signal<ReturnType<typeof errorSummary> | null>(null);
+  const sendingReport = signal(false),
+    reportResult = signal<"ok" | "failed" | null>(null);
+  let reporting: AbortController | undefined;
+  cleanup(() => reporting?.abort());
+  async function confirmReport() {
+    const snapshot = report();
+    if (!endpoint || !snapshot || sendingReport()) return;
+    const controller = new AbortController();
+    reporting = controller;
+    sendingReport.set(true);
+    try {
+      await sendErrorSummary(snapshot, controller.signal);
+      if (!controller.signal.aborted) reportResult.set("ok");
+    } catch {
+      if (!controller.signal.aborted) reportResult.set("failed");
+    } finally {
+      if (!controller.signal.aborted) {
+        report.set(null);
+        sendingReport.set(false);
+      }
+    }
+  }
   const workspaceFilter = signal("");
   const query = signal("");
   const copied = signal(false);
@@ -527,6 +557,50 @@ export function DiagnosticsDialog(p: {
 
       <If when={tab() === "logs"}>
         <View style={{ padding: 12, gap: 8, borderBottomWidth: 1, borderBottomColor: c().border }}>
+          <If when={endpoint}>
+            <View style={row}>
+              <If
+                when={report()}
+                else={
+                  <Action
+                    id="diag-report"
+                    label={t("extra.report")}
+                    action={() => {
+                      reportResult.set(null);
+                      report.set(errorSummary());
+                    }}
+                  />
+                }
+              >
+                {(snapshot) => (
+                  <>
+                    <Text style={{ color: c().ink, fontSize: 12 }}>
+                      {t("extra.reportConfirm", { url: endpoint ?? "" }) + "\n" + JSON.stringify(snapshot())}
+                    </Text>
+                    <Action
+                      id="diag-report-confirm"
+                      label={t("extra.sendReport")}
+                      disabled={sendingReport()}
+                      action={() => void confirmReport()}
+                    />
+                    <Action
+                      label={t("message.cancel")}
+                      action={() => {
+                        reporting?.abort();
+                        sendingReport.set(false);
+                        report.set(null);
+                      }}
+                    />
+                  </>
+                )}
+              </If>
+              <If when={reportResult()}>
+                <Text style={{ color: c().muted, fontSize: 12 }}>
+                  {t(reportResult() === "ok" ? "extra.reportOk" : "extra.reportFailed")}
+                </Text>
+              </If>
+            </View>
+          </If>
           <If when={workspaceFilter()}>
             <View style={row}>
               <Text style={{ flex: 1, fontSize: 13, color: c().ink, numberOfLines: 1 }}>
@@ -947,13 +1021,27 @@ interface DocumentRequest {
   workspace: Workspace;
   room: string;
   file: AttachmentFile;
+  sealed?: SealedFile;
   id: number;
 }
 const documentRequest = signal<DocumentRequest | null>(null);
 let nextDocument = 0;
 
-export function openDocument(workspace: Workspace, file: AttachmentFile) {
-  documentRequest.set({ workspace, room: workspace.selected(), file: { ...file }, id: ++nextDocument });
+function documentAccess({ workspace, room, sealed }: DocumentRequest) {
+  return sealed
+    ? workspace.canOpenSealed(room, sealed)
+    : workspace.rooms().some((r) => r.id === room && !r.encrypted);
+}
+
+export function openDocument(workspace: Workspace, file: AttachmentFile | SealedFile) {
+  const sealed = "fileId" in file ? file : undefined;
+  documentRequest.set({
+    workspace,
+    room: workspace.selected(),
+    file: { ...file },
+    sealed,
+    id: ++nextDocument,
+  });
   const viewer = Window.get("document");
   if (viewer) {
     viewer.show();
@@ -971,8 +1059,7 @@ export function DocumentWindow(p: { workspaces: Workspace[] }) {
       request &&
       (!p.workspaces.includes(request.workspace) ||
         request.workspace.status() === "expired" ||
-        (request.room &&
-          !request.workspace.rooms().some((room) => room.id === request.room && !room.encrypted)))
+        !documentAccess(request))
     )
       closeDocument();
   });
@@ -1018,12 +1105,15 @@ function DocumentContent(p: { request: DocumentRequest }) {
   const page = signal<PdfPage | null>(null),
     rendering = signal(false);
   const room = p.request.room;
-  const allowed = () => workspace.rooms().some((r) => r.id === room && !r.encrypted);
+  const sealed = p.request.sealed;
+  const allowed = () => documentAccess(p.request);
   const maximum = documentLimit() * 1024 * 1024;
   cleanup(() => {
     controller.abort();
+    if (sealed) pdfBytes?.fill(0);
     pdfBytes = undefined;
     page.set(null);
+    content.set(null);
   });
   async function turn(number: number) {
     if (!pdfBytes || rendering() || !active() || !allowed()) return;
@@ -1042,10 +1132,16 @@ function DocumentContent(p: { request: DocumentRequest }) {
   else if ((file.size ?? 0) > maximum) error.set({ key: "error.previewLimit" });
   else {
     fetching.set(true);
-    void workspace.client
-      .downloadFile(file.url, controller.signal, undefined, maximum)
+    void (
+      sealed
+        ? workspace.downloadSealed(room, sealed, controller.signal, maximum)
+        : workspace.client.downloadFile(file.url, controller.signal, undefined, maximum)
+    )
       .then((bytes) => {
-        if (!active() || !allowed()) return;
+        if (!active() || !allowed()) {
+          if (sealed) bytes.fill(0);
+          return;
+        }
         if (pdf) {
           pdfBytes = bytes;
           void turn(1);
@@ -1054,6 +1150,7 @@ function DocumentContent(p: { request: DocumentRequest }) {
           const limit = 512 * 1024;
           clipped.set(bytes.length > limit);
           content.set(new TextDecoder().decode(bytes.subarray(0, limit), { stream: clipped() }));
+          if (sealed) bytes.fill(0);
         }
       })
       .catch((e) => {
@@ -1067,10 +1164,14 @@ function DocumentContent(p: { request: DocumentRequest }) {
   async function saveFile() {
     if (saving() || !active() || !allowed()) return;
     saving.set(true);
+    let plaintext: Uint8Array | undefined;
     try {
       const result = await saveAttachment(
         title,
-        (path) => workspace.client.saveFile(file.url, path, controller.signal, undefined, file.size),
+        (path) =>
+          sealed
+            ? workspace.downloadSealed(room, sealed, controller.signal).then((bytes) => (plaintext = bytes))
+            : workspace.client.saveFile(file.url, path, controller.signal, undefined, file.size),
         controller.signal,
       );
       if (active() && result) {
@@ -1080,6 +1181,7 @@ function DocumentContent(p: { request: DocumentRequest }) {
     } catch (e) {
       if (active()) error.set(reason(e));
     } finally {
+      plaintext?.fill(0);
       if (active()) saving.set(false);
     }
   }

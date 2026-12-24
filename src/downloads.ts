@@ -9,6 +9,7 @@ export interface DownloadItem {
   id: string;
   name: string;
   workspace: string;
+  account?: string;
   size?: number;
   received?: number;
   mime?: string;
@@ -25,10 +26,14 @@ const items = signal<DownloadItem[]>([]);
 const retryHandlers = new Map<string, () => void>();
 const cancelHandlers = new Map<string, () => void>();
 let hydrated = false;
+let hydrating = false;
+const forgotten = new Set<string>();
+let writes = Promise.resolve();
 
 export function hydrateDownloads() {
   if (hydrated) return;
   hydrated = true;
+  hydrating = true;
   void Storage.getItem(storageKey)
     .then((raw) => {
       if (!raw) return;
@@ -40,6 +45,7 @@ export function hydrateDownloads() {
         const e = entry as Record<string, unknown>;
         if (typeof e.id !== "string" || typeof e.name !== "string" || typeof e.workspace !== "string")
           continue;
+        if (typeof e.account === "string" && forgotten.has(e.account)) continue;
         const status: DownloadStatus =
           e.status === "completed" ||
           e.status === "failed" ||
@@ -51,6 +57,7 @@ export function hydrateDownloads() {
           id: e.id,
           name: e.name,
           workspace: e.workspace,
+          account: typeof e.account === "string" ? e.account : undefined,
           size: typeof e.size === "number" ? e.size : undefined,
           received:
             typeof e.received === "number" && Number.isSafeInteger(e.received) && e.received >= 0
@@ -71,23 +78,32 @@ export function hydrateDownloads() {
           maxHistory,
         );
         items.set(merged);
-        if (current.length) persist(merged);
+        if (current.length || forgotten.size) void persist(merged);
       }
     })
-    .catch(() => {});
+    .catch(() => {})
+    .finally(() => {
+      hydrating = false;
+      forgotten.clear();
+    });
 }
 
 function persist(list: DownloadItem[]) {
-  void Storage.setItem(storageKey, JSON.stringify(list.slice(0, maxHistory))).catch(() => {});
+  const payload = JSON.stringify(list.slice(0, maxHistory));
+  const write = writes.then(() => Storage.setItem(storageKey, payload));
+  writes = write.catch(() => {});
+  return write;
 }
 
-export function downloadItems(): DownloadItem[] {
-  return items();
+export function downloadItems(account?: string): DownloadItem[] {
+  if (account === undefined) return items();
+  return account ? items().filter((item) => item.account === account) : [];
 }
 
 export function beginDownload(input: {
   name: string;
   workspace: string;
+  account?: string;
   size?: number;
   mime?: string;
   cancel?: () => void;
@@ -100,6 +116,7 @@ export function beginDownload(input: {
     id,
     name: input.name,
     workspace: input.workspace,
+    account: input.account,
     size: input.size,
     mime: input.mime,
     status: "downloading",
@@ -114,7 +131,7 @@ export function beginDownload(input: {
     }
   }
   items.set(updated);
-  persist(updated);
+  void persist(updated);
   logEvent("info", "files", "Started download", input.workspace);
   return id;
 }
@@ -168,7 +185,7 @@ export function finishDownload(id: string, path: string, size?: number) {
       : item,
   );
   items.set(updated);
-  persist(updated);
+  void persist(updated);
   const done = updated.find((item) => item.id === id);
   if (done) logEvent("info", "files", "Saved download", done.workspace);
 }
@@ -181,7 +198,7 @@ export function failDownload(id: string, error: string, cancelled = false) {
     item.id === id ? { ...item, status, error: cancelled ? undefined : error, time: Date.now() } : item,
   );
   items.set(updated);
-  persist(updated);
+  void persist(updated);
   const entry = updated.find((item) => item.id === id);
   if (entry) {
     logEvent(
@@ -229,7 +246,7 @@ export function retryDownload(id: string) {
 }
 
 export function flushDownloadHistory() {
-  return Storage.setItem(storageKey, JSON.stringify(items().slice(0, maxHistory)));
+  return persist(items());
 }
 export function stopDownloads() {
   for (const cancel of cancelHandlers.values()) cancel();
@@ -242,14 +259,28 @@ export function stopDownloads() {
   return flushDownloadHistory().catch(() => {});
 }
 
-export function clearDownloadHistory() {
-  const active = items().filter((item) => item.status === "downloading");
+export function forgetDownloads(account: string) {
+  if (!account) return;
+  if (hydrating) forgotten.add(account);
+  for (const item of downloadItems(account)) {
+    retryHandlers.delete(item.id);
+    cancelDownload(item.id);
+    cancelHandlers.delete(item.id);
+  }
+  const kept = items().filter((item) => item.account !== account);
+  items.set(kept);
+  void persist(kept);
+}
+export function clearDownloadHistory(account?: string) {
+  const active = items().filter(
+    (item) => item.status === "downloading" || (account !== undefined && item.account !== account),
+  );
   const activeIds = new Set(active.map((item) => item.id));
   for (const id of retryHandlers.keys()) {
     if (!activeIds.has(id)) retryHandlers.delete(id);
   }
   items.set(active);
-  persist(active);
+  void persist(active);
 }
 
 export function filterDownloads(

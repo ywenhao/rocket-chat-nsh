@@ -1,5 +1,6 @@
 import { mkdir, readFile, readdir, unlink, writeFile } from "fs/promises";
 import process from "process";
+import { logEvent } from "./logger";
 import { webLink } from "./richText";
 import { RequestError } from "./protocol";
 
@@ -10,13 +11,25 @@ export async function flushPreviews() {
   await Promise.allSettled(active);
 }
 
+// Poppler can keep its file handles open briefly after cancellation on Windows.
+async function removePreview(path: string) {
+  for (const delay of [0, 40, 160, 400]) {
+    if (delay) await new Promise<void>((done) => setTimeout(done, delay));
+    try {
+      await unlink(path);
+      return;
+    } catch (e) {
+      if ((e as { code?: string }).code === "ENOENT") return;
+    }
+  }
+  logEvent("error", "files", "Could not remove temporary document preview");
+}
 export function cleanPreviews() {
   if (!directory) return;
   cleaning ??= readdir(directory)
     .then(async (names) => {
       for (const name of names)
-        if (/^preview-[0-9a-f-]{36}\.(?:pdf|png)$/.test(name))
-          await unlink(directory + "/" + name).catch(() => {});
+        if (/^preview-[0-9a-f-]{36}\.(?:pdf|png)$/.test(name)) await removePreview(directory + "/" + name);
     })
     .catch(() => {});
   return cleaning;
@@ -101,7 +114,7 @@ async function render(
       code === "ENOENT" || code === "ERR_ACCESS_DENIED" ? "error.pdfTools" : "error.pdfInvalid",
     );
   } finally {
-    await Promise.all([input, output].map((path) => unlink(path).catch(() => {})));
+    await Promise.all([input, output].map(removePreview));
   }
 }
 export function renderPdf(bytes: Uint8Array, page: number, signal: AbortSignal, knownPages?: number) {

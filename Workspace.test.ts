@@ -1,3 +1,5 @@
+import { scheduleStatus, weekdays } from "./src/management";
+import { WorkspaceE2E, generateRoomSessionKey, wrapRoomKeyForPublicKey } from "./src/e2e";
 import { expect, test } from "nsh/test";
 import {
   Client,
@@ -11,6 +13,15 @@ import {
 import { messageDocument } from "./src/richText";
 import { Workspace } from "./src/workspace";
 import { observeDrafts, saveWorkspaceDrafts, type DraftBundle } from "./src/drafts";
+import { decodeRing, Ringing } from "./src/desktopAlerts";
+import {
+  beginDownload,
+  cancelDownload,
+  clearDownloadHistory,
+  downloadItems,
+  forgetDownloads,
+  finishDownload,
+} from "./src/downloads";
 import { notificationRoutes } from "./src/notifications";
 
 const room: Room = {
@@ -855,4 +866,218 @@ test("desktop actions share a draft between native windows without echoing or cr
   } finally {
     for (const dispose of stop) dispose();
   }
+});
+
+test("default schedule uses the selected zone and excludes the exact closing minute", () => {
+  const s = {
+    id: "a",
+    name: "",
+    departments: "",
+    active: true,
+    timezone: "Asia/Shanghai",
+    days: weekdays.map((day) => ({ day, open: day === "Monday", start: "08:00", finish: "17:00" })),
+  };
+  const at = (time: string) => scheduleStatus(s, new Date(time));
+  expect(at("2025-01-05T23:59:59Z")).toBe(false);
+  expect(at("2025-01-06T00:00:00Z")).toBe(true);
+  expect(at("2025-01-06T08:59:59Z")).toBe(true);
+  expect(at("2025-01-06T09:00:00Z")).toBe(false);
+  expect(at("2025-01-07T01:00:00Z")).toBe(false);
+  expect(scheduleStatus({ ...s, timezone: "wrong/place" })).toBe(null);
+});
+
+test("encrypted uploads survive rotation, verify the original file and drop access on lock", async () => {
+  const w = workspace({ ...room, encrypted: true });
+  const rid = room.id,
+    base = w.client.base;
+  const alice = await w.e2e.initializeNewKeys("me", "phrase");
+  const initial = (await w.e2e.createRoomKey(rid))!;
+  w.roomKeyReady.set(true);
+  expect(w.uploadsEnabled()).toBe(false);
+  w.policy.set({ E2E_Enable_Encrypt_Files: true });
+  expect(w.uploadsEnabled()).toBe(true);
+  const file = new File(["%PDF-1.7 file content"], "private.pdf", { type: "application/pdf" });
+  const upload = (await w.e2e.prepareFile(rid, file, file.name, "confidential"))!;
+  expect(upload.file.type).toBe("");
+  expect(upload.file.name).toMatch(/^[a-f0-9]{64}$/);
+  const bytes = new Uint8Array(await upload.file.arrayBuffer());
+  expect(new TextDecoder().decode(bytes)).not.toContain("PDF");
+  const sent = (await upload.confirm(
+    "asset",
+    "/file-upload/asset/" + upload.file.name,
+    "test caption",
+    "thread",
+  ))!;
+  const wire = JSON.stringify([upload.content, sent]);
+  expect(wire).not.toContain("private.pdf");
+  expect(wire).not.toContain("test caption");
+  expect(wire).not.toContain("confidential");
+  expect(sent.tmid).toBe("thread");
+  expect(sent.msg).toBe("");
+  const clear = (await w.e2e.openMessage(rid, sent.content, base))!;
+  expect(clear.text).toBe("test caption");
+  const asset = clear.sealed![0];
+  expect(asset.title).toBe("private.pdf");
+  expect(asset.description).toBe("confidential");
+  expect(JSON.stringify(clear)).not.toContain("encryption");
+  expect(w.canOpenSealed(rid, asset)).toBe(true);
+  let downloads = 0;
+  w.client.downloadFile = async () => {
+    downloads++;
+    return bytes;
+  };
+  const signal = new AbortController().signal;
+  const code = await w.downloadSealed(rid, asset, signal, file.size - 1).then(
+    () => "",
+    (e) => (e as RequestError).key,
+  );
+  expect(code).toBe("error.previewLimit");
+  expect(downloads).toBe(0);
+  expect(new TextDecoder().decode(await w.downloadSealed(rid, asset, signal, file.size))).toBe(
+    "%PDF-1.7 file content",
+  );
+  bytes[2] ^= 1;
+  expect(
+    await w.downloadSealed(rid, asset, signal).then(
+      () => "",
+      (e) => (e as RequestError).key,
+    ),
+  ).toBe("error.fileIntegrity");
+  bytes[2] ^= 1;
+  const bob = new WorkspaceE2E(base);
+  const keys = await bob.initializeNewKeys("bob", "test phrase");
+  expect(await bob.openMessage(rid, sent.content, base)).toBe(null);
+  let wrapped = "";
+  w.client.getUsersOfRoomWithoutKey = async () => [{ id: "bob", publicKey: keys.publicKey }];
+  w.client.provideUsersSuggestedGroupKeys = async (list) => {
+    wrapped = list[rid][0].key;
+    return {};
+  };
+  await w.shareRoomKeyWithMissingMembers(rid);
+  expect(await bob.importRoomKey(rid, wrapped)).toBe(true);
+  const received = (await bob.openMessage(rid, sent.content, base))!.sealed![0];
+  expect(await bob.openFile(rid, asset, bytes)).toBe(null);
+  expect((await bob.openFile(rid, received, bytes))?.length).toBe(file.size);
+  const rotated = await generateRoomSessionKey();
+  const next = await wrapRoomKeyForPublicKey(alice.publicKey, rotated.keyId, rotated.jwkString);
+  expect(await w.e2e.importRoomKey(rid, next, [{ E2EKey: initial.myWrappedKey }], rotated.keyId)).toBe(true);
+  expect(w.e2e.hasRoomKey(rid, initial.keyId)).toBe(false);
+  expect(await upload.confirm("second", "/file-upload/second/x", "")).toBe(null);
+  expect((await w.e2e.openMessage(rid, sent.content, base))?.text).toBe("test caption");
+  w.stageFile(file);
+  w.draft.set(messageDocument("private draft"));
+  expect(w.canOpenSealed(rid, asset)).toBe(false);
+  const refreshed = (await w.e2e.openMessage(rid, sent.content, base))!.sealed![0];
+  expect(w.canOpenSealed(rid, refreshed)).toBe(true);
+  const pending = w.downloadSealed(rid, refreshed, signal).catch(() => null);
+  w.lockE2E();
+  expect(await pending).toBe(null);
+  expect(w.file()).toBe(null);
+  expect(w.outgoing()).toBe("");
+  expect(w.canOpenSealed(rid, asset)).toBe(false);
+  await w.e2e.unlockWithKeys("me", alice.publicKey, alice.privateKey, "phrase");
+  await w.e2e.importRoomKey(rid, next, [{ E2EKey: initial.myWrappedKey }]);
+  expect((await w.e2e.openMessage(rid, sent.content, base))?.sealed?.[0].title).toBe("private.pdf");
+  expect(w.e2e.canOpenFile(rid, asset)).toBe(false);
+  w.close();
+  bob.lock();
+});
+
+test("concurrent calls, downloads and notifications isolate identical IDs by path, port and account", () => {
+  const spaces = [
+    "https://chat.example/a",
+    "https://chat.example/b",
+    "https://chat.example:8443/a",
+    "https://chat.example/a",
+  ].map((base, i) => {
+    const w = workspace({ ...room, unread: 2 });
+    const id = i === 3 ? "second" : "me";
+    const current = new Workspace("chat.example", { ...w.me, id }, Client.fromSession(base, id, "test-only"));
+    w.close();
+    current.rooms.set([{ ...room, unread: 2 }]);
+    current.selected.set(room.id);
+    return current;
+  });
+  const opened: string[] = [],
+    cancelled: string[] = [];
+  const router = notificationRoutes({
+    spaces: () => spaces,
+    openTarget: (t) => opened.push(t.workspaceKey),
+    saveTargets: () => {},
+    close: () => {},
+  });
+  router.finishRestore();
+  let calls: string[] = [];
+  const ring = new Ringing<Workspace>(
+    () => {},
+    (entries) => {
+      calls = entries.map((e) => e.w.key);
+    },
+  );
+  const event = decodeRing({ action: "ring", params: { callId: "same", rid: room.id, uid: "peer" } })!;
+  const ids = spaces.map((w, i) => {
+    ring.update(w, event, w.me.id, true);
+    expect(router.remember({ id: "rc-" + i, workspaceKey: w.key, rid: room.id, messageId: "same" })).toBe(
+      true,
+    );
+    return beginDownload({
+      name: "same.pdf",
+      workspace: w.client.base,
+      account: w.key,
+      cancel: () => cancelled.push(w.key),
+    });
+  });
+  const keys = spaces.map((w) => w.key);
+  expect(calls).toEqual(keys);
+  try {
+    router.clearWorkspace(keys[0]);
+    forgetDownloads(keys[0]);
+    ring.clear(spaces[0]);
+    expect(cancelled).toEqual([keys[0]]);
+    expect(downloadItems(keys[0])).toHaveLength(0);
+    expect(calls).toEqual(keys.slice(1));
+    for (let i = 0; i < spaces.length; i++) router.openNotification("rc-" + i);
+    expect(opened).toEqual(keys.slice(1));
+    for (const i of [1, 2, 3]) expect(downloadItems(keys[i]).map((d) => d.id)).toEqual([ids[i]]);
+    cancelDownload(ids[2]);
+    expect(cancelled).toEqual([keys[0], keys[2]]);
+    finishDownload(ids[1], "/tmp/site1");
+    finishDownload(ids[3], "/tmp/site3");
+    clearDownloadHistory(keys[1]);
+    expect(downloadItems(keys[3])[0].path).toBe("/tmp/site3");
+    ring.update(spaces[3], { ...event, uid: spaces[3].me.id, action: "accepted" }, spaces[3].me.id, true);
+    expect(calls).toEqual(keys.slice(1, 3));
+  } finally {
+    ring.clear();
+    for (const w of spaces) {
+      forgetDownloads(w.key);
+      w.close();
+    }
+  }
+});
+
+test("revoked pending key suggestions cannot unlock a room or share unconfirmed keys", async () => {
+  const w = workspace({ ...room, encrypted: true });
+  const pair = await w.e2e.initializeNewKeys("me", "phrase");
+  const next = await generateRoomSessionKey();
+  const suggested = await wrapRoomKeyForPublicKey(pair.publicKey, next.keyId, next.jwkString);
+  const target = { ...room, encrypted: true, e2eKeyId: next.keyId, suggestedE2EKey: suggested };
+  w.rooms.set([target]);
+  let accepting!: () => void, finish!: () => void;
+  const waiting = new Promise<void>((resolve) => (accepting = resolve));
+  const receipt = new Promise<void>((resolve) => (finish = resolve));
+  w.client.acceptSuggestedGroupKey = async () => {
+    accepting();
+    await receipt;
+    return {};
+  };
+  const result = w.ensureRoomE2EKey(target);
+  await waiting;
+  expect(w.roomKeyReady()).toBe(false);
+  expect(w.e2e.hasRoomKey(room.id)).toBe(false);
+  w.lockE2E();
+  finish();
+  expect(await result).toBe(false);
+  expect(w.e2e.hasRoomKey(room.id)).toBe(false);
+  w.close();
 });

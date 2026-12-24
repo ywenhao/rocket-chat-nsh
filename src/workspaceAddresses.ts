@@ -1,7 +1,9 @@
+import { provisionedServers } from "./preferences";
 import { Storage } from "nsh";
 import { workspaceURL } from "./protocol";
 
 export interface WorkspaceAddress {
+  policy?: "installed" | "managed";
   title: string;
   url: string;
 }
@@ -59,11 +61,24 @@ export function parseWorkspaceAddresses(raw: string): WorkspaceAddress[] {
   }
   return [...entries.values()];
 }
+export function combineWorkspaceAddresses(personal: WorkspaceAddress[], sources = provisionedServers()) {
+  const list = new Map<string, WorkspaceAddress>();
+  for (const [i, source] of sources.entries()) {
+    if (!Array.isArray(source)) continue;
+    for (const entry of parseWorkspaceAddresses(JSON.stringify(source))) {
+      if (!list.has(entry.url)) list.set(entry.url, { ...entry, policy: i === 0 ? "installed" : "managed" });
+    }
+  }
+  for (const item of personal) if (!list.has(item.url)) list.set(item.url, item);
+  return [...list.values()];
+}
 export async function workspaceAddresses() {
-  return parseWorkspaceAddresses((await Storage.getItem(addressKey).catch(() => null)) || "[]");
+  const saved = parseWorkspaceAddresses((await Storage.getItem(addressKey).catch(() => null)) || "[]");
+  return combineWorkspaceAddresses(saved);
 }
 export function saveWorkspaceAddresses(entries: WorkspaceAddress[]) {
-  return entries.length
-    ? Storage.setItem(addressKey, JSON.stringify(entries))
+  const personal = entries.filter((entry) => !entry.policy);
+  return personal.length
+    ? Storage.setItem(addressKey, JSON.stringify(personal))
     : Storage.removeItem(addressKey);
 }

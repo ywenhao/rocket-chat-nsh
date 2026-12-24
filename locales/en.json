@@ -313,7 +313,7 @@
     "start": "Earliest message",
     "end": "Today",
     "clearDate": "Clear date",
-    "dates": "Use YYYY-MM-DD. Leave either date blank for an open range.",
+    "dates": "Use YYYY-MM-DD. Blank dates are open-ended. Rocket.Chat 9.1 also includes messages at 00:00 UTC on the day after the end date.",
     "fileHint": "The server will email a download link to your account for the room’s messages and attachments in this date range.",
     "hint": "Click messages in the conversation to select them.",
     "selectAll": "Select all loaded",
@@ -584,7 +584,11 @@
     "lastOwner": "You are the last owner of this room and cannot leave.",
     "joinCode": "Enter a valid join code to join this channel.",
     "e2eNoKeys": "No E2EE keys found on this server.",
-    "appAction": "The app did not complete this action. Check access and try again."
+    "appAction": "The app did not complete this action. Check access and try again.",
+    "hoursChanged": "The schedule changed. Refresh before editing again.",
+    "hoursUnsupported": "This schedule cannot be edited safely on this client.",
+    "fileIntegrity": "Encrypted attachment verification failed. No file was saved.",
+    "sealedSize": "Encrypted attachments can be up to 8 MiB."
   },
   "account": {
     "conflict": "These fields changed on the server. Review the current values before saving.",
@@ -1341,7 +1345,31 @@
     "noInvites": "No active invite links.",
     "revokeInvite": "Revoke",
     "noReports": "No pending moderation reports.",
-    "dismissReports": "Dismiss"
+    "dismissReports": "Dismiss",
+    "hours": "Business hours",
+    "hoursZone": "Time zone, e.g. Asia/Shanghai",
+    "hoursActive": "Schedule enabled",
+    "hoursInactive": "Schedule disabled",
+    "hoursHint": "Default weekly schedule. Workspace business hours must also be enabled. Enter local times in HH:mm format.",
+    "hoursStart": "Opening time",
+    "hoursEnd": "Closing time",
+    "hoursPreview": "Scheduled now",
+    "hoursAway": "Outside schedule",
+    "hoursSaved": "Schedule saved",
+    "hoursInvalid": "Check the time zone and times. Closing must be later than opening on the same day.",
+    "Monday": "Monday",
+    "Tuesday": "Tuesday",
+    "Wednesday": "Wednesday",
+    "Thursday": "Thursday",
+    "Friday": "Friday",
+    "Saturday": "Saturday",
+    "Sunday": "Sunday",
+    "serverLogs": "Server logs",
+    "logsFollow": "Refresh every 5 seconds",
+    "logsPause": "Pause refresh",
+    "logsMissing": "This workspace does not provide server logs. Check usage statistics if available.",
+    "dayOpen": "Open",
+    "dayClosed": "Closed"
   },
   "system": {
     "joined": "%{user} joined the room",
@@ -1422,7 +1450,12 @@
     "removeMod": "Remove mod",
     "removeOwner": "Remove owner",
     "roomAnnouncement": "Room announcement",
-    "roomEditTitle": "Edit room"
+    "roomEditTitle": "Edit room",
+    "report": "Review error counts",
+    "reportConfirm": "Send these counts and the app version and platform to %{url}?",
+    "sendReport": "Send report",
+    "reportOk": "Report sent",
+    "reportFailed": "Could not send report"
   },
   "date": {
     "today": "Today",

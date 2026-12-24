@@ -64,7 +64,7 @@ import { activityText } from "./activity";
 import { EmojiPicker, EmojiPickerButton, emojiPopupStyle, rememberEmoji } from "./EmojiPicker";
 import { ExportPanel, panelWidth, useExportSelection } from "./ExportPanel";
 import { selectable } from "./export";
-import { FileAttachment, FileIcon, ImageAttachment } from "./ImageAttachment";
+import { FileAttachment, FileIcon, ImageAttachment, SealedAttachment } from "./ImageAttachment";
 import { imageURL, maxAttachmentBytes } from "./images";
 import { MessageInline } from "./MessageInline";
 import { copyableMessageText } from "./permissions";
@@ -2049,6 +2049,9 @@ function Row(p: {
                 </View>
               )}
             </If>
+            <Each of={p.message.sealed ?? []} key={(file) => file.fileId}>
+              {(file) => <SealedAttachment w={p.w} rid={p.message.rid} file={file()} />}
+            </Each>
             <Each of={images()} key={(image) => image.url}>
               {(image) => <ImageAttachment w={p.w} image={image()} />}
             </Each>

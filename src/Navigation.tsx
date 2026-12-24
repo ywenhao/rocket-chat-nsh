@@ -78,6 +78,7 @@ import { unreadLabel } from "./tray";
 import { AccountSetupRequired, Workspace } from "./workspace";
 import {
   parseWorkspaceAddresses,
+  combineWorkspaceAddresses,
   saveWorkspaceAddresses,
   workspaceAddresses,
   type WorkspaceAddress,
@@ -144,7 +145,10 @@ export function TabStrip(p: {
   const tabWidth = () => (windowSize().width < 850 ? 148 : 205);
   const tabs = () => workspaceNavigation() === "tabs";
   const keyboard = workspaceFocus(() => p.spaces, p.activate);
-  const transfers = computed(() => transferProgress(downloadItems()));
+  const downloads = computed(() =>
+    downloadItems(p.current?.status() === "expired" ? "" : (p.current?.key ?? "")),
+  );
+  const transfers = computed(() => transferProgress(downloads()));
   const transferText = () =>
     [
       transfers().percent === null
@@ -155,7 +159,7 @@ export function TabStrip(p: {
       .filter(Boolean)
       .join(" · ");
   const overflow = () =>
-    p.spaces.length * (tabWidth() + 5) > windowSize().width - 288 - (downloadItems().length ? 96 : 0);
+    p.spaces.length * (tabWidth() + 5) > windowSize().width - 288 - (downloads().length ? 96 : 0);
   let strip: ScrollRef | undefined;
   effect(() => {
     const index = p.current ? p.spaces.indexOf(p.current) : -1;
@@ -336,7 +340,7 @@ export function TabStrip(p: {
         </View>
       </If>
       <View testID="window-drag" style={{ flex: 1, minWidth: 48, height: "100%" }} />
-      <If when={downloadItems().length && !p.adding}>
+      <If when={downloads().length && !p.adding}>
         <View
           testID="transfer-summary"
           desktop={{ windowDrag: false }}
@@ -347,7 +351,7 @@ export function TabStrip(p: {
             <Tip
               text={[
                 transferText(),
-                ...downloadItems()
+                ...downloads()
                   .slice(0, 3)
                   .map((item) => item.name),
               ]
@@ -1959,7 +1963,9 @@ export function SignIn(p: {
     if (busy()) return;
     busy.set(true);
     try {
-      const clean = parseWorkspaceAddresses(JSON.stringify(entries));
+      const clean = combineWorkspaceAddresses(
+        parseWorkspaceAddresses(JSON.stringify(entries.filter((item) => !item.policy))),
+      );
       await saveWorkspaceAddresses(clean);
       if (!cancelled) {
         addresses.set(clean);
@@ -2779,12 +2785,23 @@ export function SignIn(p: {
                     </Text>
                     <Text style={{ fontSize: 12, color: c().muted }}>{entry().url}</Text>
                   </View>
-                  <Action
-                    id={"address-remove-" + index()}
-                    label={t("login.forgetSite")}
-                    disabled={busy()}
-                    action={() => void saveAddresses(addresses().filter((site) => site.url !== entry().url))}
-                  />
+                  <If
+                    when={entry().policy}
+                    else={
+                      <Action
+                        id={"address-remove-" + index()}
+                        label={t("login.forgetSite")}
+                        disabled={busy()}
+                        action={() =>
+                          void saveAddresses(addresses().filter((site) => site.url !== entry().url))
+                        }
+                      />
+                    }
+                  >
+                    <Text style={{ fontSize: 12, color: c().muted }}>
+                      {t(entry().policy === "installed" ? "prefs.installed" : "prefs.managed")}
+                    </Text>
+                  </If>
                 </View>
               )}
             </Each>

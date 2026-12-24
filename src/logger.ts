@@ -1,3 +1,6 @@
+import config from "../nsh.json";
+import policy from "./overridden-settings.json";
+import { platform } from "os";
 import { cleanup, signal, Storage } from "nsh";
 
 export type LogLevel = "info" | "warn" | "error";
@@ -38,6 +41,10 @@ const sensitivePatterns: [RegExp, string][] = [
   [
     /([?&](?:token|authToken|rc_token|resumeToken|credentialToken|loginCode|saml_idp_credentialToken|password|code|pass)=)([^&\s]+)/gi,
     "$1[REDACTED]",
+  ],
+  [
+    /("(?:x-auth-token|x-2fa-code|authorization|cookie|set-cookie|access_token|refresh_token|apiKey|resumeToken|k)"\s*:\s*")((?:\\.|[^"\\])*)(")/gi,
+    "$1[REDACTED]$3",
   ],
   [/((?:https?|wss?):\/\/)([^@/\s]+)@/gi, "$1[REDACTED]@"],
 ];
@@ -181,7 +188,60 @@ export function flushLogHistory() {
     .catch(() => {});
   return saved;
 }
+interface ErrorEvents {
+  addEventListener?: (name: string, handler: () => void) => void;
+  removeEventListener?: (name: string, handler: () => void) => void;
+}
+// Some hosts only deliver component failures via ErrorBoundary. Never
+// stringify arbitrary errors or rejected values into the diagnostic report.
+export function listenForErrors(host: ErrorEvents) {
+  if (!host.addEventListener || !host.removeEventListener) return () => {};
+  const error = () => logEvent("error", "app", "Unhandled application error");
+  const rejection = () => logEvent("error", "app", "Unhandled promise rejection");
+  host.addEventListener("error", error);
+  host.addEventListener("unhandledrejection", rejection);
+  return () => {
+    host.removeEventListener?.("error", error);
+    host.removeEventListener?.("unhandledrejection", rejection);
+  };
+}
+export function reportEndpoint(raw: unknown = policy) {
+  const target = (raw as { errorReportUrl?: unknown } | null)?.errorReportUrl;
+  if (typeof target !== "string") return;
+  try {
+    const url = new URL(target);
+    if (url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash)
+      return url.href;
+  } catch {
+    /* An invalid reporting policy disables outbound reports. */
+  }
+  return;
+}
+export function errorSummary() {
+  const counts: Partial<Record<LogCategory, number>> = {};
+  for (const row of entries()) {
+    if (row.level === "error")
+      counts[row.category] = Math.min((counts[row.category] ?? 0) + row.count, 1000000);
+  }
+  return { version: config.version, platform: platform(), counts };
+}
+export async function sendErrorSummary(summary: ReturnType<typeof errorSummary>, signal: AbortSignal) {
+  const url = reportEndpoint();
+  if (!url) throw new Error();
+  const result = await fetch(url, {
+    method: "POST",
+    redirect: "error",
+    credentials: "omit",
+    headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+    body: JSON.stringify(summary),
+  });
+  await result.body?.cancel().catch(() => {});
+  if (!result.ok) throw new Error();
+}
+
 export function setupLogHistory() {
+  cleanup(listenForErrors(globalThis as ErrorEvents));
   const generation = ++logGeneration;
   capturing = true;
   void Storage.getItem(logStorageKey)

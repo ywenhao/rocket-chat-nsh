@@ -20,7 +20,7 @@ import { Input, Popover, TextView } from "nsh/base";
 import { t } from "nsh/i18n";
 import { EmojiPicker, EmojiPickerButton, emojiPopupStyle } from "./EmojiPicker";
 import { panelWidth } from "./ExportPanel";
-import { FileAttachment, ImageAttachment } from "./ImageAttachment";
+import { FileAttachment, ImageAttachment, SealedAttachment } from "./ImageAttachment";
 import { imageURL } from "./images";
 import { MessageInline } from "./MessageInline";
 import { colorTransition, panelMotion, TypingDots } from "./motion";
@@ -92,6 +92,9 @@ function ThreadMessageAttachments(p: { w: Workspace; message: Message }) {
   });
   return (
     <>
+      <Each of={p.message.sealed ?? []} key={(file) => file.fileId}>
+        {(file) => <SealedAttachment w={p.w} rid={p.message.rid} file={file()} />}
+      </Each>
       <Each of={images()} key={(img) => img.url}>
         {(img) => <ImageAttachment w={p.w} image={img()} />}
       </Each>
@@ -187,7 +190,11 @@ function ThreadReplyRow(p: {
             </Text>
           </If>
         </View>
-        <If when={p.reply.text || (!p.reply.images?.length && !p.reply.files?.length)}>
+        <If
+          when={
+            p.reply.text || (!p.reply.images?.length && !p.reply.files?.length && !p.reply.sealed?.length)
+          }
+        >
           <ThreadBody
             message={p.reply}
             text={p.reply.text || p.reply.attachment || t("message.system")}

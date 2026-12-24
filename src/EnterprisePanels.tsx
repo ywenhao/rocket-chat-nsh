@@ -299,6 +299,7 @@ export function RoomFilesPanel(p: { w: Workspace; room: Room; close: () => void 
         {
           name: file.name,
           workspace: p.w.client.base,
+          account: p.w.key,
           size: file.size,
           mime: file.type,
           cancel: () => controller.abort(),

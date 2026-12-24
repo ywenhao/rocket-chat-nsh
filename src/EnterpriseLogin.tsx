@@ -29,6 +29,7 @@ export function EnterpriseLogin(p: {
   const challenge = signal<"email" | "totp" | null>(null),
     identity = signal<Identity | null>(null);
   const credential = signal<ExternalLogin | null>(null);
+  let samlRequest: string | undefined;
   let alive = true,
     handedOff = false,
     redeeming = false;
@@ -73,7 +74,7 @@ export function EnterpriseLogin(p: {
     listenForLogin((raw) => {
       if (!alive || identity() || busy() || credential() || redeeming) return;
       const login = parseAuthReturn(raw, base, service?.name);
-      if (!login) {
+      if (!login || (login.kind === "saml" && samlRequest && login.token !== samlRequest)) {
         error.set({ key: "error.invalidLoginLink" });
         return;
       }
@@ -97,6 +98,7 @@ export function EnterpriseLogin(p: {
   async function start() {
     try {
       const target = loginPage(base, service);
+      samlRequest = target.saml;
       if (target.cas) credential.set({ kind: "cas", token: target.cas });
       if (!(await openWeb(target.url, true)).opened && alive) error.set({ key: "error.openLink" });
     } catch {

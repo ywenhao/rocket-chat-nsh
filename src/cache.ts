@@ -81,7 +81,13 @@ function sanitizeRoom(raw: unknown): Room | null {
 }
 
 function isEncryptedMessage(m: Partial<Message>): boolean {
-  return m.placeholder === "message.encrypted" || !!m.decrypted || !!m.encryptedRaw || m.systemType === "e2e";
+  return (
+    m.placeholder === "message.encrypted" ||
+    !!m.decrypted ||
+    !!m.sealed ||
+    !!m.encryptedRaw ||
+    m.systemType === "e2e"
+  );
 }
 
 function sanitizeMessage(raw: unknown, rid: string): Message | null {

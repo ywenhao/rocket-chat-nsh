@@ -3,6 +3,8 @@ import { Dialog } from "nsh/base";
 import { openPath, revealPath } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { openDocument } from "./DesktopDialogs";
+import type { SealedFile } from "./e2e";
+import { saveAttachment } from "./export";
 import { downloadToFile } from "./downloads";
 import {
   formatBytes,
@@ -281,6 +283,7 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
         {
           name,
           workspace: p.w.client.base,
+          account: p.w.key,
           size: image.size,
           cancel: () => controller.abort(),
           retry: () => void downloadImage(image),
@@ -589,6 +592,7 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
         {
           name,
           workspace: p.w.client.base,
+          account: p.w.key,
           size: p.file.size,
           mime: p.file.type,
           cancel: () => controller.abort(),
@@ -703,5 +707,116 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
         <MediaAttachment w={p.w} file={p.file} />
       </If>
     </View>
+  );
+}
+
+export function SealedAttachment(p: { w: Workspace; rid: string; file: SealedFile }) {
+  const busy = signal(false),
+    saved = signal(false),
+    error = signal<Notice | null>(null),
+    preview = signal("");
+  const allowed = () => p.w.canOpenSealed(p.rid, p.file);
+  let request: AbortController | undefined;
+  function clear() {
+    request?.abort();
+    preview.set("");
+    saved.set(false);
+    busy.set(false);
+    error.set(null);
+  }
+  let previous: SealedFile | undefined;
+  effect(() => {
+    if (!allowed() || previous !== p.file) clear();
+    previous = p.file;
+  });
+  cleanup(clear);
+  async function show(download: boolean) {
+    if (!allowed() || busy()) return;
+    if (!download && preview()) {
+      clear();
+      return;
+    }
+    const file = p.file,
+      rid = p.rid;
+    if (!download && isPreviewableDocument(file)) {
+      openDocument(p.w, file);
+      return;
+    }
+    const type = imageType(file.type);
+    if (!download && !type) return;
+    const controller = new AbortController();
+    request = controller;
+    const valid = () => !controller.signal.aborted && allowed() && p.file === file;
+    busy.set(true);
+    error.set(null);
+    saved.set(false);
+    let plain: Uint8Array | undefined;
+    const load = async () => {
+      plain = await p.w.downloadSealed(rid, file, controller.signal);
+      if (!valid()) throw new Error();
+      return plain;
+    };
+    try {
+      if (download) {
+        const path = await saveAttachment(file.title, load, controller.signal);
+        if (valid() && path) saved.set(true);
+      } else {
+        const bytes = await load();
+        if (valid()) preview.set("data:" + type + ";base64," + Buffer.from(bytes).toString("base64"));
+      }
+    } catch (e) {
+      if (valid()) error.set(reason(e));
+    } finally {
+      plain?.fill(0);
+      if (request === controller) busy.set(false);
+    }
+  }
+  return (
+    <If when={allowed()}>
+      <View
+        testID={"sealed-" + p.file.fileId}
+        style={{ gap: 6, maxWidth: 460, padding: 8, backgroundColor: c().panel, borderRadius: 8 }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          <Icon name="lock" size={15} color={c().muted} />
+          <Text style={{ color: c().ink, fontSize: 13, numberOfLines: 1 }}>
+            {p.file.title + " · " + formatBytes(p.file.size)}
+          </Text>
+          <If when={imageType(p.file.type) || isPreviewableDocument(p.file)}>
+            <Action
+              id={"sealed-preview-" + p.file.fileId}
+              label={t(preview() ? "window.close" : "doc.preview")}
+              disabled={busy()}
+              action={() => void show(false)}
+            />
+          </If>
+          <Action
+            id={"sealed-save-" + p.file.fileId}
+            label={t(busy() ? "file.downloading" : "extra.saveAs")}
+            disabled={busy()}
+            action={() => void show(true)}
+          />
+        </View>
+        <If when={p.file.description}>
+          <Text style={{ color: c().muted, fontSize: 12 }}>{p.file.description}</Text>
+        </If>
+        <If when={preview()}>
+          <Image
+            src={preview()}
+            style={{ height: 240, objectFit: "contain" }}
+            onError={() => {
+              preview.set("");
+              error.set({ key: "error.fileRead" });
+            }}
+          />
+        </If>
+        <If when={error()}>
+          <Text style={{ color: c().accent, fontSize: 12 }}>{noticeText(error())}</Text>
+        </If>
+        <If when={saved()}>
+          <Text style={{ color: c().muted, fontSize: 12 }}>{t("export.saved")}</Text>
+        </If>
+      </View>
+    </If>
   );
 }

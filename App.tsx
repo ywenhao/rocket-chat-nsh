@@ -45,7 +45,7 @@ import {
   hasUnsavedPreferences,
   retryPreferences,
 } from "./src/preferences";
-import { flushDownloadHistory, hydrateDownloads, stopDownloads } from "./src/downloads";
+import { flushDownloadHistory, hydrateDownloads, stopDownloads, forgetDownloads } from "./src/downloads";
 import { clearWorkspaceDrafts } from "./src/drafts";
 import { AdminConsoleDialog, DirectoryDialog } from "./src/EnterprisePanels";
 import { setupIdle } from "./src/idle";
@@ -494,6 +494,7 @@ function App() {
       .finally(() => accountCleanups.delete(request));
   }
   function clearAccountFiles(key: string) {
+    forgetDownloads(key);
     trackCleanup(clearPartials(key), { key: "error.saveLocal" });
     trackCleanup(forgetLinks(key), { key: "error.saveLocal" });
   }
@@ -1457,7 +1458,10 @@ function App() {
         <PhoneDialog phone={phone} />
       </If>
       <If when={showDownloads()}>
-        <DownloadsDialog close={() => showDownloads.set(false)} />
+        <DownloadsDialog
+          account={current()?.status() === "expired" ? "" : (current()?.key ?? "")}
+          close={() => showDownloads.set(false)}
+        />
       </If>
       <If when={showDiagnostics()}>
         <DiagnosticsDialog

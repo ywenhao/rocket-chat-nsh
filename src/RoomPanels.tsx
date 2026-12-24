@@ -400,6 +400,7 @@ export function MembersPanel(p: {
       const info = await p.w.client.userInfo(target);
       if (!alive || !canInvite()) return;
       await p.w.client.inviteUser(p.room, info.id);
+      if (p.room.encrypted) void p.w.shareRoomKeyWithMissingMembers(p.room.id);
       if (alive) {
         inviteQuery.set("");
         void fetchPage(true);

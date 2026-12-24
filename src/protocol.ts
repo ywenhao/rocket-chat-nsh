@@ -8,7 +8,7 @@ import { authorizedCallback, parseAuthorization, type Authorization } from "./au
 import { ManagementApi, safeSetting } from "./management";
 import { evaluateServerCompatibility } from "./updater";
 import type { ErrorKey, Notice } from "./language";
-import type { EncryptedContent } from "./e2e";
+import type { EncryptedContent, SealedFile, WorkspaceE2E } from "./e2e";
 import { maxDownloadBytes, type RoomExport } from "./export";
 import type { WorkspacePermissions } from "./permissions";
 import { decodeReactions, type ReactionMap } from "./reactions";
@@ -417,6 +417,7 @@ export interface Message {
   starredIds?: string[];
   encryptedRaw?: string | EncryptedContent;
   decrypted?: boolean;
+  sealed?: SealedFile[];
   drid?: string;
   dcount?: number;
   systemType?: string;
@@ -632,6 +633,7 @@ const messageBoolSettings = [
   "Message_ShowDeletedStatus",
   "FileUpload_Enabled",
   "FileUpload_Enabled_Direct",
+  "E2E_Enable_Encrypt_Files",
   "Message_AllowPinning",
   "Message_AllowStarring",
 ] as const;
@@ -2511,12 +2513,12 @@ export class Client {
   // Keep the receipt with the staged File until the server acknowledges it.
   private readonly pendingFiles = new WeakMap<
     File,
-    { rid: string; tmid?: string; fileId: string; msg: string }
+    { rid: string; tmid?: string; fileId: string; msg?: string }
   >();
 
   private async confirmPostedFile(
     file: File,
-    receipt: { rid: string; tmid?: string; fileId: string; msg: string },
+    receipt: { rid: string; tmid?: string; fileId: string; msg?: string },
     signal?: AbortSignal,
   ) {
     const { rid, tmid, fileId } = receipt;
@@ -2565,51 +2567,95 @@ export class Client {
       description?: string;
       signal?: AbortSignal;
       progress?: (percent: number) => void;
+      encryption?: WorkspaceE2E;
+      valid?: () => boolean;
     } = {},
   ) {
+    const ensure = () => {
+      if (options.signal?.aborted || (options.valid && !options.valid()))
+        throw new RequestError(403, "error.forbidden");
+    };
+    ensure();
     const pending = this.pendingFiles.get(file);
     if (pending && pending.rid === rid && pending.tmid === tmid) {
       const posted = await this.confirmPostedFile(file, pending, options.signal);
-      return { ...posted, recoveredDraft: pending.msg !== msg };
+      ensure();
+      const original =
+        options.encryption && posted.encryptedRaw
+          ? await options.encryption.decryptForRoom(rid, posted.encryptedRaw)
+          : pending.msg;
+      return { ...posted, recoveredDraft: original !== msg };
     }
     const body = new FormData();
     const fileName = (options.name ?? file.name).trim();
     if (!validUploadName(fileName)) {
       throw new RequestError(0, "error.invalidFileName");
     }
-    body.append("file", file, fileName);
+    const sealed = await options.encryption?.prepareFile(
+      rid,
+      file,
+      fileName,
+      options.description?.trim() ?? "",
+    );
+    ensure();
+    if (options.encryption && !sealed) throw new RequestError(403, "error.forbidden");
+    if (sealed) {
+      body.append("file", sealed.file, sealed.file.name);
+      body.append("content", JSON.stringify(sealed.content));
+      options.progress?.(0);
+    } else body.append("file", file, fileName);
     const room = encodeURIComponent(rid);
-    const staged = await this.request<{ file: { _id: string } }>(
+    const staged = await this.request<{ file: { _id: string; url: string } }>(
       "v1/rooms.media/" + room,
       body,
       undefined,
       undefined,
       undefined,
       options.signal,
-      options.progress,
+      // The streaming encoder only sends the binary part, not encrypted metadata.
+      sealed ? undefined : options.progress,
     );
     const fileId = staged.file?._id;
     if (!fileId) throw new RequestError(0, "error.noFileId");
     options.progress?.(100);
     if (options.signal?.aborted) throw new RequestError(0, "error.network");
-    const metadata = {
-      msg,
-      tmid,
-      fileName,
-      description: options.description?.trim() || undefined,
-    };
+    ensure();
+    if (
+      sealed &&
+      (typeof staged.file.url !== "string" ||
+        !imageURL(this.base, staged.file.url)?.startsWith(this.base + "/file-upload/" + fileId + "/"))
+    )
+      throw new RequestError(400, "error.invalidResponse");
+    const metadata = sealed
+      ? await sealed.confirm(fileId, staged.file.url, msg, tmid)
+      : {
+          msg,
+          tmid,
+          fileName,
+          description: options.description?.trim() || undefined,
+        };
+    ensure();
+    if (!metadata || (sealed && !sealed.valid())) throw new RequestError(403, "error.forbidden");
     // Confirmation publishes the message. Do not interrupt a commit in progress.
     try {
       const result = await this.request<{ message: WireMessage }>(
         "v1/rooms.mediaConfirm/" + room + "/" + encodeURIComponent(fileId),
         metadata,
       );
-      if (result.message?.rid === rid && result.message._id && result.message.tmid === tmid)
+      if (
+        result.message?.rid === rid &&
+        result.message._id &&
+        result.message.tmid === tmid &&
+        (!sealed ||
+          (result.message.t === "e2e" &&
+            result.message.u?._id === this.uid &&
+            result.message.file?._id === fileId))
+      )
         return decodeMessage(result.message);
     } catch (error) {
       if (!(error instanceof RequestError) || (error.status >= 400 && error.status < 500)) throw error;
     }
-    const receipt = { rid, tmid, fileId, msg };
+    const receipt = { rid, tmid, fileId, msg: sealed ? undefined : msg };
     this.pendingFiles.set(file, receipt);
     return this.confirmPostedFile(file, receipt, options.signal);
   }

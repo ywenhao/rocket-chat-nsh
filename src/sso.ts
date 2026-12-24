@@ -45,7 +45,10 @@ export function loginPage(base: string, service?: OAuthProvider) {
       : service?.custom && /^[\w-]+$/.test(service.name)
         ? "oauth/" + encodeURIComponent(service.name)
         : "login";
-  return { url: base + "/" + path + "?loginClient=desktop" };
+  return {
+    url: base + "/" + path + "?loginClient=desktop",
+    saml: path.startsWith("_saml/") ? "id-" + nonce : undefined,
+  };
 }
 
 // 9.1 returns the origin only, even on path deployments. Always send the

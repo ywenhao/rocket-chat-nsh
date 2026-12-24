@@ -25,7 +25,8 @@ import {
   type DraftBundle,
   type DraftCursor,
 } from "./drafts";
-import { WorkspaceE2E, wrapRoomKeyForPublicKey } from "./e2e";
+import { maxDownloadBytes } from "./export";
+import { WorkspaceE2E, wrapRoomKeyForPublicKey, type SealedFile } from "./e2e";
 import { exportAccess } from "./export";
 import { logEvent } from "./logger";
 import { allowedUploadType, maxAttachmentBytes } from "./images";
@@ -405,6 +406,8 @@ export class Workspace {
         "access-permissions",
         "send-mail",
         "manage-user-status",
+        "view-logs",
+        "view-livechat-business-hours",
         "view-livechat-manager",
         "manage-livechat-agents",
         "manage-livechat-departments",
@@ -523,7 +526,7 @@ export class Workspace {
     const policy = this.policy();
     return (
       !!room &&
-      !room.encrypted &&
+      (!room.encrypted || (policy.E2E_Enable_Encrypt_Files === true && this.roomE2EReady(room))) &&
       this.uploadLimit() > 0 &&
       policy.FileUpload_Enabled !== false &&
       (room.section !== "direct" || policy.FileUpload_Enabled_Direct !== false)
@@ -533,6 +536,7 @@ export class Workspace {
   private uploadError(file: File, room = this.room()): Notice | null {
     if (!this.uploadsEnabled(room)) return { key: "error.uploadDisabled" };
     if (!file.size) return { key: "error.emptyFile" };
+    if (room?.encrypted && file.size > maxDownloadBytes) return { key: "error.sealedSize" };
     if (file.size > this.uploadLimit()) return { key: "error.tooLarge" };
     const policy = this.policy();
     if (
@@ -777,7 +781,7 @@ export class Workspace {
     const room = this.room();
     if (room?.encrypted) {
       await this.ensureRoomE2EKey(room);
-      if (this.selected() === room.id && this.e2e.hasRoomKey(room.id)) {
+      if (this.selected() === room.id && this.roomE2EReady(room)) {
         this.connection?.select(room.id);
         await this.load();
       }
@@ -792,7 +796,7 @@ export class Workspace {
     const room = this.room();
     if (room?.encrypted) {
       await this.ensureRoomE2EKey(room);
-      if (!this.disposed && this.selected() === room.id && this.e2e.hasRoomKey(room.id)) {
+      if (!this.disposed && this.selected() === room.id && this.roomE2EReady(room)) {
         this.connection?.select(room.id);
         await this.load();
       }
@@ -809,10 +813,22 @@ export class Workspace {
     this.e2e.lock();
     this.roomKeyReady.set(false);
     for (const room of this.rooms()) {
-      if (room.encrypted) this.quotes.delete(room.id);
+      if (room.encrypted) {
+        this.quotes.delete(room.id);
+        this.drafts.delete(room.id);
+        this.cursors.delete(room.id);
+        this.uploadControllers.get(room.id)?.abort();
+        for (const [id, entry] of this.threadDrafts) if (entry.rid === room.id) this.threadDrafts.delete(id);
+      }
     }
     const room = this.room();
     if (room?.encrypted) {
+      this.draft.set(null);
+      this.composerVersion.update((v) => v + 1);
+      this.file.set(null);
+      this.fileName.set("");
+      this.fileCaption.set("");
+      this.extraFiles.set([]);
       ++this.generation;
       ++this.jumpRequest;
       ++this.threadListRequest;
@@ -829,8 +845,18 @@ export class Workspace {
   }
 
   async ensureRoomE2EKey(room: Room): Promise<boolean> {
+    const valid = () =>
+      !this.disposed &&
+      this.rooms().some(
+        (r) =>
+          r.id === room.id &&
+          r.encrypted === room.encrypted &&
+          r.e2eKeyId === room.e2eKeyId &&
+          r.e2eKey === room.e2eKey &&
+          r.suggestedE2EKey === room.suggestedE2EKey,
+      );
     const setReady = (val: boolean) => {
-      if (!this.disposed && this.selected() === room.id) this.roomKeyReady.set(val);
+      if (valid() && this.selected() === room.id) this.roomKeyReady.set(val);
     };
     if (!room.encrypted) {
       setReady(false);
@@ -842,31 +868,46 @@ export class Workspace {
     }
     if (this.e2e.hasRoomKey(room.id, room.e2eKeyId)) {
       setReady(true);
+      void this.shareRoomKeyWithMissingMembers(room.id);
       return true;
     }
+    setReady(false);
     let keyStr = room.e2eKey;
-    if (!keyStr && room.suggestedE2EKey) {
-      await this.client.acceptSuggestedGroupKey(room.id).catch(() => {});
-      if (this.disposed) return false;
-      keyStr = room.suggestedE2EKey;
-    }
+    if (room.e2eKeyId && !keyStr?.startsWith(room.e2eKeyId)) keyStr = undefined;
+    const suggested = !keyStr && room.suggestedE2EKey;
+    if (suggested) keyStr = suggested;
     if (keyStr) {
-      const ok = await this.e2e.importRoomKey(room.id, keyStr, room.oldRoomKeys);
-      setReady(ok);
-      if (ok) void this.shareRoomKeyWithMissingMembers(room.id);
-      return ok;
+      const ok = await this.e2e.importRoomKey(
+        room.id,
+        keyStr,
+        room.oldRoomKeys,
+        room.e2eKeyId,
+        valid,
+        suggested ? () => this.client.acceptSuggestedGroupKey(room.id) : undefined,
+      );
+      if (!ok || !valid() || !this.e2e.hasRoomKey(room.id, room.e2eKeyId)) return false;
+      setReady(true);
+      void this.shareRoomKeyWithMissingMembers(room.id);
+      return true;
     }
     if (!room.e2eKeyId) {
       const created = await this.e2e.prepareRoomKey(room.id);
-      if (!created || this.disposed) return false;
+      if (!created || !valid() || !this.e2e.isReady()) return false;
       try {
+        const current = () =>
+          !this.disposed &&
+          this.e2e.isReady() &&
+          this.rooms().some(
+            (r) => r.id === room.id && r.encrypted && (!r.e2eKeyId || r.e2eKeyId === created.keyId),
+          );
         await this.client.setRoomKeyID(room.id, created.keyId);
+        if (!current()) return false;
         await this.client.updateGroupKey(room.id, this.me.id, created.myWrappedKey);
-        if (this.disposed || !this.e2e.isReady()) return false;
+        if (!current()) return false;
         created.commit();
         if (!this.e2e.hasRoomKey(room.id, created.keyId)) return false;
         this.patchRoom(room.id, { e2eKeyId: created.keyId, e2eKey: created.myWrappedKey });
-        setReady(true);
+        if (this.selected() === room.id) this.roomKeyReady.set(true);
         void this.shareRoomKeyWithMissingMembers(room.id);
         return true;
       } catch {
@@ -878,9 +919,16 @@ export class Workspace {
     return false;
   }
 
-  private async shareRoomKeyWithMissingMembers(rid: string) {
+  async shareRoomKeyWithMissingMembers(rid: string) {
     const exported = this.e2e.roomKeyExport(rid);
-    if (!exported || this.disposed) return;
+    const allowed = () =>
+      !this.disposed &&
+      !this.accessChanging() &&
+      this.status() !== "expired" &&
+      this.rooms().some(
+        (r) => r.id === rid && r.encrypted && (!r.e2eKeyId || r.e2eKeyId === exported?.keyId),
+      );
+    if (!exported || !allowed()) return;
     const users = await this.client.getUsersOfRoomWithoutKey(rid).catch(() => []);
     if (!users.length || this.disposed) return;
     const list: { _id: string; key: string }[] = [];
@@ -892,7 +940,7 @@ export class Workspace {
         // skip invalid user key
       }
     }
-    if (list.length && !this.disposed && this.e2e.hasRoomKey(rid, exported.keyId)) {
+    if (list.length && allowed() && this.e2e.hasRoomKey(rid, exported.keyId)) {
       await this.client.provideUsersSuggestedGroupKeys({ [rid]: list }).catch(() => {});
     }
   }
@@ -902,9 +950,10 @@ export class Workspace {
     return Promise.all(
       messages.map(async (m) => {
         if (!m.encryptedRaw) return m;
-        const plain = await this.e2e.decryptForRoom(rid, m.encryptedRaw);
-        if (plain === null) return m;
-        return { ...m, text: plain, placeholder: undefined, decrypted: true };
+        if (m.rid !== rid) return m;
+        const plain = await this.e2e.openMessage(rid, m.encryptedRaw, this.client.base);
+        if (plain === null || !this.e2e.hasRoomKey(rid) || (!plain.text && !plain.sealed)) return m;
+        return { ...m, ...plain, placeholder: undefined, decrypted: true };
       }),
     );
   }
@@ -918,7 +967,32 @@ export class Workspace {
   }
 
   private roomE2EReady(room = this.room()) {
-    return Boolean(room?.encrypted && this.roomKeyReady() && this.e2e.hasRoomKey(room.id));
+    return Boolean(room?.encrypted && this.roomKeyReady() && this.e2e.hasRoomKey(room.id, room.e2eKeyId));
+  }
+
+  canOpenSealed(rid: string, file: SealedFile) {
+    return (
+      !this.disposed &&
+      !this.accessChanging() &&
+      this.status() !== "expired" &&
+      this.selected() === rid &&
+      this.roomE2EReady() &&
+      this.e2e.canOpenFile(rid, file)
+    );
+  }
+  async downloadSealed(rid: string, file: SealedFile, signal: AbortSignal, limit = maxDownloadBytes) {
+    if (!this.canOpenSealed(rid, file)) throw new RequestError(403, "error.forbidden");
+    if ((file.size ?? 0) > limit)
+      throw new RequestError(0, limit < maxDownloadBytes ? "error.previewLimit" : "error.downloadSize");
+    const cipher = await this.client.downloadFile(file.url, signal, undefined, limit);
+    signal.throwIfAborted();
+    const plain = await this.e2e.openFile(rid, file, cipher);
+    if (!plain) throw new RequestError(0, "error.fileIntegrity");
+    if (signal.aborted || !this.canOpenSealed(rid, file)) {
+      plain.fill(0);
+      throw new RequestError(403, "error.forbidden");
+    }
+    return plain;
   }
 
   exportAccess() {
@@ -1650,9 +1724,12 @@ export class Workspace {
         if (m.edited) workspace.hooks?.onDismissNotifications?.(workspace, m.rid, new Set([m.id]));
         const room = workspace.room();
         if (room?.encrypted) {
-          if (!workspace.e2e.hasRoomKey(room.id)) return;
+          if (!workspace.roomE2EReady() || m.rid !== room.id) return;
+          if (m.systemType === "ui" || m.systemType === "uj")
+            void workspace.shareRoomKeyWithMissingMembers(room.id);
           void workspace.decryptBatch(room.id, [m]).then((list) => {
-            if (!workspace.disposed && workspace.selected() === room.id) workspace.receive(list);
+            if (!workspace.disposed && workspace.roomE2EReady() && workspace.selected() === room.id)
+              workspace.receive(list);
           });
           return;
         }
@@ -1668,9 +1745,14 @@ export class Workspace {
         if (m.edited) workspace.hooks?.onDismissNotifications?.(workspace, m.rid, new Set([m.id]));
         const room = workspace.room();
         if (room?.encrypted) {
-          if (!workspace.e2e.hasRoomKey(room.id)) return;
+          if (!workspace.roomE2EReady() || m.rid !== room.id) return;
           void workspace.decryptBatch(room.id, [m]).then((list) => {
-            if (!workspace.disposed && workspace.selected() === room.id && list[0]) {
+            if (
+              !workspace.disposed &&
+              workspace.roomE2EReady() &&
+              workspace.selected() === room.id &&
+              list[0]
+            ) {
               workspace.receiveThreadReply(list[0]);
             }
           });
@@ -1976,7 +2058,7 @@ export class Workspace {
       this.disposed ||
       this.cachedOffline() ||
       this.status() === "expired" ||
-      (room.encrypted && !this.e2e.hasRoomKey(room.id)) ||
+      (room.encrypted && !this.roomE2EReady(room)) ||
       this.loading() ||
       this.error() ||
       !hasRoomUnread(room) ||
@@ -2272,6 +2354,23 @@ export class Workspace {
       for (const old of previousRooms) {
         const next = roomIds.get(old.id);
         if (!next) this.purgeRoomLocalState(old.id);
+        else if (
+          old.encrypted &&
+          next.encrypted &&
+          ((old.e2eKeyId && old.e2eKeyId !== next.e2eKeyId) || (old.e2eKey && !next.e2eKey))
+        ) {
+          this.e2e.forgetRoom(old.id);
+          this.uploadControllers.get(old.id)?.abort();
+          if (old.id === this.selected()) {
+            ++this.generation;
+            this.roomKeyReady.set(false);
+            this.closeThread();
+            this.threadList.set([]);
+            this.items.set([]);
+            this.cancelQuote();
+            this.loading.set(false);
+          }
+        }
         if (!next || next.muted || next.desktopNotifications === "nothing") {
           this.hooks?.onDismissNotifications?.(this, old.id);
         } else if (hasRoomUnread(old) && !hasRoomUnread(next)) {
@@ -2389,7 +2488,7 @@ export class Workspace {
       return this.loadLocal(room.id, older);
     if (!room || this.disposed || this.deferredHistory || this.status() === "expired" || this.cachedOffline())
       return;
-    if (room.encrypted && !this.e2e.hasRoomKey(room.id)) return;
+    if (room.encrypted && !this.roomE2EReady(room)) return;
     const cursor = older ? this.previous() : "";
     if (older && (!cursor || this.loading())) return;
     const generation = ++this.generation;
@@ -2590,6 +2689,7 @@ export class Workspace {
   }
 
   private purgeRoomLocalState(rid: string) {
+    this.e2e.forgetRoom(rid);
     if (rid === this.selected()) {
       this.editing.set(null);
       this.quoting.set(null);
@@ -3365,6 +3465,20 @@ export class Workspace {
     }
   }
 
+  private validUpload(room: Room, file: File) {
+    const current = this.rooms().find((r) => r.id === room.id);
+    return (
+      !this.disposed &&
+      this.status() !== "expired" &&
+      !this.accessChanging() &&
+      !!current &&
+      current.encrypted === room.encrypted &&
+      (!room.encrypted || (current.e2eKeyId === room.e2eKeyId && this.selected() === room.id)) &&
+      canPostInRoom(this.me, current, this.permissions(), this.roomE2EReady(current)) &&
+      !this.uploadError(file, current)
+    );
+  }
+
   async uploadThreadFile(root: Message, file: File, description = "") {
     const room = this.room();
     if (
@@ -3372,7 +3486,6 @@ export class Workspace {
       !room ||
       root.rid !== room.id ||
       this.collisions().has("thread:" + root.id) ||
-      room.encrypted ||
       !this.canPost() ||
       this.pendingThreads.has(root.id)
     )
@@ -3388,7 +3501,9 @@ export class Workspace {
     this.threadSending.set(true);
     this.error.set(null);
     try {
-      const message = await this.client.upload(rid, file, description.trim(), tmid, {
+      const upload = await this.client.upload(rid, file, description.trim(), tmid, {
+        encryption: room.encrypted ? this.e2e : undefined,
+        valid: () => this.validUpload(room, file),
         progress: (percent) => {
           if (!this.disposed && this.activeThread()?.id === tmid) this.threadProgress.set({ tmid, percent });
         },
@@ -3396,7 +3511,13 @@ export class Workspace {
       if (this.disposed || this.status() === "expired") return false;
       if (description.trim() && this.threadDraft(tmid).trim() === description.trim())
         this.setThreadDraft(tmid, "");
-      if (this.selected() !== rid || this.room()?.encrypted) return false;
+      const message = room.encrypted ? (await this.decryptBatch(rid, [upload]))[0] : upload;
+      if (
+        this.selected() !== rid ||
+        this.room()?.encrypted !== room.encrypted ||
+        (room.encrypted && !this.roomE2EReady())
+      )
+        return false;
       if (this.removed.has(tmid)) return true;
       const latest = this.currentRoot(root);
       let nextCount = Math.max((root.tcount ?? 0) + 1, latest.tcount ?? 0);
@@ -3956,12 +4077,8 @@ export class Workspace {
       return;
     }
     const quoted = editing ? null : this.quoting();
-    // Never upload unencrypted attachments in E2EE rooms.
-    if (room.encrypted && (file || extras.length)) {
-      this.file.set(null);
-      this.fileCaption.set("");
-      this.extraFiles.set([]);
-      this.error.set({ key: "error.forbidden", room: room.name });
+    if ((file || extras.length) && !this.uploadsEnabled(room)) {
+      this.error.set({ key: "error.uploadDisabled", room: room.name });
       return;
     }
     const command =
@@ -4013,7 +4130,11 @@ export class Workspace {
         for (const [index, entry] of queue.entries()) {
           if (controller.signal.aborted) return;
           const target = this.rooms().find((r) => r.id === rid);
-          if (!canPostInRoom(this.me, target, this.permissions()))
+          if (
+            !target ||
+            target.encrypted !== room.encrypted ||
+            !canPostInRoom(this.me, target, this.permissions(), this.roomE2EReady(target))
+          )
             throw new RequestError(403, "error.forbidden");
           const restriction = this.uploadError(entry.file, target);
           if (restriction) {
@@ -4024,6 +4145,8 @@ export class Workspace {
           const usesDraft = index === 0;
           const uploaded = await this.client.upload(rid, entry.file, usesDraft ? wireText : "", undefined, {
             name: entry.name,
+            encryption: room.encrypted ? this.e2e : undefined,
+            valid: () => this.validUpload(room, entry.file),
             description: entry.caption,
             signal: controller.signal,
             progress: (percent) => {
@@ -4036,7 +4159,14 @@ export class Workspace {
           if (this.disposed || this.status() === "expired") return;
           // The first successful upload already consumed its caption, even if a later file fails.
           if (usesDraft && !("recoveredDraft" in uploaded && uploaded.recoveredDraft)) clearDraft = true;
-          if (rid === this.selected()) this.receive([uploaded]);
+          const posted = room.encrypted ? await this.decryptBatch(rid, [uploaded]) : [uploaded];
+          if (
+            rid === this.selected() &&
+            !controller.signal.aborted &&
+            this.room()?.encrypted === room.encrypted &&
+            (!room.encrypted || this.roomE2EReady())
+          )
+            this.receive(posted);
           if (entry.extraId) this.removeStagedFile(entry.extraId);
           else if (file && file === this.file()) {
             this.file.set(null);
@@ -4046,13 +4176,20 @@ export class Workspace {
         return;
       } else if (room.encrypted) {
         const encrypted = await this.e2e.encryptForRoom(rid, wireText);
-        if (!encrypted) throw new RequestError(0, "error.forbidden");
+        if (!encrypted || this.selected() !== rid || !this.canPost() || !this.roomE2EReady())
+          throw new RequestError(0, "error.forbidden");
         const sent = await this.client.sendEncrypted(rid, id, encrypted);
         message = { ...sent, text: wireText, placeholder: undefined, decrypted: true };
       } else if (editing) message = await this.client.edit(rid, id, text);
       else message = await this.client.send(rid, id, wireText);
       if (this.disposed || this.status() === "expired") return;
-      if (message && rid === this.selected()) this.receive([message]);
+      if (
+        message &&
+        rid === this.selected() &&
+        this.room()?.encrypted === room.encrypted &&
+        (!room.encrypted || this.roomE2EReady())
+      )
+        this.receive([message]);
       clearDraft = true;
     } catch (e) {
       if (this.disposed || this.status() === "expired") return;
@@ -4142,7 +4279,7 @@ export class Workspace {
     clearTimeout(this.draftTimer);
     clearTimeout(this.readingTimer);
     this.clearThreadTyping();
-    this.e2e.lock();
+    this.lockE2E();
     this.avatarFetched.clear();
     this.avatarOrder.length = 0;
     this.avatars.set({});

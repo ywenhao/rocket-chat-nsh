@@ -4028,10 +4028,29 @@ test("unlocks E2EE rooms, decrypts real rc.v2.aes-sha2 messages, encrypts sends 
   const wrappedRoomKey = await wrapRoomKeyForPublicKey(publicKey, roomSession.keyId, roomSession.jwkString);
   const cipherMsg = await encryptE2EContent(roomSession.key, roomSession.keyId, "Top secret UI message");
   const sentPayloads: Record<string, unknown>[] = [];
-
+  let receipt = "";
   const app = await desktop({
     network: {
       ...routes,
+      [v1 + "settings.public?*"]: { body: { settings: [{ _id: "E2E_Enable_Encrypt_Files", value: true }] } },
+      ["POST " + v1 + "rooms.media/two"]: {
+        body: { file: { _id: "protected", url: "/file-upload/protected/opaque" } },
+      },
+      ["POST " + v1 + "rooms.mediaConfirm/two/protected"]: (req) => {
+        receipt = req.body!;
+        return {
+          body: {
+            message: {
+              ...JSON.parse(receipt),
+              _id: "protected-msg",
+              rid: "two",
+              file: { _id: "protected" },
+              ts: 500,
+              u: user,
+            },
+          },
+        };
+      },
       [v1 + "rooms.get"]: {
         body: {
           update: [
@@ -4091,6 +4110,26 @@ test("unlocks E2EE rooms, decrypts real rc.v2.aes-sha2 messages, encrypts sends 
   expect(JSON.stringify(sentPayloads[0])).not.toContain("Encrypted reply 42");
   await app.waitFor("text:Encrypted reply 42");
 
+  app.onPick(() => [{ name: "confidential.png", type: "image/png", data: new Uint8Array(70000).fill(97) }]);
+  await app.press("id:attach");
+  await app.waitFor("id:clear-attachment");
+  await app.type("id:attachment-caption", "image description");
+  await app.type("id:composer", "attachment caption");
+  await app.press("id:send");
+  await app.waitFor("id:sealed-protected");
+  expect(app.texts()).toContain("attachment caption");
+  expect(app.texts()).toContain("image description");
+  expect(app.shows("id:sealed-preview-protected")).toBe(true);
+  const posted = JSON.parse(receipt);
+  expect(posted.t).toBe("e2e");
+  expect(posted.msg).toBe("");
+  expect(posted.fileContent.algorithm).toBe("rc.v2.aes-sha2");
+  const network = JSON.stringify(app.requests().filter((r) => r.url.includes("rooms.media")));
+  for (const text of ["confidential.png", "image description", "attachment caption", "aaaaaaaaaaaa"]) {
+    expect(network).not.toContain(text);
+    expect(JSON.stringify(app.storage())).not.toContain(text);
+  }
+
   // Locking E2EE in Security tab wipes memory keys and restores locked banner
   await app.press("id:account");
   await app.press("id:profile");
@@ -4100,6 +4139,8 @@ test("unlocks E2EE rooms, decrypts real rc.v2.aes-sha2 messages, encrypts sends 
   await app.press("id:security-e2e-lock");
   await app.press("id:settings-close");
   await app.waitFor("id:e2e-open-dialog");
+  expect(app.shows("id:sealed-protected")).toBe(false);
+  expect(app.texts().join(" ")).not.toContain("confidential.png");
 });
 
 test("routes known deep links directly and prompts confirmation for unknown hosts", async () => {
@@ -6728,7 +6769,9 @@ test("batch quotes and forwards follow the timeline and retry only failed destin
   expect(sent[1]._id).not.toBe(sent[2]._id);
 });
 
-test("restored accounts load history on first activation and maintain keyboard workspace navigation", async () => {
+// NSH 0.11's headless driver delivers raw View.onKeyDown events only for the
+// Linux platform. Exercise raw keys there and the keymap on every host.
+async function restoredWorkspaceNavigation(rawKeys: boolean) {
   const sessions = ["a", "b", "c"].map((uid) => ({
     uid,
     username: uid,
@@ -6738,6 +6781,7 @@ test("restored accounts load history on first activation and maintain keyboard w
   }));
   const fetched: string[] = [];
   const app = await desktop({
+    platform: rawKeys ? "linux" : hostPlatform,
     storage: { sessions: JSON.stringify({ sessions, active: sessions[1].base + "|b" }) },
     network: {
       ...routes,
@@ -6757,11 +6801,11 @@ test("restored accounts load history on first activation and maintain keyboard w
   await app.waitFor("text:owner b");
   expect(fetched).toEqual(["b"]);
   await app.press("id:tab-b");
-  await app.keyboard.press("ArrowRight");
+  await app.keyboard.press(rawKeys ? "ArrowRight" : "ctrl+tab");
   await app.waitFor("text:owner c");
-  await app.keyboard.press("Home");
+  await app.keyboard.press(rawKeys ? "Home" : "ctrl+tab");
   await app.waitFor("text:owner a");
-  await app.keyboard.press("ArrowLeft");
+  await app.keyboard.press(rawKeys ? "ArrowLeft" : "ctrl+shift+tab");
   await app.waitFor("text:owner c");
   expect(fetched).toEqual(["b", "c", "a"]);
   await app.drag("id:tab-c", "id:tab-a", { hold: 650 });
@@ -6770,7 +6814,11 @@ test("restored accounts load history on first activation and maintain keyboard w
   await app.press("id:logout");
   await app.waitUntil(() => !app.shows("id:tab-c"));
   expect(app.shows("id:tab-b")).toBe(true);
-});
+}
+test("restored accounts load history on first activation and maintain keyboard workspace navigation", () =>
+  restoredWorkspaceNavigation(false));
+test("restored accounts navigate focusable tabs with arrows and Home", () =>
+  restoredWorkspaceNavigation(true));
 
 test("an upload with a lost receipt is reconciled by file ID without sending a second attachment", async () => {
   let probes = 0;
@@ -8675,6 +8723,7 @@ test("phone links persist a workspace choice and drop a removed account", async 
 test("phone links reject reserved shortcuts and diagnose unavailable system registrations", async () => {
   const keys: string[] = [];
   const app = await signedIn({
+    platform: "linux", // Raw shortcut recording needs the headless Linux keyboard driver.
     clock: {},
     modules: {
       "nsh/desktop": {
@@ -8843,6 +8892,7 @@ test("PDF preview keeps Save As available without Poppler and enforces the confi
 test("phone shortcuts release the registered binding on clear and disable", async () => {
   const released: string[] = [];
   const app = await signedIn({
+    platform: "linux", // View.onKeyDown is simulated here. Registration is verified separately.
     clock: {},
     storage: { "phonePreferences:v1": JSON.stringify({ enabled: true, shortcut: "mod+shift+j" }) },
     modules: {
@@ -8942,7 +8992,10 @@ test("enterprise login cancels SAML callbacks and keeps CAS separate from OAuth"
   await app.waitFor("id:sso-saml");
   await app.press("id:sso-saml");
   expect(app.openedUrls()[0]).toContain("/tenant/_saml/authorize/staff/id-");
-  const result = "rocketchat://auth?type=saml&host=chat.example.org&credentialToken=id-test";
+  const callback = (url: string) =>
+    "rocketchat://auth?type=saml&host=chat.example.org&credentialToken=" +
+    new URL(url).pathname.split("/").pop();
+  const result = callback(app.openedUrls()[0]);
   await app.press("id:sso-cancel");
   await app.openWithUrl(result);
   expect(sent).toHaveLength(0);
@@ -8956,8 +9009,11 @@ test("enterprise login cancels SAML callbacks and keeps CAS separate from OAuth"
   await app.press("id:sso-cancel");
   await app.press("id:sso-saml");
   await app.openWithUrl(result);
+  expect(sent).toHaveLength(1);
+  const current = callback(app.openedUrls()[2]);
+  await app.openWithUrl(current);
   await app.waitFor("id:sso-account");
-  expect(sent[1]).toEqual({ saml: true, credentialToken: "id-test" });
+  expect(sent[1]).toEqual({ saml: true, credentialToken: current.split("credentialToken=")[1] });
   await app.press("id:sso-continue");
   await app.waitFor("text:Welcome");
 });
@@ -9587,4 +9643,199 @@ test("desktop extensions ask before an official support lookup and reject unsign
   expect(requests()[0].url).toBe(official + "?domain=chat.example.org&uniqueId=workspace-id&source=desktop");
   expect(JSON.stringify(requests()[0])).not.toContain("fixture-only");
   expect(app.storage()["server-support:v1:https://chat.example.org/tenant"]).toBe(undefined);
+});
+
+test("phone shortcuts use the host keymap and release a saved shortcut when disabled", async () => {
+  const actions: string[] = [];
+  const app = await signedIn({
+    storage: { "phonePreferences:v1": JSON.stringify({ enabled: true, shortcut: "mod+shift+j" }) },
+    modules: {
+      "nsh/desktop": {
+        "GlobalShortcut.register": (key: string) => {
+          actions.push("bind " + key);
+          return true;
+        },
+        "GlobalShortcut.unregister": (key: string) => {
+          actions.push("release " + key);
+        },
+      },
+    },
+  });
+  await preferences(app);
+  await app.type("id:settings-search", "电话");
+  await app.waitFor("text:" + zh.phone.registered);
+  await app.press("id:phone-enable");
+  expect(actions).toEqual(["bind mod+shift+j", "release mod+shift+j"]);
+  expect(app.openedUrls()).toEqual([]);
+});
+
+test("business hours validate local times, preserve closed days and detect concurrent changes", async () => {
+  let revision = 1,
+    zone = "UTC",
+    saves = 0;
+  let hours = [{ day: "Monday", open: true, start: "08:00", finish: "17:00" }];
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "me"]: { body: { ...user, roles: ["manager"] } },
+      [v1 + "permissions.listAll"]: {
+        body: {
+          update: ["view-livechat-manager", "view-livechat-business-hours"].map((_id) => ({
+            _id,
+            roles: ["manager"],
+          })),
+        },
+      },
+      [v1 + "livechat/business-hour?*"]: () => ({
+        body: {
+          businessHour: {
+            _id: "default",
+            _updatedAt: String(revision),
+            type: "default",
+            active: true,
+            name: "",
+            timezone: { name: zone },
+            workHours: hours.map((d) => ({ ...d, start: { time: d.start }, finish: { time: d.finish } })),
+          },
+        },
+      }),
+      ["POST " + v1 + "livechat/business-hours.save"]: (req) => {
+        const data = JSON.parse(req.body!);
+        hours = data.workHours;
+        zone = data.timezoneName;
+        revision++;
+        saves++;
+        return { body: { success: true } };
+      },
+    },
+  });
+  await preferences(app);
+  await app.press("id:settings-admin");
+  await app.press("id:admin-service");
+  await app.press("id:service-hours");
+  await app.waitFor("id:hours-zone");
+  await app.clear("id:hours-zone");
+  await app.type("id:hours-zone", "Asia/Shanghai");
+  await app.clear("id:start-Monday");
+  await app.type("id:start-Monday", "17:00");
+  expect(app.enabled("id:hours-save")).toBe(false);
+  await app.clear("id:start-Monday");
+  await app.type("id:start-Monday", "09:15");
+  await app.press("id:hours-save");
+  await app.waitFor("text:" + zh.admin.hoursSaved);
+  expect(zone).toBe("Asia/Shanghai");
+  expect(hours).toHaveLength(7);
+  expect(hours[1].open).toBe(false);
+  revision++;
+  await app.press("id:hours-Tuesday");
+  await app.press("id:hours-save");
+  await app.waitFor("text:" + zh.error.hoursChanged);
+  expect(saves).toBe(1);
+});
+test("server log polling hides credentials, stops on missing routes and respects view-logs", async () => {
+  let reads = 0;
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "me"]: { body: { ...user, roles: ["reader"] } },
+      [v1 + "permissions.listAll"]: { body: { update: [{ _id: "view-logs", roles: ["reader"] }] } },
+      [v1 + "stdout.queue"]: () =>
+        ++reads <= 3
+          ? {
+              body: {
+                queue: [
+                  {
+                    ts: "2025-10-01T00:00:00Z",
+                    string: "hello server " + reads + " X-Auth-Token: private-value",
+                  },
+                ],
+              },
+            }
+          : { status: 404, body: { success: false } },
+    },
+  });
+  await preferences(app);
+  await app.press("id:settings-admin");
+  await app.press("id:admin-logs");
+  await app.waitUntil(() => app.texts().some((s) => s.includes("hello server")));
+  expect(app.texts().join(" ")).not.toContain("private-value");
+  expect(app.shows("id:admin-service")).toBe(false);
+  await app.press("id:server-log-follow");
+  await app.waitUntil(() => app.texts().some((s) => s.includes("hello server 2")));
+  await app.clock!.runFor(5100);
+  await app.waitUntil(() => app.texts().some((s) => s.includes("hello server 3")));
+  await app.clock!.runFor(5100);
+  await app.waitFor("text:" + zh.admin.logsMissing);
+  expect(app.shows("id:server-log-follow")).toBe(false);
+  expect(app.texts().join(" ")).not.toContain("hello server");
+  await app.clock!.runFor(12000);
+  expect(reads).toBe(4);
+});
+
+test("cancelled SAML challenges cannot resume after retry, second factor, logout or account change", async () => {
+  let count = 0;
+  let who = user;
+  const app = await desktop({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "settings.oauth"]: {
+        body: { services: [{ service: "saml", clientConfig: { provider: "staff" } }] },
+      },
+      ["POST " + v1 + "login"]: (req) => {
+        count++;
+        const body = JSON.parse(req.body!);
+        if (!body.totp) return { status: 401, body: { error: "totp-required", details: { method: "totp" } } };
+        return { body: { data: { userId: who._id, authToken: "test-session-" + count } } };
+      },
+      [v1 + "me"]: () => ({ body: who }),
+    },
+  });
+  async function start() {
+    await app.waitFor("id:server");
+    await app.clear("id:server");
+    await app.type("id:server", "https://chat.example.org/tenant");
+    await app.press("id:check-sso");
+    await app.waitFor("id:sso-saml");
+  }
+  async function callback() {
+    await app.press("id:sso-saml");
+    return (
+      "rocketchat://auth?type=saml&host=chat.example.org&credentialToken=" +
+      new URL(app.openedUrls().at(-1)!).pathname.split("/").pop()
+    );
+  }
+  async function complete(url: string) {
+    await app.openWithUrl(url);
+    await app.waitFor("id:sso-code");
+    await app.type("id:sso-code", "fixture-factor");
+    await app.press("id:sso-verify");
+    await app.waitFor("id:sso-account");
+    await app.press("id:sso-continue");
+    await app.waitFor("id:composer");
+  }
+  await start();
+  const cancelled = await callback();
+  await app.openWithUrl(cancelled);
+  await app.waitFor("id:sso-code");
+  await app.press("id:sso-cancel");
+  const again = await callback();
+  await app.openWithUrl(cancelled);
+  expect(count).toBe(1);
+  await complete(again);
+  expect(count).toBe(3);
+  await app.press("id:account");
+  await app.press("id:logout");
+  who = { ...user, _id: "second", username: "other" };
+  await start();
+  const last = await callback();
+  await app.openWithUrl(again);
+  await app.openWithUrl(cancelled);
+  expect(count).toBe(3);
+  await complete(last);
+  expect(count).toBe(5);
+  expect(JSON.stringify(app.storage())).not.toContain("fixture-factor");
+  expect(JSON.stringify(app.storage())).not.toContain("credentialToken");
 });
