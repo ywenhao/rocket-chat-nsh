@@ -52,6 +52,7 @@ import {
   catchupNotification,
   decodeDeletion,
   mergeMessages,
+  removedMessage,
   quoteLink,
   reason,
   RequestError,
@@ -313,33 +314,8 @@ export class Workspace {
   private manuallyUnreadRoomId = "";
   private disposed = false;
   private pending = new Set<string>();
-  private backRooms: string[] = [];
-  private forwardRooms: string[] = [];
-  readonly canGoBack = signal(false);
-  readonly canGoForward = signal(false);
-  private updateHistory() {
-    const valid = new Set(this.rooms().map((r) => r.id));
-    this.backRooms = this.backRooms.filter((id) => valid.has(id)).slice(-50);
-    this.forwardRooms = this.forwardRooms.filter((id) => valid.has(id)).slice(-50);
-    this.canGoBack.set(this.backRooms.some((id) => id !== this.selected()));
-    this.canGoForward.set(this.forwardRooms.some((id) => id !== this.selected()));
-  }
-  navigateHistory(direction: -1 | 1) {
-    if (this.disposed || this.status() === "expired") return;
-    this.updateHistory();
-    const from = direction < 0 ? this.backRooms : this.forwardRooms;
-    const to = direction < 0 ? this.forwardRooms : this.backRooms;
-    while (from.length) {
-      const id = from.pop()!;
-      if (id === this.selected()) continue;
-      if (this.selected()) to.push(this.selected());
-      this.select(id, true, false);
-      break;
-    }
-    this.updateHistory();
-  }
   private lastHistory = 0;
-  private removed = new Set<string>();
+  private removed = new Map<string, "hidden" | "notice">();
   private removedFiles = new Set<string>();
   private verifyingSession = false;
   private accessTimer?: number;
@@ -1719,8 +1695,8 @@ export class Workspace {
         });
       },
       message: (m) => {
-        if (workspace.disposed || workspace.removed.has(m.id)) return;
-        if (m.systemType === "rm") return workspace.receiveDeletions([m.id], true);
+        if (workspace.disposed || !workspace.acceptsMessage(m)) return;
+        if (m.systemType === "rm") return workspace.receiveRemovals([m]);
         if (m.edited) workspace.hooks?.onDismissNotifications?.(workspace, m.rid, new Set([m.id]));
         const room = workspace.room();
         if (room?.encrypted) {
@@ -1740,8 +1716,8 @@ export class Workspace {
       },
       deletedBatch: (deletion) => workspace.applyDeletion(deletion),
       threadMessage: (m) => {
-        if (workspace.disposed || workspace.removed.has(m.id)) return;
-        if (m.systemType === "rm") return workspace.receiveDeletions([m.id], true);
+        if (workspace.disposed || !workspace.acceptsMessage(m)) return;
+        if (m.systemType === "rm") return workspace.receiveRemovals([m]);
         if (m.edited) workspace.hooks?.onDismissNotifications?.(workspace, m.rid, new Set([m.id]));
         const room = workspace.room();
         if (room?.encrypted) {
@@ -1939,8 +1915,16 @@ export class Workspace {
       this.peerIdToUsername.set(uid, account);
       if (name) this.knownNames.set(account, name);
     }
-    const update = (m: Message): Message =>
-      m.uid === uid ? { ...m, author: name || account || m.author, username: account || m.username } : m;
+    const update = (m: Message): Message => {
+      const next =
+        m.uid === uid ? { ...m, author: name || account || m.author, username: account || m.username } : m;
+      const actor = m.removedBy;
+      if (actor?.uid !== uid) return next;
+      return {
+        ...next,
+        removedBy: { uid, author: name || account || actor.author, username: account || actor.username },
+      };
+    };
     batch(() => {
       this.items.update((items) => items.map(update));
       this.threadItems.update((items) => items.map(update));
@@ -2072,19 +2056,27 @@ export class Workspace {
     this.rooms.update((rooms) => rooms.map((room) => (room.id === id ? { ...room, ...patch } : room)));
   }
 
+  private acceptsMessage(m: Message) {
+    if (m.rid !== this.selected()) return false;
+    // A full notice can follow an ID-only bulk event, but must never undo a hidden deletion.
+    const removal = this.removed.get(m.id);
+    return !removal || (removal === "notice" && m.systemType === "rm");
+  }
+
   private receive(messages: Message[]) {
     const room = this.room();
     if (!room || this.disposed || this.status() === "expired" || (room.encrypted && !this.roomE2EReady(room)))
       return;
     const id = this.selected();
-    const recalled = messages.filter((m) => m.rid === id && m.systemType === "rm" && !this.removed.has(m.id));
     const accepted = messages
-      .filter((m) => m.rid === id && !this.removed.has(m.id))
+      .filter((m) => this.acceptsMessage(m))
       .map((m) => (this.removedFiles.has(m.id) ? withoutAttachments(m) : m));
     if (!accepted.length) return;
+    const recalled = accepted.filter((m) => m.systemType === "rm" && !this.removed.has(m.id));
     const merged = mergeMessages(this.items(), accepted, id);
     if (!room.encrypted && !this.cachePaused && !this.cachedOffline())
       for (const m of accepted) {
+        if (m.systemType === "rm") continue;
         const key = JSON.stringify([id, m.id]);
         if (!this.archiveChanges.has(key) || this.archiveChanges.get(key)!.updated <= m.updated)
           this.archiveChanges.set(key, m);
@@ -2099,11 +2091,7 @@ export class Workspace {
         if (this.quoting()) this.quoting.set(next[0]);
       }
     }
-    if (recalled.length)
-      this.receiveDeletions(
-        recalled.map((message) => message.id),
-        true,
-      );
+    if (recalled.length) this.receiveRemovals(recalled);
     const currentThread = this.activeThread();
     if (currentThread && accepted.some((m) => m.id === currentThread.id)) {
       const updatedRoot = merged.find((m) => m.id === currentThread.id);
@@ -2119,12 +2107,19 @@ export class Workspace {
     }
   }
 
-  private receiveDeletions(ids: string[], showDeletedStatus = false) {
-    const deletion = decodeDeletion(this.selected(), { ids, showDeletedStatus });
+  private receiveDeletions(ids: string[]) {
+    const deletion = decodeDeletion(this.selected(), { ids });
     if (deletion) this.applyDeletion(deletion);
   }
 
-  applyDeletion(deletion: MessageDeletion) {
+  private receiveRemovals(messages: Message[]) {
+    const rid = this.selected();
+    const notices = new Map(messages.filter((m) => m.rid === rid).map((m) => [m.id, m]));
+    const deletion = decodeDeletion(rid, { ids: [...notices.keys()], showDeletedStatus: true });
+    if (deletion) this.applyDeletion(deletion, notices);
+  }
+
+  applyDeletion(deletion: MessageDeletion, notices?: ReadonlyMap<string, Message>) {
     if (this.disposed || deletion.rid !== this.selected()) return;
     const { matches, rid, filesOnly, showDeletedStatus } = deletion;
     const affected = new Set<string>();
@@ -2142,20 +2137,8 @@ export class Workspace {
           this.removedFiles.add(m.id);
           next.push(withoutAttachments(m));
         } else if (showDeletedStatus) {
-          next.push({
-            id: m.id,
-            rid,
-            author: m.author,
-            uid: m.uid,
-            time: m.time,
-            updated: m.updated,
-            tmid: m.tmid,
-            tcount: m.tcount,
-            tlm: m.tlm,
-            text: "",
-            placeholder: "message.system",
-            systemType: "rm",
-          });
+          const notice = notices?.get(m.id);
+          next.push(removedMessage(m, notice?.removedBy ?? m.removedBy));
         }
       }
       return next;
@@ -2202,9 +2185,10 @@ export class Workspace {
       if (filesOnly) {
         for (const id of deletion.ids ?? []) if (!untouched.has(id)) this.removedFiles.add(id);
       } else {
-        for (const id of affected) this.removed.add(id);
+        const status = showDeletedStatus ? "notice" : "hidden";
+        for (const id of affected) this.removed.set(id, status);
         for (const id of deletion.ids ?? []) {
-          if (!untouched.has(id)) this.removed.add(id);
+          if (!untouched.has(id)) this.removed.set(id, status);
         }
       }
       this.lastDeletion.set(deletion);
@@ -2218,16 +2202,12 @@ export class Workspace {
     this.scheduleCacheSave();
   }
 
-  select(id: string, notifySession = true, record = true) {
+  select(id: string, notifySession = true) {
     if (this.disposed || this.status() === "expired" || (id && !this.rooms().some((r) => r.id === id)))
       return;
     const old = this.selected();
     if (old === id) return;
     this.apps.cancel();
-    if (record && id && old && this.room()) {
-      this.backRooms.push(old);
-      this.forwardRooms = [];
-    }
     this.manuallyUnreadRoomId = "";
     this.threadSelection = undefined;
     this.activity.leave();
@@ -2260,6 +2240,7 @@ export class Workspace {
     this.clearThreadTyping();
     const targetRoom = this.rooms().find((r) => r.id === id);
     const cachedItems = targetRoom && !targetRoom.encrypted ? (this.cache?.messages[id] ?? []) : [];
+    for (const m of cachedItems) if (m.systemType === "rm") this.removed.set(m.id, "notice");
     this.lastHistory = this.cache?.checkpoints?.[id] ?? 0;
     if (!this.lastHistory && cachedItems.length) {
       // Old caches have no checkpoint. Reconcile from their earliest retained message.
@@ -2269,7 +2250,6 @@ export class Workspace {
     batch(() => {
       this.error.set(null);
       this.selected.set(id);
-      this.updateHistory();
       this.loading.set(false);
       this.historyReady.set(false);
       this.sending.set(this.pending.has(id));
@@ -2346,7 +2326,6 @@ export class Workspace {
       if (!manuallyUnread?.unread && !manuallyUnread?.alert) this.manuallyUnreadRoomId = "";
       const previousEncrypted = this.encryptedRoomIds();
       this.rooms.set(rooms);
-      this.updateHistory();
       const roomIds = new Map(rooms.map((room) => [room.id, room]));
       const waiting = new Map([...this.joinRequests(), ...restrictions]);
       for (const id of roomIds.keys()) waiting.delete(id);
@@ -2522,11 +2501,15 @@ export class Workspace {
           if (edited.length) this.hooks?.onDismissNotifications?.(this, room.id, new Set(edited));
         }
         this.receive(incoming);
+        const removedReplies = changes?.replies.filter(
+          (m) => m.systemType === "rm" && !this.removed.has(m.id),
+        );
+        if (removedReplies?.length) this.receiveRemovals(removedReplies);
         if (root && this.activeThread()?.id === root && replies.length) {
           this.threadItems.update((items) =>
             mergeMessages(
               items,
-              replies.filter((m) => !this.removed.has(m.id)),
+              replies.filter((m) => this.acceptsMessage(m)),
               room.id,
             ),
           );
@@ -2683,7 +2666,6 @@ export class Workspace {
     this.rooms.set(remaining);
     this.purgeRoomLocalState(rid);
     if (this.selected() === rid) this.select(remaining[0]?.id || "");
-    this.updateHistory();
     this.scheduleCacheSave();
     this.hooks?.onSessionChange?.();
   }
@@ -3339,7 +3321,7 @@ export class Workspace {
         this.threadItems.set(
           mergeMessages(
             this.threadItems(),
-            messages.filter((m) => !this.removed.has(m.id)),
+            messages.filter((m) => this.acceptsMessage(m)),
             room.id,
           ),
         );
@@ -3368,7 +3350,7 @@ export class Workspace {
         this.threadItems.set(
           mergeMessages(
             this.threadItems(),
-            messages.filter((m) => !this.removed.has(m.id)),
+            messages.filter((m) => this.acceptsMessage(m)),
             room.id,
           ),
         );
@@ -3653,7 +3635,7 @@ export class Workspace {
   }
 
   private patchMessageLocal(updated: Message) {
-    if (updated.rid !== this.selected()) return;
+    if (updated.rid !== this.selected() || this.removed.has(updated.id)) return;
     this.items.update((list) => list.map((m) => (m.id === updated.id ? updated : m)));
     this.threadItems.update((list) => list.map((m) => (m.id === updated.id ? updated : m)));
     if (this.activeThread()?.id === updated.id) this.activeThread.set(updated);
@@ -3701,7 +3683,7 @@ export class Workspace {
       this.removed.has(message.id)
     )
       return;
-    if (latest.systemType === "rm") this.receiveDeletions([message.id], true);
+    if (latest.systemType === "rm") this.receiveRemovals([latest]);
     else if (message.tmid) this.receiveThreadReply(latest);
     else this.receive([latest]);
   }
@@ -3714,10 +3696,15 @@ export class Workspace {
     try {
       await this.client.remove(message.rid, message.id);
       if (this.disposed || this.selected() !== message.rid) return;
-      this.receiveDeletions(
-        [message.id],
-        !!message.tcount || this.policy().Message_ShowDeletedStatus === true,
-      );
+      if (message.tcount || this.policy().Message_ShowDeletedStatus === true) {
+        this.receiveRemovals([
+          removedMessage(message, {
+            uid: this.me.id,
+            username: this.me.profile.username,
+            author: this.me.name,
+          }),
+        ]);
+      } else this.receiveDeletions([message.id]);
     } catch (e) {
       if (!this.disposed) this.error.set(reason(e));
       await this.refreshAfterRejection(message);

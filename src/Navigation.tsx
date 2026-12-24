@@ -7,7 +7,7 @@ import {
   effect,
   Image,
   network,
-  Picker,
+  // Picker,
   platform,
   signal,
   Scroll,
@@ -320,24 +320,6 @@ export function TabStrip(p: {
           icon={p.adding ? "close" : "plus"}
           action={p.add}
         />
-      </If>
-      <If when={!p.adding && p.current && (p.current.canGoBack() || p.current.canGoForward())}>
-        <View desktop={{ windowDrag: false }} style={{ flexDirection: "row" }}>
-          <Tool
-            id="workspace-back"
-            icon="left"
-            disabled={!p.current?.canGoBack()}
-            label={t("workspace.back")}
-            action={() => p.current?.navigateHistory(-1)}
-          />
-          <Tool
-            id="workspace-forward"
-            icon="right"
-            disabled={!p.current?.canGoForward()}
-            label={t("workspace.forward")}
-            action={() => p.current?.navigateHistory(1)}
-          />
-        </View>
       </If>
       <View testID="window-drag" style={{ flex: 1, minWidth: 48, height: "100%" }} />
       <If when={downloads().length && !p.adding}>
@@ -1027,25 +1009,14 @@ function peerPresenceLabel(status: "online" | "away" | "busy" | "offline", statu
   return statusText?.trim() ? `${base} · ${statusText.trim()}` : base;
 }
 
-function RoomTypeGlyph(p: {
-  workspace: Workspace;
-  room: Room;
-  size?: number;
-  color: string;
-  onDarkSurface?: boolean;
-}) {
+function RoomTypeGlyph(p: { workspace: Workspace; room: Room; size?: number; color: string }) {
   const info = () => p.workspace.peerStatusOf(p.room);
   return (
     <If
       when={p.room.section === "direct" && !!p.room.username}
       else={<Icon name={roomIcon(p.room)} color={p.color} size={p.size ?? 15} />}
     >
-      <PresenceDot
-        status={info().status}
-        size={12}
-        onDarkSurface={p.onDarkSurface}
-        label={peerPresenceLabel(info().status, info().statusText)}
-      />
+      <PresenceDot status={info().status} label={peerPresenceLabel(info().status, info().statusText)} />
     </If>
   );
 }
@@ -1604,7 +1575,6 @@ export function Sidebar(p: {
                               room={room()}
                               size={15}
                               color={c().railMuted}
-                              onDarkSurface
                             />
                             <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
                               <Text
@@ -1736,7 +1706,7 @@ export function Sidebar(p: {
                       }}
                       hoverStyle={{ backgroundColor: c().railHover }}
                     >
-                      <PresenceDot status={u().status} size={11} onDarkSurface />
+                      <PresenceDot status={u().status} />
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={{ fontSize: 13, color: c().railText, numberOfLines: 1 }}>
                           {u().name}
@@ -1894,7 +1864,9 @@ export function SignIn(p: {
   const authInfo = signal("");
   const publicMeta = signal<PublicWorkspaceMeta | null>(null);
   const legalModal = signal<{ title: string; body: string } | null>(null);
-  const busy = signal(false);
+  const pendingAction = signal<"login" | "addresses" | "setup" | "link" | "register" | "forgot" | null>(null);
+  const busy = () => pendingAction() !== null;
+  const signingIn = () => pendingAction() === "login";
   const error = signal<Notice | null>(null);
   const cardMotion = cardEnterMotion();
   effect(() => {
@@ -1939,9 +1911,10 @@ export function SignIn(p: {
     code.set("");
     twoFactor.set(null);
   }
+  /* Workspace import is temporarily hidden on the sign-in page.
   async function importAddresses() {
     if (busy()) return;
-    busy.set(true);
+    pendingAction.set("addresses");
     error.set(null);
     try {
       const [item] = await Picker.pickFiles({
@@ -1956,12 +1929,13 @@ export function SignIn(p: {
     } catch (e) {
       if (!cancelled) error.set(reason(e));
     } finally {
-      if (!cancelled) busy.set(false);
+      if (!cancelled) pendingAction.set(null);
     }
   }
+  */
   async function saveAddresses(entries: WorkspaceAddress[]) {
     if (busy()) return;
-    busy.set(true);
+    pendingAction.set("addresses");
     try {
       const clean = combineWorkspaceAddresses(
         parseWorkspaceAddresses(JSON.stringify(entries.filter((item) => !item.policy))),
@@ -1974,7 +1948,7 @@ export function SignIn(p: {
     } catch {
       if (!cancelled) error.set({ key: "error.saveLocal" });
     } finally {
-      if (!cancelled) busy.set(false);
+      if (!cancelled) pendingAction.set(null);
     }
   }
   async function completeSetup() {
@@ -1986,7 +1960,7 @@ export function SignIn(p: {
     if (!changePassword && !setupName().trim()) return;
     const verification = method();
     if (verification && !proof()) return;
-    busy.set(true);
+    pendingAction.set("setup");
     error.set(null);
     try {
       await pending.client.updateInfo(
@@ -2018,7 +1992,7 @@ export function SignIn(p: {
       }
       proof.set("");
     } finally {
-      if (!cancelled) busy.set(false);
+      if (!cancelled) pendingAction.set(null);
     }
   }
   useDismiss(
@@ -2095,7 +2069,7 @@ export function SignIn(p: {
       return;
     }
     error.set(null);
-    busy.set(true);
+    pendingAction.set("link");
     oneTime.set("");
     try {
       const workspace = await Workspace.signInWithLink(address(), link);
@@ -2113,13 +2087,13 @@ export function SignIn(p: {
         } else error.set(e instanceof WorkspaceDestination ? { key: "error.invalidLoginLink" } : reason(e));
       }
     } finally {
-      busy.set(false);
+      pendingAction.set(null);
     }
   }
 
   async function login() {
     if (disabled() || usingLink()) return;
-    busy.set(true);
+    pendingAction.set("login");
     error.set(null);
     let keepSecretFor2FA = false;
     try {
@@ -2160,7 +2134,7 @@ export function SignIn(p: {
       }
     } finally {
       batch(() => {
-        busy.set(false);
+        pendingAction.set(null);
         if (!keepSecretFor2FA) {
           password.set("");
           code.set("");
@@ -2215,7 +2189,7 @@ export function SignIn(p: {
 
   async function submitRegister() {
     if (registerDisabled()) return;
-    busy.set(true);
+    pendingAction.set("register");
     error.set(null);
     authInfo.set("");
     try {
@@ -2264,13 +2238,13 @@ export function SignIn(p: {
     } catch (e) {
       if (!cancelled) error.set(reason(e));
     } finally {
-      if (!cancelled) busy.set(false);
+      if (!cancelled) pendingAction.set(null);
     }
   }
 
   async function submitForgot() {
     if (busy() || !address().trim() || !regEmail().trim()) return;
-    busy.set(true);
+    pendingAction.set("forgot");
     error.set(null);
     authInfo.set("");
     try {
@@ -2284,7 +2258,7 @@ export function SignIn(p: {
     } catch (e) {
       if (!cancelled) error.set(reason(e));
     } finally {
-      if (!cancelled) busy.set(false);
+      if (!cancelled) pendingAction.set(null);
     }
   }
 
@@ -2679,7 +2653,7 @@ export function SignIn(p: {
                   gap: 8,
                 }}
               >
-                <Action id="cancel-2fa" label={t("login.back")} action={cancelTwoFactor} />
+                <Action id="cancel-2fa" label={t("login.back")} disabled={busy()} action={cancelTwoFactor} />
                 <If when={twoFactor() === "email"}>
                   <Action
                     id="resend-2fa"
@@ -2720,9 +2694,10 @@ export function SignIn(p: {
               <Action
                 id="connect"
                 primary
+                loading={signingIn()}
                 label={
-                  busy()
-                    ? t("login.signingIn")
+                  signingIn()
+                    ? t("login.submitting")
                     : twoFactor() !== null
                       ? t("login.verifyLogin")
                       : t("login.signIn")
@@ -2805,6 +2780,7 @@ export function SignIn(p: {
                 </View>
               )}
             </Each>
+            {/*
             <View style={{ flexDirection: "row" }}>
               <Action
                 id="addresses-import"
@@ -2813,6 +2789,7 @@ export function SignIn(p: {
                 action={() => void importAddresses()}
               />
             </View>
+            */}
           </If>
           <If
             when={
@@ -2821,6 +2798,7 @@ export function SignIn(p: {
           >
             <View style={{ gap: 8, paddingTop: 4 }}>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {/*
                 <Action
                   id="open-login-link"
                   label={t("login.loginLink")}
@@ -2836,6 +2814,7 @@ export function SignIn(p: {
                   disabled={ssoLoading() || busy()}
                   action={() => void checkSso()}
                 />
+                */}
                 <Action
                   id="open-register"
                   label={t("login.register")}

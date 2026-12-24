@@ -127,6 +127,7 @@
     "user": "Username or email",
     "password": "Password",
     "signingIn": "Connecting…",
+    "submitting": "Signing in…",
     "signIn": "Sign in",
     "twoFactorTitle": "Two-factor verification",
     "twoFactorTotp": "Enter the 6-digit code from your authenticator app.",
@@ -178,6 +179,7 @@
     "others": "%{count} others"
   },
   "image": {
+    "close": "Close image preview",
     "download": "Download",
     "loading": "Loading image…",
     "load": "Click to load image",
@@ -662,8 +664,6 @@
     "tabs": "Tabs",
     "rail": "Sidebar",
     "hidden": "Hide navigation",
-    "back": "Previous conversation",
-    "forward": "Next conversation",
     "list": "Switch workspace",
     "copyUrl": "Copy workspace URL",
     "reconnect": "Reconnect",
@@ -1390,6 +1390,8 @@
     "teamAdded": "%{user} added %{target} to the team",
     "teamRemoved": "%{user} removed %{target} from the team",
     "deleted": "This message was deleted",
+    "removedMessage": "removed a message",
+    "senderMessageRemoved": "had a message removed",
     "muted": "%{user} muted %{target}",
     "unmuted": "%{user} unmuted %{target}",
     "e2eEnabled": "%{user} enabled end-to-end encryption",

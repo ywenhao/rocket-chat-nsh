@@ -397,6 +397,7 @@ export interface Message {
   edited?: boolean;
   editedAt?: number;
   editedBy?: string;
+  removedBy?: { uid: string; username?: string; author: string };
   attachment?: string;
   images?: AttachmentImage[];
   files?: AttachmentFile[];
@@ -499,7 +500,7 @@ export function catchupNotification(
   me: Identity,
   changes: Message[],
   since: number,
-  removed: ReadonlySet<string>,
+  removed: Pick<ReadonlySet<string>, "has">,
 ): IncomingNotification | undefined {
   const mode =
     room.desktopNotifications && room.desktopNotifications !== "default"
@@ -877,7 +878,7 @@ interface WireMessage {
   ts: Stamp;
   _updatedAt?: Stamp;
   editedAt?: Stamp;
-  editedBy?: { username?: string };
+  editedBy?: { _id?: string; username?: string; name?: string };
   u?: { _id: string; name?: string; username?: string };
   mentions?: unknown;
   bot?: unknown;
@@ -1047,7 +1048,61 @@ export function locationText(point: WireMessage["location"]) {
     ? "📍 geo:" + lat + "," + lon
     : "";
 }
+// A removal keeps the original sender and position, never the body or attachments.
+export function removedMessage(
+  m: Pick<
+    Message,
+    "id" | "rid" | "author" | "uid" | "username" | "time" | "updated" | "tmid" | "tcount" | "tlm"
+  >,
+  actor?: Message["removedBy"],
+): Message {
+  const uid = typeof actor?.uid === "string" ? actor.uid : "";
+  const username = typeof actor?.username === "string" ? actor.username : undefined;
+  const author = typeof actor?.author === "string" ? actor.author : "";
+  const sameSender = uid && m.uid ? uid === m.uid : !!username && username === m.username;
+  return {
+    id: m.id,
+    rid: m.rid,
+    author: m.author,
+    uid: m.uid,
+    username: m.username,
+    time: m.time,
+    updated: m.updated,
+    tmid: m.tmid,
+    tcount: m.tcount,
+    tlm: m.tlm,
+    text: "",
+    placeholder: "message.system",
+    systemType: "rm",
+    removedBy: sameSender
+      ? { uid: uid || m.uid, username: username || m.username, author: author || m.author }
+      : uid || username || author
+        ? { uid, username, author }
+        : undefined,
+  };
+}
+
 export function decodeMessage(m: WireMessage): Message {
+  const header = {
+    id: m._id,
+    rid: m.rid,
+    author: m.u?.name || m.u?.username || "",
+    uid: m.u?._id || "",
+    username: m.u?.username,
+    time: timestamp(m.ts),
+    updated: timestamp(m._updatedAt ?? m.ts),
+    tmid: m.tmid,
+    tlm: m.tlm ? timestamp(m.tlm) : undefined,
+    tcount: m.tcount,
+  };
+  // Rocket.Chat keeps the sender in u and writes the deletion actor to editedBy.
+  if (m.t === "rm") {
+    return removedMessage(header, {
+      uid: m.editedBy?._id ?? "",
+      username: m.editedBy?.username,
+      author: m.editedBy?.name ?? "",
+    });
+  }
   const text = m.t === "e2e" ? "" : m.msg || locationText(m.location);
   const images = m.t === "e2e" ? undefined : messageImages(m.file, m.attachments);
   const files = m.t === "e2e" ? undefined : messageFiles(m.file, m.attachments);
@@ -1071,18 +1126,11 @@ export function decodeMessage(m: WireMessage): Message {
           : undefined
       : undefined;
   return {
-    id: m._id,
-    rid: m.rid,
-    author: m.u?.name || m.u?.username || "",
-    uid: m.u?._id || "",
-    username: m.u?.username,
+    ...header,
     mentions: m.t === "e2e" ? undefined : decodeUserMentions(m.mentions),
     bot: !!m.bot,
-    tmid: m.tmid,
     tshow: m.tshow,
-    tlm: m.tlm ? timestamp(m.tlm) : undefined,
     replies: m.replies,
-    tcount: m.tcount,
     blocks:
       m.t !== "e2e" && Array.isArray(m.blocks)
         ? m.blocks.slice(0, 100).filter((b) => b && typeof b.type === "string")
@@ -1117,8 +1165,6 @@ export function decodeMessage(m: WireMessage): Message {
     files,
     urls,
     richAttachments,
-    time: timestamp(m.ts),
-    updated: timestamp(m._updatedAt ?? m.ts),
     edited: !!m.editedAt,
     editedAt: m.editedAt ? timestamp(m.editedAt) || undefined : undefined,
     editedBy:
@@ -1136,6 +1182,8 @@ export function mergeMessages(current: Message[], incoming: Message[], rid: stri
       byID.set(m.id, m);
       continue;
     }
+    // A cached removal is final even if an old page or send acknowledgement arrives later.
+    if (prior.systemType === "rm" && (m.systemType !== "rm" || (prior.removedBy && !m.removedBy))) continue;
     const incomingEncryptedStub = m.placeholder === "message.encrypted" && !m.decrypted;
     if (prior.decrypted && incomingEncryptedStub && m.updated <= prior.updated) continue;
     if (m.updated > prior.updated || (m.updated === prior.updated && (m.decrypted || !prior.decrypted))) {

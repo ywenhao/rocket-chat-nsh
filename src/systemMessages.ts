@@ -1,7 +1,9 @@
 import { t } from "nsh/i18n";
 import type { Message } from "./protocol";
 
-export function formatSystemMessage(message: Pick<Message, "systemType" | "author" | "text">): string | null {
+export function formatSystemMessage(
+  message: Pick<Message, "systemType" | "author" | "text" | "removedBy">,
+): string | null {
   const kind = message.systemType;
   if (!kind || kind === "e2e") return null;
   const user = message.author || "Someone";
@@ -42,7 +44,8 @@ export function formatSystemMessage(message: Pick<Message, "systemType" | "autho
     case "removed-user-from-team":
       return t("system.teamRemoved", { user, target: value || user });
     case "rm":
-      return t("system.deleted");
+      if (message.removedBy) return t("system.removedMessage");
+      return t(message.author ? "system.senderMessageRemoved" : "system.deleted");
     case "user-muted":
       return t("system.muted", { user, target: value || user });
     case "user-unmuted":

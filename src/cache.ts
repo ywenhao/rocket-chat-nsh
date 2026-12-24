@@ -7,7 +7,7 @@ import {
   type OfflineQuery,
 } from "./offline";
 import { Storage } from "nsh";
-import { decodeUserMentions, type Message, type Room } from "./protocol";
+import { decodeUserMentions, removedMessage, type Message, type Room } from "./protocol";
 
 const CACHE_PREFIX = "rocket-chat-nsh.cache.v1.";
 const INDEX_KEY = "rocket-chat-nsh.cache.v1.index";
@@ -95,28 +95,32 @@ function sanitizeMessage(raw: unknown, rid: string): Message | null {
   const m = raw as Partial<Message>;
   if (typeof m.id !== "string" || !m.id || m.rid !== rid) return null;
   if (isEncryptedMessage(m)) return null;
-  return {
+  const header = {
     id: m.id,
     rid,
     author: typeof m.author === "string" ? m.author : "",
     uid: typeof m.uid === "string" ? m.uid : "",
     username: typeof m.username === "string" ? m.username : undefined,
+    time: typeof m.time === "number" && Number.isFinite(m.time) ? m.time : 0,
+    updated: typeof m.updated === "number" && Number.isFinite(m.updated) ? m.updated : 0,
+    tmid: typeof m.tmid === "string" ? m.tmid : undefined,
+    tlm: typeof m.tlm === "number" ? m.tlm : undefined,
+    tcount: typeof m.tcount === "number" ? m.tcount : undefined,
+  };
+  if (m.systemType === "rm") return removedMessage(header, m.removedBy);
+  return {
+    ...header,
     mentions: decodeUserMentions(m.mentions),
     text: typeof m.text === "string" ? m.text : "",
     placeholder: m.placeholder === "message.system" ? "message.system" : undefined,
-    time: typeof m.time === "number" && Number.isFinite(m.time) ? m.time : 0,
-    updated: typeof m.updated === "number" && Number.isFinite(m.updated) ? m.updated : 0,
     edited: !!m.edited,
     systemType: typeof m.systemType === "string" ? m.systemType : undefined,
     attachment: typeof m.attachment === "string" ? m.attachment : undefined,
     images: Array.isArray(m.images) ? m.images : undefined,
     files: Array.isArray(m.files) ? m.files : undefined,
-    tmid: typeof m.tmid === "string" ? m.tmid : undefined,
-    tlm: typeof m.tlm === "number" ? m.tlm : undefined,
     replies: Array.isArray(m.replies)
       ? m.replies.filter((x): x is string => typeof x === "string")
       : undefined,
-    tcount: typeof m.tcount === "number" ? m.tcount : undefined,
     attachments: Array.isArray(m.attachments) ? m.attachments : undefined,
     reactions: m.reactions && typeof m.reactions === "object" ? m.reactions : undefined,
     pinned: !!m.pinned,

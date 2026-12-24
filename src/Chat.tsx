@@ -66,7 +66,7 @@ import { ExportPanel, panelWidth, useExportSelection } from "./ExportPanel";
 import { selectable } from "./export";
 import { FileAttachment, FileIcon, ImageAttachment, SealedAttachment } from "./ImageAttachment";
 import { imageURL, maxAttachmentBytes } from "./images";
-import { MessageInline } from "./MessageInline";
+import { MessageAuthor, MessageInline, RemovalNotice } from "./MessageInline";
 import { copyableMessageText } from "./permissions";
 import { customEmojiUrl, formatReactionTooltip, reactionList, searchPickerEmojis } from "./reactions";
 import {
@@ -754,10 +754,7 @@ function Composer(p: {
                       item().value !== "here"
                     }
                   >
-                    <PresenceDot
-                      status={w.peerPresenceByUsername(item().value)?.status ?? "offline"}
-                      size={10}
-                    />
+                    <PresenceDot status={w.peerPresenceByUsername(item().value)?.status ?? "offline"} />
                   </If>
                   <If when={item().kind === "channel"}>
                     <Icon name={item().privateRoom ? "hashLock" : "hash"} size={13} color={c().muted} />
@@ -1316,7 +1313,12 @@ function Body(p: {
 }
 
 function authorLabel(message: Message, workspace: Workspace) {
-  return authorName(message, workspace.me);
+  const actor = message.removedBy;
+  if (actor && actor.uid !== workspace.me.id)
+    return (
+      actor.author || (actor.username && (workspace.displayNameOf(actor.username) || actor.username)) || ""
+    );
+  return authorName(actor ?? message, workspace.me);
 }
 
 function messageText(message: Message) {
@@ -1778,35 +1780,42 @@ function Row(p: {
           <View style={{ flex: 1, height: 1, backgroundColor: c().accent }} />
         </View>
       </If>
-      <If
-        when={!isSystem()}
-        else={
-          <View
-            testID={"message-" + p.message.id}
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 8,
-              paddingHorizontal: 20,
-              paddingVertical: 4,
-            }}
-          >
-            <View style={{ width: 37, alignItems: "flex-end" }}>
-              <Icon name="info" size={14} color={c().muted} />
-            </View>
-            <Text style={{ flex: 1, fontSize: 13, color: c().muted, fontStyle: "italic" }}>
-              {displayText() || author()}
-            </Text>
-            <Text
-              testID={"message-time-" + p.message.id}
-              style={{ fontSize: 11, color: c().muted }}
-              tooltip={<Tip text={localStamp(p.message.time)} />}
-            >
-              {messageTime()}
-            </Text>
+      <If when={p.message.systemType === "rm"}>
+        <View
+          testID={"message-" + p.message.id}
+          style={{ paddingHorizontal: 20 }}
+          hoverStyle={{ backgroundColor: c().panel }}
+        >
+          <RemovalNotice w={p.w} message={p.message} openUser={p.openUser} />
+        </View>
+      </If>
+      <If when={isSystem() && p.message.systemType !== "rm"}>
+        <View
+          testID={"message-" + p.message.id}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingHorizontal: 20,
+            paddingVertical: 4,
+          }}
+        >
+          <View style={{ width: 37, alignItems: "flex-end" }}>
+            <Icon name="info" size={14} color={c().muted} />
           </View>
-        }
-      >
+          <Text style={{ flex: 1, fontSize: 13, color: c().muted, fontStyle: "italic" }}>
+            {displayText() || author()}
+          </Text>
+          <Text
+            testID={"message-time-" + p.message.id}
+            style={{ fontSize: 11, color: c().muted }}
+            tooltip={<Tip text={localStamp(p.message.time)} />}
+          >
+            {messageTime()}
+          </Text>
+        </View>
+      </If>
+      <If when={!isSystem()}>
         <View
           testID={"message-" + p.message.id}
           onMouseEnter={() => hover.set(true)}
@@ -1861,34 +1870,13 @@ function Row(p: {
           </View>
           <View style={{ flex: 1, gap: 3, minWidth: 0 }} selectable>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-              <View
-                role={p.message.username ? "button" : undefined}
-                testID={p.message.username ? "author-" + p.message.id : undefined}
-                onPress={p.message.username ? () => p.openUser(p.message.username!) : undefined}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 5,
-                  cursor: p.message.username ? "pointer" : "default",
-                  flexShrink: 1,
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: 15,
-                    fontWeight: 700,
-                    numberOfLines: 1,
-                    color: mine() ? c().accent : c().ink,
-                  }}
-                >
-                  {author()}
-                </Text>
-                <If when={p.message.username && p.message.username !== author()}>
-                  <Text style={{ fontSize: 13, color: c().muted, numberOfLines: 1 }}>
-                    {"@" + p.message.username}
-                  </Text>
-                </If>
-              </View>
+              <MessageAuthor
+                id={p.message.id}
+                name={author()}
+                username={p.message.username}
+                mine={mine()}
+                openUser={p.openUser}
+              />
               <If when={p.w.workspaceRolesOf(p.message.uid).length > 0}>
                 {() => {
                   const roles = () => p.w.workspaceRolesOf(p.message.uid);
@@ -3366,7 +3354,6 @@ export function Chat(p: {
                   <If when={isSingleDm} else={<Icon name={roomIcon(p.room)} color={c().ink} />}>
                     <PresenceDot
                       status={peer()?.status ?? "offline"}
-                      size={12}
                       label={
                         t(`presence.${peer()?.status ?? "offline"}`) +
                         (peer()?.statusText ? ` · ${peer()?.statusText}` : "")
@@ -3673,7 +3660,7 @@ export function Chat(p: {
                 <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                     <If when={isSingleDm}>
-                      <PresenceDot status={peer()?.status ?? "offline"} size={11} />
+                      <PresenceDot status={peer()?.status ?? "offline"} />
                     </If>
                     <Text style={{ fontWeight: 700, color: c().ink, numberOfLines: 1 }}>
                       {p.room.name + "  ·  " + t(`section.${p.room.section}`)}

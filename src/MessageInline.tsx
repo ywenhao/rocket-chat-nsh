@@ -1,13 +1,165 @@
-import { cleanup, Image, signal, Text, View, windowSize } from "nsh";
+import { cleanup, computed, effect, Image, signal, Text, untracked, View, windowSize } from "nsh";
 import { HoverCard, type TextViewCustomNode } from "nsh/base";
 import { t } from "nsh/i18n";
-import { noticeText, type Notice } from "./language";
+import { formatLocalTime, localStamp, noticeText, type Notice } from "./language";
 import { useDismiss } from "./overlay";
 import { reason, type Message, type UserProfileInfo } from "./protocol";
 import { linkStyle, palette as c } from "./theme";
 import { customEmojiUrl } from "./reactions";
+import { formatSystemMessage } from "./systemMessages";
 import { Avatar, Icon, Tip, MentionBadge, PresenceDot, RoleBadge, userLocalTime } from "./ui";
 import type { Workspace } from "./workspace";
+
+export function MessageAuthor(p: {
+  id: string;
+  name: string;
+  username?: string;
+  mine?: boolean;
+  compact?: boolean;
+  openUser?: (username: string) => void;
+}) {
+  return (
+    <View
+      role={p.username && p.openUser ? "button" : undefined}
+      testID={p.username ? "author-" + p.id : undefined}
+      onPress={p.username && p.openUser ? () => p.openUser?.(p.username!) : undefined}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: p.compact ? 4 : 5,
+        cursor: p.username && p.openUser ? "pointer" : "default",
+        flexShrink: 1,
+        minWidth: 0,
+      }}
+    >
+      <Text
+        style={{
+          fontSize: p.compact ? 14 : 15,
+          fontWeight: 700,
+          numberOfLines: 1,
+          maxWidth: p.compact ? 240 : undefined,
+          flexShrink: p.compact ? 1 : undefined,
+          color: p.mine ? c().accent : c().ink,
+        }}
+      >
+        {p.name}
+      </Text>
+      <If when={p.username && p.username !== p.name}>
+        <Text
+          style={{
+            fontSize: 13,
+            color: p.compact ? c().text : c().muted,
+            numberOfLines: 1,
+            flexShrink: p.compact ? 1 : undefined,
+          }}
+        >
+          {"@" + p.username}
+        </Text>
+      </If>
+    </View>
+  );
+}
+
+export function RemovalNotice(p: {
+  w: Workspace;
+  message: Message;
+  openUser?: (username: string) => void;
+  thread?: boolean;
+}) {
+  const person = () => p.message.removedBy ?? p.message;
+  const mine = () => person().uid === p.w.me.id;
+  const profile = signal<UserProfileInfo | null>(null);
+  const username = () => (mine() ? p.w.me.profile.username : person().username || profile()?.username);
+  const name = computed(() => {
+    if (mine()) return p.w.me.name;
+    const { author, username } = person();
+    return (
+      (author !== username && author) ||
+      profile()?.name ||
+      (username && p.w.displayNameOf(username)) ||
+      username
+    );
+  });
+  // Moderators are usually identified by ID and username only. Reuse the profile cache.
+  effect(() => {
+    const user = person();
+    profile.set(null);
+    if (!p.message.removedBy || mine() || user.author || p.w.cachedOffline() || p.w.status() === "expired")
+      return;
+    if (user.username && untracked(() => p.w.displayNameOf(user.username!))) return;
+    let active = true;
+    cleanup(() => {
+      active = false;
+    });
+    const request = user.username ? p.w.getUserProfile(user.username) : p.w.client.userInfo(user.uid, true);
+    void request
+      .then((info) => {
+        if (active && (!user.uid || user.uid === info.id)) profile.set(info);
+      })
+      .catch(() => {});
+  });
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 4,
+        minHeight: p.thread ? 24 : 34,
+        minWidth: 0,
+      }}
+    >
+      <View
+        style={{
+          width: p.thread ? 28 : 37,
+          flexShrink: 0,
+          alignItems: "flex-end",
+          marginRight: p.thread ? 4 : 8,
+        }}
+      >
+        <If when={name()} else={<Icon name="info" size={14} color={c().muted} />}>
+          {(label) => (
+            <View
+              role={username() && p.openUser ? "button" : undefined}
+              onPress={username() && p.openUser ? () => p.openUser?.(username()!) : undefined}
+              style={{ cursor: username() && p.openUser ? "pointer" : "default" }}
+            >
+              <Avatar
+                name={label()}
+                src={mine() ? p.w.avatar() : p.w.avatarOf(username())}
+                size={18}
+                square
+                cornerRadius={3}
+              />
+            </View>
+          )}
+        </If>
+      </View>
+      <If when={name()}>
+        {(label) => (
+          <MessageAuthor
+            id={p.message.id}
+            name={label()}
+            username={username()}
+            compact
+            openUser={p.openUser}
+          />
+        )}
+      </If>
+      <Text style={{ fontSize: p.thread ? 13 : 14, color: c().text, numberOfLines: 1, flexShrink: 0 }}>
+        {name() ? formatSystemMessage(p.message) : t("system.deleted")}
+      </Text>
+      <If when={p.message.time}>
+        <Text
+          testID={"message-time-" + p.message.id}
+          style={{ fontSize: 12, color: c().muted, flexShrink: 0 }}
+          tooltip={<Tip text={localStamp(p.message.time)} />}
+        >
+          {formatLocalTime(p.message.time)}
+        </Text>
+      </If>
+    </View>
+  );
+}
 
 const detailRow = { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 20 } as const;
 

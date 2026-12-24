@@ -10,6 +10,8 @@ import { parsePlacement } from "./src/desktop";
 import { preferenceFiles } from "./src/preferenceFiles";
 import { resolveUpdates, enterpriseRelease } from "./src/updatePolicy";
 import { migratePreferences } from "./src/preferences";
+import { parseLoginLink } from "./src/accountLinks";
+import { Workspace } from "./src/workspace";
 import { parseWorkspaceAddresses } from "./src/workspaceAddresses";
 import { shortNameTarget } from "./src/protocol";
 import { displayMessage, messageDocument, messageSource, taskUpdate, webLink } from "./src/richText";
@@ -330,6 +332,25 @@ const routes = {
   ["POST " + v1 + "logout"]: { status: 200, body: "" },
 } satisfies OpenOptions["network"];
 
+// Registration still requests the site's sign-in options and legal information.
+async function loadRegistrationOptions(app: App) {
+  await app.press("id:open-register");
+  await app.press("text:" + zh.login.back);
+}
+
+test("sign-in hides workspace import, one-time links and SSO discovery", async () => {
+  for (const locale of ["zh-CN", "en"]) {
+    const app = await desktop({ locale, clock: {}, network: routes });
+    expect(app.shows("id:addresses-import")).toBe(false);
+    await app.type("id:server", "http://chat.example.org");
+    for (const id of ["addresses-import", "open-login-link", "check-sso"])
+      expect(app.shows("id:" + id)).toBe(false);
+    for (const id of ["username", "password", "connect", "open-register", "open-forgot"])
+      expect(app.shows("id:" + id)).toBe(true);
+    expect(app.requests().some((req) => req.url.endsWith("/settings.oauth"))).toBe(false);
+  }
+});
+
 async function login(app: App) {
   if (!app.shows("id:server")) await app.press("id:add");
   await app.type("id:server", "https://chat.example.org/tenant/");
@@ -337,6 +358,61 @@ async function login(app: App) {
   await app.type("id:password", "test-only");
   await app.press("id:connect");
 }
+
+test("keeps the sign-in button busy through authentication and room loading", async () => {
+  const app = await desktop({
+    clock: {},
+    network: {
+      ...routes,
+      ["POST " + v1 + "login"]: { ...routes["POST " + v1 + "login"], delay: 600 },
+      [v1 + "rooms.get"]: { ...routes[v1 + "rooms.get"], delay: 800 },
+    },
+  });
+  const button = () => app.accessibility("id:connect");
+  const loading = { name: zh.login.submitting, busy: true, disabled: true };
+  expect(button()?.busy).toBe(false);
+  await login(app);
+  expect(button()).toMatchObject(loading);
+  await expect(app.press("id:connect")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  await app.wait(700);
+  expect(app.requests().some((r) => r.url === v1 + "rooms.get")).toBe(true);
+  expect(button()).toMatchObject(loading);
+  expect(app.layout("id:connect")!.clipped).toBe(false);
+  await app.waitFor("text:Welcome");
+  expect(app.shows("id:connect")).toBe(false);
+  expect(app.requests().filter((r) => r.url === v1 + "login")).toHaveLength(1);
+});
+
+test("clears the sign-in indicator after a failed keyboard submission and allows retry", async () => {
+  let attempts = 0;
+  const app = await desktop({
+    locale: "en",
+    clock: {},
+    network: {
+      ...routes,
+      ["POST " + v1 + "login"]: () =>
+        ++attempts === 1
+          ? { status: 401, delay: 500, body: { status: "error" } }
+          : routes["POST " + v1 + "login"],
+    },
+  });
+  await app.type("id:server", "https://chat.example.org/tenant/");
+  await app.type("id:username", "sample");
+  await app.type("id:password", "first-attempt");
+  await app.submit("id:password");
+  expect(app.accessibility("id:connect")).toMatchObject({
+    name: en.login.submitting,
+    busy: true,
+    disabled: true,
+  });
+  await app.waitFor("text:" + en.error.unauthorized);
+  expect(app.accessibility("id:connect")).toMatchObject({ name: en.login.signIn, busy: false });
+  expect(app.value("id:password")).toBe("");
+  await app.type("id:password", "test-only");
+  await app.press("id:connect");
+  await app.waitFor("text:Welcome");
+  expect(attempts).toBe(2);
+});
 
 test("signs in, sends directly, blocks plaintext in encrypted rooms and clears the account", async () => {
   const app = await desktop({
@@ -779,6 +855,119 @@ test("a picked image previews locally before upload and stays available after fa
   await app.press("id:clear-attachment");
   expect(app.shows("id:file-preview")).toBe(false);
   expect(app.enabled("id:send")).toBe(false);
+});
+
+test("removal notices show the right person, compact avatar and inline timestamp in rooms and threads", async () => {
+  const sender = { _id: "bob", name: "张超", username: "zhangchao" };
+  const moderator = { _id: "moderator", username: "moderator" };
+  const original = { _id: "original", rid: "one", ts: 100, u: sender, msg: "Hello", tcount: 1, tlm: 600 };
+  const removed = {
+    _id: "removed",
+    rid: "one",
+    ts: 200,
+    t: "rm",
+    u: sender,
+    editedAt: 9000,
+    editedBy: { _id: sender._id, username: sender.username },
+    msg: "discard this",
+    attachments: photo.attachments,
+  };
+  const moderated = { ...removed, _id: "moderated", editedBy: moderator, ts: 300 };
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: {
+        body: {
+          messages: [
+            original,
+            removed,
+            moderated,
+            { ...removed, _id: "unknown", ts: 400, editedBy: undefined },
+            {
+              ...removed,
+              _id: "long",
+              ts: 500,
+              editedBy: { ...moderator, name: "Very long name ".repeat(14) },
+            },
+          ],
+        },
+      },
+      [v1 + "users.info?username=moderator"]: { body: { user: { ...moderator, name: "李明" } } },
+      [v1 + "chat.getThreadMessages?*"]: {
+        body: { messages: [{ ...moderated, _id: "reply", tmid: original._id, ts: 600 }] },
+      },
+      "https://chat.example.org/tenant/avatar/zhangchao?*": imageResponse,
+    },
+  });
+  const row = "id:message-removed";
+  const avatar = row + " >> id:avatar-image";
+  await app.waitFor(avatar);
+  await app.waitFor("id:author-moderated >> text:李明");
+  expect(app.shows("id:author-removed >> text:张超")).toBe(true);
+  expect(app.shows("id:author-removed >> text:@zhangchao")).toBe(true);
+  expect(app.shows("id:author-moderated >> text:@moderator")).toBe(true);
+  expect(app.shows("id:message-moderated >> text:张超")).toBe(false);
+  expect(app.shows("id:message-unknown >> text:" + zh.system.senderMessageRemoved)).toBe(true);
+  expect(app.texts()).not.toContain("discard this");
+  expect(app.shows("id:image-frame")).toBe(false);
+  const normal = app.layout("id:message-original >> id:avatar-image")!;
+  const small = app.layout(avatar)!;
+  expect(small).toMatchObject({ width: 18, height: 18 });
+  expect(small.x + small.width).toBe(normal.x + normal.width);
+  expect(app.layout("id:author-removed")!.x).toBe(app.layout("id:author-original")!.x);
+  const label = app.layout(row + " >> text:" + zh.system.removedMessage)!;
+  const stamp = app.layout("id:message-time-removed")!;
+  expect(Math.abs(stamp.x - label.x - label.width - 4)).toBeLessThan(1);
+  expect(app.layout(row)!.height).toBe(34);
+  await app.setViewport(510, 560);
+  expect(app.layout("id:message-time-long")?.clipped).toBe(false);
+  expect(app.layout("id:message-long")!.height).toBe(34);
+  await app.setViewport(1170, 780);
+  await app.press("id:author-moderated");
+  await app.waitFor("id:user-card >> text:李明");
+  await app.press("id:user-card-close");
+  await app.press("id:thread-summary-original");
+  await app.waitFor("id:thread-reply-reply >> text:@moderator");
+  expect(app.shows("id:thread-reply-reply >> text:" + zh.system.removedMessage)).toBe(true);
+  expect(app.requests().filter((req) => req.url.includes("users.info?"))).toHaveLength(1);
+});
+
+test("sync replaces an existing message with the removal notice and handles anonymous removals", async () => {
+  const app = await signedIn({
+    locale: "en",
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "chat.syncMessages?*"]: {
+        body: {
+          result: {
+            updated: [
+              {
+                _id: "a",
+                rid: "one",
+                t: "rm",
+                ts: 100,
+                u: user,
+                editedBy: { _id: "mod", username: "moderator", name: "Kate" },
+              },
+              { _id: "anonymous", rid: "one", t: "rm", ts: 200 },
+            ],
+            deleted: [],
+          },
+        },
+      },
+    },
+  });
+  await app.waitFor("text:Welcome");
+  await app.press("id:refresh");
+  await app.waitFor("id:message-a >> text:" + en.system.removedMessage);
+  expect(app.shows("id:author-a >> text:Kate")).toBe(true);
+  expect(app.shows("id:message-anonymous >> text:" + en.system.deleted)).toBe(true);
+  expect(app.shows("id:author-anonymous")).toBe(false);
+  expect(app.texts()).not.toContain("Welcome");
+  await app.hover("id:message-a");
+  expect(app.shows("id:quote")).toBe(false);
 });
 
 test("refresh applies deletions even when the history page still includes the message", async () => {
@@ -2916,6 +3105,12 @@ test("renders file attachments with authenticated download, oversize protection 
     expect(app.layout("id:image-lightbox")).toMatchObject({ x: 0, y: 0, width, height });
     const toolbar = app.layout("id:image-lightbox-toolbar")!;
     expect(toolbar).toMatchObject({ x: 0, y: 0, width });
+    const close = app.layout("id:image-lightbox-close")!;
+    const save = app.layout("id:image-save")!;
+    expect(close.hidden).toBe(false);
+    expect(close.x + close.width).toBe(width - 14);
+    expect(close.y).toBe(8);
+    expect(close.x).toBeGreaterThan(save.x + save.width);
     const image = app.layout("id:image-lightbox-preview")!;
     expect(image).toMatchObject({ x: 14, y: toolbar.height + 14, width: width - 28 });
     expect(image.y + image.height).toBe(height - 14);
@@ -2934,6 +3129,53 @@ test("renders file attachments with authenticated download, oversize protection 
   checkPreviewSize(1440, 920);
   await app.setViewport(620, 475);
   checkPreviewSize(620, 475);
+  await app.press("id:image-lightbox-close");
+  expect(app.shows("id:image-lightbox")).toBe(false);
+});
+
+test("image gallery keeps Close at the top right with navigation and a long filename", async () => {
+  const other = {
+    _id: "other-image",
+    rid: "one",
+    ts: 450,
+    u: user,
+    attachments: [
+      {
+        ...photo.attachments[0],
+        title: "Long filename ".repeat(15) + ".gif",
+        image_url: originalImagePath,
+        collapsed: true,
+      },
+    ],
+  };
+  const app = await signedIn({
+    width: 620,
+    height: 475,
+    locale: "en",
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: { body: { messages: [photo, other] } },
+      [imageAddress]: imageResponse,
+      [originalImageAddress]: imageResponse,
+    },
+  });
+  await app.waitFor("id:image-open");
+  await app.press("id:image-open");
+  await app.waitFor("id:image-next");
+  await app.press("id:image-next");
+  await app.waitUntil(() => app.requests().some((req) => req.url === originalImageAddress));
+  for (const width of [620, 1170, 620]) {
+    await app.setViewport(width, 475);
+    const close = app.layout("id:image-lightbox-close")!;
+    expect(close).toMatchObject({ x: width - 14 - close.width, y: 8, hidden: false });
+    for (const id of ["prev", "next", "zoom-out", "zoom-in", "copy", "save"]) {
+      const tool = app.layout("id:image-" + id)!;
+      expect(tool.hidden).toBe(false);
+      expect(tool.x).toBeGreaterThanOrEqual(0);
+      expect(close.x).toBeGreaterThan(tool.x + tool.width);
+    }
+  }
   await app.press("id:image-lightbox-close");
   expect(app.shows("id:image-lightbox")).toBe(false);
 });
@@ -3959,7 +4201,7 @@ test("handles login 2FA email challenge with resend/retry and discovers workspac
   });
 
   await app.type("id:server", "https://chat.example.org/tenant/");
-  await app.press("id:check-sso");
+  await loadRegistrationOptions(app);
   await app.waitFor("id:sso-providers");
   expect(app.texts()).toContain("GitHub");
   expect(app.texts()).toContain("Keycloak SSO");
@@ -3968,6 +4210,7 @@ test("handles login 2FA email challenge with resend/retry and discovers workspac
   await app.type("id:password", "test-only");
   await app.press("id:connect");
   await app.waitFor("id:login-2fa-panel");
+  expect(app.accessibility("id:connect")).toMatchObject({ name: zh.login.verifyLogin, busy: false });
 
   await app.press("id:resend-2fa");
   await app.waitUntil(() => resent === "sample");
@@ -3975,6 +4218,7 @@ test("handles login 2FA email challenge with resend/retry and discovers workspac
   await app.type("id:login-2fa-code", "000000");
   await app.press("id:connect");
   await app.waitFor(`text:${zh.error.verification}`);
+  expect(app.accessibility("id:connect")).toMatchObject({ name: zh.login.verifyLogin, busy: false });
 
   await app.clear("id:login-2fa-code");
   await app.type("id:login-2fa-code", "654321");
@@ -4679,7 +4923,7 @@ test("supports sign-in register/forgot/legal docs, security sessions/PATs/email2
 
   // Sign-In: check server metadata -> legal doc, forgot password, and register
   await app.type("id:server", "https://chat.example.org/tenant/");
-  await app.press("id:check-sso");
+  await loadRegistrationOptions(app);
   await app.waitFor("id:legal-terms");
   await app.press("id:legal-terms");
   await app.waitFor("id:legal-dialog");
@@ -5792,10 +6036,16 @@ test("supports live DM presence, Spotlight search, URL/rich/discussion cards, th
   expect(presenceReq?.url).not.toContain(",");
   await app.press("id:room-dm-alice");
   await app.waitFor("text:Reviewing PRs");
+  const online = " >> id:presence-dot-online";
+  const dotSize = { width: 12, height: 12, clipped: false };
+  expect(app.layout("id:room-dm-alice" + online)).toMatchObject(dotSize);
+  expect(app.layout("id:room-header-identity" + online)).toMatchObject(dotSize);
   await app.press("id:info");
   await app.waitFor("id:room-user-card");
+  expect(app.layout("id:room-info-panel" + online)).toMatchObject(dotSize);
   await app.press("id:room-user-card");
   await app.waitFor("id:user-card-localtime");
+  expect(app.layout("id:user-card" + online)).toMatchObject(dotSize);
   expect(app.texts()).toContain("alice@example.org");
   expect(app.shows("id:user-card-copy")).toBe(true);
   await app.press("id:user-card-close");
@@ -5803,6 +6053,7 @@ test("supports live DM presence, Spotlight search, URL/rich/discussion cards, th
   // Spotlight remote search shows unmatched users & channels
   await app.type("id:search", "zo");
   await app.waitFor("id:spotlight-user-zoe");
+  expect(app.layout("id:spotlight-user-zoe >> id:presence-dot-away")).toMatchObject(dotSize);
   expect(app.shows("id:spotlight-room-ch-ops")).toBe(true);
   await app.clear("id:search");
 
@@ -6587,12 +6838,17 @@ test("extended console navigation persists and startup can retry retained offlin
   reachable = true;
   await app.press("id:retry-accounts");
   await app.waitFor("text:Welcome");
+  const dragWidth = app.layout("id:window-drag")!.width;
   await app.press("id:room-two");
-  await app.press("id:workspace-back");
-  await app.waitFor("text:Welcome");
-  await app.press("id:workspace-forward");
   await app.waitFor("text:" + zh.room.encrypted);
-  await app.press("id:workspace-back");
+  expect(app.shows("id:workspace-back")).toBe(false);
+  expect(app.shows("id:workspace-forward")).toBe(false);
+  expect(app.layout("id:window-drag")!.width).toBe(dragWidth);
+  await app.press("label:" + zh.nav.previous);
+  await app.waitFor("text:Welcome");
+  await app.press("label:" + zh.nav.next);
+  await app.waitFor("text:" + zh.room.encrypted);
+  await app.press("id:room-one");
   await preferences(app);
   await app.press("id:navigation-rail");
   await app.waitFor("id:workspace-rail");
@@ -7516,49 +7772,52 @@ test("native card actions keep drafts, confirm sends, reject unsafe links and re
 });
 
 test("temporary login links are site bound, restore destinations and never persist the one-time token", async () => {
-  let attempts = 0;
-  const link = "https://chat.example.org/tenant/login-token/temporary-fixture?rid=two";
-  const app = await desktop({
-    clock: {},
-    network: {
-      ...routes,
-      ["POST " + v1 + "login"]: (req) => {
-        const data = JSON.parse(req.body!);
-        if (data.loginToken !== "temporary-fixture" || data.user)
-          return { status: 400, body: { success: false } };
-        attempts++;
-        return { body: { data: { userId: user._id, authToken: "restored" } } };
-      },
-    },
-  });
-  async function enter() {
-    if (!app.value("id:server")) await app.type("id:server", "https://chat.example.org/tenant");
-    await app.press("id:open-login-link");
-  }
-  await enter();
+  const site = "https://chat.example.org/tenant";
+  const link = site + "/login-token/temporary-fixture?rid=two";
   for (const bad of [
     link.replace("/tenant/", "/else/"),
     link.replace("example.org", "example.net"),
     link + "&expires=1000000000",
-  ]) {
-    await app.clear("id:login-link-input");
-    await app.type("id:login-link-input", bad);
-    await app.press("id:login-link-confirm");
-    expect(attempts).toBe(0);
+  ])
+    expect(parseLoginLink(bad, site)).toBe(undefined);
+  const parsed = parseLoginLink(link, site)!;
+  const sent: unknown[] = [];
+  const originalFetch = globalThis.fetch;
+  const originalSocket = WebSocket;
+  let w: Workspace | undefined;
+  try {
+    Reflect.set(
+      globalThis,
+      "WebSocket",
+      class {
+        close() {}
+      },
+    );
+    Reflect.set(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+      if (url === v1 + "login") {
+        if (init?.method !== "POST" || typeof init.body !== "string")
+          throw new Error("Expected a JSON login request");
+        sent.push(JSON.parse(init.body));
+        return Response.json({ data: { userId: user._id, authToken: "restored" } });
+      }
+      const match = routes[url as keyof typeof routes];
+      return Response.json(match?.body ?? { settings: [] });
+    });
+    w = await Workspace.signInWithLink(site, parsed);
+    expect(w.selected()).toBe("two");
+    expect(JSON.stringify(w.sessionRecord())).not.toContain(parsed.token);
+    w.close();
+    await w.client.logout();
+    const result = await Workspace.signInWithLink(site, parsed).catch((e: unknown) =>
+      e instanceof RequestError ? e.key : undefined,
+    );
+    expect(result).toBe("error.invalidLoginLink");
+    expect(sent).toEqual([{ loginToken: "temporary-fixture" }]);
+  } finally {
+    w?.close();
+    Reflect.set(globalThis, "fetch", originalFetch);
+    Reflect.set(globalThis, "WebSocket", originalSocket);
   }
-  await app.clear("id:login-link-input");
-  await app.type("id:login-link-input", link);
-  await app.press("id:login-link-confirm");
-  await app.waitFor("text:" + zh.room.encrypted);
-  expect(attempts).toBe(1);
-  expect(JSON.stringify(app.storage())).not.toContain("temporary-fixture");
-  await app.press("id:account");
-  await app.press("id:logout");
-  await enter();
-  await app.type("id:login-link-input", link);
-  await app.press("id:login-link-confirm");
-  await app.waitFor("text:" + zh.error.invalidLoginLink);
-  expect(attempts).toBe(1);
 });
 
 test("mail unsubscribe rejects other users and remembers accepted links after restart", async () => {
@@ -8937,7 +9196,7 @@ test("enterprise login binds OAuth to the initiating path and account, requires 
     },
   });
   await app.type("id:server", "https://chat.example.org/tenant");
-  await app.press("id:check-sso");
+  await loadRegistrationOptions(app);
   await app.waitFor("id:sso-company");
   await app.press("id:sso-company");
   expect(app.openedUrls()).toEqual(["https://chat.example.org/tenant/oauth/company?loginClient=desktop"]);
@@ -8988,7 +9247,7 @@ test("enterprise login cancels SAML callbacks and keeps CAS separate from OAuth"
     },
   });
   await app.type("id:server", "https://chat.example.org/tenant");
-  await app.press("id:check-sso");
+  await loadRegistrationOptions(app);
   await app.waitFor("id:sso-saml");
   await app.press("id:sso-saml");
   expect(app.openedUrls()[0]).toContain("/tenant/_saml/authorize/staff/id-");
@@ -9023,7 +9282,7 @@ test("enterprise login refuses a mismatched account before loading any private d
     network: { ...routes, [v1 + "settings.oauth"]: { body: { services: [{ name: "github" }] } } },
   });
   await app.type("id:server", "https://chat.example.org/tenant");
-  await app.press("id:check-sso");
+  await loadRegistrationOptions(app);
   await app.waitFor("id:sso-github");
   await app.press("id:sso-github");
   await app.openWithUrl("rocketchat://auth?host=chat.example.org&token=not-mine&userId=someone");
@@ -9369,7 +9628,7 @@ test("native tools keep server identity options private and correctly prefer LDA
       },
     });
     await app.type("id:server", "https://chat.example.org/tenant");
-    await app.press("id:check-sso");
+    await loadRegistrationOptions(app);
     await app.waitFor("id:sso-providers");
     await app.type("id:username", "someone");
     await app.type("id:password", "fixture-password");
@@ -9396,7 +9655,7 @@ test("native tools reject a duplicate first administrator when deployment change
     },
   });
   await app.type("id:server", "https://chat.example.org/tenant");
-  await app.press("id:check-sso");
+  await loadRegistrationOptions(app);
   await app.waitFor("id:setup-first");
   await app.press("id:setup-first");
   await app.type("id:register-name", "Admin");
@@ -9797,7 +10056,7 @@ test("cancelled SAML challenges cannot resume after retry, second factor, logout
     await app.waitFor("id:server");
     await app.clear("id:server");
     await app.type("id:server", "https://chat.example.org/tenant");
-    await app.press("id:check-sso");
+    await loadRegistrationOptions(app);
     await app.waitFor("id:sso-saml");
   }
   async function callback() {

@@ -1417,10 +1417,7 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
                     {"@" + u().username + (u().nickname ? " · " + u().nickname : "")}
                   </Text>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingTop: 2 }}>
-                    <PresenceDot
-                      status={p.w.peerPresenceByUsername(u().username)?.status ?? u().status}
-                      size={11}
-                    />
+                    <PresenceDot status={p.w.peerPresenceByUsername(u().username)?.status ?? u().status} />
                     <Text style={{ fontSize: 12, color: c().text, numberOfLines: 1 }}>
                       {t(`presence.${p.w.peerPresenceByUsername(u().username)?.status ?? u().status}`) +
                         ((p.w.peerPresenceByUsername(u().username)?.statusText ?? u().statusText)

@@ -4,6 +4,8 @@ import { expect, test } from "nsh/test";
 import {
   Client,
   decodeDeletion,
+  decodeMessage,
+  mergeMessages,
   RequestError,
   catchupNotification,
   roomIndex,
@@ -11,6 +13,7 @@ import {
   type Room,
 } from "./src/protocol";
 import { messageDocument } from "./src/richText";
+import { buildWorkspaceCache, parseWorkspaceCache, serializeWorkspaceCache } from "./src/cache";
 import { Workspace } from "./src/workspace";
 import { observeDrafts, saveWorkspaceDrafts, type DraftBundle } from "./src/drafts";
 import { decodeRing, Ringing } from "./src/desktopAlerts";
@@ -257,7 +260,7 @@ test("hiding the selected room cannot recreate a purged draft or quote", async (
 test("bulk deletion respects the interval, exclusions and attachment-only updates", () => {
   const w = workspace();
   const file = { ...root, id: "file", attachment: "old.txt", username: "alice", time: 12 };
-  const pinned = { ...file, id: "pinned", pinned: true };
+  const pinned = { ...file, id: "pinned", pinned: true, editedBy: "earlier-editor" };
   const discussion = { ...file, id: "discussion", drid: "topic" };
   const other = { ...file, id: "other", username: "bob" };
   w.items.set([root, file, pinned, discussion, other]);
@@ -278,8 +281,99 @@ test("bulk deletion respects the interval, exclusions and attachment-only update
   expect(w.items().map((message) => message.id)).toEqual(["root", "pinned", "discussion", "other"]);
   expect(w.quoting()).toBe(null);
   w.applyDeletion(decodeDeletion(room.id, { ids: ["pinned"], ts: { $lt: 0 }, showDeletedStatus: true })!);
-  expect(w.items()[1]).toMatchObject({ systemType: "rm", text: "" });
+  expect(w.items()[1]).toMatchObject({ systemType: "rm", text: "", username: "alice" });
+  expect(w.items()[1].removedBy).toBe(undefined);
+  expect(w.items()[1].editedBy).toBe(undefined);
   expect(w.items()[1].attachment).toBe(undefined);
+  w.close();
+});
+
+test("bulk removal notices can gain an actor later without restoring hidden messages", async () => {
+  const w = workspace();
+  w.items.set([root, { ...root, id: "hidden" }]);
+  w.applyDeletion(decodeDeletion(room.id, { ids: [root.id], showDeletedStatus: true })!);
+  w.applyDeletion(decodeDeletion(room.id, { ids: ["hidden"] })!);
+  const messages = [root.id, "hidden"].map((_id) =>
+    decodeMessage({
+      _id,
+      rid: room.id,
+      t: "rm",
+      ts: root.time,
+      u: { _id: root.uid, username: "alice" },
+      editedBy: { _id: "mod", username: "moderator" },
+    }),
+  );
+  w.client.history = async () => ({ messages, previous: "", checkpoint: 100 });
+  await w.load();
+  expect(w.items()).toHaveLength(1);
+  expect(w.items()[0].removedBy?.username).toBe("moderator");
+  w.recordName("mod", "Kate", "kate");
+  expect(w.items()[0].removedBy).toMatchObject({ author: "Kate", username: "kate" });
+  w.close();
+});
+
+test("removal notices survive cache restore and cannot be replaced by a late reaction or stale history", async () => {
+  const w = workspace({ ...room, roles: ["moderator"] });
+  w.permissions.set({ mail: [], pdf: [], delete: ["moderator"] });
+  w.policy.set({ Message_ShowDeletedStatus: true });
+  const item = { ...root, uid: "peer", author: "Bob", username: "bob", attachment: "old.txt" };
+  w.items.set([item]);
+  let rejectReaction!: () => void;
+  w.client.react = () =>
+    new Promise((_, reject) => {
+      rejectReaction = () => reject(new Error("gone"));
+    });
+  const pending = w.react(item, ":ok:");
+  w.client.remove = async () => ({ success: true });
+  await w.remove(item);
+  rejectReaction();
+  await pending;
+  expect(w.items()[0]).toMatchObject({
+    systemType: "rm",
+    text: "",
+    uid: "peer",
+    username: "bob",
+    removedBy: { uid: "me", username: "alice", author: "Alice" },
+  });
+  const cache = buildWorkspaceCache([room], null, { id: room.id, encrypted: false, messages: w.items() });
+  const serialized = serializeWorkspaceCache(cache);
+  expect(serialized).not.toContain("old.txt");
+  expect(serialized).not.toContain("Original");
+  const restored = parseWorkspaceCache(serialized)!.messages[room.id];
+  expect(restored[0].removedBy).toEqual(w.items()[0].removedBy);
+  expect(mergeMessages(restored, [item], room.id)[0].systemType).toBe("rm");
+  w.policy.set({ Message_ShowDeletedStatus: false });
+  const hidden = { ...root, id: "hidden" };
+  w.items.set([hidden]);
+  await w.remove(hidden);
+  expect(w.items()).toHaveLength(0);
+  w.close();
+});
+
+test("a removal received after a failed delete identifies the server actor and strips private content", async () => {
+  const w = workspace();
+  w.items.set([root]);
+  w.client.remove = async () => {
+    throw new RequestError(403, "error.forbidden");
+  };
+  w.client.getMessage = async () =>
+    decodeMessage({
+      rid: room.id,
+      _id: root.id,
+      ts: 100,
+      t: "rm",
+      msg: "stale",
+      u: { _id: root.uid, username: "alice" },
+      editedBy: { _id: "mod", username: "moderator", name: "Moderator" },
+      file: { name: "stale.txt" },
+    });
+  await w.remove(root);
+  expect(w.items()[0]).toMatchObject({
+    systemType: "rm",
+    text: "",
+    removedBy: { uid: "mod", username: "moderator", author: "Moderator" },
+  });
+  expect(JSON.stringify(w.items())).not.toContain("stale");
   w.close();
 });
 

@@ -127,6 +127,7 @@
     "user": "用户名或邮箱",
     "password": "密码",
     "signingIn": "正在连接…",
+    "submitting": "正在登录…",
     "signIn": "登录",
     "twoFactorTitle": "二次验证",
     "twoFactorTotp": "请输入身份验证器中的 6 位动态验证码。",
@@ -178,6 +179,7 @@
     "others": "另外 %{count} 人"
   },
   "image": {
+    "close": "关闭图片预览",
     "download": "下载",
     "loading": "图片加载中…",
     "load": "点击加载图片",
@@ -662,8 +664,6 @@
     "tabs": "顶部标签",
     "rail": "工作区侧栏",
     "hidden": "隐藏导航",
-    "back": "返回上一会话",
-    "forward": "前进到下一会话",
     "list": "切换工作区",
     "copyUrl": "复制站点地址",
     "reconnect": "重新连接",
@@ -1390,6 +1390,8 @@
     "teamAdded": "%{user} 将 %{target} 加入团队",
     "teamRemoved": "%{user} 将 %{target} 移出团队",
     "deleted": "该消息已被删除",
+    "removedMessage": "已移除消息",
+    "senderMessageRemoved": "的消息已被移除",
     "muted": "%{user} 禁言了 %{target}",
     "unmuted": "%{user} 解除了 %{target} 的禁言",
     "e2eEnabled": "%{user} 开启了端到端加密",

@@ -407,7 +407,6 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
                   paddingHorizontal: 14,
                   paddingVertical: 6,
                   flexDirection: "row",
-                  flexWrap: "wrap",
                   alignItems: "center",
                   gap: 8,
                   borderBottomWidth: 1,
@@ -416,7 +415,7 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
               >
                 <View
                   desktop={{ windowDrag: true }}
-                  style={{ flexDirection: "row", alignItems: "center", gap: 8, flexGrow: 1, minWidth: 120 }}
+                  style={{ flexDirection: "row", alignItems: "center", flex: 1, minWidth: 0, height: 35 }}
                 >
                   <Text
                     style={{
@@ -433,14 +432,18 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
                       ? ` (${lightboxIndex() + 1}/${gallery().length})`
                       : ""}
                   </Text>
-                  <Tool
-                    id="image-lightbox-close"
-                    label={t("message.cancel")}
-                    icon="close"
-                    action={closeLightbox}
-                  />
                 </View>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    flexWrap: "wrap",
+                    flexShrink: 1,
+                    minWidth: 0,
+                    alignItems: "center",
+                    justifyContent: "flex-end",
+                    gap: 6,
+                  }}
+                >
                   <If when={gallery().length > 1}>
                     <Action
                       id="image-prev"
@@ -481,6 +484,15 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
                     disabled={saving()}
                     label={saving() ? t("file.downloading") : t("extra.saveAs")}
                     action={() => void downloadImage(currentImage())}
+                  />
+                </View>
+                <View style={{ alignSelf: "flex-start", flexShrink: 0, paddingTop: 2 }}>
+                  <Tool
+                    id="image-lightbox-close"
+                    label={t("image.close")}
+                    icon="close"
+                    tooltipPlacement="bottom"
+                    action={closeLightbox}
                   />
                 </View>
               </View>

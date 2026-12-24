@@ -6,6 +6,7 @@ import { Application, currentWindow, focusedWindow, Tray, type TrayOptions } fro
 import { t } from "nsh/i18n";
 import icon from "../assets/icon.png";
 import { combineBadges, presences, type Badge, type Presence } from "./protocol";
+import { drawPresence } from "./ui";
 import type { Workspace } from "./workspace";
 
 export const trayModes = ["dot", "number", "blink", "off"] as const;
@@ -13,13 +14,20 @@ type TrayMode = (typeof trayModes)[number];
 
 type TrayFrame = Badge | "plain" | "transparent";
 
-// Linux dbusmenu exposes labels and check marks but omits MenuItem.icon.
-// Qt QMenu underestimates color emoji width, so pad trailing space before
-// the submenu arrow to keep the label from crowding `>`.
+// NSH's Linux dbusmenu exposes labels and check marks but omits MenuItem.icon.
 const statusMarks = { online: "🟢", away: "🟡", busy: "⛔", offline: "⚪" };
-function statusLabel(status: Presence, submenuParent = false) {
-  const pad = platform() === "linux" ? (submenuParent ? "\u2003\u2003" : "\u2002") : "";
-  return statusMarks[status] + "  " + t(`presence.${status}`) + pad;
+
+async function pngUrl(canvas: OffscreenCanvas, scale = 1) {
+  const png = await canvas.convertToBlob({ type: "image/png", scale });
+  return "data:image/png;base64," + Buffer.from(await png.arrayBuffer()).toString("base64");
+}
+
+async function statusIcon(status: Presence) {
+  const canvas = new OffscreenCanvas(16, 16);
+  const ctx = canvas.getContext("2d");
+  ctx.translate(2, 2);
+  drawPresence(ctx, status, 12);
+  return [status, await pngUrl(canvas, 2)] as const;
 }
 
 export function trayFrame(mode: TrayMode, unread: Badge, blinkOn = true): TrayFrame {
@@ -61,8 +69,7 @@ async function drawTrayIcon(badge: Badge | "transparent") {
       ctx.fillText(String(badge), (left + 62) / 2, 19, 39);
     }
   }
-  const png = await canvas.convertToBlob({ type: "image/png", scale: 1 });
-  return "data:image/png;base64," + Buffer.from(await png.arrayBuffer()).toString("base64");
+  return pngUrl(canvas);
 }
 
 export function traySummary(
@@ -125,6 +132,22 @@ export function setupTray(
   // Gate read receipts synchronously, even for the implicit main window.
   const hidden = signal(false);
   const stopped = signal(false);
+  const statusIcons = signal<Partial<Record<Presence, string>>>({});
+  if (platform() === "macos" || platform() === "windows") {
+    void Promise.all(presences.map(statusIcon))
+      .then((entries) => {
+        if (!stopped()) statusIcons.set(Object.fromEntries(entries));
+      })
+      .catch(() => {}); // Keep the text fallback if the host cannot render bitmaps.
+  }
+  function statusItem(status: Presence, submenuParent = false) {
+    const label = t(`presence.${status}`);
+    const icon = statusIcons()[status];
+    if (icon) return { label, icon };
+    // Qt underestimates emoji width. Leave space for the submenu arrow.
+    const pad = platform() === "linux" ? (submenuParent ? "\u2003\u2003" : "\u2002") : "";
+    return { label: statusMarks[status] + "  " + label + pad };
+  }
   const show = () => {
     win.focus();
     hidden.set(false);
@@ -192,9 +215,9 @@ export function setupTray(
     const workspace = active();
     const menuKey = workspace
       ? [
-          statusLabel(workspace.presence(), true),
+          workspace.presence(),
           ...presences.map(
-            (status) => `${statusLabel(status)}:${workspace.canSetStatus(status) ? "1" : "0"}`,
+            (status) => `${t(`presence.${status}`)}:${workspace.canSetStatus(status) ? "1" : "0"}`,
           ),
           t("tray.show"),
           t("tray.quit"),
@@ -207,9 +230,9 @@ export function setupTray(
         ...(workspace
           ? [
               {
-                label: statusLabel(workspace.presence(), true),
+                ...statusItem(workspace.presence(), true),
                 submenu: presences.map((status) => ({
-                  label: statusLabel(status),
+                  ...statusItem(status),
                   checked: workspace.presence() === status,
                   disabled: !workspace.canSetStatus(status),
                   onSelect: () => {

@@ -1,4 +1,4 @@
-import { signal } from "nsh";
+import { OffscreenCanvas, signal } from "nsh";
 import { expect, test } from "nsh/test";
 import { t } from "nsh/i18n";
 import { mentionGroups, spellings } from "./src/composerTools";
@@ -7,6 +7,7 @@ import { parseDeepLink } from "./src/deeplink";
 import { MediaUse } from "./src/devices";
 import { Ringing, decodeRing, notificationIcon } from "./src/desktopAlerts";
 import { traySummary, unreadLabel } from "./src/tray";
+import { drawPresence } from "./src/ui";
 import { ScreenQueue, SourceList, pickerKind, monitors, windowIds, type DisplaySource } from "./src/screen";
 import { verifiedList, evaluateSupport, warningText, type SupportList } from "./src/lifecycle";
 import { buildWorkspaceCache } from "./src/cache";
@@ -231,6 +232,19 @@ test("overlapping rings stay account-scoped until the last call ends or the user
   ringing.update(a, { ...call, callId: "next", action: "end" }, "self", true);
   expect(total).toBe(0);
   ringing.clear();
+});
+
+test("presence icons use the DM sidebar colors at both avatar and standalone sizes", () => {
+  const colors = { online: "#22be88", away: "#b08c30", busy: "#c75765", offline: "#8b9098" };
+  for (const size of [10, 12]) {
+    const ctx = new OffscreenCanvas(size, size).getContext("2d");
+    for (const status of ["online", "away", "busy", "offline"] as const) {
+      ctx.save();
+      drawPresence(ctx, status, size);
+      expect(ctx.fillStyle).toBe(colors[status]);
+      ctx.restore();
+    }
+  }
 });
 
 test("tray shows connection loss ahead of offline presence and retains enabled unread counts", () => {

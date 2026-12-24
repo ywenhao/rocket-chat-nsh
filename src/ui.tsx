@@ -1,11 +1,21 @@
-import { Canvas, cleanup, signal, Image, locale, Path2D, Text, View } from "nsh";
+import {
+  Canvas,
+  cleanup,
+  signal,
+  Image,
+  locale,
+  Path2D,
+  Text,
+  View,
+  type CanvasRenderingContext2D,
+} from "nsh";
 import { managed } from "./preferences";
 import { Tooltip } from "nsh/base";
 import { t } from "nsh/i18n";
 import { languages, type Language } from "./language";
-import { colorTransition, pressTransition, transformTransition } from "./motion";
+import { colorTransition, pressTransition, Spinner, transformTransition } from "./motion";
 import type { Presence } from "./protocol";
-import { modes, palette as c, presenceColor, type Theme } from "./theme";
+import { modes, palette as c, presenceColors, type Theme } from "./theme";
 
 const paths = {
   system: "M4 4H20Q22 4 22 6V16H2V6Q2 4 4 4ZM12 16V20M8 20H16",
@@ -146,13 +156,13 @@ const presencePaths: Record<Presence, string> = {
   offline: presenceCircle + "M10 6A4 4 0 1 1 2 6A4 4 0 1 1 10 6Z",
 };
 
-export function PresenceDot(p: {
-  status: Presence;
-  size?: number;
-  label?: string;
-  onDarkSurface?: boolean;
-  color?: string;
-}) {
+export function drawPresence(ctx: CanvasRenderingContext2D, status: Presence, size: number) {
+  ctx.scale(size / 12, size / 12);
+  ctx.fillStyle = presenceColors[status];
+  ctx.fill(new Path2D(presencePaths[status]), "evenodd");
+}
+
+export function PresenceDot(p: { status: Presence; size?: number; label?: string }) {
   return (
     <View
       tooltip={p.label ? <Tip text={p.label} placement="top" /> : undefined}
@@ -161,12 +171,7 @@ export function PresenceDot(p: {
       <Canvas
         testID={"presence-dot-" + p.status}
         style={{ width: p.size ?? 12, height: p.size ?? 12, flexShrink: 0 }}
-        draw={(ctx, size) => {
-          const status = p.status;
-          ctx.scale(size.width / 12, size.height / 12);
-          ctx.fillStyle = p.color ?? presenceColor(status, p.onDarkSurface);
-          ctx.fill(new Path2D(presencePaths[status]), "evenodd");
-        }}
+        draw={(ctx, size) => drawPresence(ctx, p.status, size.width)}
       />
     </View>
   );
@@ -380,7 +385,7 @@ export function Avatar(p: {
   size?: number;
   square?: boolean;
   cornerRadius?: number;
-  presence?: { status: Presence; backgroundColor: string; onDarkSurface?: boolean };
+  presence?: { status: Presence; backgroundColor: string };
 }) {
   const radius = () => p.cornerRadius ?? (p.square ? 7 : 12);
   return (
@@ -426,7 +431,7 @@ export function Avatar(p: {
               pointerEvents: "none",
             }}
           >
-            <PresenceDot status={presence().status} size={10} onDarkSurface={presence().onDarkSurface} />
+            <PresenceDot status={presence().status} size={10} />
           </View>
         )}
       </If>
@@ -517,6 +522,7 @@ export function Action(p: {
   tooltip?: string;
   primary?: boolean;
   disabled?: boolean;
+  loading?: boolean;
   action: () => void;
 }) {
   return (
@@ -524,8 +530,9 @@ export function Action(p: {
       role="button"
       testID={p.id}
       accessibilityLabel={p.accessibilityLabel}
+      accessibilityState={p.loading !== undefined ? { busy: p.loading } : undefined}
       tooltip={p.tooltip ? <Tip text={p.tooltip} /> : undefined}
-      disabled={p.disabled}
+      disabled={p.disabled || p.loading}
       onPress={() => p.action()}
       style={{
         paddingHorizontal: 14,
@@ -533,6 +540,7 @@ export function Action(p: {
         flexShrink: 0,
         borderRadius: 8,
         cursor: "pointer",
+        ...(p.loading ? { flexDirection: "row", gap: 8 } : {}),
         alignItems: "center",
         justifyContent: "center",
         backgroundColor: p.primary ? c().solid : c().panel,
@@ -540,8 +548,15 @@ export function Action(p: {
       }}
       hoverStyle={{ opacity: 0.88 }}
       activeStyle={{ opacity: 0.78, scale: 0.97 }}
-      disabledStyle={{ opacity: 0.45 }}
+      disabledStyle={{ opacity: p.loading ? 1 : 0.45 }}
     >
+      <If when={p.loading}>
+        <Spinner
+          size={16}
+          color={p.primary ? "#fff" : c().accent}
+          trackColor={p.primary ? "#ffffff55" : c().border}
+        />
+      </If>
       <Text style={{ fontSize: 14, fontWeight: 600, color: p.primary ? "#fff" : c().text }}>{p.label}</Text>
     </View>
   );

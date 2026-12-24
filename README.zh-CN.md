@@ -166,7 +166,9 @@ Linux 下 NSH 预编译开发宿主会加载 GTK 4 和 WebKitGTK 6 运行库。F
 
 分发者可在打包前编辑 [更新设置](src/update.json)。`canUpdate` 设为 `false` 可停用更新。商店包将 `store` 设为包含 `type` 和 `id` 的对象，类型支持 `apple`、`microsoft`、`snap` 和 `flatpak`，标识必须来自该产品实际的商店条目。企业自托管源在 [nsh.json](nsh.json) 的 `updater` 中用 HTTPS `url` 和 `publicKey` 替换 `github`，发布时使用相应签名清单。企业源失败不会回退到公共发布页。仓库自带的发布工作流用于默认 GitHub 渠道。
 
-每个平台包随附 `quality-*.json` 及 JUnit XML，记录主机、版本、构建、文件摘要和测试结果。报告将模拟站点与真实站点验收分开记录。
+在[发布页](https://github.com/ywenhao/rocket-chat-nsh/releases/latest)手动下载时，Linux 选 `rocket-chat-nsh-linux-x64.tar.gz`，Windows 和 macOS 选对应架构的 `.zip`。带版本号的 macOS `.tar.gz` 供自动更新使用。
+
+`quality-*.json` 记录各平台的构建环境、提交号、文件校验值和测试汇总，`quality-*.xml` 是逐项测试结果。安装和更新均无需下载这些报告。
 
 在任一策略文件中添加 `hideActions` 可隐藏应用操作。两份隐藏列表同时生效，每项可以填写操作编号或 `应用编号/操作编号`。
 

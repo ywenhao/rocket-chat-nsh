@@ -3,7 +3,7 @@ import { Popover, Radio, RadioGroup } from "nsh/base";
 import { t } from "nsh/i18n";
 import { colorTransition, popoverMotion } from "./motion";
 import { presences } from "./protocol";
-import { palette as c, presenceColor } from "./theme";
+import { palette as c } from "./theme";
 import { Avatar, Icon, PresenceDot, Tip, type Glyph } from "./ui";
 import type { Workspace } from "./workspace";
 
@@ -96,7 +96,7 @@ export function AccountMenu(p: {
             src={p.w.avatar()}
             size={28}
             cornerRadius={5}
-            presence={{ status: p.w.presence(), backgroundColor: c().bar, onDarkSurface: true }}
+            presence={{ status: p.w.presence(), backgroundColor: c().bar }}
           />
         </View>
       }
@@ -148,10 +148,7 @@ export function AccountMenu(p: {
                     p.toggle(false);
                   }}
                 >
-                  <PresenceDot
-                    status={value()}
-                    color={value() === "online" ? presenceColor("online", true) : undefined}
-                  />
+                  <PresenceDot status={value()} />
                   <Text style={{ flex: 1, fontSize: 14, color: c().text }}>{t(`presence.${value()}`)}</Text>
                   <View
                     style={{

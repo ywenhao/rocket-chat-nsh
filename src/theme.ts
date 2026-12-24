@@ -69,13 +69,13 @@ const dark: typeof light = {
 };
 export const palette = () => (colorScheme() === "dark" ? dark : light);
 
-// Rocket.Chat's status colors for light content and dark surfaces.
-const lightPresence = { online: "#148660", away: "#ac892f", busy: "#d40c26", offline: "#6c737a" };
-const darkPresence = { online: "#22be88", away: "#b08c30", busy: "#c75765", offline: "#8b9098" };
-
-export function presenceColor(status: Presence, onDarkSurface = false) {
-  return (onDarkSurface || colorScheme() === "dark" ? darkPresence : lightPresence)[status];
-}
+// Use the direct-message sidebar palette on every surface, in both themes.
+export const presenceColors = {
+  online: "#22be88",
+  away: "#b08c30",
+  busy: "#c75765",
+  offline: "#8b9098",
+} as const satisfies Record<Presence, string>;
 
 export function linkStyle() {
   const color = palette().link;

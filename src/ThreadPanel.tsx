@@ -22,7 +22,7 @@ import { EmojiPicker, EmojiPickerButton, emojiPopupStyle } from "./EmojiPicker";
 import { panelWidth } from "./ExportPanel";
 import { FileAttachment, ImageAttachment, SealedAttachment } from "./ImageAttachment";
 import { imageURL } from "./images";
-import { MessageInline } from "./MessageInline";
+import { MessageInline, RemovalNotice } from "./MessageInline";
 import { colorTransition, panelMotion, TypingDots } from "./motion";
 import { copyableMessageText } from "./permissions";
 import { customEmojiUrl, reactionList } from "./reactions";
@@ -931,19 +931,32 @@ export function ThreadPanel(p: {
               </If>
               <Each of={p.w.threadItems()} key={(reply) => reply.id}>
                 {(reply) => (
-                  <ThreadReplyRow
-                    w={p.w}
-                    room={p.room}
-                    reply={reply()}
-                    layout={measureReply}
-                    focused={p.focusedReply === reply().id}
-                    openUser={p.openUser}
-                    onEdit={(m) => {
-                      if (locked()) return;
-                      editingReply.set(m);
-                      draft.set(m.text);
-                    }}
-                  />
+                  <If
+                    when={reply().systemType !== "rm"}
+                    else={
+                      <View
+                        testID={"thread-reply-" + reply().id}
+                        onLayout={({ bounds }) => measureReply(reply(), bounds.origin.y, bounds.size.height)}
+                        style={{ paddingHorizontal: 6 }}
+                      >
+                        <RemovalNotice w={p.w} message={reply()} openUser={p.openUser} thread />
+                      </View>
+                    }
+                  >
+                    <ThreadReplyRow
+                      w={p.w}
+                      room={p.room}
+                      reply={reply()}
+                      layout={measureReply}
+                      focused={p.focusedReply === reply().id}
+                      openUser={p.openUser}
+                      onEdit={(m) => {
+                        if (locked()) return;
+                        editingReply.set(m);
+                        draft.set(m.text);
+                      }}
+                    />
+                  </If>
                 )}
               </Each>
               <If when={p.w.threadHasMore() && !p.w.threadLoading()}>

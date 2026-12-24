@@ -166,7 +166,9 @@ A distributor can include an HTTPS `errorReportUrl` in the packaged policy to en
 
 Before packaging, distributors can set `canUpdate` to `false` in [update settings](src/update.json) to disable updates. Store builds set `store` to an object with a `type` of `apple`, `microsoft`, `snap` or `flatpak` and the product’s actual listing `id`. For an enterprise feed, replace `updater.github` in [nsh.json](nsh.json) with an HTTPS `url` and `publicKey` and publish a signed manifest. Failed enterprise checks stay on that feed. The included release workflow targets the default GitHub channel.
 
-Each release includes a `quality-*.json` report and JUnit XML per target. Reports identify the host, build, archive hashes and test results, distinguishing simulated server responses from live workspace checks.
+For a manual download from [Releases](https://github.com/ywenhao/rocket-chat-nsh/releases/latest), choose `rocket-chat-nsh-linux-x64.tar.gz` on Linux or the `.zip` for your architecture on Windows and macOS. The updater uses the versioned macOS `.tar.gz` archives.
+
+Each `quality-*.json` report records the build environment, commit, archive checksums and test totals for one platform. The corresponding `quality-*.xml` lists individual test results. Both are optional for installation and updates.
 
 To hide app actions, add `hideActions` to either policy file. Both lists apply. Each entry matches an action ID or an `appId/actionId` pair.
 
