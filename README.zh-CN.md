@@ -114,14 +114,14 @@ Linux 录制需要支持 PulseAudio 和 V4L2 的 FFmpeg，设备枚举和语音�
 
 前三种模式可悬停查看实际未读数。切换模式不影响会话列表和工作区标签的未读标记。窗口隐藏期间收到的消息不会自动标为已读。
 
-托盘提示优先显示断线状态，其次是离线状态，开启未读提醒时仍显示未读汇总。Linux 通过 `gdbus` 监听托盘宿主重启。在安装了 GJS 和 GdkPixbuf 且通知服务支持操作按钮的 Linux 上，通知可以显示小头像并打开原生**快捷回复**弹窗。发送前会重新核对账号、房间、线程、原消息和发言权限。缺少这些条件时沿用 NSH 系统通知。
+托盘提示优先显示断线状态，其次是离线状态，开启未读提醒时仍显示未读汇总。Linux 通过 `gdbus` 监听托盘宿主重启。在安装了 GJS 和 GdkPixbuf 且通知服务支持操作按钮的 Linux 上，通知可以显示小头像并打开原生**快捷回复**弹窗。发送前会重新核对账号、房间、线程、原消息和发言权限。缺少这些条件时沿用 NSH 系统通知。[GJS 运行依赖](#linux-上的-gjs-运行依赖)
 
 ## 工作区工具与会前检查
 
 - 已安装的应用可以在房间和消息菜单、房间和线程输入框添加操作。输入框会在提交前展示要发给应用的草稿。NSH 原生渲染按钮、文本输入框和固定选项。遇到无法识别的必填控件会阻止提交。加密房间不显示这些操作。
 - 在**更多 → 工作区工具**中选择组件，检查目标地址后可用系统浏览器打开。坐席进入客服会话后，可确认将坐席和咨询编号传给站点指定的外部工具。客户端不传递 Rocket.Chat 登录令牌，外部工具可能需要单独登录。
 - 从会议记录、`rocketchat://conference` 预约链接或来电提醒进入**会前检查**。客户端向对应站点核对会议和房间，多路来电分别停止提醒。实际通话和向远端发送画面仍待接入。
-- Linux 可在**偏好设置**或**会前检查**测试设备和预览屏幕。选择来源后只读取本机一帧，关闭即清除。需安装 GJS 和 GStreamer 的应用、视频转换及 JPEG 插件。Wayland 使用桌面门户和 PipeWire，X11 使用 `xrandr`、`xprop` 及 GStreamer 的 X11 采集插件。
+- Linux 可在**偏好设置**或**会前检查**测试设备和预览屏幕。选择来源后只读取本机一帧，关闭即清除。[屏幕预览依赖](#linux-上的-gjs-运行依赖)
 
 ## PDF、日历和电话链接
 
@@ -205,3 +205,18 @@ pnpm build
 [桌面端 CI](.github/workflows/ci.yml) 在分支推送和 PR 时通过 [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) 安装固定版本，运行质量检查和三平台无界面测试与构建（不生成安装包）。[发布工作流](.github/workflows/release.yml) 仅在推送 `v*` 标签（如运行 `pnpm release`）时触发，校验版本号一致后在 Linux x64、macOS arm64/x64（使用 `--sign -` 临时签名）和 Windows x64 上打包并核对图标，使用 `git-cliff`（[cliff.toml](cliff.toml)）自动生成发布说明并连同 `SHA256SUMS.txt` 发布到 GitHub Releases。发行包暂未配置正式开发者签名或公证。
 
 发布资产包含 `latest.json`，记录四个桌面目标的版本固定地址及 SHA-256。Linux 和 Windows 使用原下载包，macOS 使用 NSH 从已签名应用生成的更新归档。[NSH 应用更新](https://nsh.dev/docs/app-updates/)
+
+### Linux 上的 GJS 运行依赖
+
+GJS 是 Rocket Chat NSH 在 Linux 上的可选运行依赖。日常开发、无界面测试、构建和打包无需安装。Linux 压缩包在使用下列功能时调用系统里的 `/usr/bin/gjs`。Windows 和 macOS 无需 GJS。[GJS 官方说明](https://gjs.guide/about/) · [进程执行许可](nsh.json)
+
+| 功能                 | Linux 上通过 GJS 实现的部分                                                                                                                                                                                         | NSH 0.11.0 的接口与升级时的核对项                                                                                                   |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| 系统通知里的房间头像 | 用 GdkPixbuf 解码并缩放头像，通过会话总线传递 `image-data`。[通知桥接](src/desktopAlerts.ts)                                                                                                                        | `Notifications.show()` 支持标题、正文和声音选项。升级时核对 Linux 是否支持给单条通知指定图片。                                      |
+| 从系统通知快捷回复   | 点击**快捷回复**后打开原生输入框，绑定原账号、房间、线程和消息。[通知路由](src/notifications.ts)                                                                                                                    | `Notifications.on("press")` 可识别点击的是哪条通知。升级时核对是否支持自定义操作按钮，以及回调能否区分通知和所选操作。              |
+| 用户关闭系统通知     | 收到 `NotificationClosed` 后清除该通知保存的跳转目标。[通知桥接](src/desktopAlerts.ts)                                                                                                                              | `Notifications.close(id)` 可由程序主动移除通知。升级时核对是否提供用户关闭事件并返回对应的通知 ID。                                 |
+| 本地预览屏幕或窗口   | 用 GStreamer 采集一帧。Wayland 走桌面 ScreenCast 门户和 PipeWire。X11 用 `xrandr`、`xprop` 列出来源，用 GStreamer 的 `ximagesrc` 采集。预览还需要 GStreamer 的 app、视频转换及 JPEG 插件。[屏幕采集](src/screen.ts) | `nsh/desktop` 的 `displays` 提供显示器位置和尺寸。升级时核对 Wayland 和 X11 的来源选择、单帧采集和取消接口，以及 Wayland 门户授权。 |
+
+三个通知功能共用会话 D-Bus 连接、GdkPixbuf 和支持操作按钮的通知服务。桥接不可用时回退到 NSH 普通通知，点击仍可进入对应会话。缺少采集依赖时，屏幕预览会提示失败。[通知回退](src/notifications.ts) · [预览处理](src/Meeting.tsx)
+
+升级 NSH 时，对照发行说明以及 `pnpm typecheck` 在 `.nsh/types/nsh/` 生成的声明，逐项核对上表。在无 GJS 的 Linux 环境验证原生接口后即可替换对应桥接。通知需验证头像遵守隐私设置，点击和回复能进入原会话，关闭只清除该通知的跳转目标。预览需在 Wayland 和 X11 验证来源选择、本地单帧，以及取消或关窗后的资源释放。两个模块都不再调用 GJS 后，可从进程执行许可中移除 `/usr/bin/gjs`。[NSH 发行说明](https://github.com/longbridge/nsh/releases) · [NSH 0.11.0 通知接口](https://github.com/longbridge/nsh/blob/v0.11.0/website/modules/nsh.md) · [NSH 0.11.0 桌面接口](https://github.com/longbridge/nsh/blob/v0.11.0/website/modules/nsh-desktop.md)
