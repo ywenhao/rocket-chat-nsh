@@ -765,8 +765,9 @@ test("transitions online workspaces to away on idle while preserving manual busy
   expect(onlineState).toBe("offline");
 });
 
-test("routes DDP deletions only to the selected room and honors device-specific force logout", () => {
+test("routes DDP deletions and key requests only to the selected room and honors device-specific logout", () => {
   const deleted: string[] = [];
+  const keyRequests: string[] = [];
   const statuses: string[] = [];
   const subscribed: string[] = [];
   const roleEvents: string[] = [];
@@ -791,6 +792,7 @@ test("routes DDP deletions only to the selected room and honors device-specific 
       presence: () => {},
       authenticated: () => {},
       message: () => {},
+      roomKeyRequested: (rid) => keyRequests.push(rid),
       deletedMessage: (id) => deleted.push(id),
       deletedBatch: (event) => deleted.push(...(event.ids ?? [])),
       accessChanged: (scope, badgesOnly) =>
@@ -800,9 +802,10 @@ test("routes DDP deletions only to the selected room and honors device-specific 
     });
     socket.onmessage({ data: JSON.stringify({ msg: "connected", session: "current" }) });
     socket.onmessage({ data: JSON.stringify({ msg: "result", id: "login", result: { id: "u1" } }) });
-    live.select("r1");
+    live.select("r1", "current-key");
     expect(subscribed).toContain("u1/force_logout");
     expect(subscribed).toContain("r1/deleteMessageBulk");
+    expect(subscribed).toContain("r1/e2e.keyRequest");
     socket.onmessage({
       data: JSON.stringify({
         msg: "changed",
@@ -814,6 +817,13 @@ test("routes DDP deletions only to the selected room and honors device-specific 
       socket.onmessage({
         data: JSON.stringify({ msg: "changed", collection, fields: { eventName, args: [arg] } }),
       });
+    emit("stream-notify-room", "r1/e2e.keyRequest", "old-key");
+    emit("stream-notify-room", "r2/e2e.keyRequest", "current-key");
+    emit("stream-room-messages", "r1", { rid: "r2", _id: "foreign", t: "au" });
+    expect(keyRequests).toEqual([]);
+    emit("stream-notify-room", "r1/e2e.keyRequest", "current-key");
+    emit("stream-room-messages", "r1", { rid: "r1", _id: "added", t: "au" });
+    emit("stream-room-messages", "r1", { rid: "r1", _id: "joined", t: "uj" });
     emit("stream-notify-room", "r1/deleteMessageBulk", { rid: "r2", ids: ["wrong"] });
     emit("stream-notify-room", "r1/deleteMessageBulk", { rid: "r1", ids: ["gone-2", "gone-3", "gone-2"] });
     emit("stream-notify-logged", "roles-change", { scope: "r1", u: { _id: "peer" } });
@@ -822,6 +832,10 @@ test("routes DDP deletions only to the selected room and honors device-specific 
     emit("stream-notify-logged", "permissions-changed", {});
     expect(roleEvents).toEqual(["r1:badges", "r2", "global"]);
     live.select("r2");
+    emit("stream-notify-room", "r1/e2e.keyRequest", "current-key");
+    emit("stream-room-messages", "r2", { rid: "r2", _id: "plain", t: "au" });
+    expect(keyRequests).toEqual(["r1", "r1", "r1"]);
+    expect(subscribed).not.toContain("r2/e2e.keyRequest");
     emit("stream-notify-room", "r1/deleteMessageBulk", { rid: "r1", ids: ["late"] });
     expect(deleted).toEqual(["gone-1", "gone-2", "gone-3"]);
     emit("stream-notify-user", "u1/force_logout", "another");
@@ -843,11 +857,13 @@ test("performs Rocket.Chat 9.1 E2EE v2 and v1 key wrapping, message encryption a
   expect(groups).toHaveLength(6);
   expect(groups.every((g) => /^[A-HJ-NP-Z2-9]{5}$/.test(g))).toBe(true);
 
-  // RSA-2048 key pair + standard Rocket.Chat EJSON $binary private key wrap/unwrap
+  // Rocket.Chat 9.1 writes v2 AES-GCM private keys.
   const pair = await generateUserKeyPair();
   const stored = await encryptPrivateKeyJwk("u1", pair.privateJwk, passphrase);
-  expect(typeof stored.$binary).toBe("string");
-  expect(stored.$binary.length).toBeGreaterThan(64);
+  expect(stored.salt).toMatch(/^v2:u1:[0-9a-f-]{36}$/);
+  expect(stored.iterations).toBe(100_000);
+  expect(Buffer.from(stored.iv, "base64")).toHaveLength(12);
+  expect(stored.ciphertext.length).toBeGreaterThan(64);
   const unwrapped = await decryptPrivateKeyJwk("u1", JSON.stringify(stored), passphrase);
   expect(unwrapped.n).toBe(pair.privateJwk.n);
 
@@ -860,7 +876,7 @@ test("performs Rocket.Chat 9.1 E2EE v2 and v1 key wrapping, message encryption a
   }
   expect(wrongFailed).toBe(true);
 
-  // Legacy NSH v2 PBKDF2-SHA256 / AES-256-GCM unwrap compatibility + PBKDF2 DoS rejection
+  // Independent v2 envelope and PBKDF2 iteration bound.
   const enc = new TextEncoder();
   const v2Salt = "v2:u1:abcdef0123456789";
   const v2Base = await crypto.subtle.importKey("raw", enc.encode(passphrase), "PBKDF2", false, [
@@ -880,13 +896,13 @@ test("performs Rocket.Chat 9.1 E2EE v2 and v1 key wrapping, message encryption a
     v2Key,
     enc.encode(JSON.stringify(pair.privateJwk)),
   );
-  const legacyV2 = JSON.stringify({
+  const storedV2 = JSON.stringify({
     ciphertext: Buffer.from(v2Cipher).toString("base64"),
     iv: Buffer.from(v2Iv).toString("base64"),
     salt: v2Salt,
     iterations: 100_000,
   });
-  const unwrappedV2 = await decryptPrivateKeyJwk("u1", legacyV2, passphrase);
+  const unwrappedV2 = await decryptPrivateKeyJwk("u1", storedV2, passphrase);
   expect(unwrappedV2.n).toBe(pair.privateJwk.n);
 
   let dosRejected = false;
@@ -931,41 +947,68 @@ test("performs Rocket.Chat 9.1 E2EE v2 and v1 key wrapping, message encryption a
   const unwrappedV1 = await decryptPrivateKeyJwk("u1", storedV1, passphrase);
   expect(unwrappedV1.n).toBe(pair.privateJwk.n);
 
-  // Room AES-128-CBC session key wrapping (PrefixedBase64) + rc.v2.aes-sha2 & rc.v1.aes-sha2 messages
+  // A current room uses a UUID prefix and an A256GCM key.
   const room = await generateRoomSessionKey();
-  expect(room.keyId).toHaveLength(12);
+  expect(room.keyId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  expect(JSON.parse(room.jwkString).alg).toBe("A256GCM");
   const wrapped = await wrapRoomKeyForPublicKey(JSON.stringify(pair.publicJwk), room.keyId, room.jwkString);
-  expect(wrapped.length).toBe(12 + 344);
+  expect(wrapped.length).toBe(36 + 344);
   const restored = await unwrapRoomKey(pair.privateKey, wrapped);
   expect(restored.keyId).toBe(room.keyId);
+  expect(restored.key.algorithm.name).toBe("AES-GCM");
 
   const encrypted = await encryptE2EContent(restored.key, restored.keyId, "Top secret 中文 🔐");
   expect(encrypted.algorithm).toBe("rc.v2.aes-sha2");
   expect(encrypted.kid).toBe(room.keyId);
+  expect(Buffer.from(encrypted.iv!, "base64")).toHaveLength(12);
   expect(encrypted.ciphertext).not.toContain("Top secret");
 
   const keyMap = new Map([[restored.keyId, restored.key]]);
-  expect(await decryptE2EContent(keyMap, undefined, encrypted)).toBe("Top secret 中文 🔐");
+  expect(await decryptE2EContent(keyMap, encrypted)).toBe("Top secret 中文 🔐");
+  expect(await decryptE2EContent(keyMap, { ...encrypted, kid: "" })).toBe(null);
+  expect(await decryptE2EContent(keyMap, { ...encrypted, kid: "other" })).toBe(null);
 
-  // rc.v1.aes-sha2 legacy string payload decrypts with the same key
+  // The official client also reads A128CBC room history by its own key ID.
+  const cbc = await crypto.subtle.generateKey({ name: "AES-CBC", length: 128 }, true, ["encrypt", "decrypt"]);
+  const cbcId = "0123456789ab";
+  const cbcWrapped = await wrapRoomKeyForPublicKey(
+    JSON.stringify(pair.publicJwk),
+    cbcId,
+    JSON.stringify(await crypto.subtle.exportKey("jwk", cbc)),
+  );
+  const previous = await unwrapRoomKey(pair.privateKey, cbcWrapped);
+  keyMap.set(previous.keyId, previous.key);
+  const cbcEnvelope = await encryptE2EContent(previous.key, previous.keyId, "Existing room");
+  expect(Buffer.from(cbcEnvelope.iv!, "base64")).toHaveLength(16);
+  expect(await decryptE2EContent(keyMap, cbcEnvelope)).toBe("Existing room");
   const msgIv = crypto.getRandomValues(new Uint8Array(16));
   const msgCipher = await crypto.subtle.encrypt(
     { name: "AES-CBC", iv: msgIv },
-    restored.key,
+    cbc,
     enc.encode(JSON.stringify({ msg: "Legacy v1 secret" })),
   );
   const msgCombined = new Uint8Array(16 + msgCipher.byteLength);
   msgCombined.set(msgIv, 0);
   msgCombined.set(new Uint8Array(msgCipher), 16);
-  const v1Payload = room.keyId + Buffer.from(msgCombined).toString("base64");
-  expect(await decryptE2EContent(keyMap, undefined, v1Payload)).toBe("Legacy v1 secret");
+  const v1Payload = cbcId + Buffer.from(msgCombined).toString("base64");
+  expect(await decryptE2EContent(keyMap, v1Payload)).toBe("Legacy v1 secret");
 
   // WorkspaceE2E lifecycle: unlock -> import room key -> encrypt/decrypt -> lock wipes memory
   const mgr = new WorkspaceE2E("chat.example.org");
   expect(mgr.isReady()).toBe(false);
   await mgr.unlockWithKeys("u1", JSON.stringify(pair.publicJwk), JSON.stringify(stored), passphrase);
   expect(mgr.isReady()).toBe(true);
-  expect(await mgr.importRoomKey("secret-room", wrapped)).toBe(true);
+  expect(await mgr.importRoomKey("secret-room", wrapped, [{ E2EKey: cbcWrapped }])).toBe(true);
+  expect(await mgr.decryptForRoom("secret-room", v1Payload)).toBe("Legacy v1 secret");
+  const damaged = Buffer.from(encrypted.ciphertext, "base64");
+  damaged[damaged.length - 1] ^= 1;
+  expect(
+    await mgr.openMessage(
+      "secret-room",
+      { ...encrypted, ciphertext: damaged.toString("base64") },
+      "https://chat.example.org",
+    ),
+  ).toBe(null);
   const cipher = await mgr.encryptForRoom("secret-room", "Hello E2EE");
   expect(cipher?.algorithm).toBe("rc.v2.aes-sha2");
   expect(await mgr.decryptForRoom("secret-room", cipher!)).toBe("Hello E2EE");

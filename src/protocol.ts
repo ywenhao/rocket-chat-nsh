@@ -3658,6 +3658,10 @@ export class Client {
     return this.request("v1/e2e.setUserPublicAndPrivateKeys", { public_key, private_key });
   }
 
+  requestSubscriptionKeys() {
+    return this.request("v1/e2e.requestSubscriptionKeys", {});
+  }
+
   resetOwnE2EKey(verification?: Verification) {
     return this.request("v1/users.resetE2EKey", {}, verification);
   }
@@ -4032,6 +4036,7 @@ interface ChatEvents {
   presence: (status?: Presence, text?: string) => void;
   authenticated: () => void;
   message: (message: Message) => void;
+  roomKeyRequested?: (rid: string) => void;
   deletedMessage?: (id: string) => void;
   deletedBatch?: (event: MessageDeletion) => void;
   threadMessage?: (message: Message) => void;
@@ -4142,6 +4147,8 @@ export class LiveConnection {
   private heartbeat?: number;
   private stopped = false;
   private roomSub = "";
+  private roomKeyId?: string;
+  private keyRequestSub = "";
   private activitySub = "";
   private deleteSub = "";
   private bulkDeleteSub = "";
@@ -4218,12 +4225,15 @@ export class LiveConnection {
     return { messages: docs.slice(0, limit).map(decodeMessage), hasMore: docs.length >= limit };
   }
 
-  select(rid: string) {
+  select(rid: string, roomKeyId?: string) {
     if (this.roomSub) this.write({ msg: "unsub", id: this.roomSub });
+    if (this.keyRequestSub) this.write({ msg: "unsub", id: this.keyRequestSub });
     if (this.activitySub) this.write({ msg: "unsub", id: this.activitySub });
     if (this.deleteSub) this.write({ msg: "unsub", id: this.deleteSub });
     if (this.bulkDeleteSub) this.write({ msg: "unsub", id: this.bulkDeleteSub });
     this.rid = rid;
+    this.roomKeyId = roomKeyId;
+    this.keyRequestSub = "";
     this.roomSub = "";
     this.activitySub = "";
     this.deleteSub = "";
@@ -4231,6 +4241,15 @@ export class LiveConnection {
     if (!rid || !this.authenticated) return;
     this.roomSub = "room-" + ++this.sequence;
     this.write({ msg: "sub", name: "stream-room-messages", id: this.roomSub, params: [rid, false] });
+    if (roomKeyId && this.events.roomKeyRequested) {
+      this.keyRequestSub = "key-" + ++this.sequence;
+      this.write({
+        msg: "sub",
+        name: "stream-notify-room",
+        id: this.keyRequestSub,
+        params: [rid + "/e2e.keyRequest", false],
+      });
+    }
     this.activitySub = "activity-" + ++this.sequence;
     this.write({
       msg: "sub",
@@ -4459,7 +4478,7 @@ export class LiveConnection {
         id: "user-status",
         params: ["user-status", false],
       });
-      this.select(this.rid);
+      this.select(this.rid, this.roomKeyId);
     }
     if (!this.authenticated) return;
     if (f.msg === "ready" && f.subs?.includes(this.roomSub)) {
@@ -4469,6 +4488,15 @@ export class LiveConnection {
     if (f.msg === "nosub" && f.id === this.roomSub && f.error) this.events.status("limited");
     if (f.msg !== "changed") return;
     const fields = f.fields;
+    if (
+      this.keyRequestSub &&
+      f.collection === "stream-notify-room" &&
+      fields?.eventName === this.rid + "/e2e.keyRequest" &&
+      fields.args?.[0] === this.roomKeyId
+    ) {
+      this.events.roomKeyRequested?.(this.rid);
+      return;
+    }
     if (f.collection === "stream-notify-user" && fields?.eventName === this.uid + "/force_logout") {
       const target = fields.args?.[0];
       if (target == null || target === "" || target === this.sessionId) {
@@ -4600,6 +4628,9 @@ export class LiveConnection {
     if (f.collection === "stream-room-messages" && fields?.eventName === this.rid) {
       const message = fields.args?.[0] as WireMessage | undefined;
       if (message?._id && message.rid === this.rid) {
+        // Rocket.Chat 9.1 emits au for an invitation and uj for a direct join.
+        if (this.keyRequestSub && (message.t === "au" || message.t === "uj"))
+          this.events.roomKeyRequested?.(this.rid);
         const decoded = decodeMessage(message);
         if (decoded.tmid) this.events.threadMessage?.(decoded);
         if (!decoded.tmid || message.tshow) this.events.message(decoded);
@@ -4616,6 +4647,7 @@ export class LiveConnection {
     this.sessionId = "";
     this.authenticated = false;
     this.roomSub = "";
+    this.keyRequestSub = "";
     this.activitySub = "";
     this.deleteSub = "";
     this.bulkDeleteSub = "";

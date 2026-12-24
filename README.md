@@ -30,7 +30,7 @@ On first launch the app opens directly to the **workspace sign-in** screen with 
 
    In **Forward**, select several messages to quote in their original order. Public channels can forward to other writable rooms. Private groups, direct messages, discussions and support chats keep multi-message quotes in the original conversation. Encrypted rooms use single-message replies.
 
-5. In encrypted rooms, initialize or unlock Rocket.Chat 9.1 E2EE (standard EJSON `$binary` keys interoperable with official clients, legacy v2 unwrap, 150-bit recovery passphrases, `RSA-2048-OAEP` room keys, `rc.v2.aes-sha2` / `rc.v1.aes-sha2` messages) to decrypt and send messages natively, and lock or reset keys from Account Security at any time.
+5. Save your recovery passphrase when you first set up end-to-end encryption (E2EE). Use it to unlock your account on another device. You can lock or reset your keys under Account Security. The client protects new private keys with the Rocket.Chat 9.1 v2 format, creates room keys with AES-256-GCM and UUIDs, and requests missing keys after an invitation.
 6. The interface uses NSH 0.11.0 native UI-thread animations (`src/motion.tsx`): crisp modal/panel/popover entrances, error-shake feedback on login & E2EE passphrase mismatch, spring zoom in the image lightbox, animated typing dots, pulsing reconnect indicator, loading shimmers, collapsible group layout animations and smooth wheel scrolling, all automatically honoring the system `reduceMotion` setting.
 
 ## Enterprise sign-in and room access
@@ -142,7 +142,7 @@ Tray tooltips prioritize a lost connection over offline presence and can still s
 
 ## Data and compatibility
 
-This client targets Rocket.Chat 9.1. The app stores the last room, window placement, drafts and pending sends for unencrypted conversations, and a small snapshot for each workspace in its private storage. Offline restarts open cached rooms read-only. Rocket.Chat passwords, E2EE private keys and encrypted message bodies stay out of this storage. The app supports encrypted text via WebCrypto (`rc.v2.aes-sha2` and `rc.v1.aes-sha2`). Interoperability tests with the official desktop client, in-app meetings, screen sharing and in-app SIP calls remain on the [checklist](TODO.md).
+This client targets Rocket.Chat 9.1. The app stores the last room, window placement, drafts and pending sends for unencrypted conversations, and a small snapshot for each workspace in its private storage. Offline restarts open cached rooms read-only. Rocket.Chat passwords, E2EE private keys and encrypted message bodies stay out of this storage. The app supports encrypted text via WebCrypto (`rc.v2.aes-sha2` and `rc.v1.aes-sha2`). Encrypted messages, PNG images and PDF files were tested in both directions with Rocket.Chat Desktop 4.20.0 on Linux. [Test results (Chinese)](TODO.md#加密附件双端验证) · [Checklist](TODO.md)
 
 The snapshot keeps up to 40 messages in each of the 10 most recently cached rooms. On Linux with `/usr/bin/sqlite3`, each account also has a private SQLite database of downloaded, unencrypted history for paging and search while offline. The database contains readable local data. Clearing the account cache or signing out removes it. The small snapshot remains available without SQLite.
 

@@ -1189,6 +1189,61 @@ test("concurrent calls, downloads and notifications isolate identical IDs by pat
   }
 });
 
+test("a member invited before publishing a key requests the room key and accepts an official GCM envelope", async () => {
+  const kid = crypto.randomUUID();
+  const target = { ...room, encrypted: true, e2eKeyId: kid };
+  const w = workspace(target);
+  const calls: string[] = [];
+  let publicKey = "";
+  w.client.setE2EKeys = async (published) => {
+    publicKey = published;
+    calls.push("publish");
+    return {};
+  };
+  w.client.requestSubscriptionKeys = async () => {
+    calls.push("request");
+    return {};
+  };
+  w.client.acceptSuggestedGroupKey = async (rid) => {
+    calls.push("accept " + rid);
+    return {};
+  };
+  w.client.getUsersOfRoomWithoutKey = async () => [];
+  try {
+    await w.initializeE2E("test passphrase");
+    expect(calls).toEqual(["publish", "request"]);
+    expect(w.roomKeyReady()).toBe(false);
+    expect(w.canPost()).toBe(false);
+
+    // Build a peer payload independently of the app's key and message generators.
+    const peer = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, [
+      "encrypt",
+      "decrypt",
+    ]);
+    const jwk = JSON.stringify(await crypto.subtle.exportKey("jwk", peer));
+    const suggestedE2EKey = await wrapRoomKeyForPublicKey(publicKey, kid, jwk);
+    const pending = { ...target, suggestedE2EKey };
+    w.rooms.set([pending]);
+    expect(await w.ensureRoomE2EKey(pending)).toBe(true);
+    expect(calls).toEqual(["publish", "request", "accept " + room.id]);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const cipher = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv },
+      peer,
+      new TextEncoder().encode(JSON.stringify({ msg: "Encrypted by the peer" })),
+    );
+    const message = await w.e2e.decryptForRoom(room.id, {
+      algorithm: "rc.v2.aes-sha2",
+      kid,
+      iv: Buffer.from(iv).toString("base64"),
+      ciphertext: Buffer.from(cipher).toString("base64"),
+    });
+    expect(message).toBe("Encrypted by the peer");
+  } finally {
+    w.close();
+  }
+});
+
 test("revoked pending key suggestions cannot unlock a room or share unconfirmed keys", async () => {
   const w = workspace({ ...room, encrypted: true });
   const pair = await w.e2e.initializeNewKeys("me", "phrase");

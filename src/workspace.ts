@@ -458,7 +458,7 @@ export class Workspace {
     if (!room) return;
     if (room.section !== "direct" && !this.cachedOffline()) void this.loadRoomRoles(room.id);
     if (!room.encrypted || this.roomKeyReady()) {
-      this.connection?.select(room.id);
+      this.connection?.select(room.id, room.encrypted ? room.e2eKeyId : undefined);
       void this.load();
     } else if (!this.cachedOffline()) void this.syncE2EState();
   }
@@ -753,15 +753,7 @@ export class Workspace {
     if (this.disposed || this.status() === "expired") return;
     if (!keys) throw new RequestError(0, "error.e2eNoKeys");
     await this.e2e.unlockWithKeys(this.me.id, keys.publicKey, keys.privateKey, passphrase);
-    if (!this.e2e.isReady()) return;
-    const room = this.room();
-    if (room?.encrypted) {
-      await this.ensureRoomE2EKey(room);
-      if (this.selected() === room.id && this.roomE2EReady(room)) {
-        this.connection?.select(room.id);
-        await this.load();
-      }
-    }
+    await this.resumeE2E();
   }
 
   async initializeE2E(passphrase: string) {
@@ -769,11 +761,20 @@ export class Workspace {
     await this.client.setE2EKeys(prepared.publicKey, prepared.privateKey);
     if (this.disposed) return;
     prepared.commit();
+    await this.resumeE2E();
+  }
+
+  private async resumeE2E() {
+    if (this.disposed || !this.e2e.isReady()) return;
+    // An invite may have arrived before we published our public key.
+    if (this.rooms().some((r) => r.encrypted && r.e2eKeyId && !r.e2eKey && !r.suggestedE2EKey)) {
+      void this.client.requestSubscriptionKeys().catch(() => {});
+    }
     const room = this.room();
     if (room?.encrypted) {
       await this.ensureRoomE2EKey(room);
-      if (!this.disposed && this.selected() === room.id && this.roomE2EReady(room)) {
-        this.connection?.select(room.id);
+      if (!this.disposed && this.selected() === room.id && this.roomE2EReady()) {
+        this.connection?.select(room.id, this.room()?.e2eKeyId);
         await this.load();
       }
     }
@@ -1696,6 +1697,10 @@ export class Workspace {
           if (text !== undefined) workspace.statusText.set(text);
         });
       },
+      roomKeyRequested: (rid) => {
+        if (workspace.selected() === rid && workspace.roomE2EReady())
+          void workspace.shareRoomKeyWithMissingMembers(rid);
+      },
       message: (m) => {
         if (workspace.disposed || !workspace.acceptsMessage(m)) return;
         if (m.systemType === "rm") return workspace.receiveRemovals([m]);
@@ -1703,8 +1708,6 @@ export class Workspace {
         const room = workspace.room();
         if (room?.encrypted) {
           if (!workspace.roomE2EReady() || m.rid !== room.id) return;
-          if (m.systemType === "ui" || m.systemType === "uj")
-            void workspace.shareRoomKeyWithMissingMembers(room.id);
           void workspace.decryptBatch(room.id, [m]).then((list) => {
             if (!workspace.disposed && workspace.roomE2EReady() && workspace.selected() === room.id)
               workspace.receive(list);
@@ -2287,7 +2290,7 @@ export class Workspace {
         void this.ensureRoomE2EKey(room).then((ok) => {
           if (this.disposed || this.selected() !== id) return;
           if (ok) {
-            this.connection?.select(id);
+            this.connection?.select(id, this.room()?.e2eKeyId);
             if (!this.cachedOffline()) void this.load();
           } else {
             this.connection?.select("");
@@ -2394,7 +2397,7 @@ export class Workspace {
       ) {
         void this.ensureRoomE2EKey(current).then((ok) => {
           if (this.disposed || this.selected() !== current.id || !ok) return;
-          this.connection?.select(current.id);
+          this.connection?.select(current.id, this.room()?.e2eKeyId);
           if (!this.cachedOffline()) void this.load();
         });
       }

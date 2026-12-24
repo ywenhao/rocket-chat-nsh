@@ -30,10 +30,6 @@ export interface EncryptedContent {
   ciphertext: string;
 }
 
-export interface StoredKeyV1 {
-  $binary: string;
-}
-
 export interface StoredKeyV2 {
   iv: string;
   ciphertext: string;
@@ -133,17 +129,15 @@ export async function encryptPrivateKeyJwk(
   userId: string,
   privateJwk: E2EJsonWebKey,
   passphrase: string,
-): Promise<StoredKeyV1> {
-  // Emit Rocket.Chat's standard EJSON $binary format (AES-256-CBC, PBKDF2 SHA-256, 1000 iterations, salt=userId)
-  // so keys created here are interoperable with official Rocket.Chat web, desktop, and mobile clients.
-  const iv = toArrayBuffer(crypto.getRandomValues(new Uint8Array(16)));
-  const key = await deriveAesKey(passphrase, userId, 1000, "AES-CBC");
+): Promise<StoredKeyV2> {
+  // Rocket.Chat 9.1 Keychain.encryptKey writes a fresh v2 salt for each save.
+  const salt = `v2:${userId}:${crypto.randomUUID()}`;
+  const iterations = 100_000;
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveAesKey(passphrase, salt, iterations, "AES-GCM");
   const plaintext = toArrayBuffer(enc.encode(JSON.stringify(privateJwk)));
-  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-CBC", iv }, key, plaintext));
-  const combined = new Uint8Array(16 + cipher.byteLength);
-  combined.set(iv, 0);
-  combined.set(cipher, 16);
-  return { $binary: toBase64(combined) };
+  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plaintext);
+  return { iv: toBase64(iv), ciphertext: toBase64(new Uint8Array(cipher)), salt, iterations };
 }
 
 export async function generateUserKeyPair(): Promise<{
@@ -172,12 +166,9 @@ export async function generateRoomSessionKey(): Promise<{
   jwkString: string;
   keyId: string;
 }> {
-  const key = await crypto.subtle.generateKey({ name: "AES-CBC", length: 128 }, true, ["encrypt", "decrypt"]);
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
   const jwk = await crypto.subtle.exportKey("jwk", key);
-  const jwkString = JSON.stringify(jwk);
-  const digest = await crypto.subtle.digest("SHA-256", toArrayBuffer(enc.encode(jwkString)));
-  const keyId = toBase64(new Uint8Array(digest)).slice(0, 12);
-  return { key, jwkString, keyId };
+  return { key, jwkString: JSON.stringify(jwk), keyId: crypto.randomUUID() };
 }
 
 const rsaCipherBase64Len = 344;
@@ -207,7 +198,7 @@ export async function unwrapRoomKey(
   privateKey: E2ECryptoKey,
   prefixedGroupKey: string,
 ): Promise<{ keyId: string; key: E2ECryptoKey; jwkString: string }> {
-  if (prefixedGroupKey.length < rsaCipherBase64Len) {
+  if (prefixedGroupKey.length <= rsaCipherBase64Len) {
     throw new Error("Invalid E2EE group key length");
   }
   const keyId = prefixedGroupKey.slice(0, -rsaCipherBase64Len);
@@ -215,7 +206,12 @@ export async function unwrapRoomKey(
   const decrypted = await crypto.subtle.decrypt({ name: "RSA-OAEP" }, privateKey, encrypted);
   const jwkString = dec.decode(new Uint8Array(decrypted));
   const jwk = JSON.parse(jwkString) as E2EJsonWebKey;
-  const key = await crypto.subtle.importKey("jwk", jwk, { name: "AES-CBC" }, true, ["encrypt", "decrypt"]);
+  // Rocket.Chat uses the same rc.v2 envelope for both room key algorithms.
+  // Only the unwrapped JWK determines the cipher, including after rotation.
+  if (jwk.alg !== "A256GCM" && jwk.alg !== "A128CBC") throw new Error("Unsupported E2EE room key");
+  const algorithm =
+    jwk.alg === "A256GCM" ? { name: "AES-GCM", length: 256 } : { name: "AES-CBC", length: 128 };
+  const key = await crypto.subtle.importKey("jwk", jwk, algorithm, true, ["encrypt", "decrypt"]);
   return { keyId, key, jwkString };
 }
 
@@ -227,9 +223,10 @@ export async function encryptE2EContent(
   return encryptPayload(roomKey, keyId, { msg: text });
 }
 async function encryptPayload(roomKey: E2ECryptoKey, keyId: string, data: object): Promise<EncryptedContent> {
-  const iv = toArrayBuffer(crypto.getRandomValues(new Uint8Array(16)));
+  const { name } = roomKey.algorithm;
+  const iv = crypto.getRandomValues(new Uint8Array(name === "AES-GCM" ? 12 : 16));
   const payload = toArrayBuffer(enc.encode(JSON.stringify(data)));
-  const cipher = await crypto.subtle.encrypt({ name: "AES-CBC", iv }, roomKey, payload);
+  const cipher = await crypto.subtle.encrypt({ name, iv }, roomKey, payload);
   return {
     algorithm: "rc.v2.aes-sha2",
     kid: keyId,
@@ -240,10 +237,9 @@ async function encryptPayload(roomKey: E2ECryptoKey, keyId: string, data: object
 
 export async function decryptE2EContent(
   keysById: ReadonlyMap<string, E2ECryptoKey>,
-  fallbackKey: E2ECryptoKey | undefined,
   input: string | EncryptedContent,
 ): Promise<string | null> {
-  const data = await decryptPayload(keysById, fallbackKey, input);
+  const data = await decryptPayload(keysById, input);
   return data ? messageText(data) : null;
 }
 
@@ -266,22 +262,15 @@ function messageText(data: Payload) {
 }
 async function decryptPayload(
   keysById: ReadonlyMap<string, E2ECryptoKey>,
-  fallbackKey: E2ECryptoKey | undefined,
   input: string | EncryptedContent,
 ): Promise<Payload | null> {
   let kid = "";
   let iv: Uint8Array<ArrayBuffer>;
   let ciphertext: Uint8Array<ArrayBuffer>;
 
-  if (typeof input === "string") {
-    if (input.length < 13) return null;
-    kid = input.slice(0, 12);
-    const decoded = fromBase64(input.slice(12));
-    if (decoded.byteLength < 17) return null;
-    iv = toArrayBuffer(decoded.slice(0, 16));
-    ciphertext = toArrayBuffer(decoded.slice(16));
-  } else if (input.algorithm === "rc.v2.aes-sha2" && input.iv && input.ciphertext) {
-    kid = input.kid ?? "";
+  if (typeof input === "string") input = { algorithm: "rc.v1.aes-sha2", ciphertext: input };
+  if (input.algorithm === "rc.v2.aes-sha2" && input.kid && input.iv && input.ciphertext) {
+    kid = input.kid;
     iv = fromBase64(input.iv);
     ciphertext = fromBase64(input.ciphertext);
   } else if (input.algorithm === "rc.v1.aes-sha2" && input.ciphertext.length >= 13) {
@@ -294,9 +283,9 @@ async function decryptPayload(
     return null;
   }
 
-  const key = kid ? keysById.get(kid) : fallbackKey;
-  if (!key) return null;
-  const plain = await crypto.subtle.decrypt({ name: "AES-CBC", iv }, key, ciphertext);
+  const key = keysById.get(kid);
+  if (!key || iv.length !== (key.algorithm.name === "AES-GCM" ? 12 : 16)) return null;
+  const plain = await crypto.subtle.decrypt({ name: key.algorithm.name, iv }, key, ciphertext);
   const parsed = JSON.parse(dec.decode(new Uint8Array(plain))) as Payload;
   return parsed && typeof parsed === "object" ? parsed : null;
 }
@@ -508,7 +497,7 @@ export class WorkspaceE2E {
     const entry = this.roomKeys.get(rid);
     if (!entry) return null;
     try {
-      const text = await decryptE2EContent(entry.allKeys, entry.currentKey, payload);
+      const text = await decryptE2EContent(entry.allKeys, payload);
       return this.roomKeys.get(rid) === entry ? text : null;
     } catch {
       return null;
@@ -520,7 +509,7 @@ export class WorkspaceE2E {
     const entry = this.roomKeys.get(rid);
     if (!entry) return null;
     try {
-      const data = await decryptPayload(entry.allKeys, entry.currentKey, payload);
+      const data = await decryptPayload(entry.allKeys, payload);
       if (!data || this.roomKeys.get(rid) !== entry) return null;
       const sealed: SealedFile[] = [];
       if (Array.isArray(data.attachments) && Array.isArray(data.files)) {
