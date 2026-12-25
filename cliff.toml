@@ -22,7 +22,14 @@ Confirm the workspace address to see the sign-in methods enabled by its administ
 
 确认工作区地址后，地址框下只显示站点启用且允许显示的登录方式。点击 Nextcloud 直接授权，登录按钮下只保留「注册」和「忘记密码」。已在 Linux 验证[单点登录、二次验证、账号切换和聊天活动](https://github.com/ywenhao/rocket-chat-nsh/blob/{{ version }}/TODO.md#单点登录和聊天活动验证)。
 {% endif %}
-{% if version == "v0.3.7" or version == "v0.3.8" or version == "v0.3.9" %}
+{% if version == "v0.3.10" %}
+### Desktop notifications, shortcuts and Linux polish
+
+Desktop notifications now share pending avatar loads, honor the administrator `isNotificationQuickReplyEnabled` policy, and recheck permissions after reconnect. Workspace certificate checks inspect verified peer details and flag changed fingerprints. On Linux, AppImage protocol links survive unmount, X11 window restoration keeps its size across restarts, composer shortcuts (`Ctrl+K`, `Ctrl+Tab`, `Esc`) work consistently, and the Settings dialog avoids memory growth from repeated open/close scale animations.
+
+桌面通知现已共享头像加载、支持管理员 `isNotificationQuickReplyEnabled` 快捷回复禁用策略并在恢复连接后复核权限；支持检查站点 HTTPS 证书详情与指纹变更提醒；修复 Linux AppImage 卸载后协议链接失效、X11 重启缩窗、编辑器快捷键与搜索框 Esc、以及设置弹窗缩放动画导致的内存增长。详见 Linux 上的[日常桌面回归](https://github.com/ywenhao/rocket-chat-nsh/blob/{{ version }}/TODO.md#日常桌面回归)和[跨版本聊天与支持期验证](https://github.com/ywenhao/rocket-chat-nsh/blob/{{ version }}/TODO.md#跨版本聊天和双站支持期验证)。
+{% endif %}
+{% if version == "v0.3.7" or version == "v0.3.8" or version == "v0.3.9" or version == "v0.3.10" %}
 ### Known issue on Linux
 
 On GTK 4.24.2, the Fcitx or IBus GTK module can retain closed text fields as you switch rooms or search. This affects X11 and Wayland sessions that force those modules. See the [Wayland workaround](https://github.com/ywenhao/rocket-chat-nsh/blob/{{ version }}/README.md#linux-input-method-memory-usage) and [upstream report](https://github.com/longbridge/nsh/issues/7797).
