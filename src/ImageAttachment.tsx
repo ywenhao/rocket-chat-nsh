@@ -1,4 +1,15 @@
-import { cleanup, Clipboard, computed, effect, Image, signal, Text, View } from "nsh";
+import {
+  cleanup,
+  Clipboard,
+  computed,
+  effect,
+  Image,
+  PanResponder,
+  signal,
+  Text,
+  View,
+  windowSize,
+} from "nsh";
 import { Dialog } from "nsh/base";
 import { openPath, revealPath } from "nsh/desktop";
 import { t } from "nsh/i18n";
@@ -15,7 +26,14 @@ import {
   type AttachmentImage,
 } from "./images";
 import { noticeText, type Notice } from "./language";
-import { dialogBackdrop, dialogMotion, ShimmerBox, springTransform, transformTransition } from "./motion";
+import {
+  dialogBackdrop,
+  dialogMotion,
+  pressTransition,
+  ShimmerBox,
+  springTransform,
+  transformTransition,
+} from "./motion";
 import { useDismiss } from "./overlay";
 import {
   isAudioAttachment,
@@ -166,6 +184,20 @@ function ImageRequest(p: {
   );
 }
 
+export function clampImagePan(x: number, y: number, zoom: number, width: number, height: number) {
+  if (zoom <= 1) return { x: 0, y: 0 };
+  const maxX = Math.max(0, (width * (zoom - 1)) / 2);
+  const maxY = Math.max(0, (height * (zoom - 1)) / 2);
+  return {
+    x: Math.max(-maxX, Math.min(maxX, x)),
+    y: Math.max(-maxY, Math.min(maxY, y)),
+  };
+}
+
+export function imagePanCursor(zoom: number, dragging: boolean): "default" | "grab" | "grabbing" {
+  return zoom > 1 ? (dragging ? "grabbing" : "grab") : "default";
+}
+
 export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
   const expanded = signal<boolean | null>(null);
   const open = () =>
@@ -179,12 +211,63 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
   const lightboxTitle = signal("");
   const lightboxUrl = signal("");
   const zoom = signal(1);
+  const panX = signal(0);
+  const panY = signal(0);
+  const dragging = signal(false);
+  let stageSize = { width: 0, height: 0 };
+  let panOrigin = { x: 0, y: 0 };
   const saving = signal(false);
   const savedPath = signal("");
   const saveError = signal<Notice | null>(null);
   const imageCopied = signal(false);
   let copyTimer: number | undefined;
   let stepAbort: AbortController | undefined;
+  function clampPan(x: number, y: number, z = zoom()) {
+    const w = stageSize.width > 0 ? stageSize.width : Math.max(0, windowSize().width - 28);
+    const h = stageSize.height > 0 ? stageSize.height : Math.max(0, windowSize().height - 76);
+    return clampImagePan(x, y, z, w, h);
+  }
+  function resetView() {
+    zoom.set(1);
+    panX.set(0);
+    panY.set(0);
+    dragging.set(false);
+  }
+  function updateZoom(next: number) {
+    const clamped = Math.max(0.5, Math.min(2.5, Number(next.toFixed(2))));
+    zoom.set(clamped);
+    if (clamped <= 1) {
+      panX.set(0);
+      panY.set(0);
+      dragging.set(false);
+    } else {
+      const bound = clampPan(panX(), panY(), clamped);
+      panX.set(bound.x);
+      panY.set(bound.y);
+    }
+  }
+  const pan = PanResponder.create({
+    onStartShouldSetPanResponder: () => zoom() > 1,
+    onMoveShouldSetPanResponder: () => zoom() > 1,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: () => {
+      if (zoom() <= 1) return;
+      panOrigin = { x: panX(), y: panY() };
+      dragging.set(true);
+    },
+    onPanResponderMove: (_e, g) => {
+      if (zoom() <= 1) return;
+      const next = clampPan(panOrigin.x + g.dx, panOrigin.y + g.dy);
+      panX.set(next.x);
+      panY.set(next.y);
+    },
+    onPanResponderRelease: () => {
+      dragging.set(false);
+    },
+    onPanResponderTerminate: () => {
+      dragging.set(false);
+    },
+  });
   const gallery = () => {
     const all: AttachmentImage[] = [];
     for (const m of p.w.items()) {
@@ -199,13 +282,14 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
   const currentImage = () => gallery().find((image) => image.url === lightboxUrl()) ?? p.image;
   const closeLightbox = () => {
     stepAbort?.abort();
+    resetView();
     lightbox.set("");
     lightboxUrl.set("");
   };
   useDismiss(() => !!lightbox(), closeLightbox, 25);
   const openLightbox = (src: string) => {
     stepAbort?.abort();
-    zoom.set(1);
+    resetView();
     savedPath.set("");
     saveError.set(null);
     imageCopied.set(false);
@@ -236,7 +320,7 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
     stepAbort = controller;
     lightboxUrl.set(target.url);
     lightboxTitle.set(target.title || t("message.attachment"));
-    zoom.set(1);
+    resetView();
     savedPath.set("");
     saveError.set(null);
     imageCopied.set(false);
@@ -461,13 +545,38 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
                       action={() => void stepLightbox(1)}
                     />
                   </If>
+                  <If when={zoom() > 1}>
+                    <View
+                      role="button"
+                      testID="image-zoom-reset"
+                      accessibilityLabel={t("extra.resetZoom")}
+                      tooltip={<Tip text={t("extra.resetZoom")} placement="bottom" />}
+                      focusVisibleStyle={{ outlineWidth: 2, outlineColor: c().accent, outlineOffset: -3 }}
+                      onPress={resetView}
+                      style={{
+                        width: 35,
+                        height: 35,
+                        flexShrink: 0,
+                        borderRadius: 8,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        cursor: "pointer",
+                        backgroundColor: c().panel,
+                        ...pressTransition(),
+                      }}
+                      hoverStyle={{ opacity: 0.88 }}
+                      activeStyle={{ opacity: 0.78, scale: 0.97 }}
+                    >
+                      <Icon name="resetZoom" size={16} color={c().text} />
+                    </View>
+                  </If>
                   <Action
                     id="image-zoom-out"
                     label="-"
                     accessibilityLabel={t("extra.zoomOut")}
                     tooltip={t("extra.zoomOut")}
                     disabled={zoom() <= 0.5}
-                    action={() => zoom.update((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+                    action={() => updateZoom(zoom() - 0.25)}
                   />
                   <Text style={{ fontSize: 12, color: c().muted }}>{Math.round(zoom() * 100)}%</Text>
                   <Action
@@ -476,7 +585,7 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
                     accessibilityLabel={t("extra.zoomIn")}
                     tooltip={t("extra.zoomIn")}
                     disabled={zoom() >= 2.5}
-                    action={() => zoom.update((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))))}
+                    action={() => updateZoom(zoom() + 0.25)}
                   />
                   <Action
                     id="image-copy"
@@ -502,6 +611,8 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
                 </View>
               </View>
               <View
+                testID="image-lightbox-stage"
+                {...pan.panHandlers}
                 style={{
                   flex: 1,
                   minHeight: 0,
@@ -509,17 +620,28 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
                   justifyContent: "center",
                   padding: 14,
                   overflow: "hidden",
+                  cursor: imagePanCursor(zoom(), dragging()),
                 }}
               >
                 <Image
                   testID="image-lightbox-preview"
                   src={lightbox()}
+                  onLayout={({ bounds }) => {
+                    stageSize = { width: bounds.size.width, height: bounds.size.height };
+                    if (zoom() > 1) {
+                      const bound = clampPan(panX(), panY());
+                      panX.set(bound.x);
+                      panY.set(bound.y);
+                    }
+                  }}
                   style={{
                     width: "100%",
                     height: "100%",
+                    translate: [panX(), panY()],
                     scale: zoom(),
                     objectFit: "contain",
-                    ...springTransform(),
+                    cursor: imagePanCursor(zoom(), dragging()),
+                    ...(dragging() ? {} : springTransform()),
                   }}
                 />
               </View>

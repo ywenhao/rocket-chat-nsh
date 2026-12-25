@@ -26,6 +26,7 @@ import {
 } from "./src/export";
 import { transferProgress, type DownloadItem } from "./src/downloads";
 import { imageURL, maxAttachmentBytes, readImage } from "./src/images";
+import { clampImagePan, imagePanCursor } from "./src/ImageAttachment";
 import { findSidebarOffscreenUnreads } from "./src/Navigation";
 import { trayFrame, trayModes } from "./src/tray";
 import {
@@ -3341,18 +3342,42 @@ test("renders file attachments with authenticated download, oversize protection 
   checkPreviewSize(1170, 780);
   expect(app.accessibility("id:image-zoom-in")?.name).toBe(zh.extra.zoomIn);
   expect(app.accessibility("id:image-zoom-out")?.name).toBe(zh.extra.zoomOut);
+  expect(app.shows("id:image-zoom-reset")).toBe(false);
   expect(app.texts()).toContain("100%");
+  await app.drag("id:image-lightbox-stage", { x: 80, y: -40 });
   await app.press("id:image-zoom-in");
   expect(app.texts()).toContain("125%");
+  expect(app.shows("id:image-zoom-reset")).toBe(true);
+  expect(app.accessibility("id:image-zoom-reset")?.name).toBe(zh.extra.resetZoom);
+  const resetBtn = app.layout("id:image-zoom-reset")!;
+  const zoomOutBtn = app.layout("id:image-zoom-out")!;
+  expect(resetBtn.x + resetBtn.width).toBeLessThan(zoomOutBtn.x);
+  expect(Math.abs(resetBtn.y - zoomOutBtn.y)).toBeLessThan(2);
+  await app.dragAndHold("id:image-lightbox-stage", { x: 80, y: -40 });
+  await app.drop();
+  await app.press("id:image-zoom-reset");
+  expect(app.texts()).toContain("100%");
+  expect(app.shows("id:image-zoom-reset")).toBe(false);
+  await app.press("id:image-zoom-in");
+  expect(app.texts()).toContain("125%");
+  await app.drag("id:image-lightbox-stage", { x: 60, y: 30 });
   await app.setViewport(1440, 920);
   expect(app.texts()).toContain("125%");
   await app.press("id:image-zoom-out");
   expect(app.texts()).toContain("100%");
+  expect(app.shows("id:image-zoom-reset")).toBe(false);
   checkPreviewSize(1440, 920);
   await app.setViewport(620, 475);
   checkPreviewSize(620, 475);
   await app.press("id:image-lightbox-close");
   expect(app.shows("id:image-lightbox")).toBe(false);
+  expect(imagePanCursor(1, false)).toBe("default");
+  expect(imagePanCursor(0.75, true)).toBe("default");
+  expect(imagePanCursor(1.25, false)).toBe("grab");
+  expect(imagePanCursor(1.25, true)).toBe("grabbing");
+  expect(clampImagePan(80, -40, 1, 1000, 600)).toEqual({ x: 0, y: 0 });
+  expect(clampImagePan(80, -40, 1.25, 1000, 600)).toEqual({ x: 80, y: -40 });
+  expect(clampImagePan(500, -400, 1.25, 1000, 600)).toEqual({ x: 125, y: -75 });
 });
 
 test("image gallery keeps Close at the top right with navigation and a long filename", async () => {

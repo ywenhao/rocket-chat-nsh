@@ -26,6 +26,7 @@ const paths = {
   minimize: "M3 12H21",
   maximize: "M4 4H20V20H4Z",
   restore: "M4 8H16V20H4ZM8 8V4H20V16H16",
+  resetZoom: "M3 21L10 14M4 14H10V20M21 3L14 10M20 10H14V4",
   windowClose: "M4 4L20 20M20 4L4 20",
   close: "M6 6L18 18M18 6L6 18",
   left: "M15 5L8 12L15 19",
