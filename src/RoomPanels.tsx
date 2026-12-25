@@ -19,7 +19,7 @@ import { t } from "nsh/i18n";
 import { DateField, panelWidth } from "./ExportPanel";
 import { validDates } from "./export";
 import { noticeText, type Notice } from "./language";
-import { dialogMotion, panelMotion, pressTransition } from "./motion";
+import { dialogBackdrop, dialogMotion, panelMotion, pressTransition } from "./motion";
 import { useDismiss, useMountDismiss } from "./overlay";
 import { canPostInRoom } from "./permissions";
 import {
@@ -1347,8 +1347,9 @@ export function ServerSearchPanel(p: {
 }
 
 export function UserCardDialog(p: { w: Workspace; username: string; close: () => void }) {
-  const info = signal<UserProfileInfo | null>(null);
-  const loading = signal(true);
+  const cached = p.w.cachedUserProfile(p.username);
+  const info = signal<UserProfileInfo | null>(cached);
+  const loading = signal(!cached);
   const startingDm = signal(false);
   const busyAction = signal(false);
   const ignored = signal(false);
@@ -1358,18 +1359,20 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
   let alive = true;
   useMountDismiss(p.close, 20);
 
-  void p.w
-    .getUserProfile(p.username)
-    .then((data) => {
-      if (!alive) return;
-      info.set(data);
-    })
-    .catch((e: unknown) => {
-      if (alive) error.set(reason(e));
-    })
-    .finally(() => {
-      if (alive) loading.set(false);
-    });
+  if (!cached) {
+    void p.w
+      .getUserProfile(p.username)
+      .then((data) => {
+        if (!alive) return;
+        info.set(data);
+      })
+      .catch((e: unknown) => {
+        if (alive) error.set(reason(e));
+      })
+      .finally(() => {
+        if (alive) loading.set(false);
+      });
+  }
 
   cleanup(() => {
     alive = false;
@@ -1390,6 +1393,7 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
 
   const isSelf = () => p.username === p.w.me.profile.username;
   const dlg = dialogMotion();
+  const backdrop = dialogBackdrop("#0b122060");
 
   return (
     <Dialog
@@ -1399,7 +1403,7 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
       onOpenChange={({ open }) => {
         if (!open) p.close();
       }}
-      backdropStyle={{ backgroundColor: "#0b122060" }}
+      backdropStyle={backdrop}
       style={{
         margin: "auto",
         width: Math.min(380, windowSize().width - 36),
@@ -1424,7 +1428,7 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
         <Text style={{ flex: 1, fontSize: 16, fontWeight: 700, color: c().ink }}>{t("userCard.title")}</Text>
         <Tool id="user-card-close" label={t("message.cancel")} icon="close" action={p.close} />
       </View>
-      <View style={{ padding: 18, gap: 12 }}>
+      <View style={{ padding: 18, gap: 12, minHeight: 168 }}>
         <If when={loading()}>
           <Text style={{ fontSize: 13, color: c().muted }}>{t("userCard.loading")}</Text>
         </If>
@@ -1655,6 +1659,7 @@ export function ForwardDialog(p: { w: Workspace; message: Message; close: () => 
   }
 
   const dlg = dialogMotion();
+  const backdrop = dialogBackdrop("#0b122060");
 
   return (
     <Dialog
@@ -1664,7 +1669,7 @@ export function ForwardDialog(p: { w: Workspace; message: Message; close: () => 
       onOpenChange={({ open }) => {
         if (!open) p.close();
       }}
-      backdropStyle={{ backgroundColor: "#0b122060" }}
+      backdropStyle={backdrop}
       style={{
         margin: "auto",
         width: Math.min(440, windowSize().width - 36),

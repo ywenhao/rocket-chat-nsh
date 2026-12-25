@@ -15,7 +15,7 @@ import {
   type AttachmentImage,
 } from "./images";
 import { noticeText, type Notice } from "./language";
-import { dialogMotion, ShimmerBox, springTransform, transformTransition } from "./motion";
+import { dialogBackdrop, dialogMotion, ShimmerBox, springTransform, transformTransition } from "./motion";
 import { useDismiss } from "./overlay";
 import {
   isAudioAttachment,
@@ -383,6 +383,7 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
       <If when={lightbox()}>
         {() => {
           const dlg = dialogMotion();
+          const backdrop = dialogBackdrop("#0b1220b0");
           return (
             <Dialog
               testID="image-lightbox"
@@ -391,7 +392,7 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
               onOpenChange={({ open: next }) => {
                 if (!next) closeLightbox();
               }}
-              backdropStyle={{ backgroundColor: "#0b1220b0" }}
+              backdropStyle={backdrop}
               style={{
                 width: "100%",
                 height: "100%",

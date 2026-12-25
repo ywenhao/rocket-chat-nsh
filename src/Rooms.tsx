@@ -2,7 +2,7 @@ import { batch, cleanup, effect, Scroll, signal, Text, View, windowSize } from "
 import { Dialog, Input } from "nsh/base";
 import { t } from "nsh/i18n";
 import { noticeText, type Notice } from "./language";
-import { colorTransition, dialogMotion } from "./motion";
+import { colorTransition, dialogBackdrop, dialogMotion } from "./motion";
 import { useMountDismiss } from "./overlay";
 import { reason, RequestError, type DirectoryRoom, type Message } from "./protocol";
 import { palette as c } from "./theme";
@@ -406,6 +406,7 @@ export function RoomDialog(p: {
 
   const joinedIds = () => new Set(p.w.rooms().map((r) => r.id));
   const dlg = dialogMotion();
+  const backdrop = dialogBackdrop("#0b122060");
 
   return (
     <Dialog
@@ -415,7 +416,7 @@ export function RoomDialog(p: {
       onOpenChange={({ open }) => {
         if (!open) p.close();
       }}
-      backdropStyle={{ backgroundColor: "#0b122060" }}
+      backdropStyle={backdrop}
       style={{
         margin: "auto",
         width: Math.min(520, windowSize().width - 36),

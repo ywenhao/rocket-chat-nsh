@@ -200,7 +200,10 @@ export class Workspace {
   private readonly reactionNamesFetched = new Map<string, string>();
   private reactionNamesPending = new Set<string>();
   private readonly knownNames = new Map<string, string>();
-  private readonly userProfiles = new Map<string, { request: Promise<UserProfileInfo>; expiresAt: number }>();
+  private readonly userProfiles = new Map<
+    string,
+    { request: Promise<UserProfileInfo>; value?: UserProfileInfo; expiresAt: number }
+  >();
   private serverMetaLoaded = false;
   private serverMetaRequest = 0;
   private draftTimer?: number;
@@ -3854,6 +3857,13 @@ export class Workspace {
     return undefined;
   }
 
+  cachedUserProfile(username: string): UserProfileInfo | null {
+    if (this.disposed || this.status() === "expired") return null;
+    const cached = this.userProfiles.get(username.trim());
+    if (cached && cached.value && cached.expiresAt > Date.now()) return cached.value;
+    return null;
+  }
+
   async getUserProfile(username: string): Promise<UserProfileInfo> {
     if (this.disposed || this.status() === "expired") {
       throw new RequestError(0, "error.network");
@@ -3863,10 +3873,11 @@ export class Workspace {
     if (cached && cached.expiresAt > Date.now()) return cached.request;
     this.userProfiles.delete(key);
     const presenceAtRequest = this.peerPresenceByUsername(username);
-    const entry: { request: Promise<UserProfileInfo>; expiresAt: number } = {
+    const entry: { request: Promise<UserProfileInfo>; value?: UserProfileInfo; expiresAt: number } = {
       expiresAt: Infinity,
       request: this.client.userInfo(username).then(
         (profile) => {
+          entry.value = profile;
           entry.expiresAt = Date.now() + 60_000;
           if (
             this.userProfiles.get(key) === entry &&

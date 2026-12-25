@@ -200,7 +200,12 @@ function AvatarEditor(p: { w: Workspace; busy: boolean; setBusy: (value: boolean
   );
 }
 
-function Authenticator(p: { w: Workspace }) {
+function TwoFactorSection(p: {
+  w: Workspace;
+  allowTotp: boolean;
+  emailBusy: boolean;
+  toggleEmail: (enable: boolean) => void;
+}) {
   const enabled = signal(p.w.me.totpEnabled === true);
   const operation = signal<"start" | "verify" | "regenerate" | "disable" | "remaining" | null>(null);
   const secret = signal("");
@@ -273,22 +278,47 @@ function Authenticator(p: { w: Workspace }) {
       busy.set(false);
     }
   }
+
+  const totpFlow = () => (!!operation() && operation() !== "remaining") || codes().length > 0;
+  const emailButtons = () => (
+    <>
+      <Action
+        id="security-email2fa-on"
+        label={t("security.enableEmail2fa")}
+        disabled={p.emailBusy}
+        action={() => p.toggleEmail(true)}
+      />
+      <Action
+        id="security-email2fa-off"
+        label={t("security.disableEmail2fa")}
+        disabled={p.emailBusy}
+        action={() => p.toggleEmail(false)}
+      />
+    </>
+  );
+
   return (
-    <View style={{ gap: 8 }}>
-      <If when={!operation() && !codes().length}>
-        <If when={!enabled()}>
-          <Action
-            id="totp-start"
-            label={t("security.addTotp")}
-            disabled={busy()}
-            action={() => {
-              operation.set("start");
-              void submit();
-            }}
-          />
-        </If>
-        <If when={enabled()}>
-          <View style={{ ...row, flexWrap: "wrap" }}>
+    <View style={{ gap: 10 }}>
+      <Text style={{ color: c().ink, fontWeight: 600, fontSize: 13 }}>{t("security.twoFactor")}</Text>
+      <If when={!totpFlow() && (!p.allowTotp || !enabled())}>
+        <View style={{ ...row, flexWrap: "wrap", gap: 8 }}>
+          <If when={p.allowTotp && !enabled()}>
+            <Action
+              id="totp-start"
+              label={t("security.addTotp")}
+              disabled={busy()}
+              action={() => {
+                operation.set("start");
+                void submit();
+              }}
+            />
+          </If>
+          {emailButtons()}
+        </View>
+      </If>
+      <If when={p.allowTotp && !totpFlow() && enabled()}>
+        <View style={{ gap: 8 }}>
+          <View style={{ ...row, flexWrap: "wrap", gap: 8 }}>
             <Action
               id="totp-remaining"
               label={t("security.countCodes")}
@@ -314,71 +344,81 @@ function Authenticator(p: { w: Workspace }) {
           <If when={remaining() !== null}>
             <Text style={hint()}>{t("security.remaining", { count: remaining() ?? 0 })}</Text>
           </If>
-        </If>
-      </If>
-      <If when={!!secret()}>
-        <Text style={hint()}>{t("security.enterSecret")}</Text>
-        <View selectable>
-          <Text testID="totp-secret" style={{ fontSize: 14, color: c().ink }}>
-            {secret()}
-          </Text>
+          <View style={{ ...row, flexWrap: "wrap", gap: 8 }}>{emailButtons()}</View>
         </View>
       </If>
-      <If when={operation() === "regenerate"}>
-        <Text style={hint()}>{t("security.replaceCodes")}</Text>
-      </If>
-      <If when={operation() && operation() !== "remaining"}>
-        <If when={operation() !== "start"}>
-          <View style={row}>
-            <Field
-              id="totp-code"
-              label={t("account.totp")}
-              secret
-              value={token()}
-              locked={busy()}
-              change={(value) => token.set(value)}
-              submit={submit}
-            />
-          </View>
-        </If>
-        <If when={challenge()}>
-          <View style={row}>
-            <Field
-              id="totp-verify"
-              value={proof()}
-              secret
-              locked={busy()}
-              label={
-                challenge() === "password"
-                  ? t("account.password")
-                  : challenge() === "email"
-                    ? t("account.emailCode")
-                    : t("account.totp")
-              }
-              change={(value) => proof.set(value)}
-              submit={submit}
-            />
-          </View>
-        </If>
-        <View style={row}>
-          <Action
-            id="totp-confirm"
-            primary
-            label={t("security.confirm")}
-            disabled={busy() || (operation() !== "start" && !token().trim()) || (!!challenge() && !proof())}
-            action={() => void submit()}
-          />
-          <Action id="totp-cancel" label={t("message.cancel")} action={reset} disabled={busy()} />
+      <If when={p.allowTotp && totpFlow()}>
+        <View style={{ gap: 8, padding: 12, borderRadius: 8, backgroundColor: c().panel }}>
+          <If when={!!secret()}>
+            <Text style={hint()}>{t("security.enterSecret")}</Text>
+            <View selectable style={{ backgroundColor: c().paper, borderRadius: 6, padding: 10 }}>
+              <Text testID="totp-secret" style={{ fontSize: 14, color: c().ink }}>
+                {secret()}
+              </Text>
+            </View>
+          </If>
+          <If when={operation() === "regenerate"}>
+            <Text style={hint()}>{t("security.replaceCodes")}</Text>
+          </If>
+          <If when={operation() && operation() !== "remaining"}>
+            <If when={operation() !== "start"}>
+              <View style={row}>
+                <Field
+                  id="totp-code"
+                  label={t("account.totp")}
+                  secret
+                  value={token()}
+                  locked={busy()}
+                  change={(value) => token.set(value)}
+                  submit={submit}
+                />
+              </View>
+            </If>
+            <If when={challenge()}>
+              <View style={row}>
+                <Field
+                  id="totp-verify"
+                  value={proof()}
+                  secret
+                  locked={busy()}
+                  label={
+                    challenge() === "password"
+                      ? t("account.password")
+                      : challenge() === "email"
+                        ? t("account.emailCode")
+                        : t("account.totp")
+                  }
+                  change={(value) => proof.set(value)}
+                  submit={submit}
+                />
+              </View>
+            </If>
+            <View style={{ ...row, gap: 8 }}>
+              <Action
+                id="totp-confirm"
+                primary
+                label={t("security.confirm")}
+                disabled={
+                  busy() || (operation() !== "start" && !token().trim()) || (!!challenge() && !proof())
+                }
+                action={() => void submit()}
+              />
+              <Action id="totp-cancel" label={t("message.cancel")} action={reset} disabled={busy()} />
+            </View>
+          </If>
+          <If when={codes().length > 0}>
+            <Text style={hint()}>{t("security.keepCodes")}</Text>
+            <View selectable style={{ backgroundColor: c().paper, borderRadius: 6, padding: 10 }}>
+              <Text testID="totp-codes" style={{ fontSize: 14, color: c().ink }}>
+                {codes().join("\n")}
+              </Text>
+            </View>
+            <View style={row}>
+              <Action id="totp-done" label={t("security.savedCodes")} action={reset} />
+            </View>
+          </If>
         </View>
-      </If>
-      <If when={codes().length > 0}>
-        <Text style={hint()}>{t("security.keepCodes")}</Text>
-        <View selectable style={{ backgroundColor: c().panel, borderRadius: 6, padding: 10 }}>
-          <Text testID="totp-codes" style={{ fontSize: 14, color: c().ink }}>
-            {codes().join("\n")}
-          </Text>
-        </View>
-        <Action id="totp-done" label={t("security.savedCodes")} action={reset} />
+        <View style={{ ...row, flexWrap: "wrap", gap: 8 }}>{emailButtons()}</View>
       </If>
       <If when={notice()}>
         <Text style={{ color: c().accent, fontSize: 12 }}>{noticeText(notice())}</Text>
@@ -679,11 +719,13 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
               submit={save}
             />
           </View>
-          <View style={{ height: 1, backgroundColor: c().border, marginVertical: 4 }} />
-          <View style={{ gap: 8 }}>
-            <Text style={{ color: c().ink, fontWeight: 600, fontSize: 13 }}>{t("e2e.title")}</Text>
-            <View style={{ ...row, flexWrap: "wrap" }}>
+          <View style={{ height: 1, backgroundColor: c().border, marginVertical: 2 }} />
+          <View style={{ gap: 10 }}>
+            <View style={row}>
+              <Text style={{ color: c().ink, fontWeight: 600, fontSize: 13, flex: 1 }}>{t("e2e.title")}</Text>
               <Text style={hint()}>{t("e2e.status", { state: w.e2e.state() })}</Text>
+            </View>
+            <View style={{ ...row, flexWrap: "wrap", gap: 8 }}>
               <If when={!w.e2e.isReady()}>
                 <Action
                   id="security-e2e-unlock"
@@ -722,62 +764,34 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
               />
             </View>
           </View>
-          <View style={{ gap: 8 }}>
-            <Text style={{ color: c().ink, fontWeight: 600, fontSize: 13 }}>{t("security.twoFactor")}</Text>
-            <If
-              when={
-                w.policy().TwoFactorAuthentication_Enabled !== false &&
-                w.policy().TwoFactorAuthentication_By_TOTP_Enabled !== false
-              }
-            >
-              <Authenticator w={w} />
-            </If>
-            <View style={{ ...row, flexWrap: "wrap" }}>
-              <Action
-                id="security-email2fa-on"
-                label={t("security.enableEmail2fa")}
-                disabled={secBusy()}
-                action={() => {
-                  if (secBusy()) return;
-                  secBusy.set(true);
-                  secNotice.set(null);
-                  void w.client
-                    .toggleEmail2FA(true)
-                    .then(() => {
-                      if (active) secInfo.set(t("security.email2faEnabled"));
-                    })
-                    .catch((e: unknown) => {
-                      if (active) secNotice.set(reason(e));
-                    })
-                    .finally(() => {
-                      if (active) secBusy.set(false);
-                    });
-                }}
-              />
-              <Action
-                id="security-email2fa-off"
-                label={t("security.disableEmail2fa")}
-                disabled={secBusy()}
-                action={() => {
-                  if (secBusy()) return;
-                  secBusy.set(true);
-                  secNotice.set(null);
-                  void w.client
-                    .toggleEmail2FA(false)
-                    .then(() => {
-                      if (active) secInfo.set(t("security.email2faDisabled"));
-                    })
-                    .catch((e: unknown) => {
-                      if (active) secNotice.set(reason(e));
-                    })
-                    .finally(() => {
-                      if (active) secBusy.set(false);
-                    });
-                }}
-              />
-            </View>
-          </View>
-          <View style={{ gap: 8 }}>
+          <View style={{ height: 1, backgroundColor: c().border, marginVertical: 2 }} />
+          <TwoFactorSection
+            w={w}
+            allowTotp={
+              w.policy().TwoFactorAuthentication_Enabled !== false &&
+              w.policy().TwoFactorAuthentication_By_TOTP_Enabled !== false
+            }
+            emailBusy={secBusy()}
+            toggleEmail={(enable) => {
+              if (secBusy()) return;
+              secBusy.set(true);
+              secNotice.set(null);
+              void w.client
+                .toggleEmail2FA(enable)
+                .then(() => {
+                  if (active)
+                    secInfo.set(t(enable ? "security.email2faEnabled" : "security.email2faDisabled"));
+                })
+                .catch((e: unknown) => {
+                  if (active) secNotice.set(reason(e));
+                })
+                .finally(() => {
+                  if (active) secBusy.set(false);
+                });
+            }}
+          />
+          <View style={{ height: 1, backgroundColor: c().border, marginVertical: 2 }} />
+          <View style={{ gap: 10 }}>
             <View style={row}>
               <Text style={{ color: c().ink, fontWeight: 600, fontSize: 13, flex: 1 }}>
                 {t("security.devices")}
@@ -836,7 +850,8 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
               )}
             </If>
           </View>
-          <View style={{ gap: 8 }}>
+          <View style={{ height: 1, backgroundColor: c().border, marginVertical: 2 }} />
+          <View style={{ gap: 10 }}>
             <View style={row}>
               <Text style={{ color: c().ink, fontWeight: 600, fontSize: 13, flex: 1 }}>
                 {t("security.pats")}

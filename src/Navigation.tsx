@@ -47,6 +47,7 @@ import {
   bannerMotion,
   cardEnterMotion,
   colorTransition,
+  dialogBackdrop,
   dialogMotion,
   playShake,
   pressTransition,
@@ -2903,6 +2904,7 @@ export function SignIn(p: {
       <If when={legalModal()}>
         {(doc) => {
           const dlg = dialogMotion();
+          const backdrop = dialogBackdrop("#0b122090");
           return (
             <Dialog
               testID="legal-dialog"
@@ -2911,7 +2913,7 @@ export function SignIn(p: {
               onOpenChange={({ open }) => {
                 if (!open) legalModal.set(null);
               }}
-              backdropStyle={{ backgroundColor: "#0b122090" }}
+              backdropStyle={backdrop}
               style={{
                 margin: "auto",
                 width: Math.min(540, windowSize().width - 36),

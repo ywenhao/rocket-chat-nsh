@@ -170,7 +170,8 @@ function MentionProfile(p: {
   openProfile?: (username: string) => void;
   close: () => void;
 }) {
-  const info = signal<UserProfileInfo | null>(null);
+  const cached = p.w.cachedUserProfile(p.username);
+  const info = signal<UserProfileInfo | null>(cached);
   const error = signal<Notice | null>(null);
   const startingDm = signal(false);
   const username = () => info()?.username ?? p.username;
@@ -182,14 +183,16 @@ function MentionProfile(p: {
   cleanup(() => {
     alive = false;
   });
-  void p.w.getUserProfile(p.username).then(
-    (profile) => {
-      if (alive) info.set(profile);
-    },
-    (e: unknown) => {
-      if (alive) error.set(reason(e));
-    },
-  );
+  if (!cached) {
+    void p.w.getUserProfile(p.username).then(
+      (profile) => {
+        if (alive) info.set(profile);
+      },
+      (e: unknown) => {
+        if (alive) error.set(reason(e));
+      },
+    );
+  }
 
   async function startDm() {
     if (startingDm()) return;

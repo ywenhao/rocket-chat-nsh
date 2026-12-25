@@ -10402,3 +10402,64 @@ test("cancelled SAML challenges cannot resume after retry, second factor, logout
   expect(JSON.stringify(app.storage())).not.toContain("fixture-factor");
   expect(JSON.stringify(app.storage())).not.toContain("credentialToken");
 });
+
+test("security 2FA controls stay compact on one row and user card reuses cached profiles without loading flash", async () => {
+  let profileRequests = 0;
+  const app = await signedIn({
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: {
+        body: {
+          messages: [
+            {
+              _id: "m-card",
+              rid: "one",
+              msg: "Hello",
+              ts: 200,
+              u: { _id: "u2", username: "bob", name: "李明" },
+            },
+          ],
+        },
+      },
+      [v1 + "users.info?*"]: () => {
+        profileRequests += 1;
+        return {
+          body: {
+            user: {
+              _id: "u2",
+              username: "bob",
+              name: "李明",
+              status: "online",
+              bio: "Backend engineer",
+              roles: ["user"],
+              utcOffset: 8,
+            },
+          },
+        };
+      },
+    },
+  });
+  await app.press("id:account");
+  await app.press("id:profile");
+  await app.waitFor("id:settings");
+  await app.press("id:settings-security");
+  await app.waitFor("id:totp-start");
+  const totp = app.layout("id:totp-start")!;
+  const emailOn = app.layout("id:security-email2fa-on")!;
+  const emailOff = app.layout("id:security-email2fa-off")!;
+  expect(totp.width).toBeLessThan(220);
+  expect(Math.abs(totp.y - emailOn.y)).toBeLessThan(2);
+  expect(Math.abs(emailOn.y - emailOff.y)).toBeLessThan(2);
+  await app.press("id:settings-close");
+
+  await app.press("id:author-m-card");
+  await app.waitFor("id:user-card >> text:Backend engineer");
+  expect(profileRequests).toBe(1);
+  await app.press("id:user-card-close");
+
+  await app.press("id:author-m-card");
+  expect(app.shows("id:user-card >> text:Backend engineer")).toBe(true);
+  expect(app.shows("id:user-card >> text:" + zh.userCard.loading)).toBe(false);
+  expect(profileRequests).toBe(1);
+  await app.press("id:user-card-close");
+});

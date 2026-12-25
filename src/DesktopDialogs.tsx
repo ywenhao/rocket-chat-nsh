@@ -45,7 +45,7 @@ import {
   type LogCategory,
   type LogLevel,
 } from "./logger";
-import { dialogMotion, Spinner } from "./motion";
+import { dialogBackdrop, dialogMotion, Spinner } from "./motion";
 import { useMountDismiss } from "./overlay";
 import { renderPdf, type PdfPage } from "./pdfPreview";
 import { documentLimit, managed, preferenceSource } from "./preferences";
@@ -115,6 +115,7 @@ export function DownloadsDialog(p: { account: string; close: () => void }) {
   }
 
   const dlg = dialogMotion();
+  const backdrop = dialogBackdrop("#0b122090");
 
   return (
     <Dialog
@@ -124,7 +125,7 @@ export function DownloadsDialog(p: { account: string; close: () => void }) {
       onOpenChange={({ open }) => {
         if (!open) p.close();
       }}
-      backdropStyle={{ backgroundColor: "#0b122090" }}
+      backdropStyle={backdrop}
       style={{
         margin: "auto",
         width: Math.min(640, windowSize().width - 36),
@@ -479,6 +480,7 @@ export function DiagnosticsDialog(p: {
   const levels: (LogLevel | "all")[] = ["all", "info", "warn", "error"];
   const categories: (LogCategory | "all")[] = ["all", "app", "network", "ddp", "files", "e2e", "deeplink"];
   const dlg = dialogMotion();
+  const backdrop = dialogBackdrop("#0b122090");
 
   return (
     <Dialog
@@ -490,7 +492,7 @@ export function DiagnosticsDialog(p: {
       onOpenChange={({ open }) => {
         if (!open) p.close();
       }}
-      backdropStyle={{ backgroundColor: "#0b122090" }}
+      backdropStyle={backdrop}
       style={{
         margin: "auto",
         width: Math.min(700, windowSize().width - 36),
@@ -1338,6 +1340,7 @@ export function DeepLinkConfirmDialog(p: {
 }) {
   useMountDismiss(p.cancel, 30);
   const dlg = dialogMotion();
+  const backdrop = dialogBackdrop("#0b122090");
   return (
     <Dialog
       testID="deeplink-confirm"
@@ -1346,7 +1349,7 @@ export function DeepLinkConfirmDialog(p: {
       onOpenChange={({ open }) => {
         if (!open) p.cancel();
       }}
-      backdropStyle={{ backgroundColor: "#0b122090" }}
+      backdropStyle={backdrop}
       style={{
         margin: "auto",
         width: Math.min(460, windowSize().width - 36),

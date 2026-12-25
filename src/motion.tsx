@@ -1,3 +1,4 @@
+import process from "process";
 import {
   Animated,
   cleanup,
@@ -52,11 +53,15 @@ export function springTransform(): ViewStyle {
 export function backdropMotion(): Motion {
   return createMotion({
     enter: {
-      duration: 140,
+      duration: 160,
       easing: "easeOut",
       keyframes: { opacity: [0, 1] },
     },
   });
+}
+
+export function dialogBackdrop(backgroundColor = "#0b122060"): ViewStyle {
+  return { backgroundColor, ...backdropMotion().style };
 }
 
 export function dialogMotion(): Motion {
@@ -64,11 +69,12 @@ export function dialogMotion(): Motion {
     enter: {
       duration: 190,
       easing: easeSnappy,
-      keyframes: {
-        opacity: [0, 1],
-        scale: [0.96, 1],
-        translateY: [6, 0],
-      },
+      // Repeatedly scaling text-heavy dialogs grows memory on GTK 4.24.
+      // Omit the scale channel on Linux while keeping full `.style` binding.
+      keyframes:
+        process.platform === "linux"
+          ? { opacity: [0, 1], translateY: [6, 0] }
+          : { opacity: [0, 1], scale: [0.96, 1], translateY: [6, 0] },
     },
   });
 }

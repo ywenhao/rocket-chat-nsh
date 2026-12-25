@@ -10,7 +10,7 @@ import { validDates } from "./export";
 import { panelWidth } from "./ExportPanel";
 import { formatBytes } from "./images";
 import { noticeText, type Notice } from "./language";
-import { colorTransition, dialogMotion, panelMotion, playShake } from "./motion";
+import { colorTransition, dialogBackdrop, dialogMotion, panelMotion, playShake } from "./motion";
 import { QueuePolicy, CloseConversation } from "./ServicePolicies";
 import { useMountDismiss } from "./overlay";
 import {
@@ -97,6 +97,7 @@ export function DirectoryDialog(p: {
   });
 
   const dlg = dialogMotion();
+  const backdrop = dialogBackdrop("#0b122090");
 
   return (
     <Dialog
@@ -106,7 +107,7 @@ export function DirectoryDialog(p: {
       onOpenChange={({ open }) => {
         if (!open) p.close();
       }}
-      backdropStyle={{ backgroundColor: "#0b122090" }}
+      backdropStyle={backdrop}
       style={{
         margin: "auto",
         width: Math.min(620, windowSize().width - 36),
@@ -1405,6 +1406,7 @@ export function E2EDialog(p: { w: Workspace; close: () => void }) {
   }
 
   const dlg = dialogMotion();
+  const backdrop = dialogBackdrop("#0b122090");
   effect(() => {
     if (error()) playShake(dlg);
   });
@@ -1417,7 +1419,7 @@ export function E2EDialog(p: { w: Workspace; close: () => void }) {
       onOpenChange={({ open }) => {
         if (!open) p.close();
       }}
-      backdropStyle={{ backgroundColor: "#0b122090" }}
+      backdropStyle={backdrop}
       style={{
         margin: "auto",
         width: Math.min(480, windowSize().width - 36),
@@ -1518,6 +1520,7 @@ export function ReportMessageDialog(p: { w: Workspace; message: Message; close: 
   }
 
   const dlg = dialogMotion();
+  const backdrop = dialogBackdrop("#0b122090");
 
   return (
     <Dialog
@@ -1527,7 +1530,7 @@ export function ReportMessageDialog(p: { w: Workspace; message: Message; close: 
       onOpenChange={({ open }) => {
         if (!open) p.close();
       }}
-      backdropStyle={{ backgroundColor: "#0b122090" }}
+      backdropStyle={backdrop}
       style={{
         margin: "auto",
         width: Math.min(440, windowSize().width - 36),
@@ -1589,6 +1592,7 @@ export function ReadReceiptsDialog(p: { w: Workspace; message: Message; close: (
     });
 
   const dlg = dialogMotion();
+  const backdrop = dialogBackdrop("#0b122090");
 
   return (
     <Dialog
@@ -1598,7 +1602,7 @@ export function ReadReceiptsDialog(p: { w: Workspace; message: Message; close: (
       onOpenChange={({ open }) => {
         if (!open) p.close();
       }}
-      backdropStyle={{ backgroundColor: "#0b122090" }}
+      backdropStyle={backdrop}
       style={{
         margin: "auto",
         width: Math.min(420, windowSize().width - 36),
@@ -2029,6 +2033,7 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
   });
 
   const dlg = dialogMotion();
+  const backdrop = dialogBackdrop("#0b122090");
 
   return (
     <Dialog
@@ -2038,7 +2043,7 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
       onOpenChange={({ open }) => {
         if (!open) p.close();
       }}
-      backdropStyle={{ backgroundColor: "#0b122090" }}
+      backdropStyle={backdrop}
       style={{
         margin: "auto",
         width: Math.min(720, windowSize().width - 36),

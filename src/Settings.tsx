@@ -38,7 +38,7 @@ import {
 } from "./desktop";
 import { autoAwayOptions, type setupIdle } from "./idle";
 import { noticeText, type Language, type Notice } from "./language";
-import { colorTransition, dialogMotion } from "./motion";
+import { colorTransition, dialogBackdrop, dialogMotion } from "./motion";
 import { useMountDismiss } from "./overlay";
 import { mergedFeatures, previewNames } from "./features";
 import { AuthorizationPanel } from "./AuthorizationPanel";
@@ -1004,12 +1004,7 @@ export function Settings(
   const custom = () => p.page === "custom";
   const title = () => (p.page === "custom" ? t("presence.custom") : t(`account.${p.page}`));
   const dlg = dialogMotion();
-  // Repeatedly scaling this text-heavy dialog grows memory on GTK 4.24.
-  // Keep the same fade and vertical motion at the user's chosen font scale.
-  const enterStyle =
-    process.platform === "linux"
-      ? { opacity: dlg.opacity, transform: [{ translateY: dlg.translateY }] }
-      : dlg.style;
+  const backdrop = dialogBackdrop("#0b122060");
   return (
     <Dialog
       testID="settings"
@@ -1018,7 +1013,7 @@ export function Settings(
       onOpenChange={({ open }) => {
         if (!open) p.close();
       }}
-      backdropStyle={{ backgroundColor: "#0b122060" }}
+      backdropStyle={backdrop}
       style={{
         margin: "auto",
         width: custom() ? Math.min(430, windowSize().width - 36) : Math.min(744, windowSize().width - 40),
@@ -1029,7 +1024,7 @@ export function Settings(
         borderRadius: 14,
         overflow: "hidden",
         boxShadow: "0 10px 40px #11182735",
-        ...enterStyle,
+        ...dlg.style,
       }}
     >
       <If when={!custom()}>
