@@ -1,5 +1,7 @@
 import { managed, readPreference, savePreference } from "./preferences";
-import { cleanup, effect, setFontScale, signal, Storage } from "nsh";
+import { platform } from "os";
+import config from "../nsh.json";
+import { cleanup, effect, setFontScale, signal, Storage, type Size } from "nsh";
 import {
   Application,
   currentWindow,
@@ -270,28 +272,59 @@ export function parsePlacement(raw: string | null): WindowPlacement | null {
   }
 }
 
+// GTK may exclude the thin client-side frame from its reported size but
+// include it in a resize request. Measure it on the untouched initial window.
+// A compositor-constrained or maximized window is not a frame measurement.
+export function gtkRestorePlacement(saved: WindowPlacement, initial: Size): WindowPlacement {
+  const defaults = config.window.defaultSize;
+  const inset = defaults.width - initial.width;
+  if (inset <= 0 || inset > 4 || inset !== defaults.height - initial.height) return saved;
+  const { origin, size } = saved.bounds;
+  return {
+    mode: saved.mode,
+    bounds: { origin, size: { width: size.width + inset, height: size.height + inset } },
+  };
+}
+
 export function setupWindowPlacement() {
   if (!isAvailable) return;
   const win = currentWindow();
   let active = true;
+  let loaded = false;
+  const pending = signal<WindowPlacement | null>(null);
+  effect(() => {
+    const saved = pending();
+    if (!saved) return;
+    const state = win.state();
+    if (!state) return;
+    pending.set(null);
+    try {
+      win.setPlacement(
+        platform() === "linux" && state.mode === "normal"
+          ? gtkRestorePlacement(saved, state.bounds.size)
+          : saved,
+      );
+    } catch {
+      // The host can reject a placement after a display change.
+    }
+  });
   void Storage.getItem(placementKey)
     .then((raw) => raw ?? Storage.getItem("windowPlacement"))
-    .then((raw) => {
-      if (!active) return;
-      const saved = parsePlacement(raw);
-      if (saved) {
-        try {
-          win.setPlacement(saved);
-        } catch {
-          // ignore invalid placement on headless or changed displays
-        }
-      }
-    })
-    .catch(() => {});
+    .then(
+      (raw) => {
+        loaded = true;
+        if (active) pending.set(parsePlacement(raw));
+      },
+      () => {
+        loaded = true;
+      },
+    );
   let timer: number | undefined;
   const scheduleSave = () => {
+    if (!loaded || pending()) return;
     clearTimeout(timer);
     timer = setTimeout(() => {
+      if (!loaded || pending()) return;
       const state = win.state();
       if (!state?.placement) return;
       void Storage.setItem(placementKey, JSON.stringify(state.placement)).catch(() => {});
@@ -301,6 +334,7 @@ export function setupWindowPlacement() {
   const stopMode = win.on("modeChange", scheduleSave);
   const stopQuit = Application.on("quit", () => {
     clearTimeout(timer);
+    if (!loaded || pending()) return;
     const state = win.state();
     logEvent("info", "app", "Saving window placement on exit");
     return state?.placement
@@ -323,7 +357,7 @@ export function resetWindowPlacement() {
   try {
     const win = currentWindow();
     win.setMode("normal");
-    win.setBounds({ size: { width: 1170, height: 780 } });
+    win.setBounds({ size: config.window.defaultSize });
     win.center();
   } catch {
     // ignore

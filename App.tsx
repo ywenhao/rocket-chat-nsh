@@ -17,7 +17,7 @@ import {
   windowSize,
   type InputRef,
 } from "nsh";
-import { Application, isAvailable } from "nsh/desktop";
+import { Application, focusedWindow, isAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { AccountMenu, type AccountPage } from "./src/AccountMenu";
 import { flushAccountData } from "./src/accountStorage";
@@ -350,9 +350,6 @@ function App() {
       searchIndex.update((i) => (i + 1) % total);
     } else if (e.key === "ArrowUp" && total > 0) {
       searchIndex.update((i) => (i - 1 + total) % total);
-    } else if (e.key === "Escape" && query()) {
-      query.set("");
-      spotlight.set({ users: [], rooms: [] });
     }
   }
 
@@ -819,21 +816,34 @@ function App() {
     if (!active) return;
     if (!tray.inForeground() || signingIn() || page()) active.activity.stopTyping();
   });
+  const secondaryWindowFocused = () => {
+    const win = focusedWindow();
+    return !!win && !win.main;
+  };
   cleanup(
-    keymap.bind("mod+k", () => {
-      if (signingIn() || modalOpen()) return;
-      revealSidebar();
-      search?.focus();
-    }),
+    keymap.bind(
+      "mod+k",
+      () => {
+        if (signingIn() || modalOpen() || secondaryWindowFocused()) return;
+        account.set(false);
+        revealSidebar();
+        search?.focus();
+      },
+      { when: "always", overFocused: true },
+    ),
   );
   for (const direction of [-1, 1]) {
     cleanup(
-      keymap.bind(direction > 0 ? "ctrl+tab" : "ctrl+shift+tab", () => {
-        const list = spaces(),
-          active = current();
-        if (!active || list.length < 2 || signingIn() || modalOpen()) return;
-        activate(list[(list.indexOf(active) + direction + list.length) % list.length]);
-      }),
+      keymap.bind(
+        direction > 0 ? "ctrl+tab" : "ctrl+shift+tab",
+        () => {
+          const list = spaces(),
+            active = current();
+          if (!active || list.length < 2 || signingIn() || modalOpen() || secondaryWindowFocused()) return;
+          activate(list[(list.indexOf(active) + direction + list.length) % list.length]);
+        },
+        { when: "always", overFocused: true },
+      ),
     );
   }
   setupApplicationMenu({

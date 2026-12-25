@@ -1413,6 +1413,8 @@
     "imageCopied": "已复制图片",
     "prevImage": "上一张",
     "nextImage": "下一张",
+    "zoomOut": "缩小图片",
+    "zoomIn": "放大图片",
     "makeMod": "设为主持人",
     "makeOwner": "设为所有者",
     "inviteLink": "房间邀请链接",

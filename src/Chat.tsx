@@ -86,6 +86,7 @@ import {
   type RoomTool,
 } from "./RoomPanels";
 import { t } from "nsh/i18n";
+import { focusedWindow } from "nsh/desktop";
 import { messageDensity } from "./desktop";
 import {
   DiscussionsPanel,
@@ -1058,6 +1059,9 @@ function Composer(p: {
               />
               <Input
                 testID="attachment-caption"
+                accessibilityLabel={t(
+                  file().type.startsWith("image/") ? "composer.imageAlt" : "composer.fileCaption",
+                )}
                 readonly={locked()}
                 placeholder={t(
                   file().type.startsWith("image/") ? "composer.imageAlt" : "composer.fileCaption",
@@ -1126,6 +1130,9 @@ function Composer(p: {
               />
               <Input
                 testID={"attachment-caption-" + item().id}
+                accessibilityLabel={t(
+                  item().file.type.startsWith("image/") ? "composer.imageAlt" : "composer.fileCaption",
+                )}
                 placeholder={t(
                   item().file.type.startsWith("image/") ? "composer.imageAlt" : "composer.fileCaption",
                 )}
@@ -3154,7 +3161,8 @@ export function Chat(p: {
     refocusChat();
   }
   function toggleSearch() {
-    if (p.blocked) return;
+    const win = focusedWindow();
+    if (p.blocked || (win && !win.main)) return;
     if (p.tool() === "search") p.tool.set(null);
     if (search()) {
       closeSearch();
@@ -3955,6 +3963,7 @@ export function Chat(p: {
                     findInput = ref;
                   }}
                   testID="find-input"
+                  accessibilityLabel={t("room.search")}
                   placeholder={t("room.search")}
                   value={query()}
                   onChange={(e) => {
@@ -4015,6 +4024,7 @@ export function Chat(p: {
               >
                 <Input
                   testID="find-date"
+                  accessibilityLabel={t("extra.jumpDate")}
                   placeholder={t("extra.jumpDate")}
                   value={jumpDateText()}
                   onChange={(e) => jumpDateText.set(e.value)}

@@ -251,7 +251,10 @@ export async function certificateDetails(host: string, output: string): Promise<
       .trim();
     return value?.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 1024) || "—";
   }
-  const bytes = Buffer.from(pem[1].replace(/\s/g, ""), "base64");
+  const clean = pem[1].replace(/\s/g, "");
+  if (!clean || clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(clean))
+    throw new Error("Empty certificate");
+  const bytes = Buffer.from(clean, "base64");
   if (!bytes.length) throw new Error("Empty certificate");
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return {

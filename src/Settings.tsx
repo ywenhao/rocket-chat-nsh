@@ -101,6 +101,7 @@ function SidebarGroups(p: { w: Workspace }) {
       <View style={row}>
         <Input
           testID="custom-group-name"
+          accessibilityLabel={t("sidebar.groupName")}
           placeholder={t("sidebar.groupName")}
           maxLength={64}
           value={name()}
@@ -1003,6 +1004,12 @@ export function Settings(
   const custom = () => p.page === "custom";
   const title = () => (p.page === "custom" ? t("presence.custom") : t(`account.${p.page}`));
   const dlg = dialogMotion();
+  // Repeatedly scaling this text-heavy dialog grows memory on GTK 4.24.
+  // Keep the same fade and vertical motion at the user's chosen font scale.
+  const enterStyle =
+    process.platform === "linux"
+      ? { opacity: dlg.opacity, transform: [{ translateY: dlg.translateY }] }
+      : dlg.style;
   return (
     <Dialog
       testID="settings"
@@ -1022,7 +1029,7 @@ export function Settings(
         borderRadius: 14,
         overflow: "hidden",
         boxShadow: "0 10px 40px #11182735",
-        ...dlg.style,
+        ...enterStyle,
       }}
     >
       <If when={!custom()}>
@@ -1046,6 +1053,7 @@ export function Settings(
                 <View
                   role="tab"
                   accessibilityState={{ selected: selected() }}
+                  focusVisibleStyle={{ outlineWidth: 2, outlineColor: c().accent, outlineOffset: -2 }}
                   testID={"settings-" + item().page}
                   onPress={() => p.navigate(item().page)}
                   style={{
@@ -1103,7 +1111,9 @@ export function Settings(
           <If when={p.page === "preferences"}>
             <Input
               testID="settings-search"
+              autoFocus
               accessibilityLabel={t("prefs.search")}
+              focusStyle={{ borderColor: c().accent }}
               placeholder={t("prefs.search")}
               value={prefFilter()}
               onChange={(e) => prefFilter.set(e.value)}

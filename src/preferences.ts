@@ -54,6 +54,22 @@ const personal: Preferences = {};
 const localPolicy: Preferences = {};
 const packaged = parsePreferences(installedPolicy);
 let policyActions: unknown;
+// Rocket.Chat Desktop reads this only from administrator overrides. Never
+// copy a policy value into the user's preferences or their recovery files.
+export function quickReplyPolicy(bundled: unknown, local: unknown) {
+  for (const source of [bundled, local]) {
+    if (!source || typeof source !== "object" || Array.isArray(source)) continue;
+    if (!Object.hasOwn(source, "isNotificationQuickReplyEnabled")) continue;
+    const value = (source as { isNotificationQuickReplyEnabled?: unknown }).isNotificationQuickReplyEnabled;
+    if (value !== undefined)
+      return value === true || (typeof value === "string" && value.toLowerCase() === "true");
+  }
+  return true;
+}
+export function notificationQuickReplyEnabled() {
+  return quickReplyPolicy(installedPolicy, policyActions);
+}
+
 export function provisionedServers() {
   return [installedPolicy, policyActions].map(
     (source) => (source as { servers?: unknown } | undefined)?.servers,

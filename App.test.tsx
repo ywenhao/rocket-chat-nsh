@@ -167,6 +167,22 @@ test("keeps the conversation accessible after shrinking and expanding the window
   expect(app.layout("id:composer")!.clipped).toBe(false);
 });
 
+test("Escape clears a room filter before hiding the window and preserves the message draft", async () => {
+  const app = await signedIn();
+  await app.type("id:composer", "草稿");
+  await app.press("id:account");
+  await app.waitFor("id:account-menu");
+  await app.keyboard.press("mod+k");
+  expect(app.shows("id:account-menu")).toBe(false);
+  await app.type("id:search", "missing-room");
+  expect(app.shows("id:room-one")).toBe(false);
+  await app.keyboard.press("Escape");
+  expect(app.window("main").state()?.visible).toBe(true);
+  expect(app.value("id:search")).toBe("");
+  expect(app.shows("id:room-one")).toBe(true);
+  expect(app.value("id:composer")).toBe("草稿");
+});
+
 test("keeps drafts separate across rooms and searches rooms and loaded messages", async () => {
   const app = await signedIn({
     network: {
@@ -195,6 +211,8 @@ test("keeps drafts separate across rooms and searches rooms and loaded messages"
   await app.submit("id:composer");
   await app.waitFor("text:新消息");
   await app.keyboard.press("mod+f");
+  expect(app.accessibility("id:find-input")?.name).toBe(zh.room.search);
+  expect(app.accessibility("id:find-date")?.name).toBe(zh.extra.jumpDate);
   await app.type("id:find-input", "新消息");
   expect(app.texts()).toContain("1 条");
   await app.press("id:room-one");
@@ -3321,6 +3339,8 @@ test("renders file attachments with authenticated download, oversize protection 
   await app.press("id:image-open");
   await app.waitFor("id:image-lightbox");
   checkPreviewSize(1170, 780);
+  expect(app.accessibility("id:image-zoom-in")?.name).toBe(zh.extra.zoomIn);
+  expect(app.accessibility("id:image-zoom-out")?.name).toBe(zh.extra.zoomOut);
   expect(app.texts()).toContain("100%");
   await app.press("id:image-zoom-in");
   expect(app.texts()).toContain("125%");
@@ -7334,6 +7354,19 @@ async function restoredWorkspaceNavigation(rawKeys: boolean) {
   await app.keyboard.press(rawKeys ? "ArrowLeft" : "ctrl+shift+tab");
   await app.waitFor("text:owner c");
   expect(fetched).toEqual(["b", "c", "a"]);
+  if (!rawKeys) {
+    await app.type("id:composer", "留在 C");
+    await app.keyboard.press("ctrl+tab");
+    await app.waitFor("text:owner a");
+    expect(app.value("id:composer")).toBe("");
+    await app.keyboard.press("ctrl+shift+tab");
+    await app.waitFor("text:owner c");
+    expect(app.value("id:composer")).toBe("留在 C");
+    await preferences(app);
+    await app.keyboard.press("ctrl+tab");
+    await app.keyboard.press("Escape");
+    expect(app.value("id:composer")).toBe("留在 C");
+  }
   await app.drag("id:tab-c", "id:tab-a", { hold: 650 });
   expect(fetched).toEqual(["b", "c", "a"]);
   await app.press("id:account");

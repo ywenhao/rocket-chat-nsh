@@ -463,6 +463,8 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
                   <Action
                     id="image-zoom-out"
                     label="-"
+                    accessibilityLabel={t("extra.zoomOut")}
+                    tooltip={t("extra.zoomOut")}
                     disabled={zoom() <= 0.5}
                     action={() => zoom.update((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
                   />
@@ -470,6 +472,8 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
                   <Action
                     id="image-zoom-in"
                     label="+"
+                    accessibilityLabel={t("extra.zoomIn")}
+                    tooltip={t("extra.zoomIn")}
                     disabled={zoom() >= 2.5}
                     action={() => zoom.update((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))))}
                   />

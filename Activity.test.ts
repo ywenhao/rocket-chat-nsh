@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { parsePlacement } from "./src/desktop";
+import { gtkRestorePlacement, parsePlacement } from "./src/desktop";
 import { parseLogHistory } from "./src/logger";
 import { inviteLink } from "./src/protocol";
 import { setLocale } from "nsh/i18n";
@@ -1632,6 +1632,27 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
       fields: [{ title: "Branch", value: "main", short: true }],
     },
   ]);
+});
+
+test("GTK window restoration compensates only for the frame measured on this launch", () => {
+  const saved = {
+    mode: "maximized" as const,
+    bounds: { origin: { x: -1050, y: 55 }, size: { width: 940, height: 610 } },
+  };
+  const x11 = { width: 1168, height: 778 };
+  const request = gtkRestorePlacement(saved, x11);
+  expect(request).toEqual({
+    mode: "maximized",
+    bounds: { origin: { x: -1050, y: 55 }, size: { width: 942, height: 612 } },
+  });
+  expect(saved.bounds.size).toEqual({ width: 940, height: 610 });
+  for (const initial of [
+    { width: 1170, height: 780 },
+    { width: 1168, height: 780 },
+    { width: 1120, height: 730 },
+    { width: 1920, height: 1080 },
+  ])
+    expect(gtkRestorePlacement(saved, initial)).toEqual(saved);
 });
 
 test("workspaces validate official invites and migrate bounded window placements and private logs", () => {

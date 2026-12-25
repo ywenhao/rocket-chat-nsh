@@ -661,6 +661,13 @@ export function Toolbar(p: {
 }) {
   const displayOpen = signal(false);
   const createOpen = signal(false);
+  const searchFocused = signal(false);
+  // Handle Escape before the global tray shortcut hides the main window.
+  useDismiss(
+    () => searchFocused() && !!p.query,
+    () => p.change(""),
+    15,
+  );
   const popupStyle = () => ({
     backgroundColor: c().paper,
     borderRadius: 8,
@@ -914,6 +921,8 @@ export function Toolbar(p: {
         <Input
           ref={p.onRef}
           value={p.query}
+          onFocus={() => searchFocused.set(true)}
+          onBlur={() => searchFocused.set(false)}
           onChange={(e) => p.change(e.value)}
           onKeyDown={p.onSearchKeyDown}
           testID="search"
@@ -2484,6 +2493,7 @@ export function SignIn(p: {
                   else={
                     <Input
                       testID="setup-name"
+                      accessibilityLabel={t("login.user")}
                       placeholder={t("login.user")}
                       value={setupName()}
                       onChange={({ value }) => setupName.set(value)}
@@ -2494,6 +2504,7 @@ export function SignIn(p: {
                 >
                   <Input
                     testID="setup-password"
+                    accessibilityLabel={t("account.newPassword")}
                     masked
                     autoComplete="off"
                     placeholder={t("account.newPassword")}
@@ -2504,6 +2515,7 @@ export function SignIn(p: {
                   />
                   <Input
                     testID="setup-confirm"
+                    accessibilityLabel={t("account.confirm")}
                     masked
                     autoComplete="off"
                     placeholder={t("account.confirm")}
@@ -2516,6 +2528,7 @@ export function SignIn(p: {
                 <If when={method()}>
                   <Input
                     testID="setup-proof"
+                    accessibilityLabel={t(method() === "password" ? "login.password" : "login.twoFactorCode")}
                     masked
                     autoComplete="off"
                     placeholder={t(method() === "password" ? "login.password" : "login.twoFactorCode")}
@@ -2553,6 +2566,7 @@ export function SignIn(p: {
             <If when={publicMeta()?.registrationForm === "Secret URL" || !publicMeta()?.registrationForm}>
               <Input
                 testID="register-invite"
+                accessibilityLabel={t("login.secret")}
                 masked
                 autoComplete="off"
                 placeholder={t("login.secret")}
@@ -2565,6 +2579,7 @@ export function SignIn(p: {
             <If when={publicMeta()?.approval}>
               <Input
                 testID="register-reason"
+                accessibilityLabel={t("login.reason")}
                 placeholder={t("login.reason")}
                 value={regReason()}
                 onChange={({ value }) => regReason.set(value)}

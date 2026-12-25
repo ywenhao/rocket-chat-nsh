@@ -1,7 +1,7 @@
 import config from "../nsh.json";
 import { desktopAlerts, notificationIcon, Ringing, type RingEvent } from "./desktopAlerts";
 import { requestWindowAttention } from "./desktop";
-import { managed, readPreference, savePreference } from "./preferences";
+import { managed, notificationQuickReplyEnabled, readPreference, savePreference } from "./preferences";
 import { cleanup, computed, effect, Notifications, signal, type Accessor } from "nsh";
 import { t } from "nsh/i18n";
 import { combineBadges, hasRoomUnread, type IncomingNotification, type Presence } from "./protocol";
@@ -110,6 +110,7 @@ export function notificationRoutes(options: {
   }
 
   function openNotification(id: string, action: "default" | "reply" = "default") {
+    if (action === "reply" && !notificationQuickReplyEnabled()) return;
     if (!ready) {
       if (id.startsWith("rc-") && pendingPresses.size < 100 && !pendingPresses.has(id))
         pendingPresses.set(id, action);
@@ -118,11 +119,13 @@ export function notificationRoutes(options: {
     const target = targets.get(id);
     const pending = connectingReply();
     if (!target || pending?.id === id) return;
+    if (action === "reply" && !target.canReply) return;
     if (pending) dismiss(pending.id);
     const w = options.spaces().find((space) => space.key === target.workspaceKey);
     // REST can restore the account before DDP authenticates. Keep the target
     // dismissible until the socket is ready, without granting posting rights.
     if (action === "reply" && target.messageId && w?.status() === "connecting" && !w.cachedOffline()) {
+      if (pending) options.saveTargets();
       connectingReply.set({ id, workspace: w });
       return;
     }
@@ -145,7 +148,7 @@ export function notificationRoutes(options: {
       options.saveTargets();
       return;
     }
-    if (workspace.status() === "connecting") return;
+    if (workspace.status() === "connecting" && !workspace.cachedOffline()) return;
     connectingReply.set(null);
     openNotification(id, "reply");
   }
@@ -180,8 +183,8 @@ export function notificationRoutes(options: {
 
   function savedTargets(workspaceKey: string) {
     const saved: SavedNotification[] = [];
-    for (const { workspaceKey: key, id, rid, tmid, messageId } of targets.values()) {
-      if (key === workspaceKey) saved.push({ id, rid, tmid, messageId });
+    for (const { workspaceKey: key, id, rid, tmid, messageId, canReply } of targets.values()) {
+      if (key === workspaceKey) saved.push({ id, rid, tmid, messageId, canReply });
     }
     return saved.length ? saved.slice(-50) : undefined;
   }
@@ -189,9 +192,13 @@ export function notificationRoutes(options: {
   function restore(workspace: Workspace, saved: SavedNotification[]) {
     for (const target of saved) {
       const room = workspace.rooms().find((r) => r.id === target.rid);
+      const pendingAction = pendingPresses.get(target.id);
+      const pendingValid =
+        pendingAction === "default" ||
+        (pendingAction === "reply" && !!target.canReply && notificationQuickReplyEnabled());
       if (
         room &&
-        (pendingPresses.has(target.id) ||
+        (pendingValid ||
           workspace.cachedOffline() ||
           (!room.muted &&
             allowsDesktop(workspace, room.id) &&
@@ -349,16 +356,14 @@ export function setupNotifications(options: {
     if (!canShow()) return false;
     // The OS only sees an opaque identifier. Store the routing data with this login.
     const id = "rc-" + crypto.randomUUID();
-    if (
-      !remember({
-        id,
-        workspaceKey: workspace.key,
-        rid: incoming.rid,
-        messageId: incoming.id,
-        tmid: incoming.tmid,
-      })
-    )
-      return false;
+    const target: NotificationTarget = {
+      id,
+      workspaceKey: workspace.key,
+      rid: incoming.rid,
+      messageId: incoming.id,
+      tmid: incoming.tmid,
+    };
+    if (!remember(target)) return false;
     let shown = false;
     try {
       if (!(await ensurePermission()) || !routing.has(id) || !canShow()) return false;
@@ -376,13 +381,14 @@ export function setupNotifications(options: {
         if (!routing.has(id) || !canShow()) return false;
         const { title, body, private: hidden } = presentation();
         const latest = room();
+        target.canReply = !hidden && !!incoming.id && workspace.canQuickReply(incoming.rid);
         shown = await desktop.show({
           id,
           title: title.slice(0, 180),
           body: body.slice(0, 1024),
           app: config.id,
           open: t("desk.open"),
-          reply: !hidden && incoming.id && workspace.canQuickReply(incoming.rid) ? t("desk.reply") : "",
+          reply: target.canReply ? t("desk.reply") : "",
           icon:
             !hidden && avatar && latest && workspace.roomAvatarOf(latest) === avatar
               ? notificationIcon(avatar)
@@ -390,6 +396,7 @@ export function setupNotifications(options: {
         });
       }
       if (!shown && routing.has(id) && canShow()) {
+        target.canReply = false;
         const { title, body } = presentation();
         shown = await Notifications.show({ id, title, body });
       }
@@ -443,7 +450,7 @@ export function setupNotifications(options: {
     stopPress = Notifications.on("press", (press) => {
       if (!alive) return;
       const action = "action" in press ? press.action : null;
-      if (action == null || action === "reply") openNotification(press.id, action ?? "default");
+      if (!action || action === "reply") openNotification(press.id, action === "reply" ? "reply" : "default");
     });
   } catch {
     // Unavailable in environments without notification support.

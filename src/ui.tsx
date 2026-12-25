@@ -250,6 +250,8 @@ export function Tool(p: {
       testID={p.id}
       role="button"
       accessibilityLabel={p.label}
+      accessibilityState={p.active === undefined ? undefined : { pressed: p.active }}
+      focusVisibleStyle={{ outlineWidth: 2, outlineColor: p.rail ? "#fff" : c().accent, outlineOffset: -2 }}
       tooltip={<Tip text={p.label} placement={p.tooltipPlacement} />}
       disabled={p.disabled}
       onPress={() => p.action()}
@@ -333,6 +335,11 @@ export function LanguageSwitch(p: { select: (language: Language) => void; rail?:
               disabledStyle={{ opacity: 0.6 }}
               accessibilityLabel={t("language.choose", { name: name() })}
               accessibilityState={{ selected: active() }}
+              focusVisibleStyle={{
+                outlineWidth: 2,
+                outlineColor: p.rail ? "#fff" : c().accent,
+                outlineOffset: -2,
+              }}
               onPress={() => p.select(language())}
               style={{
                 height: 31,
@@ -531,6 +538,11 @@ export function Action(p: {
       testID={p.id}
       accessibilityLabel={p.accessibilityLabel}
       accessibilityState={p.loading !== undefined ? { busy: p.loading } : undefined}
+      focusVisibleStyle={{
+        outlineWidth: 2,
+        outlineColor: p.primary ? "#fff" : c().accent,
+        outlineOffset: -3,
+      }}
       tooltip={p.tooltip ? <Tip text={p.tooltip} /> : undefined}
       disabled={p.disabled || p.loading}
       onPress={() => p.action()}

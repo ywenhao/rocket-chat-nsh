@@ -13,6 +13,8 @@ export interface SavedNotification {
   rid: string;
   messageId: string;
   tmid?: string;
+  /** Only a delivered notification that offered Reply may dispatch that action. */
+  canReply?: boolean;
 }
 
 export interface SidebarGroup {
@@ -95,7 +97,7 @@ function parseNotifications(value: unknown): SavedNotification[] | undefined {
   const saved: SavedNotification[] = [];
   for (const item of value.slice(-50)) {
     if (!item || typeof item !== "object") continue;
-    const { id, rid, messageId, tmid } = item as Partial<SavedNotification>;
+    const { id, rid, messageId, tmid, canReply } = item as Partial<SavedNotification>;
     if (
       typeof id !== "string" ||
       !id.startsWith("rc-") ||
@@ -104,7 +106,13 @@ function parseNotifications(value: unknown): SavedNotification[] | undefined {
       typeof messageId !== "string"
     )
       continue;
-    saved.push({ id, rid, messageId, tmid: typeof tmid === "string" && tmid ? tmid : undefined });
+    saved.push({
+      id,
+      rid,
+      messageId,
+      tmid: typeof tmid === "string" && tmid ? tmid : undefined,
+      canReply: canReply === true && !!messageId,
+    });
   }
   return saved.length ? saved : undefined;
 }

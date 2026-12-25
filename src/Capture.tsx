@@ -70,7 +70,7 @@ export function DeviceSettings(p: { w: Workspace; meeting?: string }) {
     checking = signal(false);
   let previous: CertificateInfo | undefined;
   let controller: AbortController | undefined;
-  let base = "";
+  let base = p.w.client.base;
   effect(() => {
     // Restart the comparison when the selected workspace changes.
     base = p.w.client.base;
@@ -131,6 +131,7 @@ export function DeviceSettings(p: { w: Workspace; meeting?: string }) {
             label={t("message.cancel")}
             action={() => {
               controller?.abort();
+              controller = undefined;
               checking.set(false);
             }}
           />

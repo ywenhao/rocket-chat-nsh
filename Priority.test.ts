@@ -305,6 +305,8 @@ test("certificate diagnostics use only the verified leaf, with normalized dates 
   for (const value of [
     "Subject:spoof",
     "-----BEGIN CERTIFICATE-----?-----BEGIN CERTIFICATE-----YQ==-----END CERTIFICATE-----",
+    "-----BEGIN CERTIFICATE-----A=B=-----END CERTIFICATE-----",
+    "-----BEGIN CERTIFICATE-----ABC-----END CERTIFICATE-----",
   ]) {
     expect(
       await certificateDetails("chat", value).then(

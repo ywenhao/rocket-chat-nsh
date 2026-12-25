@@ -683,6 +683,7 @@ export function ThreadPanel(p: {
             >
               <Input
                 testID="threads-search"
+                accessibilityLabel={t("thread.searchPlaceholder")}
                 value={listSearch()}
                 onChange={(e) => listSearch.set(e.value)}
                 placeholder={t("thread.searchPlaceholder")}

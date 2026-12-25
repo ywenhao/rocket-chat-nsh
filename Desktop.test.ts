@@ -382,7 +382,9 @@ test("AppImage links survive unmount without changing other launchers or accepti
   const entry = "X-NSH-Generated=true\nExec=" + runner + " %u\nTryExec=" + runner + "\n";
   const fixed = appImageEntry(entry, image, mount);
   expect(fixed).toBe('X-NSH-Generated=true\nExec="' + image + '" %u\nTryExec=' + image + "\n");
+  expect(appImageEntry(entry, image, mount + "/")).toBe(fixed);
   expect(appImageEntry(fixed, image, mount)).toBe(fixed);
+  expect(appImageEntry(entry, image, "/")).toBe(entry);
   expect(appImageEntry(entry, image, "/tmp/another")).toBe(entry);
   const custom = entry.replace("true", "false");
   expect(appImageEntry(custom, image, mount)).toBe(custom);

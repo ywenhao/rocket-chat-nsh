@@ -1,4 +1,4 @@
-import { readFile, unlink, writeFile } from "fs/promises";
+import { readFile, rename, unlink, writeFile } from "fs/promises";
 import { homedir } from "os";
 import process from "process";
 import { cleanup, Clipboard, effect, signal, Storage, type Accessor } from "nsh";
@@ -71,22 +71,27 @@ const apps = () => (process.env.XDG_DATA_HOME || homedir() + "/.local/share") + 
 // NSH sees the executable inside a temporary AppImage mount. Only rewrite its
 // own matching entry, never another install or a user-provided command.
 export function appImageEntry(entry: string, image?: string, mount?: string) {
+  const root = mount?.replace(/\/+$/, "");
   if (
     !image?.startsWith("/") ||
     !/\.AppImage$/i.test(image) ||
-    !mount?.startsWith("/") ||
-    /[\p{Cc}"\\%$`=]/u.test(image + mount) ||
+    !root?.startsWith("/") ||
+    /[\p{Cc}"\\%$`=]/u.test(image + root) ||
     !/^X-NSH-Generated=true$/m.test(entry)
   )
     return entry;
-  const runner = mount + "/usr/lib/" + config.id + "/RocketChatNSH";
+  const runner = root + "/usr/lib/" + config.id + "/RocketChatNSH";
   const command = /^Exec=(.+) %u$/m.exec(entry)?.[1];
   if ((command !== runner && command !== '"' + runner + '"') || /^TryExec=(.+)$/m.exec(entry)?.[1] !== runner)
     return entry;
-  return entry.replace(/^Exec=.+$/m, 'Exec="' + image + '" %u').replace(/^TryExec=.+$/m, "TryExec=" + image);
+  return entry
+    .replace(/^Exec=.+$/m, () => 'Exec="' + image + '" %u')
+    .replace(/^TryExec=.+$/m, () => "TryExec=" + image);
 }
 
+let indexing: Promise<void> | undefined;
 async function desktopCommand() {
+  await indexing?.catch(() => {});
   const entry = await readFile(apps() + config.id + ".desktop", "utf8");
   if (!/^X-NSH-Generated=true$/m.test(entry)) return "";
   const launcher = appImageEntry(entry, process.env.APPIMAGE, process.env.APPDIR);
@@ -106,17 +111,33 @@ export function needsDesktopIndex(entry: string, cache: string) {
     .split(";")
     .includes(config.id + ".desktop");
 }
-export async function indexDesktopLinks() {
-  if (process.platform !== "linux" || !process.dataDir || !config.schemes.includes("rocketchat")) return;
-  const dir = apps();
-  const path = dir + config.id + ".desktop";
-  const original = await readFile(path, "utf8");
-  const entry = appImageEntry(original, process.env.APPIMAGE, process.env.APPDIR);
-  if (entry !== original) await writeFile(path, entry);
-  const cache = await readFile(dir + "mimeinfo.cache", "utf8").catch(() => "");
-  // Preserve the user's chosen default handler and any hand-written entry.
-  if (needsDesktopIndex(entry, cache))
-    await process.run("update-desktop-database", [dir], { timeoutMs: 3000 });
+export function indexDesktopLinks() {
+  if (process.platform !== "linux" || !process.dataDir || !config.schemes.includes("rocketchat"))
+    return Promise.resolve();
+  const task = (async () => {
+    const dir = apps();
+    const path = dir + config.id + ".desktop";
+    const original = await readFile(path, "utf8");
+    const entry = appImageEntry(original, process.env.APPIMAGE, process.env.APPDIR);
+    if (entry !== original) {
+      const temp = path + "." + crypto.randomUUID() + ".tmp";
+      try {
+        await writeFile(temp, entry);
+        await rename(temp, path);
+      } catch (error) {
+        await unlink(temp).catch(() => {});
+        throw error;
+      }
+    }
+    const cache = await readFile(dir + "mimeinfo.cache", "utf8").catch(() => "");
+    // Preserve the user's chosen default handler and any hand-written entry.
+    if (needsDesktopIndex(entry, cache))
+      await process.run("update-desktop-database", [dir], { timeoutMs: 3000 });
+  })();
+  indexing = task;
+  return task.finally(() => {
+    if (indexing === task) indexing = undefined;
+  });
 }
 
 // Register an additional handler only on explicit opt-in. Leave the user's

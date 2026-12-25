@@ -29,6 +29,7 @@ import { maxDownloadBytes } from "./export";
 import { WorkspaceE2E, wrapRoomKeyForPublicKey, type SealedFile } from "./e2e";
 import { exportAccess } from "./export";
 import { logEvent } from "./logger";
+import { notificationQuickReplyEnabled } from "./preferences";
 import { allowedUploadType, maxAttachmentBytes } from "./images";
 import {
   canDeleteMessage,
@@ -982,6 +983,7 @@ export class Workspace {
   canQuickReply(rid: string) {
     const room = this.rooms().find((r) => r.id === rid);
     return (
+      notificationQuickReplyEnabled() &&
       !!room &&
       !this.disposed &&
       !this.accessChanging() &&

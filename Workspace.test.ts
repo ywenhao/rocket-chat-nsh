@@ -26,6 +26,8 @@ import {
   finishDownload,
 } from "./src/downloads";
 import { notificationRoutes } from "./src/notifications";
+import { parsePreferences, quickReplyPolicy } from "./src/preferences";
+import { parseSessions } from "./src/sessions";
 
 const room: Room = {
   id: "general",
@@ -1303,20 +1305,109 @@ test("notification avatars share sidebar requests and discard replaced, encrypte
   expect(w.roomAvatarOf(group)).toBe("");
 });
 
+test("quick reply is an administrator-only override with packaged policy precedence", () => {
+  const policy = (value: unknown) => ({ isNotificationQuickReplyEnabled: value });
+  expect(quickReplyPolicy({}, null)).toBe(true);
+  expect(quickReplyPolicy([], "invalid")).toBe(true);
+  expect(quickReplyPolicy({}, { unrelated: false })).toBe(true);
+  for (const value of [true, "true", "TRUE", "TrUe"]) expect(quickReplyPolicy({}, policy(value))).toBe(true);
+  for (const value of [false, "FALSE", null, "yes", "1", 1, ["true"], {}])
+    expect(quickReplyPolicy({}, policy(value))).toBe(false);
+  expect(quickReplyPolicy(policy(false), policy(true))).toBe(false);
+  expect(quickReplyPolicy(policy(true), policy(false))).toBe(true);
+  expect(parsePreferences(policy(true))).toEqual({});
+});
+
+test("saved notification actions stay bound to the original account and the offered button", () => {
+  const first = workspace({ ...room, unread: 1 });
+  const other = new Workspace(
+    first.name,
+    { ...first.me, id: "other" },
+    Client.fromSession(first.client.base, "other", "fixture-only"),
+  );
+  other.rooms.set(first.rooms());
+  const spaces = [first, other];
+  const events: string[] = [];
+  const makeRouter = () =>
+    notificationRoutes({
+      spaces: () => spaces,
+      saveTargets: () => {},
+      close: () => {},
+      openTarget: (t) => events.push("open/" + t.workspaceKey),
+      openReply: (w) => events.push("reply/" + w.key),
+    });
+  const before = makeRouter();
+  const sessions = spaces.map((w, index) => {
+    w.status.set("connected");
+    before.remember({
+      id: "rc-" + index,
+      workspaceKey: w.key,
+      rid: room.id,
+      messageId: "same",
+      canReply: index === 1,
+    });
+    return {
+      base: w.client.base,
+      uid: w.me.id,
+      token: "fixture-only",
+      notifications: before.savedTargets(w.key),
+    };
+  });
+  const saved = parseSessions(JSON.stringify({ sessions })).sessions;
+  const restored = makeRouter();
+  restored.openNotification("rc-0", "reply");
+  for (const [index, w] of spaces.entries()) restored.restore(w, saved[index].notifications!);
+  restored.finishRestore();
+  expect(events).toEqual([]);
+  restored.openNotification("rc-0");
+  restored.openNotification("rc-1", "reply");
+  restored.openNotification("rc-1", "reply");
+  expect(events).toEqual(["open/" + first.key, "reply/" + other.key]);
+  for (const canReply of [undefined, "true", 1]) {
+    const legacy = parseSessions(
+      JSON.stringify({
+        sessions: [
+          { ...sessions[0], notifications: [{ id: "rc-old", rid: room.id, messageId: "old", canReply }] },
+        ],
+      }),
+    );
+    expect(legacy.sessions[0].notifications?.[0].canReply).toBe(false);
+  }
+  const withoutMessage = parseSessions(
+    JSON.stringify({
+      sessions: [
+        { ...sessions[0], notifications: [{ id: "rc-empty", rid: room.id, messageId: "", canReply: true }] },
+      ],
+    }),
+  );
+  expect(withoutMessage.sessions[0].notifications?.[0].canReply).toBe(false);
+  for (const w of spaces) w.close();
+});
+
 test("a cold reply preserves the first action, rechecks the room and never falls through to a normal click", () => {
   const w = workspace({ ...room, unread: 2 });
   const events: string[] = [];
+  const closed: string[] = [];
+  let saves = 0;
   const router = notificationRoutes({
     spaces: () => [w],
-    saveTargets: () => {},
-    close: () => {},
+    saveTargets: () => {
+      saves++;
+    },
+    close: (id) => closed.push(id),
     openTarget: (t) => events.push("open/" + t.id),
     openReply: (space, t) => events.push([space.key, t.rid, t.tmid, t.messageId].join("/")),
   });
-  const target = { id: "rc-a", rid: room.id, tmid: "root", messageId: "child" };
+  const target = { id: "rc-a", rid: room.id, tmid: "root", messageId: "child", canReply: true };
   router.openNotification(target.id, "reply");
   router.openNotification(target.id);
-  router.restore(w, [target]);
+  router.openNotification("rc-read-no-reply", "reply");
+  router.restore(w, [
+    target,
+    { id: "rc-read-no-reply", rid: room.id, tmid: "already-read", messageId: "old", canReply: false },
+  ]);
+  expect(closed).toContain("rc-read-no-reply");
+  expect(router.has("rc-read-no-reply")).toBe(false);
   expect(events).toEqual([]);
   router.finishRestore();
   router.openNotification(target.id);
@@ -1330,10 +1421,16 @@ test("a cold reply preserves the first action, rechecks the room and never falls
   w.status.set("connecting");
   router.remember({ ...target, workspaceKey: w.key, id: "rc-b", messageId: "other" });
   router.openNotification("rc-b", "reply");
+  const savesBeforeReplace = saves;
+  router.remember({ ...target, workspaceKey: w.key, id: "rc-b2", messageId: "other2" });
+  router.openNotification("rc-b2", "reply");
+  expect(saves).toBeGreaterThan(savesBeforeReplace);
+  expect(router.has("rc-b")).toBe(false);
+  expect(router.has("rc-b2")).toBe(true);
   w.rooms.set([{ ...room, encrypted: true }]);
   w.status.set("connected");
   router.resumeReply();
-  expect(router.has("rc-b")).toBe(false);
+  expect(router.has("rc-b2")).toBe(false);
   expect(events).toHaveLength(1);
   w.rooms.set([room]);
   w.status.set("connecting");
@@ -1343,6 +1440,13 @@ test("a cold reply preserves the first action, rechecks the room and never falls
   w.status.set("connected");
   router.resumeReply();
   expect(router.has("rc-c")).toBe(false);
+  expect(events).toHaveLength(1);
+  w.status.set("connecting");
+  router.remember({ ...target, workspaceKey: w.key, id: "rc-offline", messageId: "off" });
+  router.openNotification("rc-offline", "reply");
+  w.cachedOffline.set(true);
+  router.resumeReply();
+  expect(router.has("rc-offline")).toBe(false);
   expect(events).toHaveLength(1);
   w.close();
 });
