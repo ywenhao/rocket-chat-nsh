@@ -43,7 +43,14 @@ Restored Linux Settings dialog visibility by omitting the scale keyframe inside 
 
 修复 Linux 点击「资料」「偏好设置」只显示蒙层不显示弹窗的问题，同时保留无缩放动画的内存稳定性；弹窗蒙层改为平滑淡入并同步复用已缓存的用户资料，消除「用户资料」打开时的闪动与高度跳动；调整「账号安全」E2EE 与 2FA 按钮排版；图片预览放大后在缩小按钮左侧显示重置缩放图标，鼠标切换为移动手势并支持拖动查看图片位置。
 {% endif %}
-{% if version == "v0.3.7" or version == "v0.3.8" or version == "v0.3.9" or version == "v0.3.10" or version == "v0.3.11" or version == "v0.3.12" %}
+{% if version == "v0.3.13" %}
+### Linux icon, dialog polish, image lightbox, tray and faster releases
+
+Includes the unpublished `v0.3.11` and `v0.3.12` fixes alongside tray and release improvements: Linux desktop metadata now aligns with `io.github.ywenhao.rocketchatnsh` and installs the user hicolor icon; Settings dialogs restore visibility without scale animations, dialogs fade backdrops smoothly, user profile cards reuse cached data synchronously, and Security E2EE/2FA buttons are aligned cleanly; image preview adds a reset-zoom button and drag-to-pan; the tray "Show" action restores closed-to-tray windows reliably and returns early when already visible; and release builds now use NSH 0.11.0 official prebuilt runtimes across all platforms.
+
+包含此前未成功发布的 `v0.3.11`、`v0.3.12` 改动以及托盘和发布流水线改进：对齐 Linux 桌面文件 ID 并写入用户 hicolor 应用图标，修复 KDE 系统监视器无图标问题；修复 Linux 设置弹窗显示、蒙层平滑淡入、用户资料缓存复用和账号安全按钮排版；图片预览放大后新增重置缩放按钮与拖动查看位置；修复托盘右键「显示」对点关闭隐藏窗口的恢复逻辑（窗口已显示时直接返回）；发布流水线改为全平台使用 NSH 0.11.0 官方预构建运行时与链接裁剪。
+{% endif %}
+{% if version == "v0.3.7" or version == "v0.3.8" or version == "v0.3.9" or version == "v0.3.10" or version == "v0.3.11" or version == "v0.3.12" or version == "v0.3.13" %}
 ### Known issue on Linux
 
 On GTK 4.24.2, the Fcitx or IBus GTK module can retain closed text fields as you switch rooms or search. This affects X11 and Wayland sessions that force those modules. See the [Wayland workaround](https://github.com/ywenhao/rocket-chat-nsh/blob/{{ version }}/README.md#linux-input-method-memory-usage) and [upstream report](https://github.com/longbridge/nsh/issues/7797).
@@ -86,6 +93,6 @@ commit_parsers = [
 protect_breaking_commits = false
 filter_commits = false
 tag_pattern = "v[0-9].*"
-# This tag failed before publication. Include its commits in the next release.
-ignore_tags = '^v0\.3\.5$'
+# These tags failed before publication. Include their commits in the next release.
+ignore_tags = '^v0\.3\.(5|11|12)$'
 sort_commits = "newest"
