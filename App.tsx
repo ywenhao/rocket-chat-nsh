@@ -53,7 +53,7 @@ import { animateLayout } from "./src/motion";
 import { PhoneDialog } from "./src/PhonePanel";
 import { openWeb, externalPrompt, ExternalPrompt, forgetLinks } from "./src/ExternalLinks";
 import { receiveLogin } from "./src/sso";
-import { resetPhoneHandler, setupPhone } from "./src/phone";
+import { indexDesktopLinks, resetPhoneHandler, setupPhone } from "./src/phone";
 import { Settings } from "./src/Settings";
 import { noticeText, useLanguage, type Notice } from "./src/language";
 import { logEvent, sanitizeLogText, setupLogHistory, flushLogHistory } from "./src/logger";
@@ -625,6 +625,7 @@ function App() {
     });
   }
   const tray = setupTray(spaces, current, dismiss);
+  if (isAvailable) void indexDesktopLinks().catch(() => {});
   const phone = setupPhone(spaces, restoring, activate, () => {
     page.set(null);
     account.set(false);

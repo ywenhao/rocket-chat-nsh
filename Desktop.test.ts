@@ -5,6 +5,7 @@ import { mentionGroups, spellings } from "./src/composerTools";
 import { filterButton, safeComponentUrl, supportLink, validForm } from "./src/appActions";
 import { parseDeepLink } from "./src/deeplink";
 import { MediaUse } from "./src/devices";
+import { appImageEntry, needsDesktopIndex } from "./src/phone";
 import { Ringing, decodeRing, notificationIcon } from "./src/desktopAlerts";
 import { traySummary, unreadLabel } from "./src/tray";
 import { drawPresence } from "./src/ui";
@@ -340,12 +341,51 @@ test("version lists accept signed data from the expected key only", async () => 
     Buffer.from(data).toString("base64").replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
   const key = encode(new Uint8Array(await crypto.subtle.exportKey("spki", keys.publicKey)));
   const payload = { versions: [{ version: "9.1.2", expiration: "2027-07-01T00:00:00Z" }] };
-  const data = [{ alg: "RS256" }, payload]
-    .map((o) => encode(new TextEncoder().encode(JSON.stringify(o))))
-    .join(".");
-  const signature = await crypto.subtle.sign(algorithm.name, keys.privateKey, new TextEncoder().encode(data));
-  const valid = data + "." + encode(new Uint8Array(signature));
+  const sign = async (body: object) => {
+    const data = [{ alg: "RS256" }, body]
+      .map((o) => encode(new TextEncoder().encode(JSON.stringify(o))))
+      .join(".");
+    const signature = await crypto.subtle.sign(
+      algorithm.name,
+      keys.privateKey,
+      new TextEncoder().encode(data),
+    );
+    return data + "." + encode(new Uint8Array(signature));
+  };
+  const valid = await sign(payload);
   expect(await verifiedList(valid, key)).toEqual(payload);
   expect(await verifiedList(valid)).toBe(undefined);
+  const noExceptions = await sign({ ...payload, exceptions: {} });
+  expect(await verifiedList(noExceptions, key)).toEqual(payload);
+  expect(await verifiedList(noExceptions)).toBe(undefined);
+  for (const exceptions of [[], false, "invalid", { domain: "chat.example.org" }, { versions: [{}] }])
+    expect(await verifiedList(await sign({ ...payload, exceptions }), key)).toBe(undefined);
   expect(await verifiedList("header.invalid.signature", key)).toBe(undefined);
+});
+
+test("Linux protocol registration indexes only an unindexed NSH desktop entry", () => {
+  const entry = "X-NSH-Generated=true\nMimeType=x-scheme-handler/rocketchat;\n";
+  const other = "[MIME Cache]\nx-scheme-handler/rocketchat=other.desktop;";
+  expect(needsDesktopIndex(entry, other)).toBe(true);
+  expect(needsDesktopIndex(entry, other + "io.github.ywenhao.rocketchatnsh.desktop;\n")).toBe(false);
+  expect(needsDesktopIndex(entry.replace("rocketchat", "tel"), "")).toBe(false);
+  expect(needsDesktopIndex(entry.replace("true", "false"), "")).toBe(false);
+  expect(needsDesktopIndex(entry, "x-scheme-handler/tel=io.github.ywenhao.rocketchatnsh.desktop;")).toBe(
+    true,
+  );
+});
+
+test("AppImage links survive unmount without changing other launchers or accepting field codes", () => {
+  const mount = "/tmp/.mount_Rocket123";
+  const image = "/home/test/应用程序/Rocket Chat NSH.AppImage";
+  const runner = mount + "/usr/lib/io.github.ywenhao.rocketchatnsh/RocketChatNSH";
+  const entry = "X-NSH-Generated=true\nExec=" + runner + " %u\nTryExec=" + runner + "\n";
+  const fixed = appImageEntry(entry, image, mount);
+  expect(fixed).toBe('X-NSH-Generated=true\nExec="' + image + '" %u\nTryExec=' + image + "\n");
+  expect(appImageEntry(fixed, image, mount)).toBe(fixed);
+  expect(appImageEntry(entry, image, "/tmp/another")).toBe(entry);
+  const custom = entry.replace("true", "false");
+  expect(appImageEntry(custom, image, mount)).toBe(custom);
+  for (const bad of ["relative.AppImage", "/tmp/%u.AppImage", '/tmp/a".AppImage', "/tmp/\n.AppImage"])
+    expect(appImageEntry(entry, bad, mount)).toBe(entry);
 });

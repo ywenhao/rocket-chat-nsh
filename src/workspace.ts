@@ -298,7 +298,7 @@ export class Workspace {
   private threadOffset = 0;
   private threadListRequest = 0;
   private readonly avatars = signal<Record<string, string>>({});
-  private readonly avatarFetched = new Set<string>();
+  private readonly avatarRequests = new Map<string, Promise<string>>();
   private readonly avatarOrder: string[] = [];
   private connection?: LiveConnection;
   private hooks?: WorkspaceHooks;
@@ -1223,22 +1223,30 @@ export class Workspace {
     if (!this.disposed && request === this.profileRequest) this.avatar.set(image);
   }
 
+  // A notification can arrive before the sidebar has finished loading the same avatar.
+  // Keep the in-flight request shared and ignore results invalidated by a profile update.
+  private cachedAvatar(key: string, load: () => Promise<string>) {
+    const cached = this.avatars()[key];
+    if (cached !== undefined) return cached;
+    if (!this.avatarRequests.has(key)) {
+      const request = load()
+        .catch(() => "")
+        .then((image) => {
+          if (this.avatarRequests.get(key) !== request) return "";
+          this.avatarRequests.delete(key);
+          if (this.disposed || this.status() === "expired") return "";
+          this.storeAvatar(key, image);
+          return image;
+        });
+      this.avatarRequests.set(key, request);
+    }
+    return "";
+  }
+
   avatarOf(username?: string) {
     if (!username || this.disposed || this.status() === "expired") return "";
     if (username === this.me.profile.username) return this.avatar();
-    const cached = this.avatars()[username];
-    if (cached !== undefined) return cached;
-    if (!this.avatarFetched.has(username)) {
-      this.avatarFetched.add(username);
-      void this.client
-        .avatarFor(username)
-        .catch(() => "")
-        .then((image) => {
-          if (this.disposed || !this.avatarFetched.has(username)) return;
-          this.storeAvatar(username, image);
-        });
-    }
-    return "";
+    return this.cachedAvatar("user:" + username, () => this.client.avatarFor(username));
   }
 
   private storeAvatar(username: string, image: string) {
@@ -1249,7 +1257,6 @@ export class Workspace {
     while (this.avatarOrder.length > 200) {
       const oldest = this.avatarOrder.shift();
       if (oldest) {
-        this.avatarFetched.delete(oldest);
         evicted.push(oldest);
       }
     }
@@ -1260,35 +1267,47 @@ export class Workspace {
     });
   }
 
-  roomAvatarOf(room: Pick<Room, "id" | "section" | "username" | "avatarETag" | "prid">) {
-    if (this.disposed || this.status() === "expired") return "";
-    if (room.section === "direct" && room.username) return this.avatarOf(room.username);
+  private roomAvatarSource(room: Pick<Room, "id" | "section" | "username" | "avatarETag" | "prid">) {
+    if (this.disposed || this.status() === "expired") return;
+    if (room.section === "direct" && room.username)
+      return { key: "user:" + room.username, image: this.avatarOf(room.username) };
     const parent = !room.avatarETag && room.prid ? this.rooms().find((r) => r.id === room.prid) : undefined;
     const rid = room.avatarETag ? room.id : parent?.avatarETag ? parent.id : "";
     const etag = room.avatarETag || parent?.avatarETag || "";
-    if (!rid || !etag) return "";
+    if (!rid || !etag) return;
     const key = "room:" + rid + ":" + etag;
-    const cached = this.avatars()[key];
-    if (cached !== undefined) return cached;
-    if (!this.avatarFetched.has(key)) {
-      this.avatarFetched.add(key);
-      void this.client
-        .avatarForRoom(rid, etag)
-        .catch(() => "")
-        .then((image) => {
-          if (this.disposed || !this.avatarFetched.has(key)) return;
-          this.storeAvatar(key, image);
-        });
+    return { key, image: this.cachedAvatar(key, () => this.client.avatarForRoom(rid, etag)) };
+  }
+
+  roomAvatarOf(room: Pick<Room, "id" | "section" | "username" | "avatarETag" | "prid">) {
+    return this.roomAvatarSource(room)?.image ?? "";
+  }
+
+  async notificationAvatar(room: Room, timeoutMs = 600) {
+    if (room.encrypted) return "";
+    const source = this.roomAvatarSource(room);
+    if (!source || source.image) return source?.image ?? "";
+    const pending = this.avatarRequests.get(source.key);
+    if (!pending) return "";
+    let timer: number | undefined;
+    try {
+      return await Promise.race([
+        pending,
+        new Promise<string>((resolve) => {
+          timer = setTimeout(() => resolve(""), timeoutMs);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
     }
-    return "";
   }
 
   invalidateRoomAvatar(rid: string) {
     if (!rid || this.disposed) return;
     const prefix = "room:" + rid + ":";
-    const keys = [...this.avatarFetched].filter((k) => k.startsWith(prefix));
+    const keys = [...this.avatarRequests.keys(), ...this.avatarOrder].filter((k) => k.startsWith(prefix));
     for (const key of keys) {
-      this.avatarFetched.delete(key);
+      this.avatarRequests.delete(key);
       const index = this.avatarOrder.indexOf(key);
       if (index >= 0) this.avatarOrder.splice(index, 1);
     }
@@ -1311,13 +1330,14 @@ export class Workspace {
       void this.refreshProfile(true).catch(() => {});
       return;
     }
-    this.avatarFetched.delete(username);
-    const index = this.avatarOrder.indexOf(username);
+    const key = "user:" + username;
+    this.avatarRequests.delete(key);
+    const index = this.avatarOrder.indexOf(key);
     if (index >= 0) this.avatarOrder.splice(index, 1);
     this.avatars.update((map) => {
-      if (!(username in map)) return map;
+      if (!(key in map)) return map;
       const next = { ...map };
-      delete next[username];
+      delete next[key];
       return next;
     });
   }
@@ -4295,7 +4315,7 @@ export class Workspace {
     clearTimeout(this.readingTimer);
     this.clearThreadTyping();
     this.lockE2E();
-    this.avatarFetched.clear();
+    this.avatarRequests.clear();
     this.avatarOrder.length = 0;
     this.avatars.set({});
     this.activity.close();

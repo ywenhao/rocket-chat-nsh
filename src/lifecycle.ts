@@ -64,11 +64,13 @@ export async function verifiedList(token: unknown, key = signingKey): Promise<Su
       return;
     const data = JSON.parse(decode(payload).toString("utf8"));
     if (!Array.isArray(data.versions) || !data.versions.length || !data.versions.every(validEntry)) return;
-    if (
-      data.exceptions &&
-      (!Array.isArray(data.exceptions.versions) || !data.exceptions.versions.every(validEntry))
-    )
-      return;
+    // The official signed feed uses {} for a workspace without exceptions.
+    const exceptions = data.exceptions;
+    if (exceptions != null) {
+      if (typeof exceptions !== "object" || Array.isArray(exceptions)) return;
+      if (!Object.keys(exceptions).length) delete data.exceptions;
+      else if (!Array.isArray(exceptions.versions) || !exceptions.versions.every(validEntry)) return;
+    }
     const now = Date.now() / 1000;
     if (
       (data.exp !== undefined && (!Number.isFinite(data.exp) || data.exp <= now)) ||

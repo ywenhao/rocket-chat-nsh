@@ -59,7 +59,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # Keep the Linux link environment on glibc 2.39 when hosted images roll forward.
+          - os: ubuntu-24.04
             target: linux
             label: linux-x64
             icon: rocket-chat-nsh/io.github.ywenhao.rocketchatnsh.png
@@ -206,6 +207,8 @@ jobs:
         run: |
           sha256sum rocket-chat-nsh-* quality-*.json quality-*.xml latest.json > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
+      - name: Check packaged runners, resources and update targets
+        run: node scripts/verify-release.ts release-assets
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:

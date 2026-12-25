@@ -1269,3 +1269,80 @@ test("revoked pending key suggestions cannot unlock a room or share unconfirmed 
   expect(w.e2e.hasRoomKey(room.id)).toBe(false);
   w.close();
 });
+
+test("notification avatars share sidebar requests and discard replaced, encrypted and closed workspaces", async () => {
+  const direct: Room = { ...room, section: "direct", username: "bob" };
+  const w = workspace(direct);
+  const complete: ((image: string) => void)[] = [];
+  w.client.avatarFor = async () => new Promise<string>((resolve) => complete.push(resolve));
+  expect(await w.notificationAvatar({ ...direct, encrypted: true })).toBe("");
+  expect(complete).toHaveLength(0);
+  expect(w.roomAvatarOf(direct)).toBe("");
+  const first = w.notificationAvatar(direct);
+  expect(complete).toHaveLength(1);
+  w.invalidateAvatar("bob");
+  const replacement = w.notificationAvatar(direct);
+  expect(complete).toHaveLength(2);
+  complete[1]("new");
+  complete[0]("old");
+  expect(await first).toBe("");
+  expect(await replacement).toBe("new");
+  expect(w.roomAvatarOf(direct)).toBe("new");
+  const group = { ...room, avatarETag: "v1" };
+  w.client.avatarForRoom = async () => new Promise<string>((resolve) => complete.push(resolve));
+  expect(await w.notificationAvatar(group, 10)).toBe("");
+  const next = w.notificationAvatar(group);
+  expect(complete).toHaveLength(3);
+  complete[2]("late");
+  expect(await next).toBe("late");
+  w.invalidateRoomAvatar(group.id);
+  const stale = w.notificationAvatar(group);
+  w.close();
+  complete[3]("removed");
+  expect(await stale).toBe("");
+  expect(w.roomAvatarOf(group)).toBe("");
+});
+
+test("a cold reply preserves the first action, rechecks the room and never falls through to a normal click", () => {
+  const w = workspace({ ...room, unread: 2 });
+  const events: string[] = [];
+  const router = notificationRoutes({
+    spaces: () => [w],
+    saveTargets: () => {},
+    close: () => {},
+    openTarget: (t) => events.push("open/" + t.id),
+    openReply: (space, t) => events.push([space.key, t.rid, t.tmid, t.messageId].join("/")),
+  });
+  const target = { id: "rc-a", rid: room.id, tmid: "root", messageId: "child" };
+  router.openNotification(target.id, "reply");
+  router.openNotification(target.id);
+  router.restore(w, [target]);
+  expect(events).toEqual([]);
+  router.finishRestore();
+  router.openNotification(target.id);
+  router.resumeReply();
+  expect(router.has(target.id)).toBe(true);
+  expect(events).toEqual([]);
+  w.status.set("connected");
+  router.resumeReply();
+  router.openNotification(target.id, "reply");
+  expect(events).toEqual([[w.key, room.id, "root", "child"].join("/")]);
+  w.status.set("connecting");
+  router.remember({ ...target, workspaceKey: w.key, id: "rc-b", messageId: "other" });
+  router.openNotification("rc-b", "reply");
+  w.rooms.set([{ ...room, encrypted: true }]);
+  w.status.set("connected");
+  router.resumeReply();
+  expect(router.has("rc-b")).toBe(false);
+  expect(events).toHaveLength(1);
+  w.rooms.set([room]);
+  w.status.set("connecting");
+  router.remember({ ...target, workspaceKey: w.key, id: "rc-c", messageId: "read" });
+  router.openNotification("rc-c", "reply");
+  router.clearRoom(w.key, room.id);
+  w.status.set("connected");
+  router.resumeReply();
+  expect(router.has("rc-c")).toBe(false);
+  expect(events).toHaveLength(1);
+  w.close();
+});

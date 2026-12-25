@@ -10,6 +10,7 @@ import {
   coordinates,
   supportsCapture,
   certificate,
+  type CertificateInfo,
   type CaptureKind,
   type Devices,
 } from "./devices";
@@ -64,20 +65,48 @@ function DeviceList(p: { auto?: boolean }) {
 }
 export function DeviceSettings(p: { w: Workspace; meeting?: string }) {
   const test = signal<CaptureKind | null>(null),
-    details = signal(""),
+    details = signal<CertificateInfo | null>(null),
+    result = signal(""),
     checking = signal(false);
-  const controller = new AbortController();
-  cleanup(() => controller.abort());
+  let previous: CertificateInfo | undefined;
+  let controller: AbortController | undefined;
+  let base = "";
+  effect(() => {
+    // Restart the comparison when the selected workspace changes.
+    base = p.w.client.base;
+    controller = undefined;
+    previous = undefined;
+    details.set(null);
+    result.set("");
+    checking.set(false);
+    cleanup(() => controller?.abort());
+  });
   async function check() {
+    if (checking()) return;
+    const request = new AbortController();
+    controller = request;
     checking.set(true);
-    details.set("");
+    details.set(null);
+    result.set("");
     try {
-      const value = await certificate(p.w.client.base, controller.signal);
-      if (!controller.signal.aborted) details.set(value || t("capture.http"));
-    } catch {
-      if (!controller.signal.aborted) details.set(t("capture.tlsFailed"));
+      const value = await certificate(base, request.signal);
+      if (request.signal.aborted) return;
+      if (!value) return result.set(t("capture.http"));
+      if (previous?.host === value.host && previous.fingerprint !== value.fingerprint)
+        result.set(t("capture.changed"));
+      previous = value;
+      details.set(value);
+    } catch (e) {
+      if (!request.signal.aborted)
+        result.set(
+          t(
+            e instanceof Error && e.message === "Untrusted certificate"
+              ? "capture.untrusted"
+              : "capture.tlsFailed",
+          ),
+        );
     } finally {
-      if (!controller.signal.aborted) checking.set(false);
+      if (!request.signal.aborted) checking.set(false);
     }
   }
   return (
@@ -95,12 +124,35 @@ export function DeviceSettings(p: { w: Workspace; meeting?: string }) {
       </If>
       <View style={row}>
         <Text style={note()}>{p.w.client.base}</Text>
-        <Action id="test-certificate" disabled={checking()} label={t("capture.tls")} action={check} />
+        <Action id="test-certificate" loading={checking()} label={t("capture.tls")} action={check} />
+        <If when={checking()}>
+          <Action
+            id="cancel-certificate"
+            label={t("message.cancel")}
+            action={() => {
+              controller?.abort();
+              checking.set(false);
+            }}
+          />
+        </If>
       </View>
+      <If when={result()}>
+        <Text accessibilityLiveRegion="polite" style={note()}>
+          {result()}
+        </Text>
+      </If>
       <If when={details()}>
-        <View selectable>
-          <Text style={note()}>{details()}</Text>
-        </View>
+        {(info) => (
+          <View testID="tls-details" selectable style={{ ...card(), gap: 6 }}>
+            <Text style={{ ...body(), fontWeight: 600 }}>{info().host}</Text>
+            <Text style={body()}>{t("capture.subject", { value: info().subject })}</Text>
+            <Text style={body()}>{t("capture.issuer", { value: info().issuer })}</Text>
+            <Text style={body()}>{t("capture.validFrom", { value: info().validFrom })}</Text>
+            <Text style={body()}>{t("capture.validUntil", { value: info().validUntil })}</Text>
+            <Text style={note()}>SHA-256</Text>
+            <Text style={body()}>{info().fingerprint}</Text>
+          </View>
+        )}
       </If>
     </View>
   );

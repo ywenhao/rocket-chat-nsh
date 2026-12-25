@@ -64,6 +64,8 @@ pnpm dev
 
 Linux 录制需要支持 PulseAudio 和 V4L2 的 FFmpeg，设备枚举和语音试听分别需要 `pactl` 和 `paplay`。在**偏好设置 → 设备与连接测试**中可以做本地录制测试，或用 curl 查看当前站点的 HTTPS 证书详情。启用自动离开后，Linux 还会通过 `gdbus` 监听锁屏及休眠唤醒，保留手动选择的状态。
 
+点击**检查当前站点证书**可查看主机、证书主体、签发者、有效期和 SHA-256 指纹。需要支持 `%{certs}` 的系统 curl（7.88 或更高版本）。每次检查都通过系统信任库验证 HTTPS，仅访问站点根路径，不发送账号信息或跟随跳转。同一面板再次检查时，指纹变化会提示确认续签。可随时取消，切换工作区或关闭面板会停止检查。内网 HTTP 站点仍可登录，无法查看 TLS 证书。
+
 选中图片后可以先在输入区预览。消息里的图片会按比例预留位置，[加载时](docs/image-loading.png)先显示服务器提供的模糊预览，[加载完成](docs/image-loaded.png)后原位显示清晰图片。点击文件名或旁边的箭头可收起或展开，加载失败可点击重试。客户端遵循账号和工作区的自动加载、默认折叠偏好。
 
 支持预览当前工作区直接返回的 PNG、JPEG、GIF 和 WebP，每张预览上限 16 MiB。优先请求服务器生成的缩略图。点击缩略图可在整窗预览中缩放和另存为。缩略图收起时，仍可点击文件名后的 **下载**。音频与视频附件使用原生 `AudioPlayer` 和 `<Video>` 播放。Linux 播放非加密房间的媒体时会在应用私有的 `playback` 目录暂存随机命名的文件，关闭预览或退出时清理，异常退出后的残留文件会在下次启动时清理。Markdown 与纯文本附件在单独的原生窗口打开。连续打开文档时只显示最后选中的一份，Markdown 支持渲染与源码切换。外站图片、跳转下载和加密消息不会自动加载。
@@ -129,6 +131,8 @@ Linux 录制需要支持 PulseAudio 和 V4L2 的 FFmpeg，设备枚举和语音�
 
 托盘提示优先显示断线状态，其次是离线状态，开启未读提醒时仍显示未读汇总。Linux 通过 `gdbus` 监听托盘宿主重启。在安装了 GJS 和 GdkPixbuf 且通知服务支持操作按钮的 Linux 上，通知可以显示小头像并打开原生**快捷回复**弹窗。发送前会重新核对账号、房间、线程、原消息和发言权限。缺少这些条件时沿用 NSH 系统通知。[GJS 运行依赖](#linux-上的-gjs-运行依赖)
 
+首条通知与会话列表共用头像请求，最多等待 600 毫秒。头像超时或系统解码失败时照常发送文字通知。隐藏正文和加密消息均不附带头像或快捷回复按钮。等待时已读的消息不会再次提醒。
+
 ## 工作区工具与会前检查
 
 - 已安装的应用可以在房间和消息菜单、房间和线程输入框添加操作。输入框会在提交前展示要发给应用的草稿。NSH 原生渲染按钮、文本输入框和固定选项。遇到无法识别的必填控件会阻止提交。加密房间不显示这些操作。
@@ -174,6 +178,8 @@ Linux 下 NSH 预编译开发宿主会加载 GTK 4 和 WebKitGTK 6 运行库。F
 在[发布页](https://github.com/ywenhao/rocket-chat-nsh/releases/latest)手动下载时，Linux 选 `rocket-chat-nsh-linux-x64.tar.gz`，Windows 和 macOS 选对应架构的 `.zip`。带版本号的 macOS `.tar.gz` 供自动更新使用。
 
 `quality-*.json` 记录各平台的构建环境、提交号、文件校验值和测试汇总，`quality-*.xml` 是逐项测试结果。安装和更新均无需下载这些报告。
+
+发布前，[校验脚本](scripts/verify-release.ts)核对四个目标的程序架构、资源、应用标识、版本、构建提交、测试结果和更新链接，并比对 macOS 手动下载包与更新包的运行器和应用字节码。在对应版本的源码目录中，将该版的全部发布附件放到同一目录后，可执行 `node scripts/verify-release.ts <附件目录>` 复查。该检查不验证开发者签名。
 
 在任一策略文件中添加 `hideActions` 可隐藏应用操作。两份隐藏列表同时生效，每项可以填写操作编号或 `应用编号/操作编号`。
 
@@ -229,6 +235,10 @@ pnpm build
 
 [Linux 打包脚本](scripts/package-linux.ts)会在应用目录和压缩包内生成 `rocketchatnsh.desktop`、`io.github.ywenhao.rocketchatnsh.png` 和 `rocketchatnsh.metainfo.xml`（仅保留单份与 GTK 应用 ID 同名的图标文件，确保 NSH Linux 运行时自动注册 Wayland/KDE 任务栏图标且不重复打包两张图片）。
 
+发布工作流在 Ubuntu 24.04 构建 Linux x64 包。`quality-linux-x64.json` 的 `linuxRunner` 记录程序直接依赖的动态库和所需的最高 glibc 符号版本。其他系统上本地重链接可能提高要求。例如在 Fedora 45 重链接的测试包要求 glibc 2.44，无法在 glibc 2.43 的 Ubuntu 26.04 上启动。本项目 v0.3.9 的 GitHub 发布包仅要求 glibc 2.39，已在这两个系统和 Ubuntu 24.04 启动验证。
+
+Linux 首次运行时，如果系统还未识别 NSH 自动生成的 `rocketchat://` 入口，应用会用 `desktop-file-utils` 中的 `update-desktop-database` 刷新用户目录索引，保留手动指定的默认应用。自行打包的 AppImage 请保留 `.AppImage` 后缀并使用常规路径（可含空格），移动后重新启动一次，便于更新桌面入口。
+
 [桌面端 CI](.github/workflows/ci.yml) 在分支推送和 PR 时通过 [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) 安装固定版本，运行质量检查和三平台无界面测试与构建（不生成安装包）。[发布工作流](.github/workflows/release.yml) 仅在推送 `v*` 标签（如运行 `pnpm release`）时触发，校验版本号一致后在 Linux x64、macOS arm64/x64（使用 `--sign -` 临时签名）和 Windows x64 上打包并核对图标，使用 `git-cliff`（[cliff.toml](cliff.toml)）自动生成发布说明并连同 `SHA256SUMS.txt` 发布到 GitHub Releases。发行包暂未配置正式开发者签名或公证。
 
 发布资产包含 `latest.json`，记录四个桌面目标的版本固定地址及 SHA-256。Linux 和 Windows 使用原下载包，macOS 使用 NSH 从已签名应用生成的更新归档。[NSH 应用更新](https://nsh.dev/docs/app-updates/)
@@ -249,6 +259,8 @@ env -u GTK_IM_MODULE GDK_BACKEND=wayland ./RocketChatNSH
 
 上游进展见 [NSH #7797](https://github.com/longbridge/nsh/issues/7797)、[Fcitx #53](https://github.com/fcitx/fcitx5-gtk/issues/53)、[IBus #2968](https://github.com/ibus/ibus/issues/2968) 和 [IBus 修复提案](https://github.com/ibus/ibus/pull/3014)。
 
+[NSH #7808](https://github.com/longbridge/nsh/pull/7808) 和 [Fcitx #54](https://github.com/fcitx/fcitx5-gtk/pull/54) 已合入上游。项目仍使用 NSH 0.11.0，待含修复的稳定版和输入法模块可用后，在 X11 和 Wayland 复测。
+
 ### Linux 上的 GJS 运行依赖
 
 GJS 是 Rocket Chat NSH 在 Linux 上的可选运行依赖。日常开发、无界面测试、构建和打包无需安装。Linux 压缩包在使用下列功能时调用系统里的 `/usr/bin/gjs`。Windows 和 macOS 无需 GJS。[GJS 官方说明](https://gjs.guide/about/) · [进程执行许可](nsh.json)
@@ -261,5 +273,7 @@ GJS 是 Rocket Chat NSH 在 Linux 上的可选运行依赖。日常开发、无�
 | 本地预览屏幕或窗口   | 用 GStreamer 采集一帧。Wayland 走桌面 ScreenCast 门户和 PipeWire。X11 用 `xrandr`、`xprop` 列出来源，用 GStreamer 的 `ximagesrc` 采集。预览还需要 GStreamer 的 app、视频转换及 JPEG 插件。[屏幕采集](src/screen.ts) | 按 [NSH #7722](https://github.com/longbridge/nsh/issues/7722#issuecomment-8022209653) 的建议，计划用独立 `nshm` 处理来源选择、单帧采集与取消。 |
 
 三个通知功能共用会话 D-Bus 连接、GdkPixbuf 和支持操作按钮的通知服务。桥接不可用时回退到 NSH 普通通知，点击仍可进入对应会话。缺少采集依赖时，屏幕预览会提示失败。[通知回退](src/notifications.ts) · [预览处理](src/Meeting.tsx)
+
+上游已经合入[操作按钮](https://github.com/longbridge/nsh/pull/7798)和[通知图标](https://github.com/longbridge/nsh/pull/7834)。升级稳定版时核对 `Notifications.show` 的 `actions`、`icon` 和 `press.action`，并单独验证用户关闭通知的事件。在此之前保留 GJS 回退路径。
 
 升级 NSH 时，对照发行说明以及 `pnpm typecheck` 在 `.nsh/types/nsh/` 生成的声明，逐项核对上表。在无 GJS 的 Linux 环境验证原生接口后即可替换对应桥接。通知需验证头像遵守隐私设置，点击和回复能进入原会话，关闭只清除该通知的跳转目标。预览需在 Wayland 和 X11 验证来源选择、本地单帧，以及取消或关窗后的资源释放。两个模块都不再调用 GJS 后，可从进程执行许可中移除 `/usr/bin/gjs`。[NSH 发行说明](https://github.com/longbridge/nsh/releases) · [NSH 0.11.0 通知接口](https://github.com/longbridge/nsh/blob/v0.11.0/website/modules/nsh.md) · [NSH 0.11.0 桌面接口](https://github.com/longbridge/nsh/blob/v0.11.0/website/modules/nsh-desktop.md)

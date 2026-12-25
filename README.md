@@ -64,6 +64,8 @@ Use **Recording and location** in the composer to enter latitude and longitude a
 
 Linux recording requires FFmpeg with PulseAudio and V4L2 support, plus `pactl` for device selection and `paplay` for audio previews. **Preferences → Devices and connection tests** lets you test locally and inspect the current site’s HTTPS certificate with curl. Linux auto-away also listens for screen lock and suspend events via `gdbus` and preserves manual status choices.
 
+Select **Inspect workspace certificate** to see the host, subject, issuer, validity dates and SHA-256 fingerprint. This requires a system curl build with `%{certs}` support (7.88 or newer). Each check verifies HTTPS against the system trust store and requests only the site root, without account credentials or redirects. A second check in the same panel flags a changed fingerprint. Cancel at any time, or switch workspaces or close the panel to stop the check. HTTP workspaces still support sign-in but have no TLS certificate to inspect.
+
 Preview a selected image in the composer before sending. In the timeline, the client reserves space using the image dimensions and shows a [blurred preview while loading](docs/image-loading-en.png) when available. The [loaded image](docs/image-loaded-en.png) replaces it in place. Click the filename or its chevron to collapse or expand the image, or click a failed preview to retry. The client honors account and workspace preferences for automatic loading and collapsed media.
 
 Previews support PNG, JPEG, GIF and WebP served directly by the workspace, up to 16 MiB per preview. The client prefers server-generated thumbnails and skips external images, redirects and encrypted messages. Click the thumbnail for a full-window preview with zoom and save controls. **Download** next to the filename works even when the thumbnail is collapsed. Audio and video attachments play natively with `AudioPlayer` and `<Video>`. On Linux, GTK playback for an unencrypted room uses a randomly named file in the app’s private `playback` directory. The client removes it when the preview closes or the app quits, and clears leftovers after a crash on the next start. Markdown and plain-text attachments open in a separate native window. Opening another document cancels the previous preview. Markdown supports both rendered and source views.
@@ -129,6 +131,8 @@ Hover over the icon in the first three modes for the full unread total. The sett
 
 Tray tooltips prioritize a lost connection over offline presence and can still show the unread count. Linux uses `gdbus` to detect a restarted StatusNotifierWatcher. With GJS, GdkPixbuf and an action-capable notification service, Linux notifications can show a small room avatar and open a native **Quick reply** dialog. The client verifies the original account, room, thread, message and posting rights again before sending. Other configurations keep standard NSH notifications. [GJS dependency](#linux-gjs-runtime-dependency)
 
+The first notification shares the conversation list’s avatar request and waits up to 600 ms. Slow or unavailable image decoding leaves the text notification usable. Hidden previews and encrypted messages omit the avatar and quick reply button. Messages read while the avatar loads no longer trigger an alert.
+
 ## Workspace tools and meeting setup
 
 - Installed apps can add actions to room and message menus and to the room or thread composer. The composer shows the draft before sharing it. NSH renders buttons, text fields and static choices. Unsupported required fields prevent submission. Encrypted rooms exclude these actions.
@@ -174,6 +178,8 @@ Before packaging, distributors can set `canUpdate` to `false` in [update setting
 For a manual download from [Releases](https://github.com/ywenhao/rocket-chat-nsh/releases/latest), choose `rocket-chat-nsh-linux-x64.tar.gz` on Linux or the `.zip` for your architecture on Windows and macOS. The updater uses the versioned macOS `.tar.gz` archives.
 
 Each `quality-*.json` report records the build environment, commit, archive checksums and test totals for one platform. The corresponding `quality-*.xml` lists individual test results. Both are optional for installation and updates.
+
+Before publishing, the [release verifier](scripts/verify-release.ts) checks each target’s architecture, resources, app ID, version, commit, test results and update links. For macOS it also compares the runner and bytecode in the manual download and the updater archive. To repeat the check, download all assets for one release into a directory and run `node scripts/verify-release.ts <directory>` from the matching source revision. Developer signatures require separate verification.
 
 To hide app actions, add `hideActions` to either policy file. Both lists apply. Each entry matches an action ID or an `appId/actionId` pair.
 
@@ -229,6 +235,10 @@ Run the matching packaging command on each desktop OS.
 
 The [Linux packaging script](scripts/package-linux.ts) writes `rocketchatnsh.desktop`, `io.github.ywenhao.rocketchatnsh.png`, and `rocketchatnsh.metainfo.xml` to both the app directory and the archive (a single icon matching the GTK application ID so NSH's Linux runner resolves Wayland/KDE taskbar icons automatically without shipping duplicate PNGs).
 
+Release builds for Linux x64 use Ubuntu 24.04. The `linuxRunner` section in `quality-linux-x64.json` records direct library dependencies and the highest glibc symbol version required. Local linking can raise that requirement. A test build linked on Fedora 45 required glibc 2.44 and could not start on Ubuntu 26.04 with glibc 2.43. The v0.3.9 GitHub release required glibc 2.39 and started on both systems and on Ubuntu 24.04.
+
+On Linux, the app runs `update-desktop-database` from `desktop-file-utils` if the user index is missing the NSH-generated `rocketchat://` entry. It preserves explicit default app choices. For local AppImage builds, keep the `.AppImage` extension and launch the file once after moving it to refresh its desktop entry.
+
 [Desktop CI](.github/workflows/ci.yml) installs the pinned NSH CLI with [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) and runs quality checks plus headless tests and builds across Linux, macOS (`macos-15-intel`) and Windows on branch pushes and pull requests. [Desktop Release](.github/workflows/release.yml) runs only when a `v*` tag is pushed (for example via `pnpm release`), verifies the tag matches `package.json` and `nsh.json`, packages Linux x64, macOS arm64/x64 (ad-hoc signed with `--sign -`) and Windows x64 archives, generates `SHA256SUMS.txt` and release notes via `git-cliff` ([cliff.toml](cliff.toml)), and publishes the GitHub Release. Archives have no Developer ID notarization or Authenticode signing yet.
 
 Release assets include `latest.json`, with version-specific URLs and SHA-256 digests for the four desktop targets. NSH uses the Linux and Windows download archives and its signed macOS update archives. [NSH App Updates](https://nsh.dev/docs/app-updates/)
@@ -249,6 +259,8 @@ For an X11 diagnostic run only, `env GTK_IM_MODULE=gtk-im-context-simple ./Rocke
 
 Track [NSH #7797](https://github.com/longbridge/nsh/issues/7797), [Fcitx #53](https://github.com/fcitx/fcitx5-gtk/issues/53) and [IBus #2968](https://github.com/ibus/ibus/issues/2968) with [its proposed fix](https://github.com/ibus/ibus/pull/3014).
 
+Upstream merged [NSH #7808](https://github.com/longbridge/nsh/pull/7808) and [Fcitx #54](https://github.com/fcitx/fcitx5-gtk/pull/54). The project still uses NSH 0.11.0. Retest on X11 and Wayland once stable builds and input modules include the fixes.
+
 ### Linux GJS runtime dependency
 
 GJS is an optional Linux runtime dependency of Rocket Chat NSH. Routine development, headless tests, builds, and packaging run without it. The Linux archive uses the host's `/usr/bin/gjs` for the features below. Windows and macOS run without GJS. [GJS Guide](https://gjs.guide/about/) · [Process allowlist](nsh.json)
@@ -261,5 +273,7 @@ GJS is an optional Linux runtime dependency of Rocket Chat NSH. Routine developm
 | Local preview of a screen or window    | GStreamer captures one frame. Wayland uses the desktop ScreenCast portal and PipeWire. X11 uses `xrandr` and `xprop` to list sources and GStreamer's `ximagesrc` to capture. The preview also needs GStreamer's app, video conversion and JPEG plugins. [Screen capture](src/screen.ts) | Following [NSH #7722](https://github.com/longbridge/nsh/issues/7722#issuecomment-8022209653), we plan to use a standalone `nshm` for source selection, single-frame capture and cancellation. |
 
 The three notification features share a session D-Bus connection, GdkPixbuf, and a notification service that advertises action buttons. If the bridge is unavailable, the app uses standard NSH notifications and clicking still opens the target conversation. Screen preview reports an error if capture dependencies are missing. [Notification fallback](src/notifications.ts) · [Preview handling](src/Meeting.tsx)
+
+Upstream has merged [notification actions](https://github.com/longbridge/nsh/pull/7798) and [notification icons](https://github.com/longbridge/nsh/pull/7834). On the next stable upgrade, check `actions` and `icon` on `Notifications.show`, confirm `press.action` routing and test user dismissals separately. Keep the GJS bridge until these checks pass.
 
 When upgrading NSH, compare the release notes and the declarations generated by `pnpm typecheck` in `.nsh/types/nsh/` with this table. Verify new APIs on Linux with GJS absent before replacing either bridge. For notifications, check that previews respect privacy settings and that clicks and replies open the original conversation. Dismissal should clear only the corresponding target. For capture, check selection, one local frame and resource cleanup on cancellation or window close on Wayland and X11. Once both integrations stop calling GJS, remove the `/usr/bin/gjs` entry from the process allowlist. [NSH releases](https://github.com/longbridge/nsh/releases) · [NSH 0.11.0 notifications](https://github.com/longbridge/nsh/blob/v0.11.0/website/modules/nsh.md) · [NSH 0.11.0 desktop API](https://github.com/longbridge/nsh/blob/v0.11.0/website/modules/nsh-desktop.md)

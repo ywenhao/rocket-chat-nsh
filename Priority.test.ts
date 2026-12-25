@@ -1,7 +1,15 @@
 import { test, expect } from "nsh/test";
 import { AccessApi, assignment, permitted, validAttribute } from "./src/access";
 import { RoomActivity } from "./src/activity";
-import { MediaUse, coordinates, captureOptions, defaults, validDevice } from "./src/devices";
+import {
+  MediaUse,
+  certificate,
+  certificateDetails,
+  coordinates,
+  captureOptions,
+  defaults,
+  validDevice,
+} from "./src/devices";
 import { IdleTracker, systemState } from "./src/idle";
 import { combineWorkspaceAddresses } from "./src/workspaceAddresses";
 import { errorSummary, logEvent, listenForErrors, reportEndpoint, sanitizeLogText } from "./src/logger";
@@ -263,4 +271,46 @@ test("error reporting is opt-in and includes only counts, platform and version",
   stop();
   expect(handlers.size).toBe(0);
   listenForErrors({})();
+});
+
+test("certificate diagnostics use only the verified leaf, with normalized dates and a SHA-256 fingerprint", async () => {
+  const info = await certificateDetails(
+    "chat.example.org:8443",
+    [
+      "0",
+      "Subject:CN = example.org",
+      "Issuer:CN = Issuer",
+      "Start date:Jan  8 13:00:00 2026 GMT",
+      "Expire date:Feb 17 10:11:12 2027 GMT",
+      "Cert:-----BEGIN CERTIFICATE-----",
+      "YWJj",
+      "-----END CERTIFICATE-----",
+      "Subject:CN = Intermediary",
+      "Expire date:never",
+      "-----BEGIN CERTIFICATE-----",
+      "YQ==",
+      "-----END CERTIFICATE-----",
+    ].join("\r\n"),
+  );
+  expect(info).toEqual({
+    host: "chat.example.org:8443",
+    subject: "CN = example.org",
+    issuer: "CN = Issuer",
+    validFrom: "2026-01-08 13:00:00 UTC",
+    validUntil: "2027-02-17 10:11:12 UTC",
+    fingerprint:
+      "BA:78:16:BF:8F:01:CF:EA:41:41:40:DE:5D:AE:22:23:B0:03:61:A3:96:17:7A:9C:B4:10:FF:61:F2:00:15:AD",
+  });
+  expect(await certificate("http://chat.example.org", new AbortController().signal)).toBe(undefined);
+  for (const value of [
+    "Subject:spoof",
+    "-----BEGIN CERTIFICATE-----?-----BEGIN CERTIFICATE-----YQ==-----END CERTIFICATE-----",
+  ]) {
+    expect(
+      await certificateDetails("chat", value).then(
+        () => true,
+        () => false,
+      ),
+    ).toBe(false);
+  }
 });

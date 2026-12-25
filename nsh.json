@@ -643,6 +643,8 @@
     },
     "process": {
       "env": [
+        "APPIMAGE",
+        "APPDIR",
         "SNAP_NAME",
         "FLATPAK_ID",
         "DBUS_SESSION_BUS_ADDRESS",

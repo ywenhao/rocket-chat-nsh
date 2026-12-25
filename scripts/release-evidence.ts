@@ -48,12 +48,25 @@ async function digest(path: string) {
   return { file: basename(path), bytes, sha256: hash.digest("hex") };
 }
 const env = process.env;
+function linuxRunner() {
+  const path = join(dirname(archive), "rocket-chat-nsh", "RocketChatNSH");
+  const elf = execFileSync("readelf", ["--wide", "--dynamic", "--version-info", path], {
+    encoding: "utf8",
+    env: { ...env, LC_ALL: "C" },
+  });
+  const libraries = Array.from(elf.matchAll(/\(NEEDED\).*?\[([^\]]+)\]/g), (match) => match[1]);
+  const versions = Array.from(elf.matchAll(/Name: GLIBC_([\d.]+)/g), (match) => match[1]);
+  const glibc = versions.sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1);
+  if (!glibc || !libraries.length) throw new Error("Missing Linux runtime requirements");
+  return { glibc, libraries };
+}
 const evidence = {
   createdAt: new Date().toISOString(),
   version: config.version,
   build: config.build,
   appId: config.id,
   target: label,
+  linuxRunner: label === "linux-x64" ? linuxRunner() : undefined,
   system: {
     os: type(),
     release: release(),

@@ -69,10 +69,12 @@ export function notificationRoutes(options: {
   openTarget: (target: NotificationTarget) => void;
   saveTargets: () => void;
   close: (id: string) => void;
+  openReply?: (workspace: Workspace, target: NotificationTarget) => void;
 }) {
   const recent = new Map<string, NotificationTarget>();
   const targets = new Map<string, NotificationTarget>();
-  const pendingPresses = new Set<string>();
+  const pendingPresses = new Map<string, "default" | "reply">();
+  const connectingReply = signal<{ id: string; workspace: Workspace } | null>(null);
   let ready = false;
 
   function remember(target: NotificationTarget) {
@@ -90,35 +92,66 @@ export function notificationRoutes(options: {
     return true;
   }
 
+  function removeTarget(id: string) {
+    if (connectingReply()?.id === id) connectingReply.set(null);
+    return targets.delete(id);
+  }
+
   function dismiss(id: string) {
-    if (!targets.delete(id)) return;
-    options.close(id);
+    if (removeTarget(id)) options.close(id);
   }
 
   function take(id: string) {
     const target = targets.get(id);
     if (!target) return;
-    targets.delete(id);
+    removeTarget(id);
     options.saveTargets();
     return target;
   }
 
-  function openNotification(id: string) {
+  function openNotification(id: string, action: "default" | "reply" = "default") {
     if (!ready) {
-      if (id.startsWith("rc-") && pendingPresses.size < 100) pendingPresses.add(id);
+      if (id.startsWith("rc-") && pendingPresses.size < 100 && !pendingPresses.has(id))
+        pendingPresses.set(id, action);
       return;
     }
     const target = targets.get(id);
-    if (!target) return;
+    const pending = connectingReply();
+    if (!target || pending?.id === id) return;
+    if (pending) dismiss(pending.id);
+    const w = options.spaces().find((space) => space.key === target.workspaceKey);
+    // REST can restore the account before DDP authenticates. Keep the target
+    // dismissible until the socket is ready, without granting posting rights.
+    if (action === "reply" && target.messageId && w?.status() === "connecting" && !w.cachedOffline()) {
+      connectingReply.set({ id, workspace: w });
+      return;
+    }
     dismiss(id);
     options.saveTargets();
-    const w = options.spaces().find((space) => space.key === target.workspaceKey);
     if (!w || w.status() === "expired" || !w.rooms().some((room) => room.id === target.rid)) return;
+    if (action === "reply") {
+      if (target.messageId && w.canQuickReply(target.rid)) options.openReply?.(w, target);
+      return;
+    }
     options.openTarget(target);
   }
 
+  function resumeReply() {
+    const pending = connectingReply();
+    if (!pending) return;
+    const { workspace, id } = pending;
+    if (!options.spaces().includes(workspace)) {
+      dismiss(id);
+      options.saveTargets();
+      return;
+    }
+    if (workspace.status() === "connecting") return;
+    connectingReply.set(null);
+    openNotification(id, "reply");
+  }
+
   function forget(id: string) {
-    if (targets.delete(id)) for (const [key, value] of recent) if (value.id === id) recent.delete(key);
+    if (removeTarget(id)) for (const [key, value] of recent) if (value.id === id) recent.delete(key);
   }
 
   function clearWorkspace(workspaceKey: string) {
@@ -175,7 +208,7 @@ export function notificationRoutes(options: {
   }
   function finishRestore() {
     ready = true;
-    for (const id of pendingPresses) openNotification(id);
+    for (const [id, action] of pendingPresses) openNotification(id, action);
     pendingPresses.clear();
   }
 
@@ -185,6 +218,7 @@ export function notificationRoutes(options: {
     take,
     has: (id: string) => targets.has(id),
     openNotification,
+    resumeReply,
     clearWorkspace,
     clearRoom,
     savedTargets,
@@ -209,22 +243,20 @@ export function setupNotifications(options: {
   const reply = signal<{ w: Workspace; target: NotificationTarget } | null>(null);
   const calls = signal<{ w: Workspace; call: RingEvent }[]>([]);
   const ringing = new Ringing<Workspace>(requestWindowAttention, (list) => calls.set(list));
-  const desktop = desktopAlerts((id, event) => {
-    if (event === "default") {
-      routing.openNotification(id);
-      return;
-    }
-    const target = routing.take(id);
-    if (event !== "reply" || !target || !alive || !enabled() || reply()) return;
-    const w = options.spaces().find((item) => item.key === target.workspaceKey);
-    if (!w || !w.canQuickReply(target.rid)) return;
-    options.openTarget(target);
-    reply.set({ w, target });
-  });
   const enabled = signal(true);
   const preview = signal(true);
+  const desktop = desktopAlerts((id, event) => {
+    if (!alive) return;
+    if (event === "close") routing.take(id);
+    else routing.openNotification(id, event);
+  });
   const routing = notificationRoutes({
     ...options,
+    openReply: (w, target) => {
+      if (!alive || !enabled() || !preview() || reply()) return;
+      options.openTarget(target);
+      reply.set({ w, target });
+    },
     close: (id) => {
       if (!desktop.close(id)) void Notifications.close(id).catch(() => {});
     },
@@ -330,22 +362,37 @@ export function setupNotifications(options: {
     let shown = false;
     try {
       if (!(await ensurePermission()) || !routing.has(id) || !canShow()) return false;
-      const safeIncoming = room()?.encrypted ? { ...incoming, encrypted: true } : incoming;
-      const { title, body } = formatNotification(safeIncoming, workspace.name, preview());
+      // Resolve presentation at delivery time. The user may hide previews, switch
+      // rooms or read the message while its avatar or the Linux bridge is pending.
+      const presentation = () => {
+        const encrypted = incoming.encrypted || room()?.encrypted;
+        const safe = encrypted ? { ...incoming, encrypted: true } : incoming;
+        return { ...formatNotification(safe, workspace.name, preview()), private: encrypted || !preview() };
+      };
       if (desktop.available()) {
         const current = room();
-        const avatar = current && preview() && !current.encrypted ? workspace.roomAvatarOf(current) : "";
+        const avatar =
+          current && preview() && !incoming.encrypted ? await workspace.notificationAvatar(current) : "";
+        if (!routing.has(id) || !canShow()) return false;
+        const { title, body, private: hidden } = presentation();
+        const latest = room();
         shown = await desktop.show({
           id,
           title: title.slice(0, 180),
           body: body.slice(0, 1024),
           app: config.id,
           open: t("desk.open"),
-          reply: preview() && incoming.id && workspace.canQuickReply(incoming.rid) ? t("desk.reply") : "",
-          icon: notificationIcon(avatar),
+          reply: !hidden && incoming.id && workspace.canQuickReply(incoming.rid) ? t("desk.reply") : "",
+          icon:
+            !hidden && avatar && latest && workspace.roomAvatarOf(latest) === avatar
+              ? notificationIcon(avatar)
+              : "",
         });
       }
-      if (!shown && routing.has(id) && canShow()) shown = await Notifications.show({ id, title, body });
+      if (!shown && routing.has(id) && canShow()) {
+        const { title, body } = presentation();
+        shown = await Notifications.show({ id, title, body });
+      }
       if (!shown) return false;
       if (!routing.has(id) || !canShow()) {
         if (!desktop.close(id)) void Notifications.close(id).catch(() => {});
@@ -361,11 +408,13 @@ export function setupNotifications(options: {
     }
   }
 
+  effect(routing.resumeReply);
   effect(() => {
     const item = reply();
     if (
       item &&
       (!enabled() ||
+        !preview() ||
         options.active() !== item.w ||
         item.w.selected() !== item.target.rid ||
         !item.w.canQuickReply(item.target.rid))
@@ -391,8 +440,10 @@ export function setupNotifications(options: {
   });
 
   try {
-    stopPress = Notifications.on("press", ({ id }) => {
-      if (alive) openNotification(id);
+    stopPress = Notifications.on("press", (press) => {
+      if (!alive) return;
+      const action = "action" in press ? press.action : null;
+      if (action == null || action === "reply") openNotification(press.id, action ?? "default");
     });
   } catch {
     // Unavailable in environments without notification support.

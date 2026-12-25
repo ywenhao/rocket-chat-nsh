@@ -210,9 +210,66 @@ export function coordinates(latitude: string, longitude: string): [number, numbe
   const [lon, lat] = parts.map(Number);
   return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? [lon, lat] : null;
 }
+
+export type CertificateInfo = {
+  host: string;
+  subject: string;
+  issuer: string;
+  validFrom: string;
+  validUntil: string;
+  fingerprint: string;
+};
+
+// curl's OpenSSL backend reports dates like "Jan  8 13:00:00 2027 GMT".
+// QuickJS does not consistently parse this format across platforms.
+function certificateDate(raw: string) {
+  const match = /^([A-Z][a-z]{2})\s+(\d{1,2}) (\d\d:\d\d:\d\d) (\d{4}) GMT$/.exec(raw);
+  if (!match) return raw;
+  const month = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ").indexOf(match[1]) + 1;
+  return month
+    ? match[4] +
+        "-" +
+        String(month).padStart(2, "0") +
+        "-" +
+        match[2].padStart(2, "0") +
+        " " +
+        match[3] +
+        " UTC"
+    : raw;
+}
+
+export async function certificateDetails(host: string, output: string): Promise<CertificateInfo> {
+  // The first certificate is the peer's. Never mix it with a later issuer in the chain.
+  const pem = /-----BEGIN CERTIFICATE-----([a-zA-Z0-9+/=\s]+)-----END CERTIFICATE-----/.exec(output);
+  if (!pem || pem.index !== output.indexOf("-----BEGIN CERTIFICATE-----"))
+    throw new Error("Certificate unavailable");
+  const lines = output.slice(0, pem.index).split("\n");
+  function field(key: string) {
+    const value = lines
+      .find((l) => l.toLowerCase().startsWith(key + ":"))
+      ?.slice(key.length + 1)
+      .trim();
+    return value?.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 1024) || "—";
+  }
+  const bytes = Buffer.from(pem[1].replace(/\s/g, ""), "base64");
+  if (!bytes.length) throw new Error("Empty certificate");
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return {
+    host,
+    subject: field("subject"),
+    issuer: field("issuer"),
+    validFrom: certificateDate(field("start date")),
+    validUntil: certificateDate(field("expire date")),
+    fingerprint: Buffer.from(digest).toString("hex").toUpperCase().match(/../g)!.join(":"),
+  };
+}
+
 export async function certificate(base: string, signal: AbortSignal) {
   const site = new URL(base);
-  if (site.protocol !== "https:") return "";
+  if (site.protocol !== "https:") return;
+  if (site.username || site.password) throw new Error("Invalid site");
+  // Ask the system verifier on every check. Do not follow redirects, load a
+  // user curlrc or send the workspace path, cookies or account credentials.
   const response = await runPrivate(
     process.platform === "windows" ? "curl.exe" : "/usr/bin/curl",
     [
@@ -226,24 +283,16 @@ export async function certificate(base: string, signal: AbortSignal) {
       "--output",
       process.platform === "windows" ? "NUL" : "/dev/null",
       "--write-out",
-      "%{certs}",
+      "%{ssl_verify_result}\\n%{certs}",
       "--config",
       "-",
     ],
     "url = " + JSON.stringify(site.origin + "/") + "\n",
     signal,
   );
-  if (response.code !== 0) throw new Error("TLS");
-  const pem = /-----BEGIN CERTIFICATE-----([a-zA-Z0-9+/=\s]+)-----END CERTIFICATE-----/.exec(response.output);
-  if (!pem) throw new Error("Certificate unavailable");
-  const digest = await crypto.subtle.digest("SHA-256", Buffer.from(pem[1].replace(/\s/g, ""), "base64"));
-  return (
-    response.output
-      .slice(0, pem.index)
-      .split("\n")
-      .filter((l) => /^(Subject|Issuer|Start date|Expire date):/i.test(l))
-      .join("\n") +
-    "\nSHA-256 " +
-    Buffer.from(digest).toString("hex")
-  );
+  if (response.code === 60 || response.code === 77 || response.code === 91)
+    throw new Error("Untrusted certificate");
+  if (response.code !== 0) throw new Error("Connection failed");
+  if (!/^0\r?\n/.test(response.output)) throw new Error("Unverified certificate");
+  return certificateDetails(site.host, response.output);
 }
