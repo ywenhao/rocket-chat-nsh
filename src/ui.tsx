@@ -11,6 +11,7 @@ import {
 } from "nsh";
 import { managed } from "./preferences";
 import { Tooltip } from "nsh/base";
+import { currentWindow, isAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { languages, type Language } from "./language";
 import { colorTransition, pressTransition, Spinner, transformTransition } from "./motion";
@@ -179,8 +180,13 @@ export function PresenceDot(p: { status: Presence; size?: number; label?: string
 }
 
 let closeActiveTip: (() => void) | undefined;
+let mainTipsSuppressed = false;
 export function dismissTip() {
   closeActiveTip?.();
+}
+export function setMainTipsSuppressed(suppressed: boolean) {
+  mainTipsSuppressed = suppressed;
+  if (suppressed) dismissTip();
 }
 export function Tip(p: {
   text: string;
@@ -190,6 +196,7 @@ export function Tip(p: {
   onOpen?: () => void;
 }) {
   const shown = signal(false);
+  const win = isAvailable ? currentWindow() : null;
   function close() {
     if (closeActiveTip === close) closeActiveTip = undefined;
     shown.set(false);
@@ -201,7 +208,8 @@ export function Tip(p: {
     <Tooltip
       open={shown()}
       onOpenChange={({ open }) => {
-        if (!open) {
+        const state = win?.state();
+        if (!open || (win?.main && mainTipsSuppressed) || state?.visible === false || state?.minimized) {
           close();
           return;
         }

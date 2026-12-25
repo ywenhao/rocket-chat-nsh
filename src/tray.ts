@@ -6,7 +6,7 @@ import { Application, currentWindow, focusedWindow, Tray, type TrayOptions } fro
 import { t } from "nsh/i18n";
 import icon from "../assets/icon.png";
 import { combineBadges, presences, type Badge, type Presence } from "./protocol";
-import { drawPresence } from "./ui";
+import { drawPresence, setMainTipsSuppressed } from "./ui";
 import type { Workspace } from "./workspace";
 
 export const trayModes = ["dot", "number", "blink", "off"] as const;
@@ -70,6 +70,13 @@ async function drawTrayIcon(badge: Badge | "transparent") {
     }
   }
   return pngUrl(canvas);
+}
+
+export function isMainWindowShown(
+  hidden: boolean,
+  state: { visible?: boolean; minimized?: boolean } | null | undefined,
+): boolean {
+  return !hidden && state?.visible === true && !state.minimized;
 }
 
 export function traySummary(
@@ -149,14 +156,27 @@ export function setupTray(
     return { label: statusMarks[status] + "  " + label + pad };
   }
   const show = () => {
+    setMainTipsSuppressed(false);
     win.focus();
     hidden.set(false);
   };
+  const showFromMenu = () => {
+    if (isMainWindowShown(hidden(), win.state())) return;
+    show();
+  };
   const hide = () => {
+    // Close any active title-bar tooltip (e.g. close button Tip) before hiding
+    // so NSH 0.11.0 does not leave an unmapped window's popover open on Wayland.
+    setMainTipsSuppressed(true);
     hidden.set(true);
     win.hide();
   };
   cleanup(win.on("closePress", hide));
+  cleanup(
+    win.on("focusChange", ({ focused }) => {
+      if (focused) setMainTipsSuppressed(false);
+    }),
+  );
   // GTK can miss key-up after hide. Accept the next press even if it
   // looks like a held key. Hiding a hidden window is idempotent.
   function escape() {
@@ -244,7 +264,7 @@ export function setupTray(
               { type: "separator" as const },
             ]
           : []),
-        { label: t("tray.show"), onSelect: show },
+        { label: t("tray.show"), onSelect: showFromMenu },
         { type: "separator" },
         { label: t("tray.quit"), role: "quit" },
       ],
@@ -276,6 +296,7 @@ export function setupTray(
   function stop() {
     if (stopped()) return;
     stopped.set(true);
+    setMainTipsSuppressed(false);
     unwatch();
     lastMenuKey = null;
     Tray.set(null);

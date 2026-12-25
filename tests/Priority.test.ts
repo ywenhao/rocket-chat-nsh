@@ -1,6 +1,6 @@
 import { test, expect } from "nsh/test";
-import { AccessApi, assignment, permitted, validAttribute } from "./src/access";
-import { RoomActivity } from "./src/activity";
+import { AccessApi, assignment, permitted, validAttribute } from "../src/access";
+import { RoomActivity } from "../src/activity";
 import {
   MediaUse,
   certificate,
@@ -9,16 +9,16 @@ import {
   captureOptions,
   defaults,
   validDevice,
-} from "./src/devices";
-import { IdleTracker, systemState } from "./src/idle";
-import { combineWorkspaceAddresses } from "./src/workspaceAddresses";
-import { errorSummary, logEvent, listenForErrors, reportEndpoint, sanitizeLogText } from "./src/logger";
-import type { Request } from "./src/management";
-import { locationText, roomIndex, reason, type Presence } from "./src/protocol";
-import { appLink, displayMessage } from "./src/richText";
-import { passwordPayload, loginPayload, parseAuthReturn, loginPage } from "./src/sso";
-import { fileValidator, uploadStream } from "./src/transfers";
-import { setupData } from "./src/SetupPanel";
+} from "../src/devices";
+import { IdleTracker, systemState } from "../src/idle";
+import { combineWorkspaceAddresses } from "../src/workspaceAddresses";
+import { errorSummary, logEvent, listenForErrors, reportEndpoint, sanitizeLogText } from "../src/logger";
+import type { Request } from "../src/management";
+import { locationText, roomIndex, reason, type Presence } from "../src/protocol";
+import { appLink, displayMessage } from "../src/richText";
+import { passwordPayload, loginPayload, parseAuthReturn, loginPage } from "../src/sso";
+import { fileValidator, uploadStream } from "../src/transfers";
+import { setupData } from "../src/SetupPanel";
 
 test("trusted login origin and path, challenge payloads and private callback diagnostics", () => {
   const base = "https://host.example:8800/team";

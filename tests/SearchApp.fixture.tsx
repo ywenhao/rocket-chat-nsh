@@ -1,6 +1,6 @@
 // Test entry only. Route the two DDP calls through nsh/test's network stubs
 // so the real connection, provider discovery and result routing all run.
-import "./App";
+import "../App";
 
 class SearchSocket {
   readyState = 1;

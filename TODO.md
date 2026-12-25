@@ -43,6 +43,7 @@
 
 - [#7798 通知操作按钮](https://github.com/longbridge/nsh/pull/7798)和 [#7834 通知图标](https://github.com/longbridge/nsh/pull/7834)。在无 GJS 的 Linux 和 Windows 上复测首条头像、隐藏预览、点击定位、快捷回复及关闭通知。确认原生接口覆盖现有行为后再评估替换通知桥接。
 - [#7808 Linux 文本控件释放](https://github.com/longbridge/nsh/pull/7808)。按 [Linux 内存验证](#linux-内存验证)复测 X11 和 Wayland。Fcitx、IBus 的修复由各自的发行包单独跟进。
+- [#8015 Linux Wayland 托盘恢复窗口的 xdg_activation_v1 令牌顺序](https://github.com/longbridge/nsh/issues/8015)与 [#8005 隐藏窗口期间的 popover/tooltip 处理](https://github.com/longbridge/nsh/pull/8005)。升级后在 KDE Plasma 6 Wayland 实机复测：点击右上角 `×` 隐藏后，首次单击托盘图标及右键菜单「显示」均应一次直接恢复窗口。见[Linux Wayland 托盘恢复分析与上游缺陷](#linux-wayland-托盘恢复分析与上游缺陷)。
 
 升级时同步开发环境、[桌面 CI](.github/workflows/ci.yml)、[发布工作流](.github/workflows/release.yml)及中英文 README，记录目标稳定版、发行链接和回归结果。
 
@@ -229,7 +230,7 @@
 
 - [x] 发送期间防止重复提交，合并服务端回声。回执丢失时按原消息编号查询，失败保留草稿。
 - [x] 提供可持久化的待发/失败消息队列（`src/queue.ts`），网络超时或未确认时按原消息 `_id` 入队并展示重试、编辑回填或取消按钮，4xx 服务端拒绝不入队、不自动重发，加密房间不落盘。
-- [x] 重连并刷新房间和权限后，按原消息 ID 核对待发队列，清除已送达项并逐条续发可发送的消息。[重试与权限测试](Workspace.test.ts)
+- [x] 重连并刷新房间和权限后，按原消息 ID 核对待发队列，清除已送达项并逐条续发可发送的消息。[重试与权限测试](tests/Workspace.test.ts)
 
 ## 复制编辑和删除
 
@@ -371,7 +372,7 @@
 - [x] 识别加密房间，未解锁时禁止发送明文、禁止自动预览密文图片、禁止持久化缓存/草稿/队列及导出未解密会话。
 - [x] `WA-012` 房间设置按权限开关房间加密；加密会话内展示锁定/初始化引导横幅，支持在聊天页或账号安全页解锁、锁定与重置密钥。
 - [x] 按 Rocket.Chat 9.1 的 [Keychain](https://github.com/RocketChat/Rocket.Chat/blob/9.1.0/apps/meteor/client/lib/e2ee/keychain.ts) 和[房间加密协议](https://github.com/RocketChat/Rocket.Chat/blob/9.1.0/apps/meteor/client/lib/e2ee/crypto/aes.ts) 实现[原生 WebCrypto 加密](src/e2e.ts)。新私钥使用 v2 格式（PBKDF2-SHA256、10 万次迭代、AES-256-GCM），新房间使用 UUID 和 AES-256-GCM。按密钥标识和 JWK 算法读取房间消息，支持轮换和锁定清理。
-- [x] [加密附件双端验证](#加密附件双端验证)。实测官方桌面端与 NSH 互发图片和文件、逐字节核对、成员邀请后自动分发密钥及轮换后读取历史附件。[完整性与锁定测试](Workspace.test.ts)
+- [x] [加密附件双端验证](#加密附件双端验证)。实测官方桌面端与 NSH 互发图片和文件、逐字节核对、成员邀请后自动分发密钥及轮换后读取历史附件。[完整性与锁定测试](tests/Workspace.test.ts)
 
 ## 未读与通知
 
@@ -400,7 +401,7 @@
 [主窗口](App.tsx) · [工作区导航](src/Navigation.tsx) · [托盘](src/tray.ts)
 
 - [x] `SHELL-02` 使用 NSH 0.11 隐藏标题栏与自绘窗口按钮（`titleBar.controls: "app"`），三平台统一最小化、最大化、还原和关闭样式，同时保留原生窗口阴影、圆角、边缘缩放与 Windows 分屏布局，支持拖动、双击和退出全屏。
-- [x] `STATUS-04` 主界面 Esc 或关闭按钮隐藏窗口并保持运行，单击托盘恢复。菜单提供状态、显示和退出，Esc 优先关闭菜单或弹窗。
+- [x] `STATUS-04` 主界面 Esc 或关闭按钮隐藏窗口并保持运行，单击托盘恢复。菜单提供状态、显示和退出，Esc 优先关闭菜单或弹窗；右键「显示」在主窗口已显示且未最小化时直接返回，经 `×` 隐藏或最小化时恢复显示，隐藏主窗口时同步关闭并抑制残留悬浮提示。Linux Wayland 首次激活顺序缺陷已报上游 [#8015](https://github.com/longbridge/nsh/issues/8015)。
 - [x] `STATUS-03` 托盘默认小红点，可选数字、整个图标闪烁或不显示未读。闪烁交替使用原图与透明图，保留点击占位，清零后停止。
 - [x] 按平台验证断线、离线、未读同时出现时的提示优先级，托盘宿主重启后恢复图标和菜单。 已在 Linux 隔离会话中更换 StatusNotifierWatcher 并回读图标与菜单。Windows 和 macOS 实机验收见平台清单。
 - [x] `SHELL-03` 横向工作区标签栏与标题栏合并，窄窗可收起会话侧栏。
@@ -471,7 +472,7 @@
 
 ### `D18` 视频会议
 
-- [x] `WA-007` 通过 NSH 面板浏览当前房间会议记录（`video-conference.list`）。[应用测试](App.test.tsx)
+- [x] `WA-007` 通过 NSH 面板浏览当前房间会议记录（`video-conference.list`）。[应用测试](tests/App.test.tsx)
 - [ ] `WA-029` & `VIDEO-01` 确认目标工作区的会议服务商及其原生接入方式，在 NSH 界面发起、加入和退出会议，处理断线重连。
 - [ ] `WR-017` / `VIDEO-02..09` 通过独立 `nshm` 接入原生音视频，覆盖麦克风与摄像头采集、远端媒体渲染、设备检查和多路通话控制。
 
@@ -626,7 +627,7 @@
 - [x] `UPDATE-04` 支持稳定版与预发布版通道切换、版本比较、Markdown 更新说明和「跳过此版本」持久化。预发布版沿用发布页手动下载。
 - [x] `UPDATE-05` 通过 NSH 下载、校验并替换稳定版发行包。用户确认安装重启前保存登录状态、阅读位置和非加密草稿。发布流程写入四个桌面目标的 `latest.json`。[更新面板](src/DesktopDialogs.tsx) · [发布清单](scripts/update-manifest.ts)
 - [x] `UPDATE-06` 商店版本只提供相应受信商店的应用详情入口，更新交给商店处理。无效标识停用更新。
-- [x] `UPDATE-07` 无界面测试覆盖下载失败、跳过版本、安装失败重试和保存草稿。Linux 隔离环境验证原生下载、包校验、替换及重启后保留本地数据。[应用测试](App.test.tsx)
+- [x] `UPDATE-07` 无界面测试覆盖下载失败、跳过版本、安装失败重试和保存草稿。Linux 隔离环境验证原生下载、包校验、替换及重启后保留本地数据。[应用测试](tests/App.test.tsx)
 
 ### 构建与安装
 
@@ -647,7 +648,7 @@
 
 详细测试矩阵与边界见下文[已执行的验证](#已执行的验证)。以下保留跨平台或跨版本验收缺口。
 
-- [x] Linux 本地运行 [应用测试](App.test.tsx)与[活动测试](Activity.test.ts)，验证合成收发、图片、导出、房间活动和异常处理。
+- [x] Linux 本地运行 [应用测试](tests/App.test.tsx)与[活动测试](tests/Activity.test.ts)，验证合成收发、图片、导出、房间活动和异常处理。
 - [x] 在 rootless Podman 部署真实 Rocket.Chat 9.1.0 + MongoDB 8.0 + Mailpit 后端，通过 P0（9 组）与 P1（3 组）全量实时端到端验收：覆盖登录/会话持久化/401清理、多账号 DDP 实时消息/输入提示/删除/通知与头像推送、带 `rc_uid`/`rc_token` Cookie 的他人真实 PNG 头像、状态/资料/头像上传/SHA-256 改密、私聊与频道/口令加入、PNG 大图另存与 PDF 下载、引用回跳/线程/`@`/`#`补全、Mailpit 真实 HTML/ZIP 邮件与 JSON 导出，以及 P1 表情回应、置顶/星标/转发/复制链接、服务端全文搜索、成员列表与用户资料卡、未读跳转/标为未读、粘贴与拖放上传、离线消息缓存和 SSO 服务探测。
 - [x] Linux 原生窗口验证自绘标题栏、Esc 隐藏、托盘恢复和退出。KDE 验证图标透明时保留占位且仍可点击。
 - [x] [bffddb5 的 CI](https://github.com/ywenhao/rocket-chat-nsh/actions/runs/49803079732) 的质量检查、Linux 和 Windows 作业通过。
@@ -702,6 +703,17 @@
 - [x] `E2E-28` 普通关闭继续驻留，显式退出后进程、托盘、连接、媒体和系统注册资源释放，重复退出回调无副作用。
 
 ## 已执行的验证
+
+### Linux Wayland 托盘恢复分析与上游缺陷
+
+2026-12-25，Fedora 45、KDE Plasma 6.8.4（KWin Wayland）、GTK 4.24.2、NSH 0.11.0。排查“点击右上角 `×` 隐藏后，右键托盘「显示」不显示或左键托盘图标需点两次才出现窗口（而原生 Wayland Qt 客户端如微信首次点击即可拉起）”的问题，在隔离 `kwin_wayland` + `plasmashell` 环境下通过 `WAYLAND_DEBUG=client`、D-Bus 抓包及 GTK4 符号对照，确认原因由**应用侧两处问题**与**NSH 上游两处 Linux Wayland 缺陷**叠加所致：
+
+- **应用侧已修复（[src/tray.ts](src/tray.ts)、[src/ui.tsx](src/ui.tsx)）**：
+  - 右键菜单「显示」改为 `showFromMenu`：仅在主窗口未隐藏且 `visible === true && !minimized` 时直接 `return`，经 `×` 隐藏或最小化时调用 `win.focus()` 恢复显示；单击托盘图标仍始终执行 `show()`。
+  - 点击 `×` 调用 `hide()` 时通过 `setMainTipsSuppressed(true)` 立即关闭标题栏关闭按钮上的 `<Tip>` 悬浮提示，并在主窗口隐藏/最小化期间阻止延迟 250ms 的悬浮提示在后台窗口弹出，避免触发 NSH 0.11.0 隐藏窗口残留 `GtkPopover` 问题（[Desktop.test.ts](tests/Desktop.test.ts) 已补回归测试）。
+- **NSH 上游缺陷（需随稳定版升级跟进）**：
+  - **已提 Issue [#8015](https://github.com/longbridge/nsh/issues/8015)**：`crates/nsh-platform-linux/src/window.rs` 的 `present()` 先调用 `window.set_startup_id(&token)` 再调用 `window.present()`。在 GTK 4.24.2 Wayland 下，主窗口经 `win.hide()` 处于 unmapped 状态时，`gtk_window_set_startup_id` 不直接下发令牌给 GDK，随后的 `gtk_window_present()` 会先通过 `gdk_wayland_toplevel_focus()` 用隐藏前的过期输入 serial 向合成器申请令牌（当其他窗口获焦时 KWin 返回 `"not-granted-666"`），先发出无效的 `xdg_activation_v1.activate("not-granted-666", wl_surface)`，之后才发送面板通过 `ProvideXdgActivationToken` 传入的令牌；已映射窗口（第二次点击）则会在第一时间发送面板令牌，还会重复触发三次 `activate`。实测改用 `gdk_wayland_display_set_startup_notification_id(display, token)` 后再 `window.present()`，unmapped 和 mapped 两种状态都只会发出一次干净的 `xdg_activation_v1.activate(token, wl_surface)`。
+  - **上游待合入 PR [#8005](https://github.com/longbridge/nsh/pull/8005)**：`linux: Show a popup only while its window shows`，修复 Wayland 上窗口隐藏/恢复期间已有或延迟打开的 `GtkPopover`/tooltip 导致托盘恢复异常或卡死。
 
 ### 日常桌面回归
 
@@ -785,22 +797,22 @@
 | 客服管理 · Rocket.Chat 9.1       | 实测部门新建、分配与移除坐席、修改接待规则、归档与恢复。                                                                                                                                                                                                                                                                         | 业务单位、监督人员、结案标签、排队咨询的服务水平和优先级通过模拟接口验证。                                                                                                                                                                      |
 | Rocket.Chat 9.1.0 · NSH 0.10.1   | Linux 隔离站点上用两个 NSH 客户端验证同站账号切换、重启恢复、邀请与移除、频道和团队互转、双向转让所有权、附件重命名和说明、双向上传下载及逐字节比对。另已验证导入 ZIP、排除未选行、角色变更、封禁和解封、自定义状态与管理邮件收件范围。                                                                                          | 仅使用本机测试账号和 Mailpit。企业许可功能使用模拟接口，未覆盖官方客户端与跨平台安装。                                                                                                                                                          |
 | 站点管理与客服 · Rocket.Chat 9.1 | 通过原生界面上传、改名、删除表情和 WAV，创建、修改、启用及删除 OAuth 应用，配置坐席与主管，新增和修改客服字段，创建、删除触发规则，修改后还原访客组件标题，读取站点统计和客服报表。                                                                                                                                              | 测试站暂无真实咨询数据，已另测模拟记录。未核对实际音频输出。客服 PDF 使用模拟许可。                                                                                                                                                             |
-| Linux · NSH 0.10.0               | `v0.3.4` 本地通过 `pnpm run check`、`pnpm test` 和 `pnpm build`。之前已用 NSH 预构建运行器验证 `pnpm package:linux`。                                                                                                                                                                                                            | [应用测试](App.test.tsx)、[活动与协议测试](Activity.test.ts)和[工作区测试](Workspace.test.ts)共 135 项，覆盖测试通知、图片下载与整窗预览、消息重试、未读和滚动等。网络响应由测试模拟。                                                          |
-| 全局搜索与离线恢复               | 在临时 Podman Rocket.Chat 9.1.0 站点实测默认隐藏开关，启用后显示且默认关闭，房间和全局查询均通过 DDP 返回。站点限制发消息，跨房间结果、线程定位、延迟响应和分页使用模拟数据验证。                                                                                                                                                | 之前的 Podman 联调已验证重启恢复行内偏移、断线期间新增 75 条消息及编辑、删除补齐。见[应用测试](App.test.tsx)。                                                                                                                                  |
-| NSH 应用更新                     | 在 Linux 隔离环境使用本地签名清单验证更新检查、下载进度、校验、原地替换和新版重启，核对本地存储在升级后仍可读取。另验证四个发布目标的清单地址、大小和 SHA-256。                                                                                                                                                                  | [应用测试](App.test.tsx)覆盖旧版手动下载、预发布通道、下载失败和安装重试。macOS 和 Windows 的更新安装待实机核对。                                                                                                                               |
+| Linux · NSH 0.10.0               | `v0.3.4` 本地通过 `pnpm run check`、`pnpm test` 和 `pnpm build`。之前已用 NSH 预构建运行器验证 `pnpm package:linux`。                                                                                                                                                                                                            | [应用测试](tests/App.test.tsx)、[活动与协议测试](tests/Activity.test.ts)和[工作区测试](tests/Workspace.test.ts)共 135 项，覆盖测试通知、图片下载与整窗预览、消息重试、未读和滚动等。网络响应由测试模拟。                                        |
+| 全局搜索与离线恢复               | 在临时 Podman Rocket.Chat 9.1.0 站点实测默认隐藏开关，启用后显示且默认关闭，房间和全局查询均通过 DDP 返回。站点限制发消息，跨房间结果、线程定位、延迟响应和分页使用模拟数据验证。                                                                                                                                                | 之前的 Podman 联调已验证重启恢复行内偏移、断线期间新增 75 条消息及编辑、删除补齐。见[应用测试](tests/App.test.tsx)。                                                                                                                            |
+| NSH 应用更新                     | 在 Linux 隔离环境使用本地签名清单验证更新检查、下载进度、校验、原地替换和新版重启，核对本地存储在升级后仍可读取。另验证四个发布目标的清单地址、大小和 SHA-256。                                                                                                                                                                  | [应用测试](tests/App.test.tsx)覆盖旧版手动下载、预发布通道、下载失败和安装重试。macOS 和 Windows 的更新安装待实机核对。                                                                                                                         |
 | Podman 真实后端验收              | rootless Podman 部署 Rocket.Chat 9.1.0 + MongoDB 8.0 + Mailpit，完成 P0（9 组）+ P1（3 组）+ v0.3.0 全量实时 E2E（3 组）验收；实测真实 E2EE 初始化/密文收发（核验服务端仅存 `rc.v2.aes-sha2` 密文）/锁定重解锁、注册与 Mailpit 密码找回邮件、目录/团队/讨论/文件/提及/房间设置/斜杠命令、Markdown 预览、9.1 服务器兼容性与管理台 | 实测定位并修复 4 处真实服务端协议差异：`channels.join` `error-code-required`、`/avatar/` 同源 Cookie、`attachments` 纯附件消息误标系统消息、以及 Rocket.Chat 9.1 `/api/v1/directory` 扁平查询参数（废弃旧 JSON `query`）；验收完毕已停止 Podman |
 | GitHub Actions CI/Release        | [v0.3.4 对应的 Desktop CI](https://github.com/ywenhao/rocket-chat-nsh/actions/runs/50213571993) 三平台通过。[v0.3.1 Release](https://github.com/ywenhao/rocket-chat-nsh/releases/tag/v0.3.1) 包含四个架构的发行包及校验列表。                                                                                                    | CI 验证自动化测试与归档，Windows 和 macOS 安装体验待实机验收。                                                                                                                                                                                  |
 
 ## 实现入口
 
 - [离线数据库](src/offline.ts) · [分组提及与右键菜单](src/composerTools.ts) · [Linux 通知与来电](src/desktopAlerts.ts) · [快捷回复](src/QuickReply.tsx)
-- [会前检查](src/Meeting.tsx) · [屏幕来源与请求队列](src/screen.ts) · [原生应用表单](src/AppTools.tsx) · [应用回调](src/appActions.ts) · [版本支持期限](src/lifecycle.ts) · [桌面回归](Desktop.test.ts)
+- [会前检查](src/Meeting.tsx) · [屏幕来源与请求队列](src/screen.ts) · [原生应用表单](src/AppTools.tsx) · [应用回调](src/appActions.ts) · [版本支持期限](src/lifecycle.ts) · [桌面回归](tests/Desktop.test.ts)
 
 - [企业登录](src/EnterpriseLogin.tsx) · [回流校验与登录参数](src/sso.ts) · [外部链接与浏览器](src/ExternalLinks.tsx) · [部署向导](src/SetupPanel.tsx)
-- [访问属性面板](src/AccessPanel.tsx) · [成员预览和访问属性接口](src/access.ts) · [录制和位置分享](src/Capture.tsx) · [音视频设备](src/devices.ts) · [分块上传与下载续传](src/transfers.ts) · [协议和设备回归](Priority.test.ts)
+- [访问属性面板](src/AccessPanel.tsx) · [成员预览和访问属性接口](src/access.ts) · [录制和位置分享](src/Capture.tsx) · [音视频设备](src/devices.ts) · [分块上传与下载续传](src/transfers.ts) · [协议和设备回归](tests/Priority.test.ts)
 - [开发入口](scripts/dev.ts) · [偏好快照](src/preferenceFiles.ts) · [更新策略](src/updatePolicy.ts) · [发行验证记录](scripts/release-evidence.ts)
 - [日历面板](src/CalendarPanel.tsx) · [账号日历同步](src/calendar.ts) · [Exchange Web Services](src/exchange.ts) · [系统工具与凭据](src/nativeTools.ts)
-- [电话链接与快捷键](src/phone.ts) · [号码确认及协议诊断](src/PhonePanel.tsx) · [PDF 翻页预览](src/pdfPreview.ts) · [日历与桌面功能回归](Calendar.test.ts)
+- [电话链接与快捷键](src/phone.ts) · [号码确认及协议诊断](src/PhonePanel.tsx) · [PDF 翻页预览](src/pdfPreview.ts) · [日历与桌面功能回归](tests/Calendar.test.ts)
 - [一次性登录与退订](src/accountLinks.ts) · [授权请求和回调检查](src/authorization.ts) · [授权面板](src/AuthorizationPanel.tsx) · [本地偏好](src/preferences.ts)
 - [集成与收件箱面板](src/IntegrationPanels.tsx) · [集成接口](src/integrations.ts) · [客服部门](src/Departments.tsx) · [业务单位及队列规则](src/ServicePolicies.tsx) · [客服接口](src/support.ts)
 - [管理员与坐席面板](src/ManagementPanels.tsx) · [管理接口](src/management.ts) · [账号存储队列](src/accountStorage.ts) · [工作区地址导入](src/workspaceAddresses.ts)

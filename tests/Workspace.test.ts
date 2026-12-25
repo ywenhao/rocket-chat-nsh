@@ -1,5 +1,5 @@
-import { scheduleStatus, weekdays } from "./src/management";
-import { WorkspaceE2E, generateRoomSessionKey, wrapRoomKeyForPublicKey } from "./src/e2e";
+import { scheduleStatus, weekdays } from "../src/management";
+import { WorkspaceE2E, generateRoomSessionKey, wrapRoomKeyForPublicKey } from "../src/e2e";
 import { expect, test } from "nsh/test";
 import {
   Client,
@@ -11,12 +11,12 @@ import {
   roomIndex,
   type Message,
   type Room,
-} from "./src/protocol";
-import { messageDocument } from "./src/richText";
-import { buildWorkspaceCache, parseWorkspaceCache, serializeWorkspaceCache } from "./src/cache";
-import { Workspace } from "./src/workspace";
-import { observeDrafts, saveWorkspaceDrafts, type DraftBundle } from "./src/drafts";
-import { decodeRing, Ringing } from "./src/desktopAlerts";
+} from "../src/protocol";
+import { messageDocument } from "../src/richText";
+import { buildWorkspaceCache, parseWorkspaceCache, serializeWorkspaceCache } from "../src/cache";
+import { Workspace } from "../src/workspace";
+import { observeDrafts, saveWorkspaceDrafts, type DraftBundle } from "../src/drafts";
+import { decodeRing, Ringing } from "../src/desktopAlerts";
 import {
   beginDownload,
   cancelDownload,
@@ -24,10 +24,10 @@ import {
   downloadItems,
   forgetDownloads,
   finishDownload,
-} from "./src/downloads";
-import { notificationRoutes } from "./src/notifications";
-import { parsePreferences, quickReplyPolicy } from "./src/preferences";
-import { parseSessions } from "./src/sessions";
+} from "../src/downloads";
+import { notificationRoutes } from "../src/notifications";
+import { parsePreferences, quickReplyPolicy } from "../src/preferences";
+import { parseSessions } from "../src/sessions";
 
 const room: Room = {
   id: "general",

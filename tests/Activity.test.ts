@@ -1,13 +1,13 @@
 import { expect, test } from "nsh/test";
-import { gtkRestorePlacement, parsePlacement } from "./src/desktop";
-import { parseLogHistory } from "./src/logger";
-import { inviteLink } from "./src/protocol";
+import { gtkRestorePlacement, parsePlacement } from "../src/desktop";
+import { parseLogHistory } from "../src/logger";
+import { inviteLink } from "../src/protocol";
 import { setLocale } from "nsh/i18n";
-import { activityText, decodeActivity, RoomActivity } from "./src/activity";
-import { buildWorkspaceCache, parseWorkspaceCache, serializeWorkspaceCache } from "./src/cache";
-import { IdleTracker, parseAutoAwayMinutes, type IdleWorkspace } from "./src/idle";
-import { messageFiles, safeFileName } from "./src/images";
-import { formatNotification, shouldNotify } from "./src/notifications";
+import { activityText, decodeActivity, RoomActivity } from "../src/activity";
+import { buildWorkspaceCache, parseWorkspaceCache, serializeWorkspaceCache } from "../src/cache";
+import { IdleTracker, parseAutoAwayMinutes, type IdleWorkspace } from "../src/idle";
+import { messageFiles, safeFileName } from "../src/images";
+import { formatNotification, shouldNotify } from "../src/notifications";
 import {
   canDeleteMessage,
   canEditMessage,
@@ -16,7 +16,7 @@ import {
   canStarMessage,
   copyableMessageText,
   type WorkspacePermissions,
-} from "./src/permissions";
+} from "../src/permissions";
 import {
   decodeLoggedUserStatus,
   decodeMessage,
@@ -31,7 +31,7 @@ import {
   type Message,
   type Presence,
   type Room,
-} from "./src/protocol";
+} from "../src/protocol";
 import {
   customEmojiUrl,
   decodeReactions,
@@ -41,9 +41,9 @@ import {
   searchPickerEmojis,
   shortnameToUnicode,
   toggleReactionMap,
-} from "./src/reactions";
-import { parseSessions } from "./src/sessions";
-import { extractDeepLinkFromArgs, parseDeepLink } from "./src/deeplink";
+} from "../src/reactions";
+import { parseSessions } from "../src/sessions";
+import { extractDeepLinkFromArgs, parseDeepLink } from "../src/deeplink";
 import {
   beginDownload,
   cancelDownload,
@@ -54,7 +54,7 @@ import {
   filterDownloads,
   finishDownload,
   retryDownload,
-} from "./src/downloads";
+} from "../src/downloads";
 import {
   decryptE2EContent,
   decryptPrivateKeyJwk,
@@ -66,18 +66,18 @@ import {
   unwrapRoomKey,
   WorkspaceE2E,
   wrapRoomKeyForPublicKey,
-} from "./src/e2e";
-import { clearLogs, filterLogs, formatLogsText, logEntries, logEvent, sanitizeLogText } from "./src/logger";
+} from "../src/e2e";
+import { clearLogs, filterLogs, formatLogsText, logEntries, logEvent, sanitizeLogText } from "../src/logger";
 import {
   isAudioAttachment,
   isMarkdownFile,
   isPreviewableDocument,
   isVideoAttachment,
-} from "./src/MediaAttachment";
-import { selectable } from "./src/export";
-import { displayMessage } from "./src/richText";
-import { formatSystemMessage } from "./src/systemMessages";
-import { compareSemver, evaluateServerCompatibility } from "./src/updater";
+} from "../src/MediaAttachment";
+import { selectable } from "../src/export";
+import { displayMessage } from "../src/richText";
+import { formatSystemMessage } from "../src/systemMessages";
+import { compareSemver, evaluateServerCompatibility } from "../src/updater";
 
 test("subscribes after DDP login, isolates room events and sends only activity snapshots", () => {
   const frames: { msg: string; id: string; name?: string; method?: string; params?: unknown[] }[] = [];

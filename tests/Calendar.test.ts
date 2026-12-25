@@ -6,7 +6,7 @@ import {
   calendarProblem,
   outlookAddress,
   syncCalendar,
-} from "./src/calendar";
+} from "../src/calendar";
 import {
   calendarDay,
   CalendarFailure,
@@ -14,12 +14,12 @@ import {
   parseExchange,
   ewsEndpoint,
   type CalendarEvent,
-} from "./src/exchange";
-import { Client, RequestError } from "./src/protocol";
-import { boundedNumber, parsePreferences } from "./src/preferences";
-import { parsePhoneLink, phoneShortcut, clipboardRequest } from "./src/phone";
-import { pdfLinks } from "./src/pdfPreview";
-import { logEntries } from "./src/logger";
+} from "../src/exchange";
+import { Client, RequestError } from "../src/protocol";
+import { boundedNumber, parsePreferences } from "../src/preferences";
+import { parsePhoneLink, phoneShortcut, clipboardRequest } from "../src/phone";
+import { pdfLinks } from "../src/pdfPreview";
+import { logEntries } from "../src/logger";
 
 const now = new Date(2026, 2, 1, 10, 30);
 const day = calendarDay(now);

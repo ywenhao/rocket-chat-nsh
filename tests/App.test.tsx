@@ -3,19 +3,19 @@ import type { NotificationPermission, ShowNotificationOptions } from "nsh";
 import type { SaveFileOptions } from "nsh/desktop";
 import { expect, open, test, type App, type OpenOptions, type Platform } from "nsh/test";
 import { homedir, platform as hostOS } from "os";
-import en from "./locales/en.json";
-import zh from "./locales/zh-CN.json";
-import config from "./nsh.json";
-import { parsePlacement } from "./src/desktop";
-import { preferenceFiles } from "./src/preferenceFiles";
-import { resolveUpdates, enterpriseRelease } from "./src/updatePolicy";
-import { migratePreferences } from "./src/preferences";
-import { parseLoginLink } from "./src/accountLinks";
-import { Workspace } from "./src/workspace";
-import { parseWorkspaceAddresses } from "./src/workspaceAddresses";
-import { shortNameTarget } from "./src/protocol";
-import { displayMessage, messageDocument, messageSource, taskUpdate, webLink } from "./src/richText";
-import { initialLanguage } from "./src/language";
+import en from "../locales/en.json";
+import zh from "../locales/zh-CN.json";
+import config from "../nsh.json";
+import { parsePlacement } from "../src/desktop";
+import { preferenceFiles } from "../src/preferenceFiles";
+import { resolveUpdates, enterpriseRelease } from "../src/updatePolicy";
+import { migratePreferences } from "../src/preferences";
+import { parseLoginLink } from "../src/accountLinks";
+import { Workspace } from "../src/workspace";
+import { parseWorkspaceAddresses } from "../src/workspaceAddresses";
+import { shortNameTarget } from "../src/protocol";
+import { displayMessage, messageDocument, messageSource, taskUpdate, webLink } from "../src/richText";
+import { initialLanguage } from "../src/language";
 import {
   emailAddresses,
   exportAccess,
@@ -23,19 +23,19 @@ import {
   validDates,
   writeExportParts,
   type ExportPart,
-} from "./src/export";
-import { transferProgress, type DownloadItem } from "./src/downloads";
-import { imageURL, maxAttachmentBytes, readImage } from "./src/images";
-import { clampImagePan, imagePanCursor } from "./src/ImageAttachment";
-import { findSidebarOffscreenUnreads } from "./src/Navigation";
-import { trayFrame, trayModes } from "./src/tray";
+} from "../src/export";
+import { transferProgress, type DownloadItem } from "../src/downloads";
+import { imageURL, maxAttachmentBytes, readImage } from "../src/images";
+import { clampImagePan, imagePanCursor } from "../src/ImageAttachment";
+import { findSidebarOffscreenUnreads } from "../src/Navigation";
+import { trayFrame, trayModes } from "../src/tray";
 import {
   encryptE2EContent,
   encryptPrivateKeyJwk,
   generateRoomSessionKey,
   generateUserKeyPair,
   wrapRoomKeyForPublicKey,
-} from "./src/e2e";
+} from "../src/e2e";
 import {
   combineBadges,
   RequestError,
@@ -45,7 +45,7 @@ import {
   roomIndex,
   workspaceURL,
   type Identity,
-} from "./src/protocol";
+} from "../src/protocol";
 
 const detectedHost = hostOS();
 const hostPlatform: Platform =
@@ -56,7 +56,7 @@ function fixtureFile(name: string) {
 }
 
 const desktop = (options: OpenOptions = {}) =>
-  open("./App.tsx", {
+  open("../App.tsx", {
     platform: hostPlatform,
     locale: "zh-CN",
     width: 1170,
@@ -5367,7 +5367,7 @@ test("queues failed outgoing sends for lossless retry and supports report, read 
 
 test("dismisses stacked overlays LIFO on Escape and blocks unsafe E2EE uploads and slash commands", async () => {
   const { generateUserKeyPair, encryptPrivateKeyJwk, generateRoomSessionKey, wrapRoomKeyForPublicKey } =
-    await import("./src/e2e");
+    await import("../src/e2e");
   const pair = await generateUserKeyPair();
   const passphrase = "ALPHA-BRAVO-CHARL-DELTA-ECHO2-FOXTR";
   const storedPriv = await encryptPrivateKeyJwk(user._id, pair.privateJwk, passphrase);
@@ -6014,7 +6014,7 @@ test("renders custom team/channel room icons, full Unicode emoji reactions, inli
   expect(app.shows("id:filter-unread")).toBe(false);
 
   // Room icon mapping uses top-right lock variants for private teams and private channels
-  const { roomIcon } = await import("./src/Navigation");
+  const { roomIcon } = await import("../src/Navigation");
   expect(
     roomIcon({
       id: "t-priv",

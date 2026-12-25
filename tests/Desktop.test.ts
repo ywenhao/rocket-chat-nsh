@@ -1,20 +1,20 @@
 import { OffscreenCanvas, signal } from "nsh";
 import { expect, test } from "nsh/test";
 import { t } from "nsh/i18n";
-import { mentionGroups, spellings } from "./src/composerTools";
-import { filterButton, safeComponentUrl, supportLink, validForm } from "./src/appActions";
-import { parseDeepLink } from "./src/deeplink";
-import { MediaUse } from "./src/devices";
-import { appImageEntry, needsDesktopIndex } from "./src/phone";
-import { Ringing, decodeRing, notificationIcon } from "./src/desktopAlerts";
-import { traySummary, unreadLabel } from "./src/tray";
-import { drawPresence } from "./src/ui";
-import { ScreenQueue, SourceList, pickerKind, monitors, windowIds, type DisplaySource } from "./src/screen";
-import { verifiedList, evaluateSupport, warningText, type SupportList } from "./src/lifecycle";
-import { buildWorkspaceCache } from "./src/cache";
-import { historySQL, snapshotSQL } from "./src/offline";
-import type { Room, Message } from "./src/protocol";
-import type { Presence, Status } from "./src/protocol";
+import { mentionGroups, spellings } from "../src/composerTools";
+import { filterButton, safeComponentUrl, supportLink, validForm } from "../src/appActions";
+import { parseDeepLink } from "../src/deeplink";
+import { MediaUse } from "../src/devices";
+import { appImageEntry, needsDesktopIndex } from "../src/phone";
+import { Ringing, decodeRing, notificationIcon } from "../src/desktopAlerts";
+import { isMainWindowShown, traySummary, unreadLabel } from "../src/tray";
+import { drawPresence } from "../src/ui";
+import { ScreenQueue, SourceList, pickerKind, monitors, windowIds, type DisplaySource } from "../src/screen";
+import { verifiedList, evaluateSupport, warningText, type SupportList } from "../src/lifecycle";
+import { buildWorkspaceCache } from "../src/cache";
+import { historySQL, snapshotSQL } from "../src/offline";
+import type { Room, Message } from "../src/protocol";
+import type { Presence, Status } from "../src/protocol";
 
 const room: Room = {
   id: "one",
@@ -257,6 +257,15 @@ test("tray shows connection loss ahead of offline presence and retains enabled u
   expect(traySummary([w], 2, true)).toBe(["Rocket Chat NSH", t("desk.lost"), unreadLabel(2)].join(" · "));
   w.status.set("connected");
   expect(traySummary([w], 2, false)).toBe("Rocket Chat NSH · " + t("presence.offline"));
+});
+
+test("tray menu Show returns early only when the main window is already shown", () => {
+  expect(isMainWindowShown(false, { visible: true, minimized: false })).toBe(true);
+  expect(isMainWindowShown(true, { visible: true, minimized: false })).toBe(false);
+  expect(isMainWindowShown(false, { visible: false, minimized: false })).toBe(false);
+  expect(isMainWindowShown(false, { visible: true, minimized: true })).toBe(false);
+  expect(isMainWindowShown(false, null)).toBe(false);
+  expect(isMainWindowShown(false, undefined)).toBe(false);
 });
 
 test("app controls enforce the room, message context, permissions and hidden actions", () => {
