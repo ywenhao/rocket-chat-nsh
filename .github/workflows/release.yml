@@ -65,14 +65,18 @@ jobs:
             label: linux-x64
             icon: rocket-chat-nsh/io.github.ywenhao.rocketchatnsh.png
             artifact: rocket-chat-nsh-linux-x64.tar.gz
-          - os: macos-15
+          # GitHub-hosted macos-15 ARM64 runners hit capacity timeouts; package
+          # macOS arm64 on macos-15-intel using NSH's official macos-arm64 runtime.
+          - os: macos-15-intel
             target: macos
+            arch: arm64
             label: macos-arm64
             icon: Rocket Chat NSH.app/Contents/Resources/AppIcon.icns
             artifact: rocket-chat-nsh-macos-arm64.zip
             update_arch: aarch64
           - os: macos-15-intel
             target: macos
+            arch: x86_64
             label: macos-x64
             icon: Rocket Chat NSH.app/Contents/Resources/AppIcon.icns
             artifact: rocket-chat-nsh-macos-x64.zip
@@ -86,7 +90,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: native-shell/setup-nsh@v1
+      - id: nsh
+        uses: native-shell/setup-nsh@v1
         with:
           version: "0.11.0"
       - uses: pnpm/action-setup@v6
@@ -118,7 +123,30 @@ jobs:
           mv "dist/rocket-chat-nsh.tar.gz" "dist/$ARTIFACT_NAME"
       - name: Package macOS app
         if: runner.os == 'macOS'
-        run: nsh package --target macos --sign - --out dist
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+          NSH_TAG: ${{ steps.nsh.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "$TARGET_ARCH" = "arm64" ] && [ "$(uname -m)" != "arm64" ]; then
+            test -n "$NSH_TAG"
+            work="$RUNNER_TEMP/nsh-macos-arm64"
+            rm -rf "$work"
+            mkdir -p "$work"
+            base="https://github.com/longbridge/nsh/releases/download/$NSH_TAG"
+            curl -fsSL --retry 3 --retry-delay 2 -o "$work/nsh-macos-arm64.tar.gz" "$base/nsh-macos-arm64.tar.gz"
+            curl -fsSL --retry 3 --retry-delay 2 -o "$work/nsh-macos-arm64.tar.gz.sha256" "$base/nsh-macos-arm64.tar.gz.sha256"
+            (cd "$work" && shasum -a 256 -c nsh-macos-arm64.tar.gz.sha256)
+            tar -xzf "$work/nsh-macos-arm64.tar.gz" -C "$work" nsh/runtime/macos
+            export NSH_RUNTIME="$work/nsh/runtime"
+            if command -v rustc >/dev/null 2>&1; then
+              host_lld="$(rustc --print sysroot)/lib/rustlib/x86_64-apple-darwin/bin/rust-lld"
+              if [ -x "$host_lld" ]; then
+                export NSH_LLD="$host_lld"
+              fi
+            fi
+          fi
+          nsh package --target macos --arch "$TARGET_ARCH" --sign - --out dist
       - name: Package Windows app
         if: runner.os == 'Windows'
         run: nsh package --target windows --out dist
