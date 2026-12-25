@@ -61,11 +61,14 @@ function inline(nodes: Inlines[], marks: Mark[] = []): Node[] {
       case "LINK": {
         const { src, label } = node.value;
         const href = webLink(src.value);
-        if (!href && !src.value.startsWith("mailto:")) throw new Error("Unsupported link");
-        return inline(
-          Array.isArray(label) ? label : [label],
-          href ? [...marks, { type: "link", attrs: { href } }] : marks,
-        );
+        const labels = Array.isArray(label) ? label : [label];
+        const bareMailto =
+          src.value.toLowerCase().startsWith("mailto:") &&
+          labels.length === 1 &&
+          labels[0].type === "PLAIN_TEXT" &&
+          labels[0].value.toLowerCase() === src.value.slice(7).toLowerCase();
+        if (!href && !bareMailto) throw new Error("Unsupported link");
+        return inline(labels, href ? [...marks, { type: "link", attrs: { href } }] : marks);
       }
       case "MENTION_USER":
       case "MENTION_CHANNEL":
@@ -144,8 +147,11 @@ function inlineSource(nodes: Node[]): string {
     .map((node) => {
       if (node.type === "hardBreak") return "\n";
       let value = node.text ?? "";
-      if (!value.trim()) return value;
       const marks = node.marks || [];
+      if (!value.trim()) {
+        const href = webLink(marks.find((m) => m.type === "link")?.attrs?.href);
+        return href && value ? "[" + value + "](" + href + ")" : value;
+      }
       // Keep whitespace outside delimiters so Rocket.Chat recognizes the mark.
       const leading = value.slice(0, value.length - value.trimStart().length);
       const trailing = value.slice(value.trimEnd().length);
@@ -444,7 +450,12 @@ function displayAstBlock(node: Root[number], linkBareUrls: boolean): TextViewBlo
         type: "list",
         items: node.value.map((item) => ({
           checked: item.status,
-          children: [{ type: "paragraph", content: displayAstInlines(item.value, linkBareUrls) }],
+          children: [
+            { type: "paragraph", content: displayAstInlines(item.value, linkBareUrls) },
+            ...((item as { nested?: Root }).nested ?? []).map((block) =>
+              displayAstBlock(block, linkBareUrls),
+            ),
+          ],
         })),
       };
     case "TABLE":

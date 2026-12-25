@@ -10,7 +10,7 @@ export function allowedUploadType(type: string, allow = "", block = "") {
       .split(",")
       .some((item) => {
         const rule = item.trim();
-        return rule === "*" || (!!mime && (rule === mime || rule === family));
+        return rule === "*" || rule === "*/*" || (!!mime && (rule === mime || rule === family));
       });
   return !matches(block) && (!allow.trim() || matches(allow));
 }
@@ -209,14 +209,19 @@ export function safeFileName(raw: string) {
   }
   let cleaned = out
     .replace(/_+/g, "_")
+    .trim()
     .replace(/^\.+/, "")
     .replace(/[. ]+$/, "")
     .trim();
   if (!cleaned) return "attachment";
   const dot = cleaned.lastIndexOf(".");
-  let stem = dot > 0 ? cleaned.slice(0, dot) : cleaned;
-  const ext = dot > 0 && cleaned.length - dot <= 16 ? cleaned.slice(dot) : "";
-  if (windowsReservedName.test(stem)) stem = "_" + stem;
+  const hasExt = dot > 0 && cleaned.length - dot <= 16;
+  let stem = hasExt ? cleaned.slice(0, dot) : cleaned;
+  const ext = hasExt ? cleaned.slice(dot) : "";
+  if (stem.length + ext.length > 120) {
+    stem = stem.slice(0, Math.max(1, 120 - ext.length)).replace(/[. ]+$/, "") || "attachment";
+  }
+  if (windowsReservedName.test(stem.split(".")[0].trimEnd())) stem = "_" + stem;
   if (stem.length + ext.length > 120) {
     stem = stem.slice(0, Math.max(1, 120 - ext.length)).replace(/[. ]+$/, "") || "attachment";
   }

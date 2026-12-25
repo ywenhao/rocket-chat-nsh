@@ -339,7 +339,10 @@ export function CallHistory(p: { w: Workspace; phone: Phone }) {
       (signal) => p.w.client.callHistory(next, items().length, signal),
       (result) => {
         total.set(result.items.length ? result.total : items().length);
-        items.update((old) => [...old, ...result.items]);
+        items.update((old) => {
+          const seen = new Set(old.map((e) => e._id));
+          return [...old, ...result.items.filter((e) => !seen.has(e._id))];
+        });
       },
     );
   }
@@ -445,7 +448,8 @@ export function CallHistory(p: { w: Workspace; phone: Phone }) {
                   disabled={!p.phone.enabled()}
                   label={t("phone.open")}
                   action={() => {
-                    const number = parsePhoneLink("tel:" + (item().contactExtension ?? ""))?.number ?? "";
+                    const ext = (item().contactExtension ?? "").replace(/#/g, "%23");
+                    const number = parsePhoneLink("tel:" + ext)?.number ?? "";
                     p.phone.start({ number, rawUri: "" }, p.w);
                   }}
                 />

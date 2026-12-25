@@ -157,14 +157,16 @@ function segment(id: string) {
 export class IntegrationApi {
   constructor(private readonly request: Request) {}
   async hooks(type: HookType, offset: number, cancel: AbortSignal) {
-    const result = await this.request<{ integrations: Hook[]; total: number }>(
+    const result = await this.request<{ integrations?: Hook[]; total?: number }>(
       "integrations.list?type=webhook-" + type + "&count=30&offset=" + offset,
       undefined,
       cancel,
     );
+    const raw = Array.isArray(result.integrations) ? result.integrations : [];
     return {
-      items: result.integrations.filter((h) => h.type === "webhook-" + type).map(hookView),
-      total: result.total,
+      items: raw.filter((h) => h?.type === "webhook-" + type).map(hookView),
+      rawCount: raw.length,
+      total: typeof result.total === "number" ? result.total : offset + raw.length,
     };
   }
   async saveHook(
@@ -249,12 +251,16 @@ export class IntegrationApi {
     };
   }
   async inboxes(offset: number, cancel: AbortSignal) {
-    const result = await this.request<{ emailInboxes: Inbox[]; total: number }>(
+    const result = await this.request<{ emailInboxes?: Inbox[]; total?: number }>(
       "email-inbox.list?count=30&offset=" + offset,
       undefined,
       cancel,
     );
-    return { items: result.emailInboxes.map(safeInbox), total: result.total };
+    const raw = Array.isArray(result.emailInboxes) ? result.emailInboxes : [];
+    return {
+      items: raw.map(safeInbox),
+      total: typeof result.total === "number" ? result.total : offset + raw.length,
+    };
   }
   async saveInbox(previous: Inbox | null, data: InboxData, cancel: AbortSignal) {
     if (!validInbox(data, previous)) return forbidden();

@@ -250,6 +250,7 @@ export function setupPhone(
   restoring: Accessor<boolean>,
   activate: (w: Workspace) => void,
   show: () => void,
+  pendingAccounts: Accessor<boolean> = () => false,
 ) {
   const enabled = signal(false),
     preferred = signal(""),
@@ -402,7 +403,7 @@ export function setupPhone(
     if (stopped || !loaded() || restoring()) return;
     const list = available(),
       current = target();
-    if (preferred() && !list.some((w) => w.key === preferred())) setDefault("");
+    if (preferred() && !pendingAccounts() && !list.some((w) => w.key === preferred())) setDefault("");
     if (current && (!list.length || (current.workspace && !list.includes(current.workspace)))) cancel();
     if (pending) {
       const req = pending;

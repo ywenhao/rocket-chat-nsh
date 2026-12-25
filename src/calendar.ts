@@ -77,6 +77,20 @@ export async function calendarList(request: Request, date: Date, signal: AbortSi
     .sort((a, b) => a.startTime.localeCompare(b.startTime));
 }
 
+export async function calendarDayList(request: Request, date: Date, signal: AbortSignal) {
+  const day = calendarDay(date);
+  const start = new Date(day.start);
+  const end = new Date(day.end);
+  const first = await calendarList(request, start, signal);
+  if (start.toISOString().slice(0, 10) === end.toISOString().slice(0, 10)) return first;
+  const second = await calendarList(request, end, signal);
+  const merged = new Map<string, CalendarEvent>();
+  for (const e of [...first, ...second]) {
+    if (!merged.has(e.id)) merged.set(e.id, e);
+  }
+  return [...merged.values()].sort((a, b) => a.startTime.localeCompare(b.startTime));
+}
+
 export function calendarChanges(
   events: CalendarEvent[],
   remote: CalendarEvent[],
@@ -108,6 +122,7 @@ export function calendarChanges(
     };
   }
   for (const e of remote) {
+    if (e.isCanceled) continue;
     if (!e.id || seen.has(e.id)) throw new CalendarFailure("incomplete");
     seen.add(e.id);
     const before = existing.get(e.id);
@@ -130,7 +145,7 @@ export async function syncCalendar(
 ) {
   const remote = await load();
   if (signal.aborted) throw new CalendarFailure("unavailable");
-  const local = await calendarList(request, date, signal);
+  const local = await calendarDayList(request, date, signal);
   const changes = calendarChanges(local, remote, version, date);
   let failed = 0,
     done = 0;
@@ -361,7 +376,9 @@ export class AccountCalendar {
         ) {
           this.login = undefined;
           this.ready.set(false);
-        } else if (this.issue() === "network") this.schedule(this.interval * 60000);
+        } else {
+          this.schedule(this.interval * 60000);
+        }
       })
       .finally(() => {
         if (signal.aborted) return;

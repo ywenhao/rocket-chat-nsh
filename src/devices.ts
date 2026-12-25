@@ -130,6 +130,7 @@ export class Recorder {
   readonly path: string;
   private child?: ChildProcess;
   private player?: ChildProcess;
+  private stopTimer?: number;
   private closed = false;
   private task?: Promise<void>;
   constructor(readonly kind: CaptureKind) {
@@ -160,20 +161,34 @@ export class Recorder {
       if (this.closed) return;
       if (!ok || (await stat(this.path)).size < 100) throw new Error("No recording");
     } finally {
+      clearTimeout(this.stopTimer);
+      this.stopTimer = undefined;
       this.child = undefined;
       child.dispose();
     }
   }
   stop() {
+    const child = this.child;
+    if (!child) return;
     try {
-      this.child?.write("q\n");
+      child.write("q\n");
+      child.end();
+      clearTimeout(this.stopTimer);
+      this.stopTimer = setTimeout(() => {
+        if (this.child === child) child.kill();
+      }, 3000);
     } catch {
-      this.child?.kill();
+      child.kill();
     }
   }
   play() {
+    if (this.closed) return Promise.reject(new Error("Recording stopped"));
     const sink = selected().speaker;
     return new Promise<void>((resolve, reject) => {
+      if (this.closed) {
+        reject(new Error("Recording stopped"));
+        return;
+      }
       this.player?.kill();
       const proc = process.spawn("/usr/bin/paplay", [...(sink ? ["--device=" + sink] : []), this.path], {
         timeoutMs: 190000,
@@ -196,6 +211,8 @@ export class Recorder {
   }
   async close() {
     this.closed = true;
+    clearTimeout(this.stopTimer);
+    this.stopTimer = undefined;
     this.child?.kill();
     this.player?.kill();
     await this.task?.catch(() => {});

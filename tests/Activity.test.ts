@@ -6,7 +6,7 @@ import { setLocale } from "nsh/i18n";
 import { activityText, decodeActivity, RoomActivity } from "../src/activity";
 import { buildWorkspaceCache, parseWorkspaceCache, serializeWorkspaceCache } from "../src/cache";
 import { IdleTracker, parseAutoAwayMinutes, type IdleWorkspace } from "../src/idle";
-import { messageFiles, safeFileName } from "../src/images";
+import { allowedUploadType, messageFiles, safeFileName } from "../src/images";
 import { formatNotification, shouldNotify } from "../src/notifications";
 import {
   canDeleteMessage,
@@ -18,14 +18,17 @@ import {
   type WorkspacePermissions,
 } from "../src/permissions";
 import {
+  catchupNotification,
   decodeLoggedUserStatus,
   decodeMessage,
   decodeNotification,
+  decodeUserMentions,
   LiveConnection,
   messageQuotes,
   quoteLink,
   roomIndex,
   stripLeadingQuote,
+  workspaceURL,
   type Identity,
   type IncomingNotification,
   type Message,
@@ -75,7 +78,7 @@ import {
   isVideoAttachment,
 } from "../src/MediaAttachment";
 import { selectable } from "../src/export";
-import { displayMessage } from "../src/richText";
+import { displayMessage, messageDocument, messageSource, taskUpdate } from "../src/richText";
 import { formatSystemMessage } from "../src/systemMessages";
 import { compareSemver, evaluateServerCompatibility } from "../src/updater";
 
@@ -699,7 +702,10 @@ test("builds, sanitizes and bounds offline workspace cache without storing encry
   expect(restored?.rooms.map((r) => r.id)).toEqual(["r1", "r2"]);
   expect(restored?.rooms[0]).toMatchObject(plainRoom);
   expect(restored?.messages.r1?.map((m) => m.id)).toEqual(["m1"]);
-  expect(restored?.messages.r1?.[0].mentions).toEqual([{ username: "bob", name: "Bob Li" }]);
+  expect(restored?.messages.r1?.[0].mentions).toEqual([
+    { username: "bob", name: "Bob Li" },
+    { username: "all" },
+  ]);
   expect(restored?.messages.r2).toBe(undefined);
   expect(parseWorkspaceCache("{broken json")).toBe(null);
 });
@@ -1679,4 +1685,172 @@ test("workspaces validate official invites and migrate bounded window placements
   const logs = parseLogHistory(JSON.stringify([{ ...line, time: 1 }, line, { ...line, level: "invalid" }]));
   expect(logs).toHaveLength(1);
   expect(logs[0].message).not.toContain("secretValue");
+});
+
+test("audit regressions: URLs, invites, mentions, E2EE key binding, log redaction, rich text, filenames and idle retry", async () => {
+  expect(() => workspaceURL("https://chat.example.org/?")).toThrow();
+  expect(() => workspaceURL("https://chat.example.org/#")).toThrow();
+  expect(workspaceURL("https://chat.example.org/tenant/")).toBe("https://chat.example.org/tenant");
+
+  expect(inviteLink("https://go.rocket.chat/invite/abc")).toBe(null);
+  expect(inviteLink("rocketchat://invite?host=chat.example/teamA&path=../teamB/invite/tok")).toBe(null);
+  expect(inviteLink("rocketchat://invite:999/extra?host=chat.example&path=invite/tok")).toBe(null);
+  expect(inviteLink("rocketchat://invite?host=chat.example/teamA&path=/teamA/invite/tok")).toEqual({
+    base: "https://chat.example/teamA",
+    token: "tok",
+  });
+  expect(inviteLink("rocketchat:///invite?host=chat.example&path=invite/tok")).toEqual({
+    base: "https://chat.example",
+    token: "tok",
+  });
+  expect(inviteLink("rocketchat://INVITE?host=chat.example&path=invite/tok")).toEqual({
+    base: "https://chat.example",
+    token: "tok",
+  });
+  expect(inviteLink("https://go.rocket.chat/invite/?host=chat.example&path=invite/tok")).toEqual({
+    base: "https://chat.example",
+    token: "tok",
+  });
+
+  const mentions = decodeUserMentions([
+    { _id: "all", username: "all" },
+    { _id: "here", username: "here" },
+    { _id: "u1", username: "alice", name: "alice" },
+  ]);
+  expect(mentions).toEqual([{ username: "all" }, { username: "here" }, { username: "alice" }]);
+  const catchup = catchupNotification(
+    {
+      id: "r1",
+      name: "general",
+      section: "channels",
+      topic: "",
+      announcement: "",
+      private: false,
+      encrypted: false,
+      readonly: false,
+      favorite: false,
+      unread: 1,
+      desktopNotifications: "mentions",
+    },
+    {
+      id: "u1",
+      name: "Alice",
+      profile: { name: "Alice", username: "alice", nickname: "", email: "", bio: "" },
+      presence: "online",
+      statusText: "",
+    },
+    [
+      {
+        id: "m1",
+        rid: "r1",
+        uid: "u2",
+        author: "Bob",
+        text: "@here check",
+        time: 500,
+        updated: 500,
+        mentions,
+      },
+    ],
+    100,
+    new Map(),
+  );
+  expect(catchup?.id).toBe("m1");
+
+  const pair1 = await generateUserKeyPair();
+  const pair2 = await generateUserKeyPair();
+  const stored1 = await encryptPrivateKeyJwk("u1", pair1.privateJwk, "passphrase-one");
+  const mgr = new WorkspaceE2E("https://chat.example.org");
+  let mismatched = false;
+  try {
+    await mgr.unlockWithKeys(
+      "u1",
+      JSON.stringify(pair2.publicJwk),
+      JSON.stringify(stored1),
+      "passphrase-one",
+    );
+  } catch {
+    mismatched = true;
+  }
+  expect(mismatched).toBe(true);
+  expect(mgr.isReady()).toBe(false);
+
+  let downgraded = false;
+  try {
+    await decryptPrivateKeyJwk(
+      "u1",
+      JSON.stringify({ ...stored1, iv: Buffer.alloc(16, 1).toString("base64") }),
+      "passphrase-one",
+    );
+  } catch {
+    downgraded = true;
+  }
+  expect(downgraded).toBe(true);
+
+  await mgr.unlockWithKeys("u1", JSON.stringify(pair1.publicJwk), JSON.stringify(stored1), "passphrase-one");
+  const rk1 = await generateRoomSessionKey();
+  const rk2 = await generateRoomSessionKey();
+  const wrapped1 = await wrapRoomKeyForPublicKey(JSON.stringify(pair1.publicJwk), rk1.keyId, rk1.jwkString);
+  const wrapped2 = await wrapRoomKeyForPublicKey(JSON.stringify(pair1.publicJwk), rk2.keyId, rk2.jwkString);
+  expect(await mgr.importRoomKey("r1", wrapped1, [null as unknown as { E2EKey?: string }])).toBe(true);
+  const msgOld = await mgr.encryptForRoom("r1", "before rotation");
+  expect(await mgr.importRoomKey("r1", wrapped2)).toBe(true);
+  expect(await mgr.decryptForRoom("r1", msgOld!)).toBe("before rotation");
+
+  const redacted = sanitizeLogText(
+    'authorization="Bearer secret123" passphrase="my multi word pass" {"d":"privD","loginToken":"lt1","suggestedE2EKey":"sk1"} https://u:p@ss@host/_saml/tok?X-Amz-Security-Token=sts1',
+  );
+  for (const secret of ["secret123", "my multi word pass", "privD", "lt1", "sk1", "p@ss", "sts1", "tok"]) {
+    expect(redacted).not.toContain(secret);
+  }
+
+  const quoted = "[ ](https://chat.example.org/channel/general?msg=m1) hello";
+  expect(messageSource(messageDocument(quoted))).toBe(quoted);
+  expect(messageSource(messageDocument("[Email Alice](mailto:alice@example.org)"))).toBe(
+    "[Email Alice](mailto:alice@example.org)",
+  );
+  const nestedTasks = "- [ ] Parent\n  - [ ] Child";
+  expect(taskUpdate(nestedTasks, 1, true)).toBe("- [ ] Parent\n  - [x] Child");
+
+  expect(safeFileName("Project v2.0 - Q4 Architecture Notes")).toBe("Project v2.0 - Q4 Architecture Notes");
+  expect(safeFileName("CON.tar.gz")).toBe("_CON.tar.gz");
+  expect(safeFileName("NUL .txt")).toBe("_NUL .txt");
+  expect(safeFileName(" .env")).toBe("env");
+  expect(allowedUploadType("application/pdf", "*/*")).toBe(true);
+
+  expect(decodeReactions({ __proto__: { usernames: ["a"] }, ":ok:": { usernames: ["bob"] } })).toEqual({
+    ":ok:": { usernames: ["bob"] },
+  });
+  expect(toggleReactionMap(undefined, "constructor", "bob")).toEqual({ next: undefined, shouldReact: false });
+
+  expect(parseAutoAwayMinutes(null)).toBe(5);
+  expect(parseAutoAwayMinutes("")).toBe(5);
+  let state: Presence = "online";
+  let allowOnline = false;
+  let now = 1_000_000;
+  const tracker = new IdleTracker(
+    () => [
+      {
+        key: "w1",
+        presence: () => state,
+        canSetStatus: () => true,
+        changeStatus: async ({ status }) => {
+          if (status === "online" && !allowOnline) return false;
+          state = status;
+          return true;
+        },
+      },
+    ],
+    5,
+    () => now,
+  );
+  now += 6 * 60_000;
+  await tracker.check();
+  expect(state).toBe("away");
+  await tracker.restoreAll();
+  expect(state).toBe("away");
+  expect(tracker.isAutoAway("w1")).toBe(true);
+  allowOnline = true;
+  await tracker.restoreAll();
+  expect(state).toBe("online");
+  expect(tracker.isAutoAway("w1")).toBe(false);
 });

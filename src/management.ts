@@ -485,7 +485,11 @@ export class ManagementApi {
             .filter(Boolean),
         ),
       ];
-      if (names.includes(name.trim()) || [name, ...names].some((value) => /[\s,:><&"'()\\/]/.test(value)))
+      const trimmedName = name.trim();
+      if (
+        names.includes(trimmedName) ||
+        [trimmedName, ...names].some((value) => /[\s,:><&"'()\\/]/.test(value))
+      )
         throw new RequestError(400, "error.emojiName");
       data.append("aliases", names.join(","));
     }
@@ -506,7 +510,7 @@ export class ManagementApi {
 
   async oauthApps(cancel: AbortSignal): Promise<OAuthApp[]> {
     const { oauthApps } = await this.request<{
-      oauthApps: {
+      oauthApps?: {
         _id: string;
         name: string;
         redirectUri: string | string[];
@@ -514,8 +518,9 @@ export class ManagementApi {
         active: boolean;
       }[];
     }>("oauth-apps.list", undefined, cancel);
+    if (!Array.isArray(oauthApps)) return [];
     return oauthApps
-      .filter((app) => app._id && app.name)
+      .filter((app) => app?._id && app.name)
       .map((app) => ({
         id: app._id,
         name: app.name,

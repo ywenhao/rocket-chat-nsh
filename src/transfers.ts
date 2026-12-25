@@ -204,11 +204,9 @@ async function streamToFile(input: Transfer) {
       signal,
       3600000,
     ).catch((e) => {
-      retain = !!validator;
-      throw new RequestError(
-        0,
-        (e as { code?: string }).code === "ENOENT" ? "error.transferTool" : "error.network",
-      );
+      const code = (e as { code?: string }).code;
+      retain = !!validator && code !== "ENOENT";
+      throw new RequestError(0, code === "ENOENT" ? "error.transferTool" : "error.network");
     });
     const [status, range, etag, modified] = result.output.split(/\r?\n/);
     const complete = offset
@@ -216,11 +214,11 @@ async function streamToFile(input: Transfer) {
       : status === "200";
     if (!complete || (validator && (validator.startsWith('"') ? etag : modified) !== validator)) {
       retain = !!offset && (status === "000" || Number(status) >= 500);
-      throw new RequestError(0, offset ? "error.rangeRejected" : "error.network");
+      throw new RequestError(0, offset && !retain ? "error.rangeRejected" : "error.network");
     }
-    const actual = await lstat(file);
-    if (result.code !== 0 || !actual.isFile() || actual.size !== size) {
-      retain = !!validator && actual.isFile() && actual.size > 0 && actual.size < size;
+    const actual = await lstat(file).catch(() => null);
+    if (result.code !== 0 || !actual?.isFile() || actual.size !== size) {
+      retain = !!validator && !!actual?.isFile() && actual.size > 0 && actual.size < size;
       throw new RequestError(0, "error.network");
     }
     signal.throwIfAborted();
@@ -229,6 +227,10 @@ async function streamToFile(input: Transfer) {
     return size;
   } finally {
     clearInterval(timer);
+    if (retain) {
+      const info = await lstat(file).catch(() => null);
+      if (!info?.isFile() || info.isSymbolicLink() || info.size <= 0 || info.size >= size) retain = false;
+    }
     if (!retain) await discard(key, dir).catch(() => {});
   }
 }

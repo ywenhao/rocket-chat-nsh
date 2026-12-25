@@ -11,7 +11,12 @@ export async function runPrivate(
 ) {
   if (signal?.aborted) throw new Error("Cancelled");
   const child = process.spawn(command, args, { stdin: "pipe", timeoutMs });
-  const abort = () => child.kill();
+  let retry: number | undefined;
+  const abort = () => {
+    clearTimeout(retry);
+    retry = undefined;
+    child.kill();
+  };
   signal?.addEventListener("abort", abort);
   let output = "",
     tooLarge = false;
@@ -22,6 +27,8 @@ export async function runPrivate(
           if (tooLarge) return;
           if (output.length + chunk.length > 4 * 1024 * 1024) {
             tooLarge = true;
+            clearTimeout(retry);
+            retry = undefined;
             child.kill();
             return;
           }
@@ -29,13 +36,14 @@ export async function runPrivate(
         });
         // NSH limits queued stdin to 1 MiB. The offline SQL stream is ASCII
         // (including hex-encoded text) and can span several MiB on reconnect.
-        let retry: number | undefined,
-          offset = 0;
+        let offset = 0;
         child.on("exit", (result) => {
           clearTimeout(retry);
+          retry = undefined;
           resolve(result);
         });
         const write = () => {
+          if (tooLarge || signal?.aborted) return;
           try {
             if (command === "/usr/bin/sqlite3") {
               while (offset < input.length) {
@@ -46,13 +54,14 @@ export async function runPrivate(
             } else child.write(input);
             child.end();
           } catch (e) {
-            if (
-              command === "/usr/bin/sqlite3" &&
-              (e as { code?: string }).code === "ERR_NSH_QUOTA_EXCEEDED"
-            ) {
+            const code = (e as { code?: string }).code;
+            if (command === "/usr/bin/sqlite3" && code === "ERR_NSH_QUOTA_EXCEEDED") {
               retry = setTimeout(write, 8);
               return;
             }
+            if (code === "EPIPE") return;
+            clearTimeout(retry);
+            retry = undefined;
             child.kill();
             reject(new Error("Cannot write input"));
           }
@@ -65,6 +74,8 @@ export async function runPrivate(
       throw Object.assign(new Error("Native command stopped"), { code: result.errorCode });
     return { code: result.code, output };
   } finally {
+    clearTimeout(retry);
+    retry = undefined;
     signal?.removeEventListener("abort", abort);
     child.dispose();
   }
@@ -97,10 +108,19 @@ export const vault = {
   },
   async remove(kind: SecretKind, key: string) {
     if (!hasSecretService()) throw new Error("System keyring unavailable");
-    const result = await process.run("/usr/bin/secret-tool", ["clear", ...(await attributes(kind, key))], {
+    const attrs = await attributes(kind, key);
+    const result = await process.run("/usr/bin/secret-tool", ["clear", ...attrs], {
       timeoutMs: 15000,
     });
     if (result.code !== 0 && (result.code !== 1 || result.stderr.trim()))
+      throw new Error("Cannot clear system keyring");
+    const remaining = await process.run("/usr/bin/secret-tool", ["search", "--all", ...attrs], {
+      timeoutMs: 15000,
+    });
+    if (
+      (remaining.code === 0 && (remaining.stdout.trim() !== "" || remaining.stderr.trim() !== "")) ||
+      (remaining.code !== 0 && (remaining.code !== 1 || remaining.stderr.trim() !== ""))
+    )
       throw new Error("Cannot clear system keyring");
   },
 };

@@ -182,14 +182,14 @@ export function SetupPanel(p: { w: Workspace }) {
           <Action
             id="setup-save"
             label={t("deploy.later")}
-            disabled={task.busy() || !changes()?.length}
+            disabled={task.busy() || !changes()?.length || (!!method() && !proof().trim())}
             action={() => save(false)}
           />
           <Action
             id="setup-finish"
             label={t("deploy.finish")}
             primary
-            disabled={task.busy()}
+            disabled={task.busy() || (!!method() && !proof().trim())}
             action={() => save(true)}
           />
         </If>

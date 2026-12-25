@@ -8,7 +8,7 @@ export type UpdatePolicy =
   | { kind: "disabled" }
   | { kind: "store"; url: string }
   | { kind: "direct" }
-  | { kind: "enterprise"; origin: string };
+  | { kind: "enterprise"; origin: string; pathPrefix?: string };
 
 function storeAddress(type: string, id: string) {
   if (typeof id !== "string") return "";
@@ -55,15 +55,28 @@ export function resolveUpdates(
     return { kind: "disabled" };
   }
   if (source?.github === "ywenhao/rocket-chat-nsh" && !source.publicKey) return { kind: "direct" };
-  if (source?.github && /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/.test(source.github))
-    return { kind: "enterprise", origin: "https://github.com" };
+  if (source?.github && /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/.test(source.github)) {
+    const [owner, repo] = source.github.split("/");
+    if (repo !== "." && repo !== ".." && !repo.includes(".."))
+      return {
+        kind: "enterprise",
+        origin: "https://github.com",
+        pathPrefix: "/" + owner.toLowerCase() + "/" + repo.toLowerCase() + "/",
+      };
+  }
   return { kind: "disabled" };
 }
 export const updates = resolveUpdates(policy, config.updater, process.env);
-export function enterpriseRelease(url: string, origin: string) {
+export function enterpriseRelease(url: string, origin: string, pathPrefix?: string) {
   try {
     const parsed = new URL(url);
-    if (parsed.protocol === "https:" && parsed.origin === origin && !parsed.username && !parsed.password)
+    if (
+      parsed.protocol === "https:" &&
+      parsed.origin === origin &&
+      !parsed.username &&
+      !parsed.password &&
+      (!pathPrefix || parsed.pathname.toLowerCase().startsWith(pathPrefix))
+    )
       return parsed.toString();
   } catch {
     /* Keep an invalid manual link out of the UI. */

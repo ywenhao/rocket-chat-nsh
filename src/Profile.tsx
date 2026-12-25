@@ -234,6 +234,7 @@ function TwoFactorSection(p: {
   async function submit() {
     const mode = operation();
     if (!mode || busy()) return;
+    if ((mode === "disable" || mode === "verify" || mode === "regenerate") && !token().trim()) return;
     const method = challenge();
     const verification = method
       ? { method, code: method === "password" ? proof() : proof().trim() }

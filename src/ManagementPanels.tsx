@@ -326,7 +326,8 @@ function ImportPanel(p: { w: Workspace }) {
           ready.set(true);
         } else {
           const info = data.progress;
-          if (info) progress.set(info.step + " · " + info.count.completed + " / " + info.count.total);
+          if (info)
+            progress.set(info.step + " · " + (info.count?.completed ?? 0) + " / " + (info.count?.total ?? 0));
           timer = setTimeout(refresh, 3500);
         }
       },
@@ -548,6 +549,9 @@ export function ManagementPanel(p: { w: Workspace; license: SubscriptionInfo | n
   const canDeploy = () =>
     p.w.setupPending() && p.w.isAdmin() && p.w.sitePermission("edit-privileged-setting");
   if (canDeploy()) view.set("deployment");
+  effect(() => {
+    if (view() === "deployment" && !canDeploy()) view.set(null);
+  });
   const canPrivacy = () =>
     p.w.sitePermission("view-privileged-setting") &&
     !!p.license?.activeModules.some((x) => x === "contact-id-verification" || x === "livechat-enterprise");

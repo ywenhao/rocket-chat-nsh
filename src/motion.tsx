@@ -1,10 +1,10 @@
 import process from "process";
 import {
   Animated,
-  cleanup,
   createAnimatedValue,
   createMotion,
   Easing,
+  effect,
   LayoutAnimation,
   reduceMotion,
   View,
@@ -112,7 +112,7 @@ export function popoverMotion(): Motion {
       easing: easeSnappy,
       keyframes: {
         opacity: [0, 1],
-        scale: [0.96, 1],
+        ...(process.platform === "linux" ? {} : { scale: [0.96, 1] }),
         translateY: [-4, 0],
       },
     },
@@ -178,7 +178,8 @@ export function animateLayout(target?: ViewRef | null) {
 
 export function TypingDots(p: { color: string }) {
   const dots = [0, 1, 2].map(() => createAnimatedValue(0));
-  if (!reduceMotion()) {
+  effect(() => {
+    if (reduceMotion()) return;
     const loop = Animated.stagger(
       140,
       dots.map((d) =>
@@ -202,8 +203,8 @@ export function TypingDots(p: { color: string }) {
       ),
     );
     void loop.start();
-    cleanup(() => loop.stop());
-  }
+    return () => loop.stop();
+  });
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 3, height: 14, flexShrink: 0 }}>
       {dots.map((d) => (

@@ -297,13 +297,19 @@ export function AccessAdmin(p: { w: Workspace }) {
     <View style={{ gap: 8 }}>
       <View style={row}>
         <If when={p.w.accessAdmin("definitions")}>
-          <Action label={t("access.definitions")} primary={scope() === null} action={() => load()} />
+          <Action
+            label={t("access.definitions")}
+            primary={scope() === null}
+            disabled={task.busy()}
+            action={() => load()}
+          />
         </If>
         <If when={p.w.accessAdmin("rooms")}>
           <Action
             label={t("access.rooms")}
             id="access-assignments"
             primary={scope() !== null}
+            disabled={task.busy()}
             action={() => assignments("")}
           />
         </If>
@@ -376,6 +382,7 @@ export function AccessAdmin(p: { w: Workspace }) {
                   <Action
                     id={"attribute-scope-" + a()._id}
                     label={t("access.rooms")}
+                    disabled={task.busy()}
                     action={() => assignments(a().key)}
                   />
                 </If>

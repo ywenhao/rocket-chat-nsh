@@ -31,25 +31,46 @@ function checkFile(name: string, record?: Artifact) {
 function inspect(name: string, platform: string) {
   const file = join(root, name);
   const zip = name.endsWith(".zip");
+  const mac = platform.startsWith("macos");
+  const win = platform.startsWith("windows");
+  const expectedRoot = mac ? config.name + ".app/" : win ? config.name + "/" : "rocket-chat-nsh/";
+  const rootName = expectedRoot.slice(0, -1);
   const list = execFileSync(zip ? "unzip" : "tar", [zip ? "-Z1" : "-tzf", file], { encoding: "utf8" })
     .trimEnd()
-    .split("\n");
+    .split(/\r?\n/);
   const entries = new Set(list);
   if (
+    !list.length ||
     entries.size !== list.length ||
-    list.some((path) => path.startsWith("/") || path.split("/").includes(".."))
+    list.some(
+      (path) =>
+        !path ||
+        path.startsWith("/") ||
+        path.includes("\\") ||
+        path.includes("\0") ||
+        /^[A-Za-z]:/.test(path) ||
+        path.split("/").includes("..") ||
+        (path !== rootName && !path.startsWith(expectedRoot)),
+    )
   )
     throw new Error("Unexpected archive paths in " + name);
+  const details = execFileSync(zip ? "unzip" : "tar", [zip ? "-Z" : "-tvzf", file], { encoding: "utf8" })
+    .trimEnd()
+    .split(/\r?\n/);
+  const memberLines = zip ? details.slice(2, -1) : details;
+  if (memberLines.length !== list.length || memberLines.some((line) => !/^[-d]/.test(line)))
+    throw new Error("Unexpected archive member types in " + name);
   function read(path: string) {
     if (!entries.has(path)) throw new Error(name + " lacks " + path);
-    const value = execFileSync(zip ? "unzip" : "tar", [zip ? "-p" : "-xOzf", file, path], {
+    const args = zip
+      ? ["-p", file, path.replace(/([\\*?[\]])/g, "\\$1")]
+      : ["-xOzf", file, "--no-wildcards", "--", path];
+    const value = execFileSync(zip ? "unzip" : "tar", args, {
       maxBuffer: 192 * 1024 * 1024,
     });
     if (!value.length) throw new Error(name + " has an empty " + path);
     return value;
   }
-  const mac = platform.startsWith("macos");
-  const win = platform.startsWith("windows");
   const base = mac ? config.name + ".app/Contents/" : win ? config.name + "/" : "rocket-chat-nsh/";
   const assets = base + (mac ? "Resources/nsh/" : "nsh/");
   const executable = read(
@@ -162,7 +183,13 @@ for (const [label, platform] of Object.entries({
       if (
         entry?.sha256 !== record.sha256 ||
         entry.size !== record.bytes ||
-        entry.url !== "https://github.com/" + repository + "/releases/download/" + tag + "/" + name
+        entry.url !==
+          "https://github.com/" +
+            repository +
+            "/releases/download/" +
+            encodeURIComponent(tag) +
+            "/" +
+            encodeURIComponent(name)
       )
         throw new Error("Update manifest mismatch for " + platform);
     }

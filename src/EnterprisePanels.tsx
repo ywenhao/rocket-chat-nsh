@@ -65,6 +65,8 @@ export function DirectoryDialog(p: {
   const error = signal<Notice | null>(null);
   const offset = signal(0);
   const hasMore = signal(false);
+  const acting = signal(false);
+  let committedQuery = "";
   let alive = true;
   let seq = 0;
   useMountDismiss(p.close, 20);
@@ -76,10 +78,15 @@ export function DirectoryDialog(p: {
     const req = ++seq;
     loading.set(true);
     error.set(null);
-    if (!append) items.set([]);
+    if (!append) {
+      committedQuery = query();
+      items.set([]);
+      offset.set(0);
+      hasMore.set(false);
+    }
     const nextOffset = append ? offset() : 0;
     try {
-      const res = await p.w.client.directory(tab(), query(), nextOffset, 20);
+      const res = await p.w.client.directory(tab(), committedQuery, nextOffset, 20);
       if (!alive || req !== seq) return;
       items.set(append ? [...items(), ...res.items] : res.items);
       offset.set(nextOffset + res.items.length);
@@ -93,7 +100,7 @@ export function DirectoryDialog(p: {
 
   effect(() => {
     tab();
-    void load(false);
+    untracked(() => void load(false));
   });
 
   const dlg = dialogMotion();
@@ -199,6 +206,7 @@ export function DirectoryDialog(p: {
               <If when={item().type === "users" && item().username}>
                 <Action
                   label={t("profile.title")}
+                  disabled={acting()}
                   action={() => {
                     p.close();
                     p.onProfile(item().username!);
@@ -206,15 +214,22 @@ export function DirectoryDialog(p: {
                 />
                 <Action
                   primary
+                  disabled={acting()}
                   label={t("profile.startDm")}
                   action={() => {
+                    if (acting()) return;
+                    acting.set(true);
+                    error.set(null);
                     void p.w
                       .openDirectWith(item().username!)
-                      .then(() => {
-                        if (alive) p.close();
+                      .then((rid) => {
+                        if (alive && rid) p.close();
                       })
                       .catch((e: unknown) => {
                         if (alive) error.set(reason(e));
+                      })
+                      .finally(() => {
+                        if (alive) acting.set(false);
                       });
                   }}
                 />
@@ -222,15 +237,22 @@ export function DirectoryDialog(p: {
               <If when={item().type !== "users"}>
                 <Action
                   primary
+                  disabled={acting()}
                   label={t("rooms.join")}
                   action={() => {
+                    if (acting()) return;
+                    acting.set(true);
+                    error.set(null);
                     void p.w
                       .joinChannel(item().id)
-                      .then(() => {
-                        if (alive) p.close();
+                      .then((rid) => {
+                        if (alive && rid) p.close();
                       })
                       .catch((e: unknown) => {
                         if (alive) error.set(reason(e));
+                      })
+                      .finally(() => {
+                        if (alive) acting.set(false);
                       });
                   }}
                 />
@@ -256,6 +278,7 @@ export function RoomFilesPanel(p: { w: Workspace; room: Room; close: () => void 
   const hasMore = signal(false);
   const saved = signal<Record<string, string>>({});
   const pending = new Map<string, { controller: AbortController; choosingPath: boolean }>();
+  let committedQuery = "";
   let alive = true;
   let seq = 0;
   cleanup(() => {
@@ -269,10 +292,15 @@ export function RoomFilesPanel(p: { w: Workspace; room: Room; close: () => void 
     const req = ++seq;
     loading.set(true);
     error.set(null);
-    if (!append) files.set([]);
+    if (!append) {
+      committedQuery = query();
+      files.set([]);
+      offset.set(0);
+      hasMore.set(false);
+    }
     const nextOffset = append ? offset() : 0;
     try {
-      const res = await p.w.client.roomFiles(p.room, query(), group(), nextOffset, 20);
+      const res = await p.w.client.roomFiles(p.room, committedQuery, group(), nextOffset, 20);
       if (!alive || req !== seq) return;
       files.set(append ? [...files(), ...res.files] : res.files);
       offset.set(nextOffset + res.files.length);
@@ -286,7 +314,8 @@ export function RoomFilesPanel(p: { w: Workspace; room: Room; close: () => void 
 
   effect(() => {
     group();
-    void load(false);
+    const roomId = p.room.id;
+    if (roomId) untracked(() => void load(false));
   });
 
   async function download(file: RoomFileItem) {
@@ -573,20 +602,22 @@ export function DiscussionsPanel(p: { w: Workspace; room: Room; close: () => voi
   const name = signal("");
   const reply = signal("");
   let alive = true;
+  let seq = 0;
   cleanup(() => {
     alive = false;
   });
 
   async function load() {
+    const req = ++seq;
     loading.set(true);
     error.set(null);
     try {
       const res = await p.w.client.roomDiscussions(p.room.id, query(), 0, 30);
-      if (alive) items.set(res.items);
+      if (alive && req === seq) items.set(res.items);
     } catch (e) {
-      if (alive) error.set(reason(e));
+      if (alive && req === seq) error.set(reason(e));
     } finally {
-      if (alive) loading.set(false);
+      if (alive && req === seq) loading.set(false);
     }
   }
 
@@ -829,7 +860,7 @@ export function RoomSettingsPanel(p: { w: Workspace; room: Room; close: () => vo
   async function pruneHistory() {
     const oldest = pruneOldest().trim();
     const latest = pruneLatest().trim();
-    if (saving() || !canEdit() || !oldest || !latest) return;
+    if (saving() || !p.w.canPrune(p.room) || !oldest || !latest) return;
     if (!validDates(oldest, latest)) {
       error.set({ key: "error.exportDates" });
       confirmPrune.set(false);
@@ -848,8 +879,8 @@ export function RoomSettingsPanel(p: { w: Workspace; room: Room; close: () => vo
       if (alive) {
         confirmPrune.set(false);
         pruneDone.set(true);
+        if (p.w.selected() === p.room.id) await p.w.load(false);
       }
-      await p.w.load(false);
     } catch (e) {
       if (alive) error.set(reason(e));
     } finally {
@@ -1170,71 +1201,73 @@ export function RoomSettingsPanel(p: { w: Workspace; room: Room; close: () => vo
             </If>
           </View>
 
-          <View style={{ gap: 8, padding: 10, borderRadius: 8, backgroundColor: c().panel }}>
-            <Text style={{ fontSize: 13, fontWeight: 700, color: c().ink }}>{t("extra.pruneTitle")}</Text>
-            <Input
-              testID="room-prune-oldest"
-              placeholder={t("extra.pruneOldest")}
-              value={pruneOldest()}
-              onChange={({ value }) => pruneOldest.set(value)}
-              style={field()}
-            />
-            <Input
-              testID="room-prune-latest"
-              placeholder={t("extra.pruneLatest")}
-              value={pruneLatest()}
-              onChange={({ value }) => pruneLatest.set(value)}
-              style={field()}
-            />
-            <View style={{ ...row, flexWrap: "wrap" }}>
-              <Action
-                id="room-prune-pinned"
-                primary={pruneExcludePinned()}
-                label={t("extra.pruneExcludePinned")}
-                action={() => pruneExcludePinned.set(!pruneExcludePinned())}
+          <If when={p.w.canPrune(p.room)}>
+            <View style={{ gap: 8, padding: 10, borderRadius: 8, backgroundColor: c().panel }}>
+              <Text style={{ fontSize: 13, fontWeight: 700, color: c().ink }}>{t("extra.pruneTitle")}</Text>
+              <Input
+                testID="room-prune-oldest"
+                placeholder={t("extra.pruneOldest")}
+                value={pruneOldest()}
+                onChange={({ value }) => pruneOldest.set(value)}
+                style={field()}
               />
-              <Action
-                id="room-prune-files"
-                primary={pruneFilesOnly()}
-                label={t("extra.pruneFilesOnly")}
-                action={() => pruneFilesOnly.set(!pruneFilesOnly())}
+              <Input
+                testID="room-prune-latest"
+                placeholder={t("extra.pruneLatest")}
+                value={pruneLatest()}
+                onChange={({ value }) => pruneLatest.set(value)}
+                style={field()}
               />
-            </View>
-            <If
-              when={confirmPrune()}
-              else={
-                <Action
-                  id="room-prune-submit"
-                  disabled={saving() || !pruneOldest().trim() || !pruneLatest().trim()}
-                  label={t("extra.pruneSubmit")}
-                  action={() => {
-                    if (!validDates(pruneOldest().trim(), pruneLatest().trim())) {
-                      error.set({ key: "error.exportDates" });
-                      return;
-                    }
-                    error.set(null);
-                    confirmPrune.set(true);
-                  }}
-                />
-              }
-            >
               <View style={{ ...row, flexWrap: "wrap" }}>
                 <Action
-                  id="room-prune-confirm"
-                  primary
-                  disabled={saving()}
-                  label={t("extra.pruneConfirm")}
-                  action={() => void pruneHistory()}
+                  id="room-prune-pinned"
+                  primary={pruneExcludePinned()}
+                  label={t("extra.pruneExcludePinned")}
+                  action={() => pruneExcludePinned.set(!pruneExcludePinned())}
                 />
-                <Action label={t("message.cancel")} action={() => confirmPrune.set(false)} />
+                <Action
+                  id="room-prune-files"
+                  primary={pruneFilesOnly()}
+                  label={t("extra.pruneFilesOnly")}
+                  action={() => pruneFilesOnly.set(!pruneFilesOnly())}
+                />
               </View>
-            </If>
-            <If when={pruneDone()}>
-              <Text testID="room-prune-done" style={{ fontSize: 12, color: c().infoText }}>
-                {t("extra.pruneDone")}
-              </Text>
-            </If>
-          </View>
+              <If
+                when={confirmPrune()}
+                else={
+                  <Action
+                    id="room-prune-submit"
+                    disabled={saving() || !pruneOldest().trim() || !pruneLatest().trim()}
+                    label={t("extra.pruneSubmit")}
+                    action={() => {
+                      if (!validDates(pruneOldest().trim(), pruneLatest().trim())) {
+                        error.set({ key: "error.exportDates" });
+                        return;
+                      }
+                      error.set(null);
+                      confirmPrune.set(true);
+                    }}
+                  />
+                }
+              >
+                <View style={{ ...row, flexWrap: "wrap" }}>
+                  <Action
+                    id="room-prune-confirm"
+                    primary
+                    disabled={saving()}
+                    label={t("extra.pruneConfirm")}
+                    action={() => void pruneHistory()}
+                  />
+                  <Action label={t("message.cancel")} action={() => confirmPrune.set(false)} />
+                </View>
+              </If>
+              <If when={pruneDone()}>
+                <Text testID="room-prune-done" style={{ fontSize: 12, color: c().infoText }}>
+                  {t("extra.pruneDone")}
+                </Text>
+              </If>
+            </View>
+          </If>
 
           <View style={{ gap: 8, padding: 10, borderRadius: 8, backgroundColor: c().panel }}>
             <If
@@ -1670,6 +1703,8 @@ export function TeamChannelsPanel(p: {
   const error = signal<Notice | null>(null);
   const addRoomId = signal("");
   let alive = true;
+  let seq = 0;
+  let lastTeamId = "";
   cleanup(() => {
     alive = false;
   });
@@ -1683,20 +1718,25 @@ export function TeamChannelsPanel(p: {
 
   async function load() {
     if (!p.room.teamId) return;
+    const req = ++seq;
     loading.set(true);
     error.set(null);
     try {
       const list = await p.w.client.teamRooms(p.room.teamId);
-      if (alive) items.set(list);
+      if (alive && req === seq) items.set(list);
     } catch (e) {
-      if (alive) error.set(reason(e));
+      if (alive && req === seq) error.set(reason(e));
     } finally {
-      if (alive) loading.set(false);
+      if (alive && req === seq) loading.set(false);
     }
   }
 
   effect(() => {
-    if (p.room.teamId) void load();
+    const teamId = p.room.teamId ?? "";
+    if (teamId && teamId !== lastTeamId) {
+      lastTeamId = teamId;
+      untracked(() => void load());
+    }
   });
 
   const joinableCandidates = () =>
@@ -1941,7 +1981,7 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
   const reports = signal<ModerationReportItem[]>([]);
   const inquiries = signal<LivechatInquiry[]>([]);
   const canned = signal<CannedResponseItem[]>([]);
-  const agentStatus = signal<"available" | "not-available">("available");
+  const agentStatus = signal<"available" | "not-available" | null>(null);
   const forwardTarget = signal("");
   const filter = signal("");
   const loading = signal(false);
@@ -2210,17 +2250,19 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
                     {r().usersCount} · {r().msgs}
                   </Text>
                 </View>
-                <Action
-                  disabled={
-                    busyAction() || !p.w.sitePermission(r().archived ? "unarchive-room" : "archive-room")
-                  }
-                  label={t(r().archived ? "admin.unarchive" : "admin.archive")}
-                  action={() =>
-                    void runAction(() =>
-                      p.w.client.archiveRoom({ id: r().id, private: r().t === "p" }, !r().archived),
-                    )
-                  }
-                />
+                <If when={r().t === "c" || r().t === "p"}>
+                  <Action
+                    disabled={
+                      busyAction() || !p.w.sitePermission(r().archived ? "unarchive-room" : "archive-room")
+                    }
+                    label={t(r().archived ? "admin.unarchive" : "admin.archive")}
+                    action={() =>
+                      void runAction(() =>
+                        p.w.client.archiveRoom({ id: r().id, private: r().t === "p" }, !r().archived),
+                      )
+                    }
+                  />
+                </If>
               </View>
             )}
           </Each>

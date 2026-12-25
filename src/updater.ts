@@ -168,7 +168,7 @@ export async function checkAppUpdate(
           currentVersion: installedVersion,
           latestVersion: update.version,
           url: enterprise
-            ? enterpriseRelease(update.url, enterprise.origin)
+            ? enterpriseRelease(update.url, enterprise.origin, enterprise.pathPrefix)
             : releasesFallbackUrl + "/tag/" + encodeURIComponent("v" + update.version),
           notes: update.notes ?? "",
           prerelease: false,

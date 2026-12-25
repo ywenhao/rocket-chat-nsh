@@ -1,4 +1,4 @@
-import { computed, Image, List, signal, Storage, Text, View, windowSize, type ListRef } from "nsh";
+import { computed, effect, Image, List, signal, Storage, Text, View, windowSize, type ListRef } from "nsh";
 import { Input, Popover } from "nsh/base";
 import { t } from "nsh/i18n";
 import { allPickerEmojis, type EmojiCategory } from "./emojiData";
@@ -527,6 +527,9 @@ export function EmojiPickerButton(p: {
     () => p.open && !p.disabled,
     () => p.onOpenChange(false),
   );
+  effect(() => {
+    if (p.disabled && p.open) p.onOpenChange(false);
+  });
   return (
     <Popover
       open={p.open && !p.disabled}

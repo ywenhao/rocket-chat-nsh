@@ -214,10 +214,12 @@ export function TranscriptPanel(p: { w: Workspace; chat: Consultation; licensed:
   function submit() {
     if (!open() || !can() || !valid() || task.busy()) return;
     const kind = action();
+    const targetEmail = kind === "email" ? (emailAddresses(email())?.[0] ?? "") : "";
+    if (kind === "email" && !targetEmail) return;
     void task.run(
       (signal) =>
         p.w.client.management.transcript(p.chat.id, kind, signal, {
-          email: email().trim(),
+          email: targetEmail,
           subject: subject().trim(),
         }),
       () => {

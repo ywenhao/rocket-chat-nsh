@@ -40,8 +40,8 @@ export function serviceAccess(w: Workspace, licensed = false) {
     departmentAccess(w) ||
     w.sitePermission("view-livechat-business-hours") ||
     w.sitePermission("view-livechat-manager") ||
-    w.sitePermission("manage-livechat-agents") ||
-    w.sitePermission("manage-livechat-managers")
+    (w.sitePermission("manage-livechat-agents") &&
+      (w.sitePermission("transfer-livechat-guest") || w.sitePermission("edit-omnichannel-contact")))
   );
 }
 export function ServiceAdmin(p: { w: Workspace; licensed: boolean }) {

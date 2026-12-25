@@ -137,7 +137,10 @@ export function evaluateSupport(
   }
   if (expires <= now && enforcement > now) expires = enforcement;
   if (!Number.isFinite(expires)) return;
-  const messages = exception ? (exception.messages ?? exceptions?.messages ?? list.messages) : list.messages;
+  const fromSpecial = !!entry && special.includes(entry);
+  const messages = fromSpecial
+    ? (entry.messages ?? exceptions?.messages ?? list.messages)
+    : (entry?.messages ?? list.messages);
   return {
     expired: expires <= now && Number.isFinite(enforcement) && enforcement <= now,
     expires,

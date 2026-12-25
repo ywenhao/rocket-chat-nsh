@@ -22,12 +22,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
-      - uses: native-shell/setup-nsh@v1
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
         with:
           version: "0.11.0"
       - run: pnpm install --frozen-lockfile
@@ -82,10 +82,10 @@ jobs:
         with:
           persist-credentials: false
       - id: nsh
-        uses: native-shell/setup-nsh@v1
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
         with:
           version: "0.11.0"
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -171,7 +171,7 @@ jobs:
           nsh package --target macos --arch arm64 --sign - --out dist
           test -s "dist/$ICON_FILE"
           lipo -archs "dist/Rocket Chat NSH.app/Contents/MacOS/RocketChatNSH" | grep -qx arm64
-          ditto -c -k --keepParent "dist/Rocket Chat NSH.app" "dist/rocket-chat-nsh-macos-arm64.zip"
+          ditto -c -k --norsrc --noextattr --keepParent "dist/Rocket Chat NSH.app" "dist/rocket-chat-nsh-macos-arm64.zip"
           version=$(node -p 'require("./nsh.json").version')
           suffix="$version-macos-aarch64.tar.gz"
           # Use an intermediate name on case-insensitive macOS volumes.
@@ -194,7 +194,7 @@ jobs:
           nsh package --target macos --arch x86_64 --sign - --out dist
           test -s "dist/$ICON_FILE"
           lipo -archs "dist/Rocket Chat NSH.app/Contents/MacOS/RocketChatNSH" | grep -qx x86_64
-          ditto -c -k --keepParent "dist/Rocket Chat NSH.app" "dist/rocket-chat-nsh-macos-x64.zip"
+          ditto -c -k --norsrc --noextattr --keepParent "dist/Rocket Chat NSH.app" "dist/rocket-chat-nsh-macos-x64.zip"
           version=$(node -p 'require("./nsh.json").version')
           suffix="$version-macos-x86_64.tar.gz"
           # Use an intermediate name on case-insensitive macOS volumes.
@@ -313,7 +313,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: native-shell/setup-nsh@v1
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
         with:
           version: "0.11.0"
       - uses: actions/download-artifact@v8
@@ -322,7 +322,7 @@ jobs:
           merge-multiple: true
       - name: Generate release notes with git-cliff
         id: changelog
-        uses: orhun/git-cliff-action@v4
+        uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff # v4
         with:
           config: cliff.toml
           args: --latest --strip header
@@ -338,7 +338,7 @@ jobs:
       - name: Check packaged runners, resources and update targets
         run: node scripts/verify-release.ts release-assets
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           name: Rocket Chat NSH ${{ github.ref_name }}
           body: ${{ steps.changelog.outputs.content }}

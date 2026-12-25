@@ -6,7 +6,6 @@ import {
   computed,
   effect,
   Image,
-  openUrl,
   Picker,
   Scroll,
   signal,
@@ -19,6 +18,7 @@ import {
 import { Input, Popover, TextView } from "nsh/base";
 import { t } from "nsh/i18n";
 import { EmojiPicker, EmojiPickerButton, emojiPopupStyle } from "./EmojiPicker";
+import { openMessageLink } from "./ExternalLinks";
 import { panelWidth } from "./ExportPanel";
 import { FileAttachment, ImageAttachment, SealedAttachment } from "./ImageAttachment";
 import { imageURL } from "./images";
@@ -26,7 +26,7 @@ import { MessageInline, RemovalNotice } from "./MessageInline";
 import { colorTransition, panelMotion, TypingDots } from "./motion";
 import { copyableMessageText } from "./permissions";
 import { customEmojiUrl, reactionList } from "./reactions";
-import { displayMessage, webLink } from "./richText";
+import { displayMessage } from "./richText";
 import type { Message, Room } from "./protocol";
 import { linkStyle, palette as c } from "./theme";
 import { Action, authorName, Avatar, Icon, Tip, Tool, useMainPopup } from "./ui";
@@ -45,10 +45,7 @@ function ThreadBody(p: {
   openUser?: (username: string) => void;
 }) {
   async function open(url: string) {
-    const safe = webLink(url);
-    if (!safe) return;
-    const result = await openUrl(safe).catch(() => ({ opened: false }));
-    if (!result.opened) p.w.error.set({ key: "error.openLink" });
+    await openMessageLink(p.w, url);
   }
   return (
     <TextView
@@ -408,14 +405,15 @@ export function ThreadPanel(p: {
   let atEnd = true;
   let pendingPosition: ReturnType<Workspace["threadPosition"]>;
   const rows = new Map<string, { y: number; height: number }>();
+  const rowsVersion = signal(0);
   const viewportHeight = signal(0);
   const scrollTop = signal(0);
-  const lastRow = signal<{ id: string; bottom: number } | null>(null);
   const reading = signal(false);
 
   // Subscriptions and replies can arrive in either order. Only acknowledge a
   // thread once its final reply is actually visible in the foreground.
   effect(() => {
+    rowsVersion();
     const root = p.w.activeThread();
     if (
       !root ||
@@ -430,17 +428,17 @@ export function ThreadPanel(p: {
     )
       return;
     const last = p.w.threadItems().at(-1);
-    const row = lastRow();
+    const metrics = last ? rows.get(last.id) : undefined;
+    const bottom = metrics ? metrics.y + metrics.height : -1;
     if (
       !last ||
       last.tmid !== root.id ||
-      last.placeholder ||
-      !row ||
-      row.id !== last.id ||
+      (last.placeholder && last.systemType !== "rm") ||
+      !metrics ||
       (root.tlm && (last.time || 0) < root.tlm) ||
       !viewportHeight() ||
-      row.bottom > scrollTop() + viewportHeight() + 1 ||
-      row.bottom <= scrollTop()
+      bottom > scrollTop() + viewportHeight() + 1 ||
+      bottom <= scrollTop()
     )
       return;
     reading.set(true);
@@ -450,8 +448,11 @@ export function ThreadPanel(p: {
   });
   function measureReply(reply: Message, y: number, height: number) {
     if (!currentThreadId || reply.tmid !== currentThreadId) return;
-    rows.set(reply.id, { y, height });
-    if (p.w.threadItems().at(-1)?.id === reply.id) lastRow.set({ id: reply.id, bottom: y + height });
+    const prev = rows.get(reply.id);
+    if (!prev || prev.y !== y || prev.height !== height) {
+      rows.set(reply.id, { y, height });
+      rowsVersion.update((v) => v + 1);
+    }
     if (!pendingPosition || p.focusedReply || p.w.threadLoading()) return;
     const anchor = pendingPosition;
     if (anchor.messageId !== reply.id) return;
@@ -501,7 +502,7 @@ export function ThreadPanel(p: {
       if (currentThreadId) p.w.publishThreadTyping(currentThreadId, false);
       currentThreadId = nextId;
       rows.clear();
-      lastRow.set(null);
+      rowsVersion.update((v) => v + 1);
       scrollTop.set(0);
       pendingPosition = nextId && !p.focusedReply ? p.w.threadPosition(nextId) : undefined;
       atEnd = !pendingPosition && !p.focusedReply;
@@ -515,6 +516,11 @@ export function ThreadPanel(p: {
 
   effect(() => {
     const replies = p.w.threadItems();
+    const editing = editingReply();
+    if (editing) {
+      const live = replies.find((m) => m.id === editing.id);
+      if (!live || live.systemType === "rm" || !p.w.canEdit(live)) editingReply.set(null);
+    }
     if (p.w.threadLoading()) return;
     if (pendingPosition && replies.length && !p.focusedReply) {
       const anchor = pendingPosition;

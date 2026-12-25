@@ -21,32 +21,38 @@ const entries = signal<LogEntry[]>([]);
 let nextId = 1;
 
 const sensitivePatterns: [RegExp, string][] = [
-  [/(\/(?:login-token|saml|reset-password|invite)\/)[^?\s#/"']+/gi, "$1[REDACTED]"],
+  [/(\/(?:login-token|saml|_saml|_cas|reset-password|invite)\/)[^?\s#/"']+/gi, "$1[REDACTED]"],
   [/(\/(?:mailer\/unsubscribe)\/)[^\s?#]+/gi, "$1[REDACTED]"],
   [
-    /([?&](?:X-Amz-Signature|X-Amz-Credential|X-Goog-Signature|sig|signature|secret|access_token|refresh_token|auth|ticket|key|otp|totp)=)[^&\s#]*/gi,
+    /([?&](?:X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token|X-Goog-Signature|sig|signature|secret|access_token|refresh_token|auth|ticket|key|otp|totp)=)[^&\s#]*/gi,
     "$1[REDACTED]",
   ],
   [
-    /(\b(?:passphrase|password|ldapPass|crowdPassword|credentialSecret|secret|authToken|resumeToken|credentialToken|loginCode|saml_idp_credentialToken|access_token|refresh_token|private_key|apiKey)\s*[:=]\s*)[^\s,;&]+/gi,
+    /(\b(?:passphrase|password|ldapPass|crowdPassword|credentialSecret|secret|authToken|resumeToken|credentialToken|loginCode|loginToken|saml_idp_credentialToken|access_token|refresh_token|private_key|privateKey|suggestedE2EKey|apiKey)\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&]+)/gi,
     "$1[REDACTED]",
   ],
-  [/(\bauthorization\s*[:=]\s*)(?:(?:Bearer|Basic|Digest)\s+)?[^\s,;'"&]+/gi, "$1[REDACTED]"],
+  [
+    /(\bauthorization\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:(?:Bearer|Basic|Digest)\s+)?[^\s,;'"&]+)/gi,
+    "$1[REDACTED]",
+  ],
   [/(\b(?:cookie|set-cookie)\s*[:=]\s*)[^\r\n]+/gi, "$1[REDACTED]"],
-  [/(\b(?:x-auth-token|rc_token|x-2fa-code)\s*[:=]\s*)([^\s,;'"&]+)/gi, "$1[REDACTED]"],
   [
-    /("(?:authToken|token|password|ldapPass|crowdPassword|credentialSecret|newPassword|currentPassword|private_key|passphrase|secret|code|totp|credentialToken|loginCode|saml_idp_credentialToken|resume|E2EKey|E2ESuggestedKey|e2eKey)"\s*:\s*")((?:\\.|[^"\\])*)(")/gi,
-    "$1[REDACTED]$3",
-  ],
-  [
-    /([?&](?:token|authToken|rc_token|resumeToken|credentialToken|loginCode|saml_idp_credentialToken|password|code|pass)=)([^&\s]+)/gi,
+    /(\b(?:x-auth-token|rc_token|x-2fa-code)\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;'"&]+)/gi,
     "$1[REDACTED]",
   ],
   [
-    /("(?:x-auth-token|x-2fa-code|authorization|cookie|set-cookie|access_token|refresh_token|apiKey|resumeToken|k)"\s*:\s*")((?:\\.|[^"\\])*)(")/gi,
+    /("(?:authToken|token|password|ldapPass|crowdPassword|credentialSecret|newPassword|currentPassword|private_key|privateKey|passphrase|secret|code|totp|credentialToken|loginCode|loginToken|saml_idp_credentialToken|resume|E2EKey|E2ESuggestedKey|e2eKey|suggestedE2EKey|X-Amz-Security-Token)"\s*:\s*")((?:\\.|[^"\\])*)(")/gi,
     "$1[REDACTED]$3",
   ],
-  [/((?:https?|wss?):\/\/)([^@/\s]+)@/gi, "$1[REDACTED]@"],
+  [
+    /([?&](?:token|authToken|rc_token|resumeToken|credentialToken|loginCode|loginToken|saml_idp_credentialToken|password|code|pass)=)([^&\s#]+)/gi,
+    "$1[REDACTED]",
+  ],
+  [
+    /("(?:x-auth-token|x-2fa-code|authorization|cookie|set-cookie|access_token|refresh_token|apiKey|resumeToken|k|d|p|q|dp|dq|qi)"\s*:\s*")((?:\\.|[^"\\])*)(")/gi,
+    "$1[REDACTED]$3",
+  ],
+  [/((?:https?|wss?):\/\/)([^/\s]+)@/gi, "$1[REDACTED]@"],
 ];
 
 export function sanitizeLogText(text: string): string {
@@ -96,6 +102,7 @@ export function logEntries(): LogEntry[] {
 
 export function clearLogs() {
   ++logGeneration;
+  hydrated = true;
   entries.set([]);
   void flushLogHistory();
 }
@@ -132,6 +139,7 @@ export function formatLogsText(list: readonly LogEntry[]): string {
 const logStorageKey = "diagnosticHistory:v1";
 const maxAge = 7 * 24 * 60 * 60 * 1000;
 let capturing = false;
+let hydrated = false;
 let logGeneration = 0;
 let timer: number | undefined;
 let saved: Promise<void> = Promise.resolve();
@@ -169,13 +177,13 @@ export function parseLogHistory(raw: string | null, now = Date.now()): LogEntry[
   }
 }
 function queueLogWrite() {
-  if (!capturing || timer !== undefined) return;
+  if (!capturing || !hydrated || timer !== undefined) return;
   timer = setTimeout(() => void flushLogHistory(), 1500);
 }
 export function flushLogHistory() {
   clearTimeout(timer);
   timer = undefined;
-  if (!capturing) return saved;
+  if (!capturing || !hydrated) return saved;
   const now = Date.now();
   const recent = entries().filter((item) => now - item.time <= maxAge);
   let payload = JSON.stringify(recent);
@@ -243,18 +251,29 @@ export async function sendErrorSummary(summary: ReturnType<typeof errorSummary>,
 export function setupLogHistory() {
   cleanup(listenForErrors(globalThis as ErrorEvents));
   const generation = ++logGeneration;
+  hydrated = false;
   capturing = true;
   void Storage.getItem(logStorageKey)
     .then((raw) => {
       if (!capturing || generation !== logGeneration) return;
+      hydrated = true;
       const history = parseLogHistory(raw);
       entries.update((list) => [...history, ...list].slice(-maxEntries));
-      if (raw) queueLogWrite();
+      if (raw || entries().length) queueLogWrite();
     })
-    .catch(() => {});
+    .catch(() => {
+      if (!capturing || generation !== logGeneration) return;
+      hydrated = true;
+      if (entries().length) queueLogWrite();
+    });
   cleanup(() => {
     ++logGeneration;
-    void flushLogHistory();
+    if (hydrated) void flushLogHistory();
+    else {
+      clearTimeout(timer);
+      timer = undefined;
+    }
     capturing = false;
+    hydrated = false;
   });
 }

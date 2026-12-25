@@ -275,24 +275,36 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
     }
     return all;
   };
+  const activeIndex = signal(-1);
   const lightboxIndex = () => {
+    const all = gallery();
+    const idx = activeIndex();
+    if (idx >= 0 && idx < all.length && all[idx].url === lightboxUrl()) return idx;
     const url = lightboxUrl();
-    return url ? gallery().findIndex((i) => i.url === url) : -1;
+    return url ? all.findIndex((i) => i.url === url) : -1;
   };
-  const currentImage = () => gallery().find((image) => image.url === lightboxUrl()) ?? p.image;
+  const currentImage = () => {
+    const all = gallery();
+    const idx = lightboxIndex();
+    return (idx >= 0 ? all[idx] : undefined) ?? p.image;
+  };
   const closeLightbox = () => {
     stepAbort?.abort();
     resetView();
+    activeIndex.set(-1);
     lightbox.set("");
     lightboxUrl.set("");
   };
-  useDismiss(() => !!lightbox(), closeLightbox, 25);
+  useDismiss(() => !!lightboxUrl(), closeLightbox, 25);
   const openLightbox = (src: string) => {
     stepAbort?.abort();
     resetView();
     savedPath.set("");
     saveError.set(null);
     imageCopied.set(false);
+    const all = gallery();
+    const exact = all.indexOf(p.image);
+    activeIndex.set(exact >= 0 ? exact : all.findIndex((i) => i.url === p.image.url));
     lightboxTitle.set(p.image.title || t("message.attachment"));
     lightboxUrl.set(p.image.url);
     lightbox.set(src);
@@ -318,6 +330,8 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
     stepAbort?.abort();
     const controller = new AbortController();
     stepAbort = controller;
+    activeIndex.set(nextIdx);
+    lightbox.set("");
     lightboxUrl.set(target.url);
     lightboxTitle.set(target.title || t("message.attachment"));
     resetView();
@@ -326,9 +340,11 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
     imageCopied.set(false);
     try {
       const nextSrc = await p.w.client.image(target.url, controller.signal);
-      if (alive && !controller.signal.aborted && lightboxUrl() === target.url) lightbox.set(nextSrc);
+      if (alive && !controller.signal.aborted && lightboxUrl() === target.url && activeIndex() === nextIdx)
+        lightbox.set(nextSrc);
     } catch (e) {
-      if (alive && !controller.signal.aborted && lightboxUrl() === target.url) saveError.set(reason(e));
+      if (alive && !controller.signal.aborted && lightboxUrl() === target.url && activeIndex() === nextIdx)
+        saveError.set(reason(e));
     }
   }
 
@@ -464,7 +480,7 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
           </If>
         </View>
       </If>
-      <If when={lightbox()}>
+      <If when={lightboxUrl()}>
         {() => {
           const dlg = dialogMotion();
           const backdrop = dialogBackdrop("#0b1220b0");
@@ -589,16 +605,19 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
                   />
                   <Action
                     id="image-copy"
+                    disabled={!lightbox()}
                     label={t(imageCopied() ? "extra.imageCopied" : "extra.copyImage")}
                     action={() => void copyCurrentImage()}
                   />
-                  <Action
-                    id="image-save"
-                    primary
-                    disabled={saving()}
-                    label={saving() ? t("file.downloading") : t("extra.saveAs")}
-                    action={() => void downloadImage(currentImage())}
-                  />
+                  <If when={currentImage().downloadUrl !== null}>
+                    <Action
+                      id="image-save"
+                      primary
+                      disabled={saving()}
+                      label={saving() ? t("file.downloading") : t("extra.saveAs")}
+                      action={() => void downloadImage(currentImage())}
+                    />
+                  </If>
                 </View>
                 <View style={{ alignSelf: "flex-start", flexShrink: 0, paddingTop: 2 }}>
                   <Tool
@@ -623,27 +642,36 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
                   cursor: imagePanCursor(zoom(), dragging()),
                 }}
               >
-                <Image
-                  testID="image-lightbox-preview"
-                  src={lightbox()}
-                  onLayout={({ bounds }) => {
-                    stageSize = { width: bounds.size.width, height: bounds.size.height };
-                    if (zoom() > 1) {
-                      const bound = clampPan(panX(), panY());
-                      panX.set(bound.x);
-                      panY.set(bound.y);
-                    }
-                  }}
-                  style={{
-                    width: "100%",
-                    height: "100%",
-                    translate: [panX(), panY()],
-                    scale: zoom(),
-                    objectFit: "contain",
-                    cursor: imagePanCursor(zoom(), dragging()),
-                    ...(dragging() ? {} : springTransform()),
-                  }}
-                />
+                <If
+                  when={lightbox()}
+                  else={
+                    <Text style={{ fontSize: 13, color: c().muted }}>
+                      {saveError() ? noticeText(saveError()) : t("room.loading")}
+                    </Text>
+                  }
+                >
+                  <Image
+                    testID="image-lightbox-preview"
+                    src={lightbox()}
+                    onLayout={({ bounds }) => {
+                      stageSize = { width: bounds.size.width, height: bounds.size.height };
+                      if (zoom() > 1) {
+                        const bound = clampPan(panX(), panY());
+                        panX.set(bound.x);
+                        panY.set(bound.y);
+                      }
+                    }}
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                      translate: [panX(), panY()],
+                      scale: zoom(),
+                      objectFit: "contain",
+                      cursor: imagePanCursor(zoom(), dragging()),
+                      ...(dragging() ? {} : springTransform()),
+                    }}
+                  />
+                </If>
               </View>
               <If when={savedPath() || saveError()}>
                 <View

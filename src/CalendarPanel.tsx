@@ -1,7 +1,7 @@
 import { cleanup, effect, Scroll, signal, Text, View, windowSize } from "nsh";
 import { Dialog } from "nsh/base";
 import { t } from "nsh/i18n";
-import { calendarList, calendarProblem } from "./calendar";
+import { calendarDayList, calendarProblem } from "./calendar";
 import type { CalendarEvent, CalendarIssue } from "./exchange";
 import { formatLocalDate, formatLocalTime, localStamp } from "./language";
 import { Field, body, note, card, row } from "./ManagementControls";
@@ -105,7 +105,7 @@ export function CalendarPanel(p: { w: Workspace; close: () => void }) {
     selected.set(null);
     events.set([]);
     try {
-      const list = await calendarList(w.client.calendarRequest.bind(w.client), day, current.signal);
+      const list = await calendarDayList(w.client.calendarRequest.bind(w.client), day, current.signal);
       if (!current.signal.aborted) events.set(list);
     } catch (e) {
       if (!current.signal.aborted) issue.set(calendarProblem(e));

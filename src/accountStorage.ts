@@ -20,5 +20,5 @@ export async function readAccountData(key: string) {
   return Storage.getItem(key);
 }
 export async function flushAccountData() {
-  await Promise.all(writes.values());
+  while (writes.size) await Promise.all(writes.values());
 }

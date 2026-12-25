@@ -85,16 +85,23 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
     words.set(item?.triggerWords.join(",") ?? "");
     target.set(item?.targetRoom ?? "");
   }
+  const rawOffset = signal(0);
   function load(more = false) {
     if (!more) {
       items.set([]);
+      rawOffset.set(0);
       total.set(0);
     }
+    const nextOffset = more ? rawOffset() : 0;
     void task.run(
-      (cancel) => api.hooks(kind, items().length, cancel),
+      (cancel) => api.hooks(kind, nextOffset, cancel),
       (page) => {
-        items.update((old) => [...old, ...page.items]);
-        total.set(page.total);
+        items.update((old) => {
+          const seen = new Set(old.map((item) => item.id));
+          return [...old, ...page.items.filter((item) => !seen.has(item.id))];
+        });
+        rawOffset.set(nextOffset + page.rawCount);
+        total.set(page.rawCount ? page.total : nextOffset);
       },
     );
   }
@@ -280,7 +287,7 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
           </View>
         )}
       </Each>
-      <If when={items().length < total()}>
+      <If when={rawOffset() < total()}>
         <Action disabled={locked()} label={t("room.loadMore")} action={() => load(true)} />
       </If>
     </View>

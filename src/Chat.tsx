@@ -5,7 +5,6 @@ import { readFile, stat } from "fs/promises";
 import {
   Clipboard,
   Image,
-  openUrl,
   computed,
   effect,
   type ListRef,
@@ -104,6 +103,7 @@ import {
   backdropMotion,
   bannerMotion,
   colorTransition,
+  dialogBackdrop,
   hoverBarMotion,
   playPop,
   pressTransition,
@@ -1532,6 +1532,7 @@ function InlineLinkText(p: {
   color: string;
   fontSize?: number;
   singleLine?: boolean;
+  maxLines?: number;
   onError?: () => void;
 }) {
   const size = p.fontSize ?? 13;
@@ -1578,67 +1579,69 @@ function InlineLinkText(p: {
     );
   }
   const segments = computed(() => splitTextLinks(p.text));
-  if (segments().every((s) => !s.url)) {
-    return (
+  return (
+    <If
+      when={segments().every((s) => !s.url)}
+      else={
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            flexShrink: 1,
+            minWidth: 0,
+          }}
+        >
+          <Each of={segments()} key={(_, i) => String(i)}>
+            {(seg) => (
+              <If
+                when={seg().url}
+                else={
+                  <Text
+                    style={{
+                      fontSize: size,
+                      color: p.color,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {seg().text}
+                  </Text>
+                }
+              >
+                {(url) => (
+                  <View
+                    role="link"
+                    onPress={() => void open(url())}
+                    tooltip={<Tip text={url()} placement="bottom" maxWidth={360} />}
+                    style={{ cursor: "pointer", flexShrink: 0 }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: size,
+                        ...linkStyle(),
+                      }}
+                    >
+                      {seg().text}
+                    </Text>
+                  </View>
+                )}
+              </If>
+            )}
+          </Each>
+        </View>
+      }
+    >
       <Text
         style={{
           fontSize: size,
           color: p.color,
-          numberOfLines: 2,
+          numberOfLines: p.maxLines === undefined ? 2 : p.maxLines || undefined,
           flexShrink: 1,
         }}
       >
         {p.text}
       </Text>
-    );
-  }
-  return (
-    <View
-      style={{
-        flexDirection: "row",
-        flexWrap: "wrap",
-        alignItems: "center",
-        flexShrink: 1,
-        minWidth: 0,
-      }}
-    >
-      <Each of={segments()} key={(_, i) => String(i)}>
-        {(seg) => (
-          <If
-            when={seg().url}
-            else={
-              <Text
-                style={{
-                  fontSize: size,
-                  color: p.color,
-                  flexShrink: 0,
-                }}
-              >
-                {seg().text}
-              </Text>
-            }
-          >
-            {(url) => (
-              <View
-                role="link"
-                onPress={() => void open(url())}
-                tooltip={<Tip text={url()} placement="bottom" maxWidth={360} />}
-                style={{ cursor: "pointer", flexShrink: 0 }}
-              >
-                <Text
-                  style={{
-                    fontSize: size,
-                    ...linkStyle(),
-                  }}
-                >
-                  {seg().text}
-                </Text>
-              </View>
-            )}
-          </If>
-        )}
-      </Each>
-    </View>
+    </If>
   );
 }
 
@@ -1693,7 +1696,23 @@ function Row(p: {
   const moreOpen = signal(false);
   useMainPopup(reacting, () => reacting.set(false));
   useMainPopup(moreOpen, () => moreOpen.set(false));
+  useDismiss(reacting, () => reacting.set(false), 18);
+  useDismiss(moreOpen, () => moreOpen.set(false), 18);
   const copied = signal(false);
+  let lastMessageId = p.message.id;
+  effect(() => {
+    const id = p.message.id;
+    if (id !== lastMessageId) {
+      lastMessageId = id;
+      clearTimeout(timeout);
+      showTranslated.set(false);
+      translating.set(false);
+      hover.set(false);
+      reacting.set(false);
+      moreOpen.set(false);
+      copied.set(false);
+    }
+  });
   const mine = () => p.message.uid === p.w.me.id;
   const starred = () => p.w.isStarred(p.message);
   const following = () => (p.message.replies ?? []).includes(p.w.me.id);
@@ -1879,29 +1898,31 @@ function Row(p: {
       showTranslated.set(true);
       return;
     }
+    const id = p.message.id;
     translating.set(true);
     try {
       const updated = await p.w.translateMessage(p.message, p.room.autoTranslateLanguage);
-      if (alive && updated?.translations && Object.keys(updated.translations).length) {
+      if (alive && p.message.id === id && updated?.translations && Object.keys(updated.translations).length) {
         showTranslated.set(true);
       }
     } catch (e) {
       if (alive) p.w.error.set(reason(e));
     } finally {
-      if (alive) translating.set(false);
+      if (alive && p.message.id === id) translating.set(false);
     }
   }
   async function copy(value: string) {
     if (!value) return;
+    const id = p.message.id;
     if ((await Clipboard.writeText(value)) === "failed") {
       if (alive) p.w.error.set({ key: "error.copyFailed" });
       return;
     }
-    if (!alive) return;
+    if (!alive || p.message.id !== id) return;
     copied.set(true);
     clearTimeout(timeout);
     timeout = setTimeout(() => {
-      if (alive) copied.set(false);
+      if (alive && p.message.id === id) copied.set(false);
     }, 1000);
   }
   return (
@@ -1992,6 +2013,7 @@ function Row(p: {
             hover.set(false);
           }}
           onContextMenu={() => {
+            if (p.selecting || !menuSections().length) return;
             hover.set(true);
             reacting.set(false);
             moreOpen.set(true);
@@ -2104,12 +2126,30 @@ function Row(p: {
                   role="button"
                   testID={"thread-context-" + p.message.id}
                   onPress={() => {
-                    const root = p.w.items().find((m) => m.id === parentId()) ?? {
-                      ...p.message,
-                      id: parentId(),
-                      tmid: undefined,
-                    };
-                    p.openThread(root);
+                    const id = parentId();
+                    const rid = p.message.rid;
+                    const existing = p.w.items().find((m) => m.id === id);
+                    if (existing) {
+                      p.openThread(existing);
+                      return;
+                    }
+                    void p.w.client
+                      .getMessage(id)
+                      .then(async (fetched) => {
+                        if (!alive || p.w.selected() !== rid || !fetched || fetched.rid !== rid) return;
+                        let root = fetched;
+                        if (p.room.encrypted && fetched.encryptedRaw) {
+                          const plain = await p.w.e2e.openMessage(rid, fetched.encryptedRaw, p.w.client.base);
+                          if (!alive || p.w.selected() !== rid) return;
+                          if (plain && (plain.text || plain.sealed)) {
+                            root = { ...fetched, ...plain, placeholder: undefined, decrypted: true };
+                          }
+                        }
+                        p.openThread(root);
+                      })
+                      .catch((e: unknown) => {
+                        if (alive) p.w.error.set(reason(e));
+                      });
                   }}
                   style={{
                     flexDirection: "row",
@@ -2281,7 +2321,7 @@ function Row(p: {
                 );
               }}
             </Each>
-            <Each of={p.message.richAttachments ?? []} key={(_, i) => "rich-" + i}>
+            <Each of={p.message.richAttachments ?? []} key={(_, i) => p.message.id + "-rich-" + i}>
               {(att) => (
                 <View
                   testID={"rich-attachment-" + p.message.id}
@@ -2325,7 +2365,7 @@ function Row(p: {
                   </If>
                   <If when={att().actions?.length}>
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                      <Each of={att().actions ?? []} key={(_, i) => String(i)}>
+                      <Each of={att().actions ?? []} key={(_, i) => p.message.id + "-act-" + i}>
                         {(action, index) => {
                           const busy = signal(false),
                             confirm = signal(false);
@@ -2334,8 +2374,8 @@ function Row(p: {
                             if (busy()) return;
                             const item = action();
                             if (item.kind === "link") {
-                              const result = await openUrl(item.url).catch(() => ({ opened: false }));
-                              if (!result.opened) p.w.error.set({ key: "error.openLink" });
+                              const result = await openWeb(item.url).catch(() => ({ opened: false }));
+                              if (alive && !result.opened) p.w.error.set({ key: "error.openLink" });
                               return;
                             }
                             if (item.kind === "send" && !confirm()) {
@@ -2344,7 +2384,9 @@ function Row(p: {
                             }
                             busy.set(true);
                             requestId ||= crypto.randomUUID().replace(/-/g, "").slice(0, 17);
-                            if (await p.w.runCard(p.message, item, requestId)) {
+                            const ok = await p.w.runCard(p.message, item, requestId);
+                            if (!alive) return;
+                            if (ok) {
                               requestId = "";
                               confirm.set(false);
                             }
@@ -3440,6 +3482,14 @@ export function Chat(p: {
       if (p.tool() === "more") p.tool.set(null);
     },
   );
+  useDismiss(
+    () => p.tool() === "more",
+    () => {
+      if (p.tool() === "more") p.tool.set(null);
+    },
+    18,
+  );
+  const favMotion = createMotion();
   const overflowHeaderSections = computed(() => {
     const rest = headerActions().filter((item) => !visibleHeaderActions().includes(item));
     const sections: HeaderToolboxItem[][] = [];
@@ -3497,24 +3547,19 @@ export function Chat(p: {
             overflow: "hidden",
           }}
         >
-          {(() => {
-            const favMotion = createMotion();
-            return (
-              <View style={favMotion.style}>
-                <Tool
-                  id="favorite"
-                  label={p.room.favorite ? t("room.unfavorite") : t("room.favorite")}
-                  icon="star"
-                  filled={p.room.favorite}
-                  color={p.room.favorite ? "#e2951a" : c().text}
-                  action={() => {
-                    if (!p.room.favorite) playPop(favMotion);
-                    void p.w.favorite();
-                  }}
-                />
-              </View>
-            );
-          })()}
+          <View style={favMotion.style}>
+            <Tool
+              id="favorite"
+              label={p.room.favorite ? t("room.unfavorite") : t("room.favorite")}
+              icon="star"
+              filled={p.room.favorite}
+              color={p.room.favorite ? "#e2951a" : c().text}
+              action={() => {
+                if (!p.room.favorite) playPop(favMotion);
+                void p.w.favorite();
+              }}
+            />
+          </View>
           {(() => {
             const isSingleDm = p.room.section === "direct" && !!p.room.username;
             const peer = () => (isSingleDm ? p.w.peerStatusOf(p.room) : undefined);
@@ -3801,10 +3846,13 @@ export function Chat(p: {
       <If when={showAnnouncement()}>
         <Dialog
           open
+          animation="none"
+          backdropStyle={dialogBackdrop()}
           onOpenChange={({ open }) => {
             if (!open) showAnnouncement.set(false);
           }}
           style={{
+            margin: "auto",
             backgroundColor: c().paper,
             borderRadius: 12,
             borderWidth: 1,
@@ -3827,6 +3875,7 @@ export function Chat(p: {
                 text={p.room.announcement}
                 color={c().text}
                 fontSize={14}
+                maxLines={0}
                 onError={() => p.w.error.set({ key: "error.openLink" })}
               />
             </Scroll>
@@ -4465,7 +4514,7 @@ export function Chat(p: {
       <If when={p.tool() === "mentions"}>
         <MentionsPanel w={p.w} room={p.room} jump={jumpTo} close={() => p.tool.set(null)} />
       </If>
-      <If when={p.tool() === "discussions"}>
+      <If when={p.tool() === "discussions" && !p.room.encrypted}>
         <DiscussionsPanel w={p.w} room={p.room} close={() => p.tool.set(null)} />
       </If>
       <If when={p.tool() === "calendar"}>

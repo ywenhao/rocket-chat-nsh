@@ -174,8 +174,11 @@ export function desktopAlerts(onEvent: (id: string, event: Event) => void) {
         });
         try {
           start().write(JSON.stringify(a) + "\n");
-        } catch {
-          unavailable = true;
+        } catch (e) {
+          if ((e as { code?: string })?.code !== "ERR_NSH_QUOTA_EXCEEDED") {
+            unavailable = true;
+            stop();
+          }
           requests.get(a.id)?.(false);
           idle();
         }

@@ -271,6 +271,7 @@ export class Workspace {
   readonly roomRoles = signal<Record<string, string[]>>({});
   private readonly roomRolesCache = new Map<string, Record<string, string[]>>();
   private readonly roomRolesLoaded = new Set<string>();
+  private readonly roomRolesVersion = new Map<string, number>();
   private permissionRequest = 0;
   private cache: WorkspaceCache | null = null;
   private archiveChanges = new Map<string, Message>();
@@ -326,6 +327,10 @@ export class Workspace {
   private accessVersion = 0;
   private deferredHistory = false;
   private reconnectingRoom = "";
+  private pendingReconnectSync = false;
+  private pendingOutboxFlush = false;
+  private pendingOfflineOnline = false;
+  private reconnectPrep?: Promise<void>;
   readonly accessChanging = signal(false);
   readonly lastDeletion = signal<MessageDeletion | null>(null);
 
@@ -430,7 +435,7 @@ export class Workspace {
   invalidateAccess(rid?: string, badgesOnly = false) {
     if (this.disposed || this.status() === "expired") return;
     if (rid) {
-      this.roomRolesLoaded.delete(rid);
+      this.bumpRoomRoles(rid);
       this.roomRolesCache.delete(rid);
       if (this.selected() === rid) void this.loadRoomRoles(rid);
     }
@@ -459,12 +464,12 @@ export class Workspace {
     if (!this.deferredHistory || this.disposed) return;
     this.deferredHistory = false;
     const room = this.room();
-    if (!room) return;
-    if (room.section !== "direct" && !this.cachedOffline()) void this.loadRoomRoles(room.id);
+    if (!room || this.cachedOffline()) return;
+    if (room.section !== "direct") void this.loadRoomRoles(room.id);
     if (!room.encrypted || this.roomKeyReady()) {
       this.connection?.select(room.id, room.encrypted ? room.e2eKeyId : undefined);
       void this.load();
-    } else if (!this.cachedOffline()) void this.syncE2EState();
+    } else void this.syncE2EState();
   }
 
   isLivechatAgent() {
@@ -849,6 +854,31 @@ export class Workspace {
     }
     if (this.e2e.hasRoomKey(room.id, room.e2eKeyId)) {
       setReady(true);
+      if (room.oldRoomKeys?.length) {
+        void this.e2e.importOldRoomKeys(room.id, room.oldRoomKeys).then((added) => {
+          if (!added || this.disposed || this.selected() !== room.id || !this.roomE2EReady()) return;
+          const pendingMain = this.items().filter((m) => m.encryptedRaw && !m.decrypted);
+          if (pendingMain.length) {
+            void this.decryptBatch(room.id, pendingMain).then((list) => {
+              if (!this.disposed && this.selected() === room.id && this.roomE2EReady()) this.receive(list);
+            });
+          }
+          const root = this.activeThread()?.id;
+          const pendingThread = root ? this.threadItems().filter((m) => m.encryptedRaw && !m.decrypted) : [];
+          if (root && pendingThread.length) {
+            void this.decryptBatch(room.id, pendingThread).then((list) => {
+              if (
+                !this.disposed &&
+                this.selected() === room.id &&
+                this.activeThread()?.id === root &&
+                this.roomE2EReady()
+              ) {
+                this.threadItems.update((items) => mergeMessages(items, list, room.id));
+              }
+            });
+          }
+        });
+      }
       void this.shareRoomKeyWithMissingMembers(room.id);
       return true;
     }
@@ -1094,7 +1124,13 @@ export class Workspace {
   }
 
   canStar(message: Message) {
-    if (this.disposed || this.status() === "expired") return false;
+    if (
+      this.disposed ||
+      this.status() === "expired" ||
+      this.accessChanging() ||
+      message.rid !== this.selected()
+    )
+      return false;
     const room = this.room();
     return canStarMessage(room, message, this.policy(), this.roomE2EReady(room));
   }
@@ -1688,7 +1724,13 @@ export class Workspace {
         const wasOffline = workspace.cachedOffline();
         if (workspace.accessChanging()) workspace.invalidateAccess();
         if (connectedBefore || wasOffline || workspace.outbox().length) {
-          workspace.cachedOffline.set(false);
+          if (wasOffline) {
+            workspace.cachedOffline.set(false);
+            workspace.historyReady.set(false);
+            workspace.previous.set("");
+            workspace.localCursor = undefined;
+            workspace.pendingOfflineOnline = true;
+          }
           if (wasOffline || connectedBefore) {
             void workspace.apps.refresh();
             workspace.serverMetaLoaded = false;
@@ -1701,16 +1743,13 @@ export class Workspace {
               if (!workspace.disposed) workspace.applyPolicy(next);
             })
             .catch(() => {});
-          const refreshed = workspace.refreshRooms(true);
           if (connectedBefore || wasOffline) {
             workspace.reconnectingRoom = workspace.selected();
-            void refreshed.then((ok) => {
-              if (ok && workspace.reconnectingRoom === workspace.selected()) void workspace.load();
-            });
+            workspace.pendingReconnectSync = true;
           }
-          void Promise.all([refreshed, profile, permissions]).then(([ok]) => {
-            if (ok) void workspace.flushOutboxOnReconnect();
-          });
+          workspace.pendingOutboxFlush = true;
+          workspace.reconnectPrep = Promise.all([profile, permissions]).then(() => {});
+          void workspace.refreshRooms(true);
         }
         connectedBefore = true;
       },
@@ -2372,12 +2411,20 @@ export class Workspace {
           this.uploadControllers.get(old.id)?.abort();
           if (old.id === this.selected()) {
             ++this.generation;
+            ++this.jumpRequest;
+            ++this.threadListRequest;
             this.roomKeyReady.set(false);
+            this.historyReady.set(false);
+            this.previous.set("");
+            this.historicalJump.set(false);
             this.closeThread();
             this.threadList.set([]);
+            this.threadListLoading.set(false);
             this.items.set([]);
             this.cancelQuote();
             this.loading.set(false);
+            this.activity.leave();
+            this.connection?.select("");
           }
         }
         if (!next || next.muted || next.desktopNotifications === "nothing") {
@@ -2408,6 +2455,10 @@ export class Workspace {
       }
       void this.loadPeerPresence(rooms, forcePresence);
       const current = this.room();
+      let awaitingE2E = false;
+      const oldKeysChanged =
+        (current?.oldRoomKeys?.length ?? 0) !== (previous?.oldRoomKeys?.length ?? 0) ||
+        (current?.oldRoomKeys ?? []).some((k, i) => k?.E2EKey !== previous?.oldRoomKeys?.[i]?.E2EKey);
       if (!current) {
         this.select(rooms[0]?.id || "");
       } else if (previous?.encrypted !== current.encrypted) {
@@ -2418,18 +2469,65 @@ export class Workspace {
         this.e2e.isReady() &&
         (previous?.e2eKey !== current.e2eKey ||
           previous?.suggestedE2EKey !== current.suggestedE2EKey ||
-          previous?.e2eKeyId !== current.e2eKeyId)
+          previous?.e2eKeyId !== current.e2eKeyId ||
+          oldKeysChanged)
       ) {
+        awaitingE2E = true;
         void this.ensureRoomE2EKey(current).then((ok) => {
-          if (this.disposed || this.selected() !== current.id || !ok) return;
+          if (this.disposed || this.selected() !== current.id) return;
+          if (!ok) {
+            if (this.reconnectingRoom === current.id) this.reconnectingRoom = "";
+            this.connection?.select("");
+            return;
+          }
           this.connection?.select(current.id, this.room()?.e2eKeyId);
           if (!this.cachedOffline()) void this.load();
         });
+      }
+      if (this.pendingOfflineOnline) {
+        this.pendingOfflineOnline = false;
+        const active = this.room();
+        if (active && !this.deferredHistory) {
+          if (active.section !== "direct" && !this.cachedOffline()) void this.loadRoomRoles(active.id);
+          if (!active.encrypted) {
+            this.connection?.select(active.id);
+          } else if (!awaitingE2E) {
+            if (this.e2e.isReady()) {
+              awaitingE2E = true;
+              void this.ensureRoomE2EKey(active).then((ok) => {
+                if (this.disposed || this.selected() !== active.id) return;
+                if (ok) {
+                  this.connection?.select(active.id, this.room()?.e2eKeyId);
+                  if (!this.cachedOffline()) void this.load();
+                } else {
+                  if (this.reconnectingRoom === active.id) this.reconnectingRoom = "";
+                  this.connection?.select("");
+                }
+              });
+            } else {
+              this.connection?.select("");
+              void this.syncE2EState();
+            }
+          }
+        }
+      }
+      if (this.pendingReconnectSync) {
+        this.pendingReconnectSync = false;
+        if (!awaitingE2E) {
+          if (this.reconnectingRoom && this.reconnectingRoom === this.selected()) void this.load();
+          else this.reconnectingRoom = "";
+        }
+      }
+      if (this.pendingOutboxFlush) {
+        this.pendingOutboxFlush = false;
+        const prep = this.reconnectPrep ?? Promise.resolve();
+        void prep.then(() => this.flushOutboxOnReconnect());
       }
       this.scheduleCacheSave();
       return true;
     } catch (e) {
       if (request === this.roomRequest && !this.disposed) {
+        this.reconnectingRoom = "";
         const failure = reason(e);
         this.error.set(failure);
         logEvent("warn", "network", "Room refresh failed: " + failure.key, this.client.base);
@@ -2460,7 +2558,12 @@ export class Workspace {
             (!filter.query || m.text.toLowerCase().includes(filter.query.toLowerCase())) &&
             (!filter.author || m.username === filter.author.replace(/^@/, "")) &&
             (!filter.date || new Date(m.time).toISOString().slice(0, 10) === filter.date) &&
-            (!filter.filename || JSON.stringify(m.files ?? []).includes(filter.filename)) &&
+            (!filter.filename ||
+              [
+                m.attachment ?? "",
+                ...(m.files ?? []).map((f) => f.title),
+                ...(m.images ?? []).map((i) => i.title),
+              ].some((name) => name.toLowerCase().includes(filter.filename!.toLowerCase()))) &&
             (!filter.kind ||
               (filter.kind === "pinned"
                 ? m.pinned
@@ -2503,7 +2606,10 @@ export class Workspace {
       return this.loadLocal(room.id, older);
     if (!room || this.disposed || this.deferredHistory || this.status() === "expired" || this.cachedOffline())
       return;
-    if (room.encrypted && !this.roomE2EReady(room)) return;
+    if (room.encrypted && !this.roomE2EReady(room)) {
+      if (this.reconnectingRoom === room.id) this.reconnectingRoom = "";
+      return;
+    }
     const cursor = older ? this.previous() : "";
     if (older && (!cursor || this.loading())) return;
     const generation = ++this.generation;
@@ -2572,7 +2678,10 @@ export class Workspace {
         this.scheduleCacheSave();
       });
     } catch (e) {
-      if (generation === this.generation) this.error.set(reason(e));
+      if (generation === this.generation) {
+        if (this.reconnectingRoom === room.id) this.reconnectingRoom = "";
+        this.error.set(reason(e));
+      }
     } finally {
       if (generation === this.generation) this.loading.set(false);
     }
@@ -2638,7 +2747,7 @@ export class Workspace {
 
   async findReadingAnchor(position: ReadingPosition) {
     const room = this.room();
-    if (!room) return;
+    if (!room || (room.encrypted && !this.roomE2EReady(room))) return;
     const target = this.loadMessageContext(position.messageId);
     const request = this.jumpRequest;
     if (await target) return position.messageId;
@@ -2646,15 +2755,16 @@ export class Workspace {
       !this.disposed &&
       this.status() !== "expired" &&
       this.selected() === room.id &&
-      request === this.jumpRequest;
+      request === this.jumpRequest &&
+      (!room.encrypted || this.roomE2EReady(this.room()));
     if (!isCurrent()) return;
     const first = this.items()[0];
     // A deleted anchor may be older than the current page. Find the messages just before it.
-    if (position.time > 0 && (!first || first.time > position.time)) {
+    if (!this.cachedOffline() && position.time > 0 && (!first || first.time > position.time)) {
       const around = await this.client
         .history(room.id, String(Math.floor(position.time) + 1))
         .catch(() => null);
-      if (!isCurrent()) return;
+      if (!isCurrent() || this.cachedOffline()) return;
       if (around?.messages.length) {
         const nearby = room.encrypted ? await this.decryptBatch(room.id, around.messages) : around.messages;
         if (!isCurrent()) return;
@@ -2724,7 +2834,7 @@ export class Workspace {
     if (!this.rooms().some((room) => room.id === rid) && this.groups().some((g) => g.roomIds.includes(rid)))
       this.setGroups(this.groups().map((g) => ({ ...g, roomIds: g.roomIds.filter((id) => id !== rid) })));
     this.roomRolesCache.delete(rid);
-    this.roomRolesLoaded.delete(rid);
+    this.bumpRoomRoles(rid);
     this.uploadControllers.get(rid)?.abort();
     if (this.outbox().some((message) => message.rid === rid)) {
       this.outbox.update((list) => list.filter((message) => message.rid !== rid));
@@ -2759,6 +2869,8 @@ export class Workspace {
     for (const timer of this.threadTypingTimers.values()) clearTimeout(timer);
     this.threadTypingTimers.clear();
     clearTimeout(this.threadTypingStop);
+    this.lastThreadTypingAt = 0;
+    this.lastThreadTypingId = "";
     this.threadTyping.set([]);
   }
 
@@ -2878,10 +2990,13 @@ export class Workspace {
         ...(settings.readOnly !== undefined ? { readonly: settings.readOnly } : {}),
         ...(settings.encrypted !== undefined ? { encrypted: settings.encrypted } : {}),
       });
-      if (encryptionChanged && room.id === this.selected()) {
-        this.closeThread();
-        this.select("");
-        this.select(room.id);
+      if (encryptionChanged) {
+        this.purgeRoomLocalState(room.id);
+        if (room.id === this.selected()) {
+          this.closeThread();
+          this.select("");
+          this.select(room.id);
+        }
       }
       void this.refreshRooms();
     }
@@ -2936,9 +3051,12 @@ export class Workspace {
     if (!sourceRoom || !message.username || this.disposed) return "";
     const link = quoteLink(this.client.base, sourceRoom, message.id);
     const dmId = await this.openDirectWith(message.username);
-    if (!dmId || this.disposed) return "";
+    if (!dmId || this.disposed || this.selected() !== dmId) return "";
+    if (this.editing()) this.cancelEdit();
     const prefill = `[ ](${link}) `;
     this.replaceDraft(messageDocument(prefill));
+    this.cursors.delete(dmId);
+    this.scheduleDraftSave();
     return dmId;
   }
 
@@ -2993,9 +3111,15 @@ export class Workspace {
   }
 
   editQueued(item: QueuedMessage) {
+    if (this.disposed || this.status() === "expired" || this.sending()) return;
+    const live = this.outbox().find((q) => q.id === item.id);
+    if (!live || live.status === "sending") return;
     this.cancelQueued(item.id);
     if (item.rid === this.selected()) {
+      if (this.editing()) this.cancelEdit();
       this.replaceDraft(messageDocument(item.text));
+      this.cursors.delete(item.rid);
+      this.scheduleDraftSave();
     }
   }
 
@@ -3307,7 +3431,12 @@ export class Workspace {
       const list = await this.client.threadsList(rid, 30, offset);
       if (!this.disposed && request === this.threadListRequest && this.selected() === rid) {
         const visible = list.filter((m) => m.rid === rid && !this.removed.has(m.id));
-        this.threadList.set(more ? [...this.threadList(), ...visible] : visible);
+        if (more) {
+          const seen = new Set(this.threadList().map((m) => m.id));
+          this.threadList.set([...this.threadList(), ...visible.filter((m) => !seen.has(m.id))]);
+        } else {
+          this.threadList.set(visible);
+        }
         void this.loadThreadParticipants(visible, request);
         this.threadListHasMore.set(list.length >= 30);
       }
@@ -3326,6 +3455,7 @@ export class Workspace {
       return;
     const request = ++this.threadRequest;
     this.threadOffset = 0;
+    if (this.activeThread()?.id !== root.id) this.clearThreadTyping();
     if (this.threadSelection?.id !== root.id) this.threadSelection = undefined;
     batch(() => {
       this.activeThread.set(root);
@@ -3678,6 +3808,31 @@ export class Workspace {
     this.scheduleCacheSave();
   }
 
+  private updateMessage(rid: string, id: string, update: (current: Message) => Message) {
+    if (rid !== this.selected() || this.removed.has(id)) return;
+    let changed = false;
+    this.items.update((list) =>
+      list.map((m) => {
+        if (m.id !== id) return m;
+        changed = true;
+        return update(m);
+      }),
+    );
+    this.threadItems.update((list) =>
+      list.map((m) => {
+        if (m.id !== id) return m;
+        changed = true;
+        return update(m);
+      }),
+    );
+    const root = this.activeThread();
+    if (root?.id === id) {
+      changed = true;
+      this.activeThread.set(update(root));
+    }
+    if (changed) this.scheduleCacheSave();
+  }
+
   private currentRoot(root: Message) {
     return (
       (this.activeThread()?.id === root.id ? this.activeThread() : undefined) ??
@@ -3751,6 +3906,8 @@ export class Workspace {
     if (
       this.disposed ||
       this.status() === "expired" ||
+      this.accessChanging() ||
+      message.rid !== this.selected() ||
       this.room()?.encrypted ||
       message.placeholder ||
       (message.systemType && message.systemType !== "e2e")
@@ -3759,13 +3916,19 @@ export class Workspace {
     const username = this.me.profile.username;
     if (!username) return;
     const { next, shouldReact } = toggleReactionMap(message.reactions, emoji, username, this.me.name);
-    const optimistic: Message = { ...message, reactions: next };
-    this.patchMessageLocal(optimistic);
+    this.updateMessage(message.rid, message.id, (cur) => ({ ...cur, reactions: next }));
     try {
       await this.client.react(message.id, emoji, shouldReact);
     } catch (e) {
       if (!this.disposed) {
-        this.patchMessageLocal(message);
+        this.updateMessage(message.rid, message.id, (cur) => {
+          const reactedNow = cur.reactions?.[emoji]?.usernames.includes(username) ?? false;
+          if (reactedNow !== shouldReact) return cur;
+          return {
+            ...cur,
+            reactions: toggleReactionMap(cur.reactions, emoji, username, this.me.name).next,
+          };
+        });
         this.error.set(reason(e));
       }
     }
@@ -3803,17 +3966,30 @@ export class Workspace {
       .map((r) => Workspace.formatRole(r));
   }
 
-  async refreshMembership(rid: string) {
+  private bumpRoomRoles(rid: string) {
     this.roomRolesLoaded.delete(rid);
+    this.roomRolesVersion.set(rid, (this.roomRolesVersion.get(rid) ?? 0) + 1);
+  }
+
+  async refreshMembership(rid: string) {
+    this.bumpRoomRoles(rid);
     await Promise.all([this.loadRoomRoles(rid), this.refreshRooms(), this.refreshPermissions()]);
   }
 
   private async loadRoomRoles(rid: string) {
     if (!rid || this.disposed || this.status() === "expired" || this.roomRolesLoaded.has(rid)) return;
+    const version = (this.roomRolesVersion.get(rid) ?? 0) + 1;
+    this.roomRolesVersion.set(rid, version);
     this.roomRolesLoaded.add(rid);
     try {
       const entries = await this.client.roomRoles(rid);
-      if (this.disposed) return;
+      if (
+        this.disposed ||
+        this.status() === "expired" ||
+        this.roomRolesVersion.get(rid) !== version ||
+        !this.rooms().some((r) => r.id === rid)
+      )
+        return;
       const map: Record<string, string[]> = {};
       for (const entry of entries) {
         if (entry.username && entry.name && entry.name !== entry.username) {
@@ -3957,11 +4133,11 @@ export class Workspace {
     try {
       await this.client.pin(message.id, nextPinned);
       if (this.disposed) return false;
-      this.patchMessageLocal({
-        ...message,
+      this.updateMessage(message.rid, message.id, (cur) => ({
+        ...cur,
         pinned: nextPinned,
         pinnedBy: nextPinned ? this.me.profile.username : undefined,
-      });
+      }));
       return true;
     } catch (e) {
       if (!this.disposed) this.error.set(reason(e));
@@ -3975,12 +4151,14 @@ export class Workspace {
     try {
       await this.client.star(message.id, !starred);
       if (this.disposed) return false;
-      const ids = starred
-        ? (message.starredIds ?? []).filter((id) => id !== this.me.id)
-        : [...new Set([...(message.starredIds ?? []), this.me.id])];
-      this.patchMessageLocal({
-        ...message,
-        starredIds: ids.length ? ids : undefined,
+      this.updateMessage(message.rid, message.id, (cur) => {
+        const ids = starred
+          ? (cur.starredIds ?? []).filter((id) => id !== this.me.id)
+          : [...new Set([...(cur.starredIds ?? []), this.me.id])];
+        return {
+          ...cur,
+          starredIds: ids.length ? ids : undefined,
+        };
       });
       return true;
     } catch (e) {
@@ -4311,6 +4489,7 @@ export class Workspace {
     this.reactionNamesPending.clear();
     this.roomRolesCache.clear();
     this.roomRolesLoaded.clear();
+    this.roomRolesVersion.clear();
     for (const item of this.uploadControllers.values()) item.abort();
     this.uploadControllers.clear();
     clearTimeout(this.statusExpiryTimer);

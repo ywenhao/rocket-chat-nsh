@@ -196,7 +196,7 @@ function portal(){
   const [reply,fds]=bus.call_with_unix_fd_list_sync(name,path,iface,"OpenPipeWireRemote",new GLib.Variant("(oa{sv})",[session,{}]),null,0,6000,null,null);
   const fd=fds.get(reply.deepUnpack()[0]);
   preview("pipewiresrc fd="+fd+" path="+streams[0][0]);
- }finally{bus.call_sync(name,session,"org.freedesktop.portal.Session","Close",null,null,0,1500,null)}
+ }finally{try{bus.call_sync(name,session,"org.freedesktop.portal.Session","Close",null,null,0,1500,null)}catch(e){}}
 }
 if(!ARGV.length){try{portal()}catch(e){if(e.message!=="cancelled")throw e;print("cancelled")}}
 else if(ARGV.length===1&&/^[1-9][0-9]*$/.test(ARGV[0]))preview("ximagesrc use-damage=false show-pointer=false xid="+ARGV[0]);

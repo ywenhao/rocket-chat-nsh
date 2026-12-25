@@ -50,6 +50,9 @@ export interface Room {
   hideUnreadStatus?: boolean;
   hideMentionStatus?: boolean;
   muted?: boolean;
+  mutedUsers?: string[];
+  ignoredUsers?: string[];
+  blocked?: boolean;
   desktopNotifications?: string;
   mobilePushNotifications?: string;
   emailNotifications?: string;
@@ -404,7 +407,7 @@ export interface Message {
   urls?: MessageUrlPreview[];
   richAttachments?: MessageRichAttachment[];
   username?: string;
-  mentions?: { username: string; name: string; teamId?: string }[];
+  mentions?: { username: string; name?: string; teamId?: string }[];
   tmid?: string;
   tshow?: boolean;
   tlm?: number;
@@ -697,6 +700,7 @@ interface ServerRoom {
   onHold?: boolean;
   servedBy?: { username?: string; name?: string };
   departmentId?: string;
+  muted?: string[];
 }
 interface Subscription extends Partial<ServerRoom> {
   rid: string;
@@ -716,6 +720,8 @@ interface Subscription extends Partial<ServerRoom> {
   hideUnreadStatus?: boolean;
   hideMentionStatus?: boolean;
   disableNotifications?: boolean;
+  ignored?: string[];
+  blocker?: boolean;
   desktopNotifications?: string;
   mobilePushNotifications?: string;
   emailNotifications?: string;
@@ -824,6 +830,13 @@ export function roomIndex(rooms: ServerRoom[], subs: Subscription[], myUid?: str
       hideUnreadStatus: !!sub.hideUnreadStatus,
       hideMentionStatus: !!sub.hideMentionStatus,
       muted: !!sub.disableNotifications,
+      mutedUsers: Array.isArray(room.muted)
+        ? room.muted.filter((u): u is string => typeof u === "string" && !!u)
+        : undefined,
+      ignoredUsers: Array.isArray(sub.ignored)
+        ? sub.ignored.filter((u): u is string => typeof u === "string" && !!u)
+        : undefined,
+      blocked: sub.blocker === true ? true : undefined,
       desktopNotifications: sub.desktopNotifications || "default",
       mobilePushNotifications: sub.mobilePushNotifications || "default",
       emailNotifications: sub.emailNotifications || "default",
@@ -1028,12 +1041,13 @@ export function decodeUserMentions(raw: unknown): Message["mentions"] {
         mentions.push({ username: item.name, name: item.name, teamId });
       continue;
     }
-    if (typeof item?.username !== "string" || typeof item.name !== "string") {
+    if (typeof item?.username !== "string") {
       continue;
     }
     const username = item.username.trim();
-    const name = item.name.trim();
-    if (username && name && name !== username) mentions.push({ username, name });
+    const name = typeof item.name === "string" ? item.name.trim() : "";
+    if (!username) continue;
+    mentions.push(name && name !== username ? { username, name } : { username });
   }
   return mentions.length ? mentions : undefined;
 }
@@ -1205,10 +1219,10 @@ export function workspaceURL(input: string) {
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     throw new RequestError(0, "error.https");
   }
-  if (!url.hostname || url.username || url.password || url.search || url.hash) {
+  if (!url.hostname || url.username || url.password || url.search || url.hash || /[?#]/.test(value)) {
     throw new RequestError(0, "error.unsafeAddress");
   }
-  return url.href.replace(/\/+$/, "");
+  return (url.origin + url.pathname).replace(/\/+$/, "");
 }
 
 export function inviteLink(raw: string) {
@@ -1217,10 +1231,17 @@ export function inviteLink(raw: string) {
     if (url.username || url.password || url.hash) return null;
     let base = "",
       token = "";
-    if (
-      (url.origin === "https://go.rocket.chat" && url.pathname === "/invite") ||
-      (url.protocol === "rocketchat:" && url.hostname === "invite")
-    ) {
+    const isGoInvite =
+      url.protocol === "https:" &&
+      url.hostname.toLowerCase() === "go.rocket.chat" &&
+      !url.port &&
+      /^\/invite\/?$/i.test(url.pathname);
+    const isSchemeInvite =
+      url.protocol === "rocketchat:" &&
+      !url.port &&
+      ((/^invite$/i.test(url.hostname) && (url.pathname === "" || url.pathname === "/")) ||
+        (!url.hostname && /^\/+invite\/?$/i.test(url.pathname)));
+    if (isGoInvite || isSchemeInvite) {
       const host = url.searchParams.get("host") || "";
       const path = url.searchParams.get("path") || "";
       const parts = /^(.*?)(?:^|\/)invite\/([a-zA-Z0-9_-]{1,256})$/.exec(path);
@@ -1231,12 +1252,29 @@ export function inviteLink(raw: string) {
         url.searchParams.getAll("path").length !== 1
       )
         return null;
+      const prefix = parts[1];
+      if (
+        prefix &&
+        (/[?#\\]/.test(prefix) ||
+          prefix
+            .replace(/^\/+|\/+$/g, "")
+            .split("/")
+            .some((seg) => !seg || seg === "." || seg === ".."))
+      )
+        return null;
       const site = workspaceURL(
         !host.includes("://") && url.searchParams.get("secure") === "no" ? "http://" + host : host,
       );
-      base = parts[1] ? workspaceURL(site + "/" + parts[1].replace(/^\//, "")) : site;
+      const siteUrl = new URL(site);
+      const sitePath = siteUrl.pathname.replace(/\/+$/, "");
+      const cleanPrefix = prefix ? "/" + prefix.replace(/^\/+|\/+$/g, "") : "";
+      if (!cleanPrefix || cleanPrefix === sitePath) base = site;
+      else if (sitePath && cleanPrefix.startsWith(sitePath + "/"))
+        base = workspaceURL(siteUrl.origin + cleanPrefix);
+      else base = workspaceURL(site + cleanPrefix);
       token = parts[2];
     } else {
+      if (url.hostname.toLowerCase() === "go.rocket.chat") return null;
       const match = /^(.*)\/invite\/([a-zA-Z0-9_-]{1,256})$/.exec(url.pathname);
       if (!match || url.search || !["http:", "https:"].includes(url.protocol)) return null;
       base = workspaceURL(url.origin + match[1]);
@@ -1399,7 +1437,7 @@ export class Client {
   ): Promise<T> {
     // Privileged reads outside ManagementApi also belong to this grant snapshot.
     if (
-      /^(?:v1\/(?:statistics|users\.list|rooms\.(?:adminRooms|bannedUsers)|settings|moderation\.[^?]+|invites\.list|livechat\/[^?]+|canned-responses|audit\.[^?]+))(?:\?|$)/.test(
+      /^(?:v1\/(?:statistics|users\.list|rooms\.(?:adminRooms|bannedUsers)|settings(?:\/[^?]+)?|moderation\.[^?]+|listInvites|livechat\/[^?]+|canned-responses|audit\.[^?]+))(?:\?|$)/.test(
         path,
       ) &&
       !data
@@ -1494,6 +1532,7 @@ export class Client {
       // No authentication headers, cookies or automatic redirects on discovery.
       response = await fetch(url, {
         redirect: "manual",
+        credentials: "omit",
         signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(15000)]),
       });
     } catch {
@@ -1501,9 +1540,15 @@ export class Client {
       throw new RequestError(0, "error.network");
     }
     if ([301, 302, 303, 307, 308].includes(response.status)) {
+      await response.body?.cancel();
       const location = response.headers.get("location");
       if (!location) throw new RequestError(0, "error.unsafeAddress");
-      const target = new URL(location, url);
+      let target: URL;
+      try {
+        target = new URL(location, url);
+      } catch {
+        throw new RequestError(0, "error.unsafeAddress");
+      }
       if (
         (this.base.startsWith("https:") && target.protocol !== "https:") ||
         !/\/api\/info\/?$/.test(target.pathname)
@@ -1575,7 +1620,13 @@ export class Client {
     const request = parseAuthorization(input, this.base);
     if (!request || !this.uid || !this.token) throw new RequestError(400, "error.forbidden");
     const { oauthApp: app } = await this.request<{
-      oauthApp?: { _id: string; clientId: string; name: string; active: boolean; redirectUri: string };
+      oauthApp?: {
+        _id: string;
+        clientId: string;
+        name: string;
+        active: boolean;
+        redirectUri: string | string[];
+      };
     }>(
       "v1/oauth-apps.get?clientId=" + encodeURIComponent(request.clientId),
       undefined,
@@ -1584,13 +1635,17 @@ export class Client {
       undefined,
       signal,
     );
+    const allowedRedirects = Array.isArray(app?.redirectUri)
+      ? app.redirectUri.filter((u): u is string => typeof u === "string").map((u) => u.trim())
+      : typeof app?.redirectUri === "string"
+        ? app.redirectUri.split(/[\n,]/).map((u) => u.trim())
+        : [];
     if (
       !app?.active ||
       !app.name?.trim() ||
       !app._id ||
       app.clientId !== request.clientId ||
-      typeof app.redirectUri !== "string" ||
-      !app.redirectUri.split(",").includes(request.redirect)
+      !allowedRedirects.includes(request.redirect)
     )
       throw new RequestError(403, "error.forbidden");
     return { ...request, id: app._id, name: app.name, account: this.uid };
@@ -1738,9 +1793,10 @@ export class Client {
       ...messageNumberSettings,
       ...mediaSettings,
     ];
-    const { settings } = await this.request<{ settings: { _id: string; value: unknown }[] }>(
+    const { settings: rawSettings } = await this.request<{ settings?: { _id: string; value: unknown }[] }>(
       "v1/settings.public?_id=" + ids.join(",") + "&count=" + ids.length,
     );
+    const settings = Array.isArray(rawSettings) ? rawSettings : [];
     const result: AccountPolicy = {};
     const features = settings.find((item) => item._id === previewDefaults);
     if (features) result.featureDefaults = parseFeatures(features.value);
@@ -1782,9 +1838,10 @@ export class Client {
   }
 
   async workspacePermissions(): Promise<WorkspacePermissions> {
-    const { update } = await this.request<{ update: { _id: string; roles: string[] }[] }>(
+    const { update: rawUpdate } = await this.request<{ update?: { _id: string; roles: string[] }[] }>(
       "v1/permissions.listAll",
     );
+    const update = Array.isArray(rawUpdate) ? rawUpdate : [];
     const optionalRoles = (id: string) => {
       const found = update.find((item) => item._id === id);
       return found && Array.isArray(found.roles) ? found.roles : undefined;
@@ -1808,13 +1865,14 @@ export class Client {
 
   async mentionTeams(name: string) {
     if (!name.trim()) return [];
-    const { teams } = await this.request<{ teams: { _id: string; name: string }[] }>(
+    const { teams } = await this.request<{ teams?: { _id: string; name: string }[] }>(
       "v1/teams.autocomplete?name=" + encodeURIComponent(name.trim()),
     );
+    if (!Array.isArray(teams)) return [];
     return teams
       .filter(
         (t) =>
-          t._id &&
+          t?._id &&
           typeof t.name === "string" &&
           /^[\p{L}\p{M}\p{N}_.-]+$/u.test(t.name) &&
           !/^(all|here)$/i.test(t.name),
@@ -1824,10 +1882,11 @@ export class Client {
 
   async exportRecipients(term: string) {
     const selector = encodeURIComponent(JSON.stringify({ term }));
-    const { items } = await this.request<{ items: { username: string; name?: string }[] }>(
+    const { items } = await this.request<{ items?: { username: string; name?: string }[] }>(
       "v1/users.autocomplete?selector=" + selector,
     );
-    return items.filter((u) => typeof u.username === "string" && u.username).slice(0, 6);
+    if (!Array.isArray(items)) return [];
+    return items.filter((u) => typeof u?.username === "string" && u.username).slice(0, 6);
   }
 
   async directoryChannels(text: string): Promise<DirectoryRoom[]> {
@@ -1909,9 +1968,10 @@ export class Client {
     return result.room.rid;
   }
   async pendingInvitations() {
-    const { update } = await this.request<{ update: Subscription[] }>("v1/subscriptions.get");
+    const { update } = await this.request<{ update?: Subscription[] }>("v1/subscriptions.get");
+    if (!Array.isArray(update)) return [];
     return update
-      .filter((s) => s.status === "INVITED" && !!s.inviter && s.rid)
+      .filter((s) => s?.status === "INVITED" && !!s.inviter && s.rid)
       .map((s) => ({ rid: s.rid, name: s.fname || s.name || s.rid, inviter: s.inviter?.username }));
   }
   respondToInvitation(roomId: string, accept: boolean) {
@@ -2081,19 +2141,22 @@ export class Client {
       members?: { _id: string; username?: string; name?: string; status?: string; statusText?: string }[];
       total?: number;
     }>(endpoint + "?" + params.toString());
-    const members: RoomMember[] = Array.isArray(res.members)
-      ? res.members
-          .filter((m) => typeof m?._id === "string" && typeof m?.username === "string" && !!m.username)
-          .map((m) => ({
-            id: m._id,
-            username: m.username!,
-            name: m.name || m.username!,
-            status: presences.find((p) => p === m.status) ?? "offline",
-            statusText: m.statusText ?? "",
-          }))
-      : [];
+    const rawMembers = Array.isArray(res.members) ? res.members : [];
+    const members: RoomMember[] = rawMembers
+      .filter((m) => typeof m?._id === "string" && typeof m?.username === "string" && !!m.username)
+      .map((m) => ({
+        id: m._id,
+        username: m.username!,
+        name: m.name || m.username!,
+        status: presences.find((p) => p === m.status) ?? "offline",
+        statusText: m.statusText ?? "",
+      }));
     const total = typeof res.total === "number" ? res.total : offset + members.length;
-    return { members, total, hasMore: offset + members.length < total && members.length >= count };
+    const hasMore =
+      typeof res.total === "number"
+        ? rawMembers.length > 0 && offset + rawMembers.length < res.total
+        : members.length >= count;
+    return { members, total, hasMore };
   }
 
   async userInfo(username: string, byId = false): Promise<UserProfileInfo> {
@@ -2315,6 +2378,7 @@ export class Client {
       const original = target === initial;
       const response = await fetch(target, {
         redirect: "manual",
+        ...(original ? {} : { credentials: "omit" as const }),
         headers: original ? this.mediaHeaders() : {},
         signal: cancel,
       });
@@ -2331,7 +2395,12 @@ export class Client {
       await response.body?.cancel();
       const location = response.headers.get("location");
       if (!location) break;
-      const next = new URL(location, target);
+      let next: URL;
+      try {
+        next = new URL(location, target);
+      } catch {
+        break;
+      }
       if (
         next.protocol !== "https:" ||
         next.username ||
@@ -2359,6 +2428,7 @@ export class Client {
       return "";
     const response = await fetch(url.href, {
       redirect: "error",
+      credentials: "omit",
       signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(8000)]),
     });
     return readImage(response, 256 * 1024);
@@ -2386,13 +2456,19 @@ export class Client {
     if (!url || !this.token) throw new RequestError(0, "error.forbidden");
     const cancel = AbortSignal.any([this.abort.signal, signal]);
     let target = url;
-    const response = await this.attachmentResponse(
-      url,
-      AbortSignal.any([cancel, AbortSignal.timeout(60000)]),
-      (value) => {
-        target = value;
-      },
-    );
+    let response: Response;
+    try {
+      response = await this.attachmentResponse(
+        url,
+        AbortSignal.any([cancel, AbortSignal.timeout(60000)]),
+        (value) => {
+          target = value;
+        },
+      );
+    } catch (error) {
+      if (error instanceof RequestError) throw error;
+      throw new RequestError(0, "error.network");
+    }
     if (!response.ok) {
       await response.body?.cancel();
       throw new RequestError(response.status, response.status === 403 ? "error.forbidden" : "error.http");
@@ -2438,28 +2514,34 @@ export class Client {
       if (error instanceof RequestError) throw error;
       throw new RequestError(0, "error.network");
     }
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new RequestError(response.status, response.status === 403 ? "error.forbidden" : "error.http");
+    }
     try {
       return await readBinary(response, Math.min(limit, maxDownloadBytes), progress);
     } catch (error) {
       if (error instanceof Error && error.message === "TOO_LARGE") {
         throw new RequestError(0, limit < maxDownloadBytes ? "error.previewLimit" : "error.downloadSize");
       }
-      throw new RequestError(response.status, response.status === 403 ? "error.forbidden" : "error.http");
+      throw new RequestError(0, "error.network");
     }
   }
 
   async rooms(onRestricted?: (status: Map<string, JoinState>) => void) {
     const [rooms, subs] = await Promise.all([
-      this.request<{ update: ServerRoom[] }>("v1/rooms.get"),
-      this.request<{ update: Subscription[] }>("v1/subscriptions.get"),
+      this.request<{ update?: ServerRoom[] }>("v1/rooms.get"),
+      this.request<{ update?: Subscription[] }>("v1/subscriptions.get"),
     ]);
+    const roomList = Array.isArray(rooms.update) ? rooms.update : [];
+    const subList = Array.isArray(subs.update) ? subs.update : [];
     const restricted = new Map<string, JoinState>();
-    for (const s of subs.update) {
-      const state = joinState(s.status);
+    for (const s of subList) {
+      const state = joinState(s?.status);
       if (state) restricted.set(s.rid, state);
     }
     onRestricted?.(restricted);
-    return roomIndex(rooms.update, subs.update, this.uid);
+    return roomIndex(roomList, subList, this.uid);
   }
 
   async history(
@@ -2488,12 +2570,13 @@ export class Client {
           checkpoint = Math.max(0, serverTime - Math.max(0, Date.now() - started));
       },
     );
+    const rawMessages = Array.isArray(result.messages) ? result.messages : [];
     if (!checkpoint) {
-      for (const m of result.messages) {
+      for (const m of rawMessages) {
         if (m.rid === rid) checkpoint = Math.max(checkpoint, timestamp(m._updatedAt ?? m.ts));
       }
     }
-    const messages = result.messages.filter((m) => !m.tmid || m.tshow).map(decodeMessage);
+    const messages = rawMessages.filter((m) => !m.tmid || m.tshow).map(decodeMessage);
     const cursor = result.cursor?.previous ? String(result.cursor.previous) : "";
     if (overlap && cursor === String(previous)) {
       // An entire page can share a timestamp. Advance with the server cursor
@@ -2588,15 +2671,12 @@ export class Client {
     const path = tmid ? "v1/chat.getThreadMessages?" : "v1/rooms.history?";
     for (let page = 0; page < 10; page++) {
       if (signal?.aborted) break;
-      const recent = await this.request<{ messages: WireMessage[]; total?: number }>(
-        path + params.toString(),
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        signal,
-      ).catch(() => null);
-      if (!recent?.messages?.length) break;
+      const recent = await this.request<{
+        messages?: WireMessage[];
+        total?: number;
+        cursor?: { previous?: string };
+      }>(path + params.toString(), undefined, undefined, undefined, undefined, signal).catch(() => null);
+      if (!Array.isArray(recent?.messages) || !recent.messages.length) break;
       const posted = recent.messages.find(
         (m) => m._id && m.rid === rid && m.tmid === tmid && m.u?._id === this.uid && m.file?._id === fileId,
       );
@@ -2604,16 +2684,18 @@ export class Client {
         this.pendingFiles.delete(file);
         return decodeMessage(posted);
       }
-      if (recent.messages.length < 50) break;
       if (tmid) {
+        if (recent.messages.length < 50) break;
         const offset = (page + 1) * 50;
         if (recent.total !== undefined && offset >= recent.total) break;
         params.set("offset", String(offset));
       } else {
+        const nextCursor = recent.cursor?.previous ? String(recent.cursor.previous) : "";
+        if (!nextCursor && recent.messages.length < 50) break;
         const oldest = Math.min(...recent.messages.map((m) => timestamp(m.ts)));
-        if (!Number.isFinite(oldest) || oldest <= 0) break;
-        params.set("latest", new Date(oldest).toISOString());
-        params.set("inclusive", "false");
+        const prev = nextCursor || (Number.isFinite(oldest) && oldest > 0 ? String(oldest) : "");
+        if (!prev || prev === params.get("previous")) break;
+        params.set("previous", prev);
       }
     }
     throw new RequestError(0, "error.uploadUnconfirmed");
@@ -2755,11 +2837,12 @@ export class Client {
   }
 
   async edit(roomId: string, msgId: string, text: string) {
-    const { message } = await this.request<{ message: WireMessage }>("v1/chat.update", {
+    const { message } = await this.request<{ message?: WireMessage }>("v1/chat.update", {
       roomId,
       msgId,
       text,
     });
+    if (!message?._id) throw new RequestError(0, "error.invalidResponse");
     return decodeMessage(message);
   }
   remove(roomId: string, msgId: string) {
@@ -3381,28 +3464,30 @@ export class Client {
       }[];
       total?: number;
     }>(endpoint + "?" + params.toString());
-    const files: RoomFileItem[] = Array.isArray(res.files)
-      ? res.files
-          .filter((f) => typeof f?._id === "string")
-          .map((f) => {
-            const safeName = f.name || "file";
-            const canonical = `/file-upload/${encodeURIComponent(f._id)}/${encodeURIComponent(safeName)}`;
-            const safeUrl = f.url && imageURL(this.base, f.url) ? f.url : canonical;
-            return {
-              id: f._id,
-              name: safeName,
-              type: f.type || "",
-              typeGroup: f.typeGroup || "other",
-              size: typeof f.size === "number" ? f.size : 0,
-              url: safeUrl,
-              uploadedAt: f.uploadedAt ? timestamp(f.uploadedAt) : 0,
-              username: f.user?.username,
-              description: f.description,
-            };
-          })
-      : [];
-    const total = typeof res.total === "number" ? res.total : offset + files.length;
-    return { files, hasMore: offset + files.length < total && files.length >= count };
+    const rawFiles = Array.isArray(res.files) ? res.files : [];
+    const files: RoomFileItem[] = rawFiles
+      .filter((f) => typeof f?._id === "string")
+      .map((f) => {
+        const safeName = f.name || "file";
+        const canonical = `/file-upload/${encodeURIComponent(f._id)}/${encodeURIComponent(safeName)}`;
+        const safeUrl = f.url && imageURL(this.base, f.url) ? f.url : canonical;
+        return {
+          id: f._id,
+          name: safeName,
+          type: f.type || "",
+          typeGroup: f.typeGroup || "other",
+          size: typeof f.size === "number" ? f.size : 0,
+          url: safeUrl,
+          uploadedAt: f.uploadedAt ? timestamp(f.uploadedAt) : 0,
+          username: f.user?.username,
+          description: f.description,
+        };
+      });
+    const hasMore =
+      typeof res.total === "number"
+        ? rawFiles.length > 0 && offset + rawFiles.length < res.total
+        : files.length >= count;
+    return { files, hasMore };
   }
 
   async mentionedMessages(roomId: string, offset = 0, count = 25) {
@@ -3410,9 +3495,13 @@ export class Client {
     const res = await this.request<{ messages?: WireMessage[]; total?: number }>(
       "v1/chat.getMentionedMessages?" + params.toString(),
     );
-    const messages = Array.isArray(res.messages) ? res.messages.map(decodeMessage) : [];
-    const total = typeof res.total === "number" ? res.total : offset + messages.length;
-    return { messages, hasMore: offset + messages.length < total && messages.length >= count };
+    const rawMessages = Array.isArray(res.messages) ? res.messages : [];
+    const messages = rawMessages.map(decodeMessage);
+    const hasMore =
+      typeof res.total === "number"
+        ? rawMessages.length > 0 && offset + rawMessages.length < res.total
+        : messages.length >= count;
+    return { messages, hasMore };
   }
 
   async directory(type: "users" | "channels" | "teams", text = "", offset = 0, count = 25) {
@@ -3431,21 +3520,23 @@ export class Client {
       }[];
       total?: number;
     }>("v1/directory?" + params.toString());
-    const items: DirectoryItem[] = Array.isArray(res.result)
-      ? res.result
-          .filter((r) => typeof r?._id === "string")
-          .map((r) => ({
-            id: r._id,
-            name: r.fname || r.name || r.username || r._id,
-            username: r.username,
-            topic: r.topic || "",
-            usersCount: typeof r.usersCount === "number" ? r.usersCount : undefined,
-            private: r.t === "p",
-            type,
-          }))
-      : [];
-    const total = typeof res.total === "number" ? res.total : offset + items.length;
-    return { items, hasMore: offset + items.length < total && items.length >= count };
+    const rawResult = Array.isArray(res.result) ? res.result : [];
+    const items: DirectoryItem[] = rawResult
+      .filter((r) => typeof r?._id === "string")
+      .map((r) => ({
+        id: r._id,
+        name: r.fname || r.name || r.username || r._id,
+        username: r.username,
+        topic: r.topic || "",
+        usersCount: typeof r.usersCount === "number" ? r.usersCount : undefined,
+        private: r.t === "p",
+        type,
+      }));
+    const hasMore =
+      typeof res.total === "number"
+        ? rawResult.length > 0 && offset + rawResult.length < res.total
+        : items.length >= count;
+    return { items, hasMore };
   }
 
   async getMessage(msgId: string): Promise<Message | null> {
@@ -3464,7 +3555,8 @@ export class Client {
   }
 
   async historyAtDate(room: Pick<Room, "id" | "section" | "private" | "livechat">, timeMs: number) {
-    const latest = new Date(timeMs + 86_400_000).toISOString();
+    const cutoff = timeMs + 86_400_000;
+    const latest = new Date(cutoff).toISOString();
     const endpoint = room.livechat
       ? "v1/rooms.history"
       : room.section === "direct"
@@ -3473,7 +3565,8 @@ export class Client {
           ? "v1/groups.history"
           : "v1/channels.history";
     const params = new URLSearchParams({ roomId: room.id, count: "50" });
-    if (!room.livechat) params.set("latest", latest);
+    if (room.livechat) params.set("previous", String(cutoff));
+    else params.set("latest", latest);
     const res = await this.request<{ messages?: WireMessage[] }>(endpoint + "?" + params.toString());
     return Array.isArray(res.messages)
       ? res.messages.filter((m) => !m.tmid || m.tshow).map(decodeMessage)
@@ -3509,19 +3602,21 @@ export class Client {
       }[];
       total?: number;
     }>("v1/rooms.getDiscussions?" + params.toString());
-    const items: DiscussionItem[] = Array.isArray(res.discussions)
-      ? res.discussions
-          .filter((d) => typeof d?._id === "string")
-          .map((d) => ({
-            id: d._id,
-            name: d.fname || d.name || d._id,
-            prid: d.prid || roomId,
-            msgs: typeof d.msgs === "number" ? d.msgs : 0,
-            lastMessageTime: d.lm ? timestamp(d.lm) : 0,
-          }))
-      : [];
-    const total = typeof res.total === "number" ? res.total : offset + items.length;
-    return { items, hasMore: offset + items.length < total && items.length >= count };
+    const rawDiscussions = Array.isArray(res.discussions) ? res.discussions : [];
+    const items: DiscussionItem[] = rawDiscussions
+      .filter((d) => typeof d?._id === "string")
+      .map((d) => ({
+        id: d._id,
+        name: d.fname || d.name || d._id,
+        prid: d.prid || roomId,
+        msgs: typeof d.msgs === "number" ? d.msgs : 0,
+        lastMessageTime: d.lm ? timestamp(d.lm) : 0,
+      }));
+    const hasMore =
+      typeof res.total === "number"
+        ? rawDiscussions.length > 0 && offset + rawDiscussions.length < res.total
+        : items.length >= count;
+    return { items, hasMore };
   }
 
   async createTeam(name: string, isPrivate: boolean, members: string[] = []) {

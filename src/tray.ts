@@ -191,7 +191,10 @@ export function setupTray(
   cleanup(win.on("closePress", hide));
   cleanup(
     win.on("focusChange", ({ focused }) => {
-      if (focused && !hidden()) setMainTipsSuppressed(false);
+      if (focused && hideTimer === undefined) {
+        if (hidden() && win.state()?.visible) hidden.set(false);
+        if (!hidden()) setMainTipsSuppressed(false);
+      }
     }),
   );
   // GTK can miss key-up after hide. Accept the next press even if it
@@ -300,7 +303,13 @@ export function setupTray(
     }
     // A late rasterization must never overwrite a newer unread count.
     let current = true;
-    const image = typeof frame === "number" ? drawTrayIcon(frame) : (frames[frame] ??= drawTrayIcon(frame));
+    const image =
+      typeof frame === "number"
+        ? drawTrayIcon(frame)
+        : (frames[frame] ??= drawTrayIcon(frame).catch((e) => {
+            delete frames[frame];
+            throw e;
+          }));
     void image
       .catch(() => icon)
       .then((result) => {

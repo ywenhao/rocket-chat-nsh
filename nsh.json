@@ -635,7 +635,7 @@
     "homeDir": true,
     "fs": {
       "read": ["${homeDir}", "${dataDir}", "${cacheDir}"],
-      "write": ["/"]
+      "write": ["${homeDir}", "${dataDir}", "${cacheDir}"]
     },
     "openUrl": { "schemes": ["https", "http", "sip", "mailto", "sms", "geo", "xmpp"] },
     "network": {

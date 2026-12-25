@@ -320,8 +320,9 @@ export class AppActions {
       r.appId !== job.source.appId ||
       (r.view?.appId && r.view.appId !== job.source.appId)
     )
-      return;
+      return false;
     job.complete(data);
+    return true;
   }
   private async send(
     source: ActionSource,
@@ -441,8 +442,9 @@ export class AppActions {
               clearTimeout(current.timer);
               current.timer = setTimeout(forget, Math.max(0, now + 5000 - Date.now()));
               resolve(null);
-            } else if (value.triggerId === triggerId && value.appId === app) this.accept(value);
-            else reject(Error("unexpected interaction"));
+            } else if (value.triggerId === triggerId && value.appId === app) {
+              if (!this.accept(value)) reject(Error("unexpected interaction"));
+            } else reject(Error("unexpected interaction"));
           }, reject);
       });
       apply(response);

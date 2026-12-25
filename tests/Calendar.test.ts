@@ -300,3 +300,12 @@ test("calendar diagnostics expose only the failing service, operation and catego
     expect(output).not.toContain(sensitive);
   await cal.close();
 });
+
+test("canceled Exchange meetings are excluded from import and removed when previously synced", async () => {
+  const canceled = { ...entry("E-cancel"), isCanceled: true };
+  const active = entry("E-active");
+  const writes = calendarChanges([entry("rc-old", "E-cancel")], [canceled, active], "9.1.0", now);
+  expect(writes.map((w) => w.action)).toEqual(["import", "delete"]);
+  expect(writes[0].data.externalId).toBe("E-active");
+  expect(writes[1].data.eventId).toBe("rc-old");
+});

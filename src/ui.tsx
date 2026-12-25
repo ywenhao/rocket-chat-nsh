@@ -507,14 +507,10 @@ export function MentionBadge(p: {
   const label = () =>
     isAll ? "@all" : isHere ? "here" : p.kind === "user" ? "@" + (p.displayName || p.value) : "#" + p.value;
   const tipText = () => (isAll ? t("mention.allTooltip") : isHere ? t("mention.hereTooltip") : label());
-  const bg = isSpecial ? c().mentionAllBg : isSelf ? c().tint : p.kind === "user" ? c().info : c().panel;
-  const fg = isSpecial
-    ? c().mentionAllText
-    : isSelf
-      ? c().accent
-      : p.kind === "user"
-        ? c().infoText
-        : c().ink;
+  const bg = () =>
+    isSpecial ? c().mentionAllBg : isSelf ? c().tint : p.kind === "user" ? c().info : c().panel;
+  const fg = () =>
+    isSpecial ? c().mentionAllText : isSelf ? c().accent : p.kind === "user" ? c().infoText : c().ink;
   return (
     <View
       testID={"mention-" + p.kind + "-" + p.value}
@@ -526,11 +522,13 @@ export function MentionBadge(p: {
         paddingHorizontal: 4,
         paddingVertical: 0,
         borderRadius: 4,
-        backgroundColor: bg,
+        backgroundColor: bg(),
         cursor: p.onPress ? "pointer" : "default",
       }}
     >
-      <Text style={{ fontSize: 14, lineHeight: 20, fontWeight: isSpecial || isSelf ? 700 : 600, color: fg }}>
+      <Text
+        style={{ fontSize: 14, lineHeight: 20, fontWeight: isSpecial || isSelf ? 700 : 600, color: fg() }}
+      >
         {label()}
       </Text>
     </View>

@@ -76,7 +76,7 @@ import { meeting, openMeeting, MeetingPanel } from "./src/Meeting";
 import { screenQueue } from "./src/screen";
 import { QuickReply } from "./src/QuickReply";
 import { setupNotifications } from "./src/notifications";
-import { dismissTopOverlay, hasOpenDialog } from "./src/overlay";
+import { dismissTopOverlay, hasOpenDialog, useDismiss } from "./src/overlay";
 import { reason, RequestError, type Message, type SpotlightResult } from "./src/protocol";
 import { clearQueuedMessages } from "./src/queue";
 import { UserCardDialog, type RoomTool } from "./src/RoomPanels";
@@ -84,6 +84,7 @@ import { RoomDialog, type RoomDialogTab } from "./src/Rooms";
 import { removeCalendarBinding } from "./src/calendar";
 import {
   forgetSavedAccounts,
+  forgetSession,
   KeyringError,
   loadSessions,
   persistSessions,
@@ -125,6 +126,7 @@ function App() {
   const loginInitial = signal("");
   const signingIn = () => adding() || (!restoring() && !current() && !pendingAccounts());
   const account = signal(false);
+  useDismiss(account, () => account.set(false), 18);
   const showHome = signal(false);
   const creatingRoom = signal(false);
   const invitation = signal("");
@@ -139,7 +141,11 @@ function App() {
     const active = current();
     if (!active) return;
     showHome.set(false);
-    if (!active.room() && active.rooms().length) active.select(active.rooms()[0].id);
+    if (!active.room() && active.rooms().length) {
+      const plain = active.rooms().find((r) => !r.encrypted);
+      if (plain) active.select(plain.id);
+    }
+    if (!active.room() || active.room()?.encrypted) return;
     roomTool.set("discussions");
   }
   const showDownloads = signal(false);
@@ -499,6 +505,7 @@ function App() {
       clearQueuedMessages(w.key);
     }
     retained = retained.filter((item) => item.base + "|" + item.uid !== w.key);
+    forgetSession(w.key);
     const remaining = spaces().filter((other) => other !== w);
     spaces.set(remaining);
     if (current() === w) activate(remaining[0] ?? null, false);
@@ -623,11 +630,17 @@ function App() {
   }
   const tray = setupTray(spaces, current, dismiss);
   if (isAvailable) void indexDesktopLinks().catch(() => {});
-  const phone = setupPhone(spaces, restoring, activate, () => {
-    page.set(null);
-    account.set(false);
-    tray.show();
-  });
+  const phone = setupPhone(
+    spaces,
+    restoring,
+    activate,
+    () => {
+      page.set(null);
+      account.set(false);
+      tray.show();
+    },
+    pendingAccounts,
+  );
   if (isAvailable) Application.launch().args.some(phone.handle);
   const notifications = setupNotifications({
     spaces,

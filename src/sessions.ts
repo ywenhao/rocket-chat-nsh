@@ -176,6 +176,7 @@ export function parseSessions(raw: string | null, includeKeyring = false): Sessi
 const protectedTokens = new Map<string, string>();
 const locked = new Map<string, SavedSession>();
 const removing = new Set<string>();
+const forgotten = new Set<string>();
 let persistQueue = Promise.resolve();
 let saveVersion = 0;
 export class KeyringError extends Error {}
@@ -187,48 +188,66 @@ function metadata(s: SavedSession) {
   return { ...s, token: undefined, keyring: true };
 }
 
-// Never send placeholder tokens to a workspace. Locked references survive
-// saves from other accounts until the user can unlock the keyring and retry.
-export async function loadSessions(): Promise<SessionStore> {
-  await persistQueue;
-  const stored = parseSessions(await Storage.getItem(storageKey), true);
-  const sessions: SavedSession[] = [];
-  for (const key of stored.removing ?? []) removing.add(key);
-  let migrate = removing.size > 0;
-  for (const s of stored.sessions) {
-    const key = accountId(s);
-    if (s.token) {
-      migrate ||= hasSecretService();
-      sessions.push(s);
-      continue;
-    }
-    try {
-      const token = protectedTokens.get(key) ?? (await vault.read("session", key));
-      if (!token.trim()) throw new KeyringError();
-      protectedTokens.set(key, token);
-      locked.delete(key);
-      sessions.push({ ...s, token });
-    } catch {
-      locked.set(key, s);
-    }
-  }
-  return { active: stored.active, sessions, locked: locked.size > 0, migrate };
+export function forgetSession(key: string) {
+  forgotten.add(key);
 }
 
-export async function forgetSavedAccounts() {
-  await persistQueue;
-  const stored = parseSessions(await Storage.getItem(storageKey), true);
-  for (const key of stored.removing ?? []) await vault.remove("session", key);
-  for (const s of stored.sessions) {
-    const key = accountId(s);
-    if (!s.token) await vault.remove("session", key);
-  }
-  for (const name of await Storage.keys()) {
-    if (name.startsWith(exchangePrefix)) await vault.remove("exchange", name.slice(exchangePrefix.length));
-  }
-  protectedTokens.clear();
-  locked.clear();
-  removing.clear();
+// Never send placeholder tokens to a workspace. Locked references survive
+// saves from other accounts until the user can unlock the keyring and retry.
+export function loadSessions(): Promise<SessionStore> {
+  const run = persistQueue.then(async (): Promise<SessionStore> => {
+    const stored = parseSessions(await Storage.getItem(storageKey), true);
+    const present = new Set(stored.sessions.map(accountId));
+    for (const key of locked.keys()) {
+      if (!present.has(key)) locked.delete(key);
+    }
+    const sessions: SavedSession[] = [];
+    for (const key of stored.removing ?? []) removing.add(key);
+    let migrate = removing.size > 0;
+    for (const s of stored.sessions) {
+      const key = accountId(s);
+      if (s.token) {
+        migrate ||= hasSecretService();
+        sessions.push(s);
+        continue;
+      }
+      try {
+        const token = protectedTokens.get(key) ?? (await vault.read("session", key));
+        if (!token.trim()) throw new KeyringError();
+        protectedTokens.set(key, token);
+        locked.delete(key);
+        sessions.push({ ...s, token });
+      } catch {
+        locked.set(key, s);
+      }
+    }
+    return { active: stored.active, sessions, locked: locked.size > 0, migrate };
+  });
+  persistQueue = run.then(
+    () => {},
+    () => {},
+  );
+  return run;
+}
+
+export function forgetSavedAccounts() {
+  const run = persistQueue.then(async () => {
+    const stored = parseSessions(await Storage.getItem(storageKey), true);
+    for (const key of stored.removing ?? []) await vault.remove("session", key);
+    for (const s of stored.sessions) {
+      const key = accountId(s);
+      if (!s.token) await vault.remove("session", key);
+    }
+    for (const name of await Storage.keys()) {
+      if (name.startsWith(exchangePrefix)) await vault.remove("exchange", name.slice(exchangePrefix.length));
+    }
+    protectedTokens.clear();
+    locked.clear();
+    removing.clear();
+    forgotten.clear();
+  });
+  persistQueue = run.catch(() => {});
+  return run;
 }
 const exchangePrefix = "outlook:v1:";
 export function exchangeBinding(key: string) {
@@ -242,6 +261,11 @@ export async function persistSessions(sessions: readonly SavedSession[], active?
     if (version !== saveVersion) return;
     try {
       const next = new Set(snapshot.map(accountId));
+      for (const key of forgotten) {
+        forgotten.delete(key);
+        if (next.has(key)) continue;
+        if (locked.delete(key) || protectedTokens.delete(key)) removing.add(key);
+      }
       const records: (SavedSession | ReturnType<typeof metadata>)[] = [];
       let previous: SavedSession[] | undefined;
       let failed = false;

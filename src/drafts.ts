@@ -131,7 +131,7 @@ export function saveWorkspaceDrafts(
   const threadEntries: [string, StoredThreadDraft][] = [];
   for (const [tmid, entry] of threadsMap) {
     if (!entry.text.trim()) continue;
-    if (entry.rid && encryptedRooms.has(entry.rid)) continue;
+    if (!entry.rid || encryptedRooms.has(entry.rid)) continue;
     threadEntries.push([tmid, { rid: entry.rid, text: entry.text.slice(0, 8000) }]);
   }
   const trimmedRooms = roomEntries.slice(-maxRoomsPerWorkspace);

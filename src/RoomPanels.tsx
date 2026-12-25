@@ -144,7 +144,12 @@ export function TeamInfoPanel(p: {
   );
 
   async function mutate(action: "hide" | "leave" | "archive") {
-    if (unavailable() || (action === "leave" && !canLeave())) return;
+    if (
+      unavailable() ||
+      (action === "leave" && !canLeave()) ||
+      (action === "archive" && (p.w.accessChanging() || !p.w.canEditRoom(p.room)))
+    )
+      return;
     busy.set(true);
     try {
       const done =
@@ -231,7 +236,9 @@ export function TeamInfoPanel(p: {
                   <Action
                     id={archive() ? "team-info-confirm-archive" : "team-info-confirm-leave"}
                     primary
-                    disabled={unavailable()}
+                    disabled={
+                      unavailable() || (archive() && (p.w.accessChanging() || !p.w.canEditRoom(p.room)))
+                    }
                     label={t(archive() ? "room.archive" : "rooms.leave")}
                     action={() => void mutate(action())}
                   />
@@ -441,7 +448,12 @@ export function MembersPanel(p: {
         ? await p.w.client.bannedUsers(p.room.id, offset)
         : await p.w.client.roomMembers(p.room, filter(), offset);
       if (!alive || req !== requestId) return;
-      members.set(reset ? res.members : [...members(), ...res.members]);
+      if (reset) {
+        members.set(res.members);
+      } else {
+        const seen = new Set(members().map((m) => m.id));
+        members.set([...members(), ...res.members.filter((m) => !seen.has(m.id))]);
+      }
       hasMore.set(res.hasMore);
     } catch (e) {
       if (alive && req === requestId) error.set(reason(e));
@@ -731,7 +743,11 @@ export function MembersPanel(p: {
                   const isMod = () => p.w.roomRolesOf(member().id).includes("Moderator");
                   const isOwner = () => p.w.roomRolesOf(member().id).includes("Owner");
                   const isLeader = () => p.w.roomRolesOf(member().id).includes("Leader");
-                  const mutedUser = signal(false);
+                  const localMuted = signal<boolean | null>(null);
+                  const mutedUser = () =>
+                    p.room.mutedUsers !== undefined
+                      ? p.room.mutedUsers.includes(member().username)
+                      : (localMuted() ?? false);
                   return (
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                       <If when={canAssign("leader")}>
@@ -775,12 +791,13 @@ export function MembersPanel(p: {
                           id={"member-mute-" + member().username}
                           disabled={moderating()}
                           label={t(mutedUser() ? "members.unmute" : "members.mute")}
-                          action={() =>
+                          action={() => {
+                            const nextMute = !mutedUser();
                             void moderate(async () => {
-                              await p.w.client.muteUser(p.room.id, member().username, !mutedUser());
-                              mutedUser.update((v) => !v);
-                            })
-                          }
+                              await p.w.client.muteUser(p.room.id, member().username, nextMute);
+                              localMuted.set(nextMute);
+                            });
+                          }}
                         />
                       </If>
                       <If when={canKick()}>
@@ -1352,10 +1369,23 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
   const loading = signal(!cached);
   const startingDm = signal(false);
   const busyAction = signal(false);
-  const ignored = signal(false);
-  const blocked = signal(false);
+  const ignoredOverride = signal<boolean | null>(null);
+  const blockedOverride = signal<boolean | null>(null);
+  const ignored = () => {
+    const ov = ignoredOverride();
+    if (ov !== null) return ov;
+    const uid = info()?.id;
+    return !!uid && !!p.w.room()?.ignoredUsers?.includes(uid);
+  };
+  const blocked = () => {
+    const ov = blockedOverride();
+    if (ov !== null) return ov;
+    const activeRoom = p.w.room();
+    return activeRoom?.section === "direct" && activeRoom.username === p.username && !!activeRoom.blocked;
+  };
   const copiedUsername = signal(false);
   const error = signal<Notice | null>(null);
+  let copyTimer: number | undefined;
   let alive = true;
   useMountDismiss(p.close, 20);
 
@@ -1376,6 +1406,7 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
 
   cleanup(() => {
     alive = false;
+    clearTimeout(copyTimer);
   });
 
   async function startDm() {
@@ -1506,10 +1537,11 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
                   id="user-card-copy"
                   label={copiedUsername() ? t("message.copied") : t("userCard.copyUsername")}
                   action={() => {
-                    void Clipboard.writeText("@" + u().username).then(() => {
-                      if (!alive) return;
+                    void Clipboard.writeText("@" + u().username).then((status) => {
+                      if (!alive || status === "failed") return;
                       copiedUsername.set(true);
-                      setTimeout(() => {
+                      clearTimeout(copyTimer);
+                      copyTimer = setTimeout(() => {
                         if (alive) copiedUsername.set(false);
                       }, 1200);
                     });
@@ -1529,7 +1561,8 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
                           void p.w.client
                             .ignoreUser(room().id, u().id, next)
                             .then(() => {
-                              if (alive) ignored.set(next);
+                              if (alive) ignoredOverride.set(next);
+                              void p.w.refreshRooms();
                             })
                             .catch((e: unknown) => {
                               if (alive) error.set(reason(e));
@@ -1554,7 +1587,8 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
                         void p.w.client
                           .blockUser(activeRoom.id, u().id, next)
                           .then(() => {
-                            if (alive) blocked.set(next);
+                            if (alive) blockedOverride.set(next);
+                            void p.w.refreshRooms();
                           })
                           .catch((e: unknown) => {
                             if (alive) error.set(reason(e));

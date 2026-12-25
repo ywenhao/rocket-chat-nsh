@@ -203,17 +203,19 @@ export async function exportPDF(
         // before the native image loader has painted a remote attachment.
         const data = printableImage(src) ? src : image.preview;
         if (!data || !printableImage(data)) throw new Error("No printable image");
-        bytes += Math.floor(data.length * 0.75);
-        if (bytes > maxDownloadBytes) throw new RequestError(0, "error.exportSize");
+        const imageBytes = Math.floor(data.length * 0.75);
+        if (bytes + imageBytes > maxDownloadBytes) throw new RequestError(0, "error.exportSize");
         const picture = data.startsWith("data:image/png;")
           ? await doc.embedPng(data)
           : await doc.embedJpg(data);
+        bytes += imageBytes;
         const bounds = picture.scaleToFit(image.width, image.height);
         await fit(bounds.height + 8);
         pictures.push({ image: picture, x, y: height - y - 3 - bounds.height, ...bounds });
         y += bounds.height + 8;
       } catch (error) {
-        if (signal.aborted || error instanceof RequestError) throw error;
+        if (signal.aborted || (error instanceof RequestError && error.key === "error.exportSize"))
+          throw error;
         await paragraph(t("export.noPreview"), x);
       }
     }

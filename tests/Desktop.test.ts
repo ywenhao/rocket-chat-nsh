@@ -11,6 +11,7 @@ import { isMainWindowShown, traySummary, unreadLabel } from "../src/tray";
 import { drawPresence, setMainTipsSuppressed, useMainPopup } from "../src/ui";
 import { ScreenQueue, SourceList, pickerKind, monitors, windowIds, type DisplaySource } from "../src/screen";
 import { verifiedList, evaluateSupport, warningText, type SupportList } from "../src/lifecycle";
+import { enterpriseRelease, resolveUpdates } from "../src/updatePolicy";
 import { buildWorkspaceCache } from "../src/cache";
 import { historySQL, snapshotSQL } from "../src/offline";
 import type { Room, Message } from "../src/protocol";
@@ -434,4 +435,23 @@ test("AppImage links survive unmount without changing other launchers or accepti
   expect(appImageEntry(custom, image, mount)).toBe(custom);
   for (const bad of ["relative.AppImage", "/tmp/%u.AppImage", '/tmp/a".AppImage', "/tmp/\n.AppImage"])
     expect(appImageEntry(entry, bad, mount)).toBe(entry);
+});
+
+test("offline filename filter queries attachment fields only and enterprise GitHub updater pins repo path", () => {
+  const sql = historySQL(room.id, { filename: "title" });
+  expect(sql).toContain("json_each(payload,'$.files')");
+  expect(sql).toContain("json_extract(value,'$.title')");
+  expect(sql).not.toContain("json_extract(payload,'$.files'),''");
+
+  const gh = resolveUpdates({ canUpdate: true }, { github: "Acme/Client" });
+  expect(gh).toEqual({ kind: "enterprise", origin: "https://github.com", pathPrefix: "/acme/client/" });
+  expect(resolveUpdates({ canUpdate: true }, { github: "Acme/.." })).toEqual({ kind: "disabled" });
+  if (gh.kind === "enterprise") {
+    expect(
+      enterpriseRelease("https://github.com/Acme/Client/releases/tag/v1", gh.origin, gh.pathPrefix),
+    ).toBe("https://github.com/Acme/Client/releases/tag/v1");
+    expect(enterpriseRelease("https://github.com/other/repo/releases/tag/v1", gh.origin, gh.pathPrefix)).toBe(
+      "",
+    );
+  }
 });

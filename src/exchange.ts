@@ -285,7 +285,7 @@ export async function fetchExchange(endpoint: string, login: ExchangeLogin, date
       throw new CalendarFailure("incomplete");
     for (const row of items) {
       const event = exchangeEvent(row);
-      if (event.endTime! > start && event.startTime < next) result.push(event);
+      if (!event.isCanceled && event.endTime! > start && event.startTime < next) result.push(event);
     }
   }
   return result;

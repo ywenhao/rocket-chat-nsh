@@ -832,16 +832,22 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
                   <Action
                     id="server-pref-autoimg"
                     primary={sp().autoImageLoad}
+                    disabled={srvPrefsBusy()}
                     label={t("extra.autoImageLoad")}
-                    action={() => srvPrefs.set({ ...sp(), autoImageLoad: !sp().autoImageLoad })}
+                    action={() => {
+                      srvPrefsSaved.set(false);
+                      srvPrefs.set({ ...sp(), autoImageLoad: !sp().autoImageLoad });
+                    }}
                   />
                   <Action
                     id="server-pref-collapse"
                     primary={sp().collapseMediaByDefault}
+                    disabled={srvPrefsBusy()}
                     label={t("extra.collapseMedia")}
-                    action={() =>
-                      srvPrefs.set({ ...sp(), collapseMediaByDefault: !sp().collapseMediaByDefault })
-                    }
+                    action={() => {
+                      srvPrefsSaved.set(false);
+                      srvPrefs.set({ ...sp(), collapseMediaByDefault: !sp().collapseMediaByDefault });
+                    }}
                   />
                   <If when={p.w.policy().AllowFeaturePreview}>
                     <Text style={{ fontSize: 12, color: c().muted }}>{t("admin.featureExplanation")}</Text>

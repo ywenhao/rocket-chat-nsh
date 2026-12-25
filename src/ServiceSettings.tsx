@@ -80,8 +80,10 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
     changes().every(([id]) => {
       const value = values()[id];
       if (id.endsWith("_color")) return color(value);
-      if (id === "Livechat_webhookUrl")
-        return value === "" || (!String(value).includes(",") && !!callbackAddresses(String(value)));
+      if (id === "Livechat_webhookUrl") {
+        const raw = String(value).trim();
+        return !raw || (!/[\s,，]/u.test(raw) && callbackAddresses(raw) === raw);
+      }
       if (id === "Livechat_http_timeout")
         return /^\d+$/.test(String(value)) && Number.isSafeInteger(Number(value)) && Number(value) > 0;
       return true;
@@ -102,7 +104,12 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
         const latest = await api.serviceSettings(!!p.webhook, signal);
         const keys = mode === "test" ? ["Livechat_webhookUrl"] : selected.map(([key]) => key);
         if (
-          keys.some((key) => !latest.some((v) => v._id === key && !v.blocked && v.value === original()[key]))
+          keys.some(
+            (key) =>
+              !latest.some(
+                (v) => v._id === key && (mode === "test" || !v.blocked) && v.value === original()[key],
+              ),
+          )
         )
           return false;
         if (mode === "test") await api.testServiceHooks(signal);
@@ -111,11 +118,18 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
           if (keys.includes("Livechat_webhookUrl")) {
             // A different path may belong to a different integration even on the same host.
             if (latest.some((v) => v._id === "Livechat_secret_token" && v.blocked)) return false;
-            data.LivechatSecretToken = values().Livechat_webhookUrl ? replacement().trim() : "";
+            data.LivechatSecretToken = String(values().Livechat_webhookUrl ?? "").trim()
+              ? replacement().trim()
+              : "";
           }
           for (const [id, , name] of hooks) {
             if (keys.includes(id))
-              data[name] = id === "Livechat_http_timeout" ? Number(values()[id]) : values()[id];
+              data[name] =
+                id === "Livechat_http_timeout"
+                  ? Number(values()[id])
+                  : id === "Livechat_webhookUrl"
+                    ? String(values()[id] ?? "").trim()
+                    : values()[id];
           }
           await api.saveServiceHooks(data, signal);
         } else
@@ -352,11 +366,13 @@ export function RulePanel(p: { w: Workspace }) {
   const hasValue = () => condition() === "page-url" || condition() === "time-on-site";
   function valid() {
     if (!name().trim() || !reply().trim()) return false;
-    if (condition() === "time-on-site") return /^\d+$/.test(value()) && Number(value()) <= 2147483;
+    if (condition() === "time-on-site")
+      return /^\d+$/.test(value().trim()) && Number(value().trim()) <= 2147483;
     if (condition() === "page-url") {
-      if (!value().trim()) return false;
+      const pattern = value().trim();
+      if (!pattern) return false;
       try {
-        new RegExp(value());
+        new RegExp(pattern);
       } catch {
         return false;
       }
@@ -408,6 +424,7 @@ export function RulePanel(p: { w: Workspace }) {
                 id={"rule-" + kind()[0]}
                 label={t(`admin.${kind()[1]}`)}
                 primary={condition() === kind()[0]}
+                disabled={task.busy()}
                 action={() => {
                   value.set("");
                   example.set("");
@@ -438,12 +455,14 @@ export function RulePanel(p: { w: Workspace }) {
             id="rule-enabled"
             label={t(enabled() ? "admin.enabled" : "admin.disabled")}
             primary={enabled()}
+            disabled={task.busy()}
             action={() => enabled.set(!enabled())}
           />
           <Action
             id="rule-once"
             label={t("admin.ruleOnce")}
             primary={once()}
+            disabled={task.busy()}
             action={() => once.set(!once())}
           />
           <Action
@@ -453,7 +472,7 @@ export function RulePanel(p: { w: Workspace }) {
             label={t("admin.save")}
             action={prepare}
           />
-          <Action label={t("message.cancel")} action={() => edit()} />
+          <Action label={t("message.cancel")} disabled={task.busy()} action={() => edit()} />
         </View>
       </View>
       <Feedback task={task} empty={!list().length} />

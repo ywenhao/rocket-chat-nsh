@@ -53,10 +53,19 @@ export interface PdfPage {
   src: string;
   links: string[];
 }
+class PdfToolError extends Error {}
+
 function command(name: "pdfinfo" | "pdftoppm", args: string[], signal: AbortSignal) {
   signal.throwIfAborted();
   return new Promise<string>((resolve, reject) => {
-    const proc = process.spawn(name, args, { timeoutMs: 15000 });
+    let proc: ReturnType<typeof process.spawn>;
+    try {
+      proc = process.spawn(name, args, { timeoutMs: 15000 });
+    } catch (e) {
+      const code = (e as { code?: string })?.code;
+      reject(code === "ENOENT" || code === "ERR_ACCESS_DENIED" ? new PdfToolError() : new Error("PDF"));
+      return;
+    }
     const stop = () => proc.kill();
     signal.addEventListener("abort", stop);
     let text = "";
@@ -66,8 +75,13 @@ function command(name: "pdfinfo" | "pdftoppm", args: string[], signal: AbortSign
     proc.on("exit", (result) => {
       signal.removeEventListener("abort", stop);
       proc.dispose();
-      if (result.code !== 0 || result.errorCode || signal.aborted) reject(new Error("PDF"));
-      else resolve(text);
+      if (result.errorCode === "ENOENT" || result.errorCode === "ERR_ACCESS_DENIED") {
+        reject(new PdfToolError());
+      } else if (result.code !== 0 || result.errorCode || signal.aborted) {
+        reject(new Error("PDF"));
+      } else {
+        resolve(text);
+      }
     });
   });
 }
@@ -108,11 +122,7 @@ async function render(
       links: pdfLinks(urls).get(page) ?? [],
     };
   } catch (e) {
-    const code = (e as { code?: string })?.code;
-    throw new RequestError(
-      0,
-      code === "ENOENT" || code === "ERR_ACCESS_DENIED" ? "error.pdfTools" : "error.pdfInvalid",
-    );
+    throw new RequestError(0, e instanceof PdfToolError ? "error.pdfTools" : "error.pdfInvalid");
   } finally {
     await Promise.all([input, output].map(removePreview));
   }

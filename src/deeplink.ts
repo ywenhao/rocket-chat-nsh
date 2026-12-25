@@ -53,6 +53,15 @@ export function parseDeepLink(raw: string): DeepLinkTarget | null {
     const link = inviteLink(input);
     return link ? { kind: "invite", base: link.base, invitation: link.token, rawUrl: "" } : null;
   }
+  if (
+    parsed.username ||
+    parsed.password ||
+    parsed.port ||
+    parsed.hash ||
+    params.getAll("host").length !== 1
+  ) {
+    return null;
+  }
   const hostParam = params.get("host") ?? "";
   const base = normalizeHost(
     hostParam && params.get("secure") === "no" && !hostParam.includes("://")
@@ -62,6 +71,15 @@ export function parseDeepLink(raw: string): DeepLinkTarget | null {
   if (!base) return null;
 
   if (action === "auth") {
+    if (
+      parsed.protocol === "rocketchat:" &&
+      !(
+        (/^auth$/i.test(parsed.hostname) && ["", "/"].includes(parsed.pathname)) ||
+        (!parsed.hostname && /^\/+auth\/?$/i.test(parsed.pathname))
+      )
+    )
+      return null;
+    if (parsed.protocol === "https:" && !/^\/auth\/?$/i.test(parsed.pathname)) return null;
     return { kind: "auth", action, base, rawUrl: input };
   }
 
@@ -75,15 +93,11 @@ export function parseDeepLink(raw: string): DeepLinkTarget | null {
     const rid = params.get("rid")?.trim() || undefined;
     const roomPath = params.get("path")?.trim() || params.get("name")?.trim() || undefined;
     const msgId = params.get("msg")?.trim() || params.get("messageId")?.trim() || undefined;
-    let callId = params.get("callId") || undefined;
+    let callId: string | undefined;
     if (action === "conference") {
+      callId = params.get("callId") || undefined;
       if (
-        parsed.username ||
-        parsed.password ||
-        parsed.hash ||
-        parsed.port ||
         params.has("callUrl") ||
-        params.getAll("host").length !== 1 ||
         params.getAll("path").length > 1 ||
         params.getAll("callId").length > 1 ||
         params.has("name") ||
@@ -96,7 +110,7 @@ export function parseDeepLink(raw: string): DeepLinkTarget | null {
         (!/^conference$/i.test(parsed.hostname) || !["", "/"].includes(parsed.pathname))
       )
         return null;
-      if (parsed.protocol === "https:" && !/^\/conference\/?$/.test(parsed.pathname)) return null;
+      if (parsed.protocol === "https:" && !/^\/conference\/?$/i.test(parsed.pathname)) return null;
       if (roomPath) {
         const found = /^\/?conference\/([\w-]{1,160})\/?(?:\?scheduled=(?:true|1))?$/.exec(roomPath);
         if (!found || (callId && callId !== found[1])) return null;

@@ -84,12 +84,16 @@ export function customEmojiUrl(
   );
 }
 
+function unsafeReactionKey(key: string): boolean {
+  return !key || key === "__proto__" || key === "constructor" || key === "prototype";
+}
+
 export function decodeReactions(value: unknown): ReactionMap | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const result: ReactionMap = {};
   let hasAny = false;
   for (const [emoji, raw] of Object.entries(value as Record<string, unknown>)) {
-    if (!emoji || !raw || typeof raw !== "object") continue;
+    if (unsafeReactionKey(emoji) || !raw || typeof raw !== "object") continue;
     const rawObj = raw as { usernames?: unknown; names?: unknown };
     const usernames = rawObj.usernames;
     if (!Array.isArray(usernames)) continue;
@@ -140,7 +144,8 @@ export function toggleReactionMap(
   username: string,
   displayName?: string,
 ): { next: ReactionMap | undefined; shouldReact: boolean } {
-  const entry = reactions?.[emoji];
+  if (unsafeReactionKey(emoji)) return { next: reactions, shouldReact: false };
+  const entry = reactions && Object.hasOwn(reactions, emoji) ? reactions[emoji] : undefined;
   const current = entry?.usernames ?? [];
   const currentNames = entry?.names;
   const index = current.indexOf(username);

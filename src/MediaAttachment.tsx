@@ -195,6 +195,7 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
       return;
     }
     if (player) {
+      error.set(null);
       startingAudio = true;
       try {
         await player.play();
@@ -207,6 +208,7 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
       }
       return;
     }
+    error.set(null);
     startingAudio = true;
     try {
       const src = await ensureMediaSrc();
@@ -228,6 +230,7 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
       });
       instance.on("error", () => {
         if (alive && player === instance) {
+          disposePlayer();
           playing.set(false);
           error.set({ key: "error.generic" });
         }

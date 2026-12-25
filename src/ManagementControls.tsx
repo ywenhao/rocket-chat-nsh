@@ -24,7 +24,9 @@ function Field(p: {
       placeholder={p.label}
       value={p.value()}
       onChange={({ value }) => p.value.set(value)}
-      onSubmit={() => p.submit?.()}
+      onSubmit={() => {
+        if (!p.disabled) p.submit?.();
+      }}
       masked={p.masked}
       readonly={p.disabled}
       style={{

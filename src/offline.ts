@@ -136,12 +136,18 @@ export function historySQL(rid: string, filter: OfflineQuery = {}) {
       "EXISTS(SELECT 1 FROM json_each(payload,'$.starredIds') WHERE value=" + text(filter.userId ?? "") + ")",
     );
   if (kind === "link") where.push("lower(json_extract(payload,'$.text')) LIKE '%http%://%'");
-  if (filename)
+  if (filename) {
+    const needle = "lower(" + text(filename) + ")";
     where.push(
-      "instr(lower(coalesce(json_extract(payload,'$.files'),'')||coalesce(json_extract(payload,'$.attachment'),'')||coalesce(json_extract(payload,'$.images'),'')),lower(" +
-        text(filename) +
-        "))>0",
+      "(instr(lower(coalesce(json_extract(payload,'$.attachment'),''))," +
+        needle +
+        ")>0 OR EXISTS(SELECT 1 FROM json_each(payload,'$.files') WHERE instr(lower(coalesce(json_extract(value,'$.title'),''))," +
+        needle +
+        ")>0) OR EXISTS(SELECT 1 FROM json_each(payload,'$.images') WHERE instr(lower(coalesce(json_extract(value,'$.title'),''))," +
+        needle +
+        ")>0))",
     );
+  }
   return (
     "SELECT payload FROM messages WHERE " +
     where.join(" AND ") +

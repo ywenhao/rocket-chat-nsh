@@ -43,7 +43,10 @@ export function EnterpriseLogin(p: {
     code.set("");
     email.set("");
     credential.set(null);
-    if (!handedOff) client.dispose();
+    if (!handedOff) {
+      client.dispose();
+      void client.logout().catch(() => {});
+    }
   });
   async function verify() {
     const login = credential();
@@ -52,7 +55,10 @@ export function EnterpriseLogin(p: {
     error.set(null);
     try {
       const me = await client.externalLogin(login, code());
-      if (!alive) return;
+      if (!alive) {
+        void client.logout().catch(() => {});
+        return;
+      }
       credential.set(null);
       challenge.set(null);
       identity.set(me);
@@ -89,7 +95,9 @@ export function EnterpriseLogin(p: {
           credential.set(login);
           return verify();
         })
-        .catch(() => error.set({ key: "error.generic" }))
+        .catch(() => {
+          if (alive) error.set({ key: "error.generic" });
+        })
         .finally(() => {
           redeeming = false;
         });
@@ -114,6 +122,7 @@ export function EnterpriseLogin(p: {
       const w = await Workspace.finishSetup(client);
       if (!alive) {
         w.close();
+        void w.client.logout().catch(() => {});
         return;
       }
       handedOff = true;

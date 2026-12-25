@@ -63,6 +63,7 @@ function UserPicker(p: {
     const term = query().trim();
     clearTimeout(timer);
     if (!term) {
+      ++request;
       results.set([]);
       searching.set(false);
       return;
@@ -266,19 +267,21 @@ export function RoomDialog(p: {
   }
   const previewRoom = signal<{ id: string; name: string; messages: Message[] } | null>(null);
   const loadingPreview = signal(false);
+  let previewReq = 0;
 
   async function openPreview(item: DirectoryRoom) {
     if (loadingPreview() || p.w.joinRequests().has(item.id) || item.private) return;
+    const req = ++previewReq;
     loadingPreview.set(true);
     error.set(null);
     try {
       const messages = await p.w.client.previewPublicChannel(item.id, 12);
-      if (alive && !p.w.joinRequests().has(item.id))
+      if (alive && req === previewReq && tab() === "browse" && !p.w.joinRequests().has(item.id))
         previewRoom.set({ id: item.id, name: item.name, messages });
     } catch (e) {
-      if (alive) error.set(reason(e));
+      if (alive && req === previewReq) error.set(reason(e));
     } finally {
-      if (alive) loadingPreview.set(false);
+      if (alive && req === previewReq) loadingPreview.set(false);
     }
   }
   let dirReq = 0;
@@ -296,7 +299,9 @@ export function RoomDialog(p: {
     clearTimeout(dirTimer);
     if (activeTab !== "browse") {
       ++dirReq;
+      ++previewReq;
       loadingDir.set(false);
+      loadingPreview.set(false);
       joinCodeFor.set(null);
       joinCode.set("");
       previewRoom.set(null);

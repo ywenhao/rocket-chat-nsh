@@ -465,9 +465,14 @@ export function ExportPanel(p: {
           throw error;
         }
         if (!signal.aborted) {
+          const done = parts().at(-1)?.to ?? 0;
+          if (done > 0 && done < records.length) {
+            parts.update((list) => [...list, { from: done + 1, to: records.length, path: "" }]);
+          }
           const path = parts().find((part) => part.path)?.path;
-          if (path) saved.set(path);
-          if (parts().some((part) => !part.path)) notice.set({ key: "error.exportSize" });
+          if (path && !parts().some((part) => !part.path)) saved.set(path);
+          if (parts().some((part) => !part.path) && done === records.length)
+            notice.set({ key: "error.exportSize" });
         }
       } else {
         const failed = await w.client.exportRoom(
@@ -679,7 +684,7 @@ export function ExportPanel(p: {
             {missing()?.length ? t("export.missing", { names: missing()!.join(", ") }) : t("export.queued")}
           </Text>
         </If>
-        <If when={saved() && parts().length === 1}>
+        <If when={saved() && parts().length === 1 && !!parts()[0].path}>
           <View style={{ gap: 6, backgroundColor: c().info, padding: 8, borderRadius: 7 }}>
             <View style={row}>
               <View style={{ flex: 1, minWidth: 0, gap: 5 }} selectable>

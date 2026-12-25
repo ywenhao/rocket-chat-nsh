@@ -43,11 +43,14 @@ export function AuthorizationPanel(p: { w: Workspace; login: () => void }) {
     void task.run(
       async (cancel) => {
         const callback = await w.client.authorizeApplication(request, cancel);
-        if (cancel.aborted || w !== p.w || w.status() === "expired") return;
+        if (cancel.aborted || w !== p.w || w.status() === "expired") return false;
         const result = await openUrl(callback).catch(() => ({ opened: false }));
         if (!result.opened) throw new RequestError(0, "error.openLink");
+        return true;
       },
-      () => outcome.set("sent"),
+      (sent) => {
+        if (sent) outcome.set("sent");
+      },
     );
   }
   return (

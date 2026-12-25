@@ -16,6 +16,7 @@ export interface IdleWorkspace {
 }
 
 export function parseAutoAwayMinutes(raw: string | null): AutoAwayMinutes {
+  if (raw === null || !raw.trim()) return 5;
   const value = Number(raw);
   return autoAwayOptions.includes(value as AutoAwayMinutes) ? (value as AutoAwayMinutes) : 5;
 }
@@ -29,6 +30,7 @@ export class IdleTracker {
   private checking = false;
   private readonly locks = new Set<string>();
   private readonly sending = new Set<string>();
+  private readonly restoring = new Map<string, Promise<void>>();
 
   constructor(
     private readonly spaces: () => readonly IdleWorkspace[],
@@ -113,15 +115,32 @@ export class IdleTracker {
   }
 
   async restoreAll() {
-    const keys = [...this.autoAway].filter((key) => !this.sending.has(key));
-    for (const key of keys) this.autoAway.delete(key);
-    if (!keys.length) return;
-    const byKey = new Map(this.spaces().map((w) => [w.key, w]));
-    for (const key of keys) {
-      const w = byKey.get(key);
-      if (!w || w.presence() !== "away" || !w.canSetStatus("online")) continue;
-      await w.changeStatus({ status: "online" }, true).catch(() => false);
+    const wait: Promise<void>[] = [];
+    for (const key of Array.from(this.autoAway)) {
+      const existing = this.restoring.get(key);
+      if (existing) {
+        wait.push(existing);
+        continue;
+      }
+      if (this.sending.has(key)) continue;
+      const w = this.spaces().find((item) => item.key === key);
+      if (!w || w.presence() !== "away" || !w.canSetStatus("online")) {
+        this.autoAway.delete(key);
+        continue;
+      }
+      this.sending.add(key);
+      const task = w
+        .changeStatus({ status: "online" }, true)
+        .catch(() => false)
+        .then((ok) => {
+          this.sending.delete(key);
+          this.restoring.delete(key);
+          if (ok) this.autoAway.delete(key);
+        });
+      this.restoring.set(key, task);
+      wait.push(task);
     }
+    if (wait.length) await Promise.all(wait);
   }
 }
 

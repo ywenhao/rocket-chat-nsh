@@ -533,12 +533,13 @@ export function WorkspaceRail(p: {
 }
 
 function Badge(p: { count: number | "dot"; tone?: "danger" | "warning" | "muted" }) {
-  const bg = p.tone === "warning" ? "#f38c39" : p.tone === "muted" ? "rgba(255,255,255,0.22)" : "#d52958";
+  const bg = () =>
+    p.tone === "warning" ? "#f38c39" : p.tone === "muted" ? "rgba(255,255,255,0.22)" : "#d52958";
   return (
     <View
       accessibilityLabel={unreadLabel(p.count)}
       style={{
-        backgroundColor: bg,
+        backgroundColor: bg(),
         borderRadius: 10,
         minWidth: p.count === "dot" ? 9 : 19,
         height: p.count === "dot" ? 9 : 18,
@@ -676,6 +677,8 @@ export function Toolbar(p: {
   const searchFocused = signal(false);
   useMainPopup(displayOpen, () => displayOpen.set(false));
   useMainPopup(createOpen, () => createOpen.set(false));
+  useDismiss(displayOpen, () => displayOpen.set(false), 18);
+  useDismiss(createOpen, () => createOpen.set(false), 18);
   // Handle Escape before the global tray shortcut hides the main window.
   useDismiss(
     () => searchFocused() && !!p.query,
@@ -2050,7 +2053,7 @@ export function SignIn(p: {
       return (
         (!value && field.required) ||
         (!!value && (value.length < field.min || (!!field.max && value.length > field.max))) ||
-        (!!field.options.length && !field.options.includes(value))
+        (!!value && !!field.options.length && !field.options.includes(value))
       );
     });
   const forgotDisabled = () => busy() || !address().trim() || !regEmail().trim();
@@ -2084,7 +2087,14 @@ export function SignIn(p: {
       }
       p.connected(workspace);
     } catch (e) {
-      if (!cancelled) {
+      if (cancelled) {
+        if (e instanceof AccountSetupRequired) {
+          void e.client
+            .logout()
+            .catch(() => {})
+            .finally(() => e.client.dispose());
+        }
+      } else {
         if (e instanceof AccountSetupRequired) {
           usingLink.set(false);
           setup.set(e);
@@ -2121,7 +2131,14 @@ export function SignIn(p: {
         p.connected(workspace);
       }
     } catch (e) {
-      if (!cancelled) {
+      if (cancelled) {
+        if (e instanceof AccountSetupRequired) {
+          void e.client
+            .logout()
+            .catch(() => {})
+            .finally(() => e.client.dispose());
+        }
+      } else {
         if (e instanceof WorkspaceDestination) destination.set(e.base);
         else if (e instanceof AccountSetupRequired) setup.set(e);
         else if (e instanceof RequestError && (e.challenge === "totp" || e.challenge === "email")) {
@@ -2270,6 +2287,7 @@ export function SignIn(p: {
         authInfo.set(t("login.resetSent"));
         regEmail.set("");
         authMode.set("login");
+        if (!publicMeta()) loadSignInOptions();
       }
     } catch (e) {
       if (!cancelled) error.set(reason(e));

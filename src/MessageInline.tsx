@@ -7,7 +7,7 @@ import { reason, type Message, type UserProfileInfo } from "./protocol";
 import { linkStyle, palette as c } from "./theme";
 import { customEmojiUrl } from "./reactions";
 import { formatSystemMessage } from "./systemMessages";
-import { Avatar, Icon, Tip, MentionBadge, PresenceDot, RoleBadge, userLocalTime } from "./ui";
+import { Avatar, Icon, Tip, MentionBadge, PresenceDot, RoleBadge, useMainPopup, userLocalTime } from "./ui";
 import type { Workspace } from "./workspace";
 
 export function MessageAuthor(p: {
@@ -372,10 +372,11 @@ export function MessageInline(p: {
   }
   const displayName = () => {
     if (username() === p.w.me.profile.username) return p.w.me.name;
-    return mention()?.name ?? p.w.displayNameOf(username());
+    return mention()?.name || p.w.displayNameOf(username());
   };
   const open = signal(false);
   const close = () => open.set(false);
+  useMainPopup(open, close);
   useDismiss(open, close, 18);
   function openProfile(username: string) {
     close();

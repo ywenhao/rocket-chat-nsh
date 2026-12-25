@@ -1,4 +1,4 @@
-import { Scroll, Text, View, windowSize } from "nsh";
+import { computed, Scroll, Text, View, windowSize } from "nsh";
 import { Popover, Radio, RadioGroup } from "nsh/base";
 import { t } from "nsh/i18n";
 import { colorTransition, popoverMotion } from "./motion";
@@ -69,6 +69,7 @@ export function AccountMenu(p: {
     () => p.open,
     () => p.toggle(false),
   );
+  const menuMotion = computed(() => (p.open ? popoverMotion() : null));
   const statusLabel = () => [t(`presence.${p.w.presence()}`), p.w.statusText()].filter(Boolean).join(" · ");
   return (
     <Popover
@@ -108,7 +109,7 @@ export function AccountMenu(p: {
       <Scroll
         testID="account-menu"
         smoothWheel
-        style={{ width: 238, maxHeight: windowSize().height - 96, ...(p.open ? popoverMotion().style : {}) }}
+        style={{ width: 238, maxHeight: windowSize().height - 96, ...menuMotion()?.style }}
         contentStyle={{ paddingVertical: 6 }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 9, padding: compact() ? 7 : 12 }}>
