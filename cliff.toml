@@ -50,7 +50,14 @@ Includes the unpublished `v0.3.11` and `v0.3.12` fixes alongside tray and releas
 
 包含此前未成功发布的 `v0.3.11`、`v0.3.12` 改动以及托盘和发布流水线改进：对齐 Linux 桌面文件 ID 并写入用户 hicolor 应用图标，修复 KDE 系统监视器无图标问题；修复 Linux 设置弹窗显示、蒙层平滑淡入、用户资料缓存复用和账号安全按钮排版；图片预览放大后新增重置缩放按钮与拖动查看位置；修复托盘右键「显示」对点关闭隐藏窗口的恢复逻辑（窗口已显示时直接返回）；发布流水线改为全平台使用 NSH 0.11.0 官方预构建运行时与链接裁剪。
 {% endif %}
-{% if version == "v0.3.7" or version == "v0.3.8" or version == "v0.3.9" or version == "v0.3.10" or version == "v0.3.11" or version == "v0.3.12" or version == "v0.3.13" %}
+{% if version == "v0.3.14" %}
+### Linux Wayland tray hide and popup cleanup
+
+Removed the tooltip exit delay on `<Tip>`, registered main-window popovers for dismissal when hiding to the tray, and deferred Linux `win.hide()` by one frame when a tooltip or popover was open so GTK4 destroys `xdg_popup` before unmapping the main window on Wayland (working around NSH 0.11.0 before upstream [#8005](https://github.com/longbridge/nsh/pull/8005) ships in a stable release).
+
+移除 `<Tip>` 悬浮提示的 110ms 退出延迟，在点 `×` 隐藏到托盘前统一关闭主窗口内打开的提示与 `<Popover>` 弹层，并在 Linux 上当存在活动弹层时延后一帧调用 `win.hide()`，确保 GTK4 先销毁 `xdg_popup` 再隐藏主窗口，避免在 NSH 0.11.0 上于 Wayland 残留弹层影响托盘恢复。
+{% endif %}
+{% if version == "v0.3.7" or version == "v0.3.8" or version == "v0.3.9" or version == "v0.3.10" or version == "v0.3.11" or version == "v0.3.12" or version == "v0.3.13" or version == "v0.3.14" %}
 ### Known issue on Linux
 
 On GTK 4.24.2, the Fcitx or IBus GTK module can retain closed text fields as you switch rooms or search. This affects X11 and Wayland sessions that force those modules. See the [Wayland workaround](https://github.com/ywenhao/rocket-chat-nsh/blob/{{ version }}/README.md#linux-input-method-memory-usage) and [upstream report](https://github.com/longbridge/nsh/issues/7797).
