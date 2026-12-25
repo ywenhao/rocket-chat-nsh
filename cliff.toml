@@ -36,7 +36,14 @@ Linux archives now keep `io.github.ywenhao.rocketchatnsh.desktop` and `io.github
 
 Linux 发行包现统一保留与 GTK/Wayland 应用 ID 一致的 `io.github.ywenhao.rocketchatnsh.desktop` 和 `io.github.ywenhao.rocketchatnsh.metainfo.xml`，修复 KDE 系统监视器因 systemd 应用单元名不匹配而显示 `rocketchatnsh` 且无图标的问题；首次启动时同步写入用户 hicolor 主题图标，并支持 AppImage 卸载后保留图标。
 {% endif %}
-{% if version == "v0.3.7" or version == "v0.3.8" or version == "v0.3.9" or version == "v0.3.10" or version == "v0.3.11" %}
+{% if version == "v0.3.12" %}
+### Dialog rendering, Security layout and image preview zoom/pan
+
+Restored Linux Settings dialog visibility by omitting the scale keyframe inside `dialogMotion()` while preserving full `.style` binding, added smooth backdrop fade-ins across dialogs via `dialogBackdrop()`, reused cached user profiles synchronously in user profile cards, and polished the Security tab's E2EE and 2FA button layout. Image preview now shows a reset-zoom icon button to the left of zoom-out when zoomed in and supports grab/grabbing drag-to-pan across zoomed images.
+
+修复 Linux 点击「资料」「偏好设置」只显示蒙层不显示弹窗的问题，同时保留无缩放动画的内存稳定性；弹窗蒙层改为平滑淡入并同步复用已缓存的用户资料，消除「用户资料」打开时的闪动与高度跳动；调整「账号安全」E2EE 与 2FA 按钮排版；图片预览放大后在缩小按钮左侧显示重置缩放图标，鼠标切换为移动手势并支持拖动查看图片位置。
+{% endif %}
+{% if version == "v0.3.7" or version == "v0.3.8" or version == "v0.3.9" or version == "v0.3.10" or version == "v0.3.11" or version == "v0.3.12" %}
 ### Known issue on Linux
 
 On GTK 4.24.2, the Fcitx or IBus GTK module can retain closed text fields as you switch rooms or search. This affects X11 and Wayland sessions that force those modules. See the [Wayland workaround](https://github.com/ywenhao/rocket-chat-nsh/blob/{{ version }}/README.md#linux-input-method-memory-usage) and [upstream report](https://github.com/longbridge/nsh/issues/7797).
