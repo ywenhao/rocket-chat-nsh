@@ -1847,6 +1847,7 @@ test("keeps formatted drafts when changing rooms and restores them after editing
   await app.press("id:format-bold");
   await app.press("id:send");
   await app.waitFor("text:Title");
+  await app.waitUntil(() => app.value("id:composer") === "");
   expect(sent).toEqual(["*Title*"]);
   await app.press("id:format-italic");
   await app.type("id:composer", "draft");
@@ -1883,6 +1884,7 @@ test("links use selected text, reject unsafe URLs and open only on activation", 
   expect(app.value("id:composer")).toBe("Guide");
   await app.press("id:send");
   await app.waitFor("text:Guide");
+  await app.waitUntil(() => app.value("id:composer") === "");
   expect(sent).toEqual(["[Guide](https://example.org/guide)"]);
   expect(app.spanStyle("text:Guide")).toMatchObject({
     fontSize: 14,
@@ -1934,7 +1936,7 @@ test("typed formatting keeps identifiers, URL paths and arithmetic literal", asy
   await app.type("id:composer", literal);
   expect(app.value("id:composer")).toBe(literal);
   await app.keyboard.press("enter");
-  await app.waitUntil(() => sent.length === 1);
+  await app.waitUntil(() => sent.length === 1 && app.value("id:composer") === "");
   expect(sent[0]).toBe(literal);
   await app.type("id:composer", "*Bold* _italic_ ~old~");
   expect(app.value("id:composer")).toBe("Bold italic old");
@@ -2014,7 +2016,7 @@ test("composer select-all, clear and formatting shortcuts work on every desktop 
     await app.keyboard.press("mod+a");
     await app.keyboard.press("mod+b");
     await app.keyboard.press("enter");
-    await app.waitUntil(() => sent.length === 1);
+    await app.waitUntil(() => sent.length === 1 && app.value("id:composer") === "");
     expect(sent[0]).toBe("*Title*");
     await app.type("id:composer", "code");
     await app.keyboard.press("mod+a");
