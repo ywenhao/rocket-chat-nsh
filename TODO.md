@@ -33,9 +33,18 @@
 
 **后续顺序**
 
-1. 保持 NSH 0.11.0。含通知图标、操作按钮和 Linux 控件释放修复的稳定版发布后，先在无 GJS 的 Linux 和 Windows 验证，再评估替换通知桥接。继续跟进系统证书和全局异常接口。
+1. 跟进 [NSH 稳定版升级](#nsh-稳定版升级)、系统证书和全局异常接口。
 2. 补齐 Snap、Flatpak 和 Windows、macOS 实机安装、签名及输入法回归。在提供相应接口和许可的站点验证排班例外与访客隐私。
 3. 按[原生媒体扩展方案](#原生媒体扩展方案)确认会议和电话服务，接入后双端验收通话与共享。
+
+### NSH 稳定版升级
+
+**待上游发布。** 正式发布继续使用 NSH 0.11.0。核对 [NSH Releases](https://github.com/longbridge/nsh/releases)，确认同一稳定版包含以下三项修复后再一次性升级。仅合入主分支或发布预览版时，保持现有版本。
+
+- [#7798 通知操作按钮](https://github.com/longbridge/nsh/pull/7798)和 [#7834 通知图标](https://github.com/longbridge/nsh/pull/7834)。在无 GJS 的 Linux 和 Windows 上复测首条头像、隐藏预览、点击定位、快捷回复及关闭通知。确认原生接口覆盖现有行为后再评估替换通知桥接。
+- [#7808 Linux 文本控件释放](https://github.com/longbridge/nsh/pull/7808)。按 [Linux 内存验证](#linux-内存验证)复测 X11 和 Wayland。Fcitx、IBus 的修复由各自的发行包单独跟进。
+
+升级时同步开发环境、[桌面 CI](.github/workflows/ci.yml)、[发布工作流](.github/workflows/release.yml)及中英文 README，记录目标稳定版、发行链接和回归结果。
 
 ### 已有能力与限制
 
