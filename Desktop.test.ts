@@ -378,10 +378,33 @@ test("Linux protocol registration indexes only an unindexed NSH desktop entry", 
 test("AppImage links survive unmount without changing other launchers or accepting field codes", () => {
   const mount = "/tmp/.mount_Rocket123";
   const image = "/home/test/应用程序/Rocket Chat NSH.AppImage";
-  const runner = mount + "/usr/lib/io.github.ywenhao.rocketchatnsh/RocketChatNSH";
-  const entry = "X-NSH-Generated=true\nExec=" + runner + " %u\nTryExec=" + runner + "\n";
+  const prefix = mount + "/usr/lib/io.github.ywenhao.rocketchatnsh/";
+  const runner = prefix + "RocketChatNSH";
+  const entry =
+    "X-NSH-Generated=true\nExec=" +
+    runner +
+    " %u\nTryExec=" +
+    runner +
+    "\nIcon=" +
+    prefix +
+    "io.github.ywenhao.rocketchatnsh.png\n";
   const fixed = appImageEntry(entry, image, mount);
-  expect(fixed).toBe('X-NSH-Generated=true\nExec="' + image + '" %u\nTryExec=' + image + "\n");
+  expect(fixed).toBe(
+    'X-NSH-Generated=true\nExec="' +
+      image +
+      '" %u\nTryExec=' +
+      image +
+      "\nIcon=io.github.ywenhao.rocketchatnsh\n",
+  );
+  expect(appImageEntry(entry, image, mount, false)).toBe(
+    'X-NSH-Generated=true\nExec="' +
+      image +
+      '" %u\nTryExec=' +
+      image +
+      "\nIcon=" +
+      prefix +
+      "io.github.ywenhao.rocketchatnsh.png\n",
+  );
   expect(appImageEntry(entry, image, mount + "/")).toBe(fixed);
   expect(appImageEntry(fixed, image, mount)).toBe(fixed);
   expect(appImageEntry(entry, image, "/")).toBe(entry);

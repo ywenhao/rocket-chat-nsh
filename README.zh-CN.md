@@ -237,11 +237,11 @@ pnpm build
 | macOS   | `nsh package --target macos --sign - --out dist` |
 | Windows | `nsh package --target windows --out dist`        |
 
-[Linux 打包脚本](scripts/package-linux.ts)会在应用目录和压缩包内生成 `rocketchatnsh.desktop`、`io.github.ywenhao.rocketchatnsh.png` 和 `rocketchatnsh.metainfo.xml`（仅保留单份与 GTK 应用 ID 同名的图标文件，确保 NSH Linux 运行时自动注册 Wayland/KDE 任务栏图标且不重复打包两张图片）。
+[Linux 打包脚本](scripts/package-linux.ts)保留与 GTK/Wayland 应用 ID 一致的 `io.github.ywenhao.rocketchatnsh.desktop`、`io.github.ywenhao.rocketchatnsh.png` 和 `io.github.ywenhao.rocketchatnsh.metainfo.xml`，使 systemd 应用单元、KDE 系统监视器、AppStream 元数据与 NSH 用户级桌面入口解析到同一个应用名称和图标。
 
 发布工作流在 Ubuntu 24.04 构建 Linux x64 包。`quality-linux-x64.json` 的 `linuxRunner` 记录程序直接依赖的动态库和所需的最高 glibc 符号版本。其他系统上本地重链接可能提高要求。例如在 Fedora 45 重链接的测试包要求 glibc 2.44，无法在 glibc 2.43 的 Ubuntu 26.04 上启动。本项目 v0.3.9 的 GitHub 发布包仅要求 glibc 2.39，已在这两个系统和 Ubuntu 24.04 启动验证。
 
-Linux 首次运行时，如果系统还未识别 NSH 自动生成的 `rocketchat://` 入口，应用会用 `desktop-file-utils` 中的 `update-desktop-database` 刷新用户目录索引，保留手动指定的默认应用。自行打包的 AppImage 请保留 `.AppImage` 后缀并使用常规路径（可含空格），移动后重新启动一次，便于更新桌面入口。
+Linux 首次运行时，应用会将 `io.github.ywenhao.rocketchatnsh` 图标写入 `$XDG_DATA_HOME/icons/hicolor/256x256/apps/`；如果系统还未识别 NSH 自动生成的 `rocketchat://` 入口，还会用 `desktop-file-utils` 中的 `update-desktop-database` 刷新用户目录索引，保留手动指定的默认应用。自行打包的 AppImage 请保留 `.AppImage` 后缀并使用常规路径（可含空格），移动后重新启动一次，便于更新桌面入口。
 
 [桌面端 CI](.github/workflows/ci.yml) 在分支推送和 PR 时通过 [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) 安装固定版本，运行质量检查和三平台无界面测试与构建（不生成安装包）。[发布工作流](.github/workflows/release.yml) 仅在推送 `v*` 标签（如运行 `pnpm release`）时触发，校验版本号一致后在 Linux x64、macOS arm64/x64（使用 `--sign -` 临时签名）和 Windows x64 上打包并核对图标，使用 `git-cliff`（[cliff.toml](cliff.toml)）自动生成发布说明并连同 `SHA256SUMS.txt` 发布到 GitHub Releases。发行包暂未配置正式开发者签名或公证。
 

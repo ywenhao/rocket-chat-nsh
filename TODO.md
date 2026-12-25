@@ -634,7 +634,7 @@
 
 - [x] `PACK-01` 固定 pnpm 依赖，启用严格类型检查、Oxlint、Oxfmt、EditorConfig、Git 换行规则和平台图标一致性检查。
 - [x] 拆分 [桌面端 CI](.github/workflows/ci.yml)（分支/PR 日常质量检查与三平台无界面测试/构建）与 [发布工作流](.github/workflows/release.yml)（仅 `v*` 标签触发 Linux x64、macOS arm64/x64 `--sign -` 和 Windows x64 打包、`SHA256SUMS.txt`、`git-cliff` 自动发布说明与 GitHub Release），并提供 `pnpm release`（`bumpp`）一键改版本、提交与打标签。
-- [x] `PACK-05` Linux 压缩包包含 `rocketchatnsh.desktop`、`io.github.ywenhao.rocketchatnsh.png` 和 `rocketchatnsh.metainfo.xml`，发布流程检查包内入口及图标。
+- [x] `PACK-05` Linux 压缩包包含 `io.github.ywenhao.rocketchatnsh.desktop`、`io.github.ywenhao.rocketchatnsh.png` 和 `io.github.ywenhao.rocketchatnsh.metainfo.xml`，发布流程检查包内入口、元数据与图标一致性。
 - [ ] 验证各平台发行运行器的依赖和资源完整性，在无开发环境的机器上独立启动。四个目标的归档已静态核对，Ubuntu 和 Fedora 独立启动通过，待 Windows 和 macOS 实机验证。
 - [ ] `PACK-02` Windows 交互安装、升级、卸载、快捷方式及用户数据保留，验证不同架构。
 - [ ] `PACK-03` Windows 企业安装包支持静默部署、更新策略和集中卸载。

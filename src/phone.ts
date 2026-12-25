@@ -1,8 +1,9 @@
-import { readFile, rename, unlink, writeFile } from "fs/promises";
+import { mkdir, readFile, rename, stat, unlink, writeFile } from "fs/promises";
 import { homedir } from "os";
 import process from "process";
-import { cleanup, Clipboard, effect, signal, Storage, type Accessor } from "nsh";
+import { cleanup, Clipboard, effect, OffscreenCanvas, signal, Storage, type Accessor } from "nsh";
 import { GlobalShortcut } from "nsh/desktop";
+import icon from "../assets/icon.png";
 import config from "../nsh.json";
 import type { Workspace } from "./workspace";
 
@@ -67,10 +68,11 @@ export function phoneShortcut(input: string) {
 const schemes = ["tel", "callto"] as const;
 const launcher = config.id + "-phone.desktop";
 const marker = "X-Rocket-Chat-NSH-Phone=true";
-const apps = () => (process.env.XDG_DATA_HOME || homedir() + "/.local/share") + "/applications/";
+const dataHome = () => process.env.XDG_DATA_HOME || homedir() + "/.local/share";
+const apps = () => dataHome() + "/applications/";
 // NSH sees the executable inside a temporary AppImage mount. Only rewrite its
 // own matching entry, never another install or a user-provided command.
-export function appImageEntry(entry: string, image?: string, mount?: string) {
+export function appImageEntry(entry: string, image?: string, mount?: string, useThemeIcon = true) {
   const root = mount?.replace(/\/+$/, "");
   if (
     !image?.startsWith("/") ||
@@ -80,13 +82,42 @@ export function appImageEntry(entry: string, image?: string, mount?: string) {
     !/^X-NSH-Generated=true$/m.test(entry)
   )
     return entry;
-  const runner = root + "/usr/lib/" + config.id + "/RocketChatNSH";
+  const prefix = root + "/usr/lib/" + config.id + "/";
+  const runner = prefix + "RocketChatNSH";
   const command = /^Exec=(.+) %u$/m.exec(entry)?.[1];
   if ((command !== runner && command !== '"' + runner + '"') || /^TryExec=(.+)$/m.exec(entry)?.[1] !== runner)
     return entry;
-  return entry
+  let updated = entry
     .replace(/^Exec=.+$/m, () => 'Exec="' + image + '" %u')
     .replace(/^TryExec=.+$/m, () => "TryExec=" + image);
+  if (useThemeIcon && /^Icon=(.+)$/m.exec(updated)?.[1] === prefix + config.id + ".png") {
+    updated = updated.replace(/^Icon=.+$/m, () => "Icon=" + config.id);
+  }
+  return updated;
+}
+
+async function ensureDesktopIcon() {
+  const hicolor = dataHome() + "/icons/hicolor";
+  const dir = hicolor + "/256x256/apps";
+  const target = dir + "/" + config.id + ".png";
+  const existing = await stat(target).catch(() => null);
+  if (existing && existing.size > 0) return true;
+  await mkdir(dir, { recursive: true });
+  const canvas = new OffscreenCanvas(256, 256);
+  canvas.getContext("2d").drawImage(icon, 0, 0, 256, 256);
+  const png = await canvas.convertToBlob({ type: "image/png" });
+  const bytes = new Uint8Array(await png.arrayBuffer());
+  const temp = target + "." + crypto.randomUUID() + ".tmp";
+  try {
+    await writeFile(temp, bytes);
+    await rename(temp, target);
+  } catch (error) {
+    await unlink(temp).catch(() => {});
+    throw error;
+  }
+  // Drop a stale user hicolor cache so KDE and GTK discover the new icon immediately.
+  await unlink(hicolor + "/icon-theme.cache").catch(() => {});
+  return true;
 }
 
 let indexing: Promise<void> | undefined;
@@ -118,7 +149,8 @@ export function indexDesktopLinks() {
     const dir = apps();
     const path = dir + config.id + ".desktop";
     const original = await readFile(path, "utf8");
-    const entry = appImageEntry(original, process.env.APPIMAGE, process.env.APPDIR);
+    const iconReady = await ensureDesktopIcon().catch(() => false);
+    const entry = appImageEntry(original, process.env.APPIMAGE, process.env.APPDIR, iconReady);
     if (entry !== original) {
       const temp = path + "." + crypto.randomUUID() + ".tmp";
       try {
@@ -187,7 +219,7 @@ export async function associations(): Promise<Association[]> {
           if (result.code !== 0) throw new Error();
           handler = result.stdout.trim();
           if (!/^[\w.-]+\.desktop$/.test(handler)) throw new Error();
-          if (![launcher, config.id + ".desktop", "rocketchatnsh.desktop"].includes(handler))
+          if (![launcher, config.id + ".desktop"].includes(handler))
             return { scheme, status: "fail", handler };
           const expected = await desktopCommand();
           if (!expected) throw new Error();

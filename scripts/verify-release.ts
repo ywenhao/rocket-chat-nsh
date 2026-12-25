@@ -69,13 +69,19 @@ function inspect(name: string, platform: string) {
   } else if (win) read(assets + "icon.ico");
   else {
     read(base + config.id + ".png");
-    read(base + "rocketchatnsh.metainfo.xml");
     if (
-      !read(base + "rocketchatnsh.desktop")
+      !read(base + config.id + ".metainfo.xml")
         .toString()
-        .includes("x-scheme-handler/rocketchat;")
+        .includes(`>${config.id}.desktop</launchable>`)
     )
-      throw new Error("Missing Rocket.Chat protocol handler");
+      throw new Error("Mismatched AppStream desktop launchable");
+    const desktop = read(base + config.id + ".desktop").toString();
+    if (
+      !desktop.includes("x-scheme-handler/rocketchat;") ||
+      !desktop.includes("Icon=" + config.id) ||
+      !desktop.includes("StartupWMClass=" + config.id)
+    )
+      throw new Error("Missing Rocket.Chat desktop metadata");
   }
   const app = JSON.parse(read(assets + "app.json").toString());
   const updater = JSON.parse(read(assets + "assets/nsh-updater.json").toString());
