@@ -64,7 +64,6 @@ jobs:
             label: linux-x64
             icon: rocket-chat-nsh/io.github.ywenhao.rocketchatnsh.png
             artifact: rocket-chat-nsh-linux-x64.tar.gz
-            nsh_components: linux-linker
           # GitHub-hosted macOS ARM64 runners hit capacity timeouts and concurrent
           # macOS jobs contend for scarce runners. Package both macOS architectures
           # on one macos-15-intel runner using NSH's official prebuilt runtimes
@@ -78,7 +77,6 @@ jobs:
             label: windows-x64
             icon: Rocket Chat NSH/nsh/icon.ico
             artifact: rocket-chat-nsh-windows-x64.zip
-            nsh_components: windows-linker
     steps:
       - uses: actions/checkout@v7
         with:
@@ -87,7 +85,6 @@ jobs:
         uses: native-shell/setup-nsh@v1
         with:
           version: "0.11.0"
-          components: ${{ matrix.nsh_components || '' }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -135,6 +132,12 @@ jobs:
           nsh_runtime="$(node -p 'const fs = require("node:fs"), path = require("node:path"); path.resolve(path.dirname(fs.realpathSync(process.argv[1])), "../runtime")' "$(command -v nsh)")"
           test -x "$nsh_runtime/linux/nsh-linux-app"
           export NSH_RUNTIME="$nsh_runtime"
+          if command -v rustc >/dev/null 2>&1; then
+            host_lld="$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld"
+            if [ -x "$host_lld" ]; then
+              export NSH_LLD="$host_lld"
+            fi
+          fi
           node scripts/package-linux.ts
           for file in io.github.ywenhao.rocketchatnsh.desktop io.github.ywenhao.rocketchatnsh.png io.github.ywenhao.rocketchatnsh.metainfo.xml; do
             test -s "dist/rocket-chat-nsh/$file"
@@ -211,6 +214,16 @@ jobs:
             throw "Missing Windows NSH runtime at $nshRuntime"
           }
           $env:NSH_RUNTIME = $nshRuntime
+          $rustc = Get-Command rustc -ErrorAction SilentlyContinue
+          if ($rustc) {
+            $sysroot = (& $rustc.Source --print sysroot).Trim()
+            if ($LASTEXITCODE -eq 0 -and $sysroot) {
+              $hostLld = Join-Path $sysroot 'lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe'
+              if (Test-Path -Path $hostLld -PathType Leaf) {
+                $env:NSH_LLD = $hostLld
+              }
+            }
+          }
           nsh package --target windows --out dist
       - name: Verify packaged desktop icon
         if: runner.os != 'macOS'
