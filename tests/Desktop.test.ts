@@ -8,7 +8,7 @@ import { MediaUse } from "../src/devices";
 import { appImageEntry, needsDesktopIndex } from "../src/phone";
 import { Ringing, decodeRing, notificationIcon } from "../src/desktopAlerts";
 import { isMainWindowShown, traySummary, unreadLabel } from "../src/tray";
-import { drawPresence } from "../src/ui";
+import { drawPresence, setMainTipsSuppressed, useMainPopup } from "../src/ui";
 import { ScreenQueue, SourceList, pickerKind, monitors, windowIds, type DisplaySource } from "../src/screen";
 import { verifiedList, evaluateSupport, warningText, type SupportList } from "../src/lifecycle";
 import { buildWorkspaceCache } from "../src/cache";
@@ -266,6 +266,18 @@ test("tray menu Show returns early only when the main window is already shown", 
   expect(isMainWindowShown(false, { visible: true, minimized: true })).toBe(false);
   expect(isMainWindowShown(false, null)).toBe(false);
   expect(isMainWindowShown(false, undefined)).toBe(false);
+});
+
+test("suppressing main tooltips closes active main popups and reports whether any were open", () => {
+  const open = signal(false);
+  useMainPopup(open, () => open.set(false));
+  expect(setMainTipsSuppressed(true)).toBe(false);
+  expect(setMainTipsSuppressed(false)).toBe(false);
+  open.set(true);
+  expect(setMainTipsSuppressed(true)).toBe(true);
+  expect(open()).toBe(false);
+  expect(setMainTipsSuppressed(true)).toBe(false);
+  expect(setMainTipsSuppressed(false)).toBe(false);
 });
 
 test("app controls enforce the room, message context, permissions and hidden actions", () => {

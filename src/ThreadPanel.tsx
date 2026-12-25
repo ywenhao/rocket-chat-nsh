@@ -29,7 +29,7 @@ import { customEmojiUrl, reactionList } from "./reactions";
 import { displayMessage, webLink } from "./richText";
 import type { Message, Room } from "./protocol";
 import { linkStyle, palette as c } from "./theme";
-import { Action, authorName, Avatar, Icon, Tip, Tool } from "./ui";
+import { Action, authorName, Avatar, Icon, Tip, Tool, useMainPopup } from "./ui";
 import type { Workspace } from "./workspace";
 
 function formatShortTime(ts?: number) {
@@ -116,6 +116,7 @@ function ThreadReplyRow(p: {
 }) {
   const hovered = signal(false);
   const reacting = signal(false);
+  useMainPopup(reacting, () => reacting.set(false));
   const confirmingDelete = signal(false);
   const copied = signal(false);
   let copyTimer: number | undefined;

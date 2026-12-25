@@ -1,6 +1,7 @@
 import {
   Canvas,
   cleanup,
+  effect,
   signal,
   Image,
   locale,
@@ -181,12 +182,36 @@ export function PresenceDot(p: { status: Presence; size?: number; label?: string
 
 let closeActiveTip: (() => void) | undefined;
 let mainTipsSuppressed = false;
-export function dismissTip() {
-  closeActiveTip?.();
+const mainPopups = new Set<() => void>();
+export function useMainPopup(active: () => boolean, close: () => void) {
+  const win = isAvailable ? currentWindow() : null;
+  if (win && !win.main) return;
+  effect(() => {
+    if (!active()) return;
+    mainPopups.add(close);
+    return () => {
+      mainPopups.delete(close);
+    };
+  });
 }
-export function setMainTipsSuppressed(suppressed: boolean) {
+export function dismissTip(): boolean {
+  if (!closeActiveTip) return false;
+  const close = closeActiveTip;
+  closeActiveTip = undefined;
+  close();
+  return true;
+}
+export function dismissMainPopups(): boolean {
+  let closed = dismissTip();
+  if (mainPopups.size > 0) {
+    closed = true;
+    for (const close of Array.from(mainPopups)) close();
+  }
+  return closed;
+}
+export function setMainTipsSuppressed(suppressed: boolean): boolean {
   mainTipsSuppressed = suppressed;
-  if (suppressed) dismissTip();
+  return suppressed ? dismissMainPopups() : false;
 }
 export function Tip(p: {
   text: string;
@@ -233,7 +258,6 @@ export function Tip(p: {
         ...transformTransition(110),
       }}
       startingStyle={{ opacity: 0, translate: [0, 2] }}
-      endingStyle={{ opacity: 0, translate: [0, 2] }}
     >
       <Text style={{ color: "#ffffff", fontSize: 12, lineHeight: 17, fontWeight: 500 }}>{p.text}</Text>
     </Tooltip>

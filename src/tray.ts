@@ -155,7 +155,15 @@ export function setupTray(
     const pad = platform() === "linux" ? (submenuParent ? "\u2003\u2003" : "\u2002") : "";
     return { label: statusMarks[status] + "  " + label + pad };
   }
+  let hideTimer: ReturnType<typeof setTimeout> | undefined;
+  const cancelPendingHide = () => {
+    if (hideTimer !== undefined) {
+      clearTimeout(hideTimer);
+      hideTimer = undefined;
+    }
+  };
   const show = () => {
+    cancelPendingHide();
     setMainTipsSuppressed(false);
     win.focus();
     hidden.set(false);
@@ -165,16 +173,25 @@ export function setupTray(
     show();
   };
   const hide = () => {
-    // Close any active title-bar tooltip (e.g. close button Tip) before hiding
-    // so NSH 0.11.0 does not leave an unmapped window's popover open on Wayland.
-    setMainTipsSuppressed(true);
+    // Close any active tooltip or popover before hiding, and on Linux wait one
+    // frame when one was open so GTK4 pops down the GtkPopover before unmapping
+    // the parent window on Wayland (NSH 0.11.0 / upstream #8005).
+    const hadPopup = setMainTipsSuppressed(true);
     hidden.set(true);
+    cancelPendingHide();
+    if (platform() === "linux" && hadPopup) {
+      hideTimer = setTimeout(() => {
+        hideTimer = undefined;
+        if (!stopped() && hidden()) win.hide();
+      }, 16);
+      return;
+    }
     win.hide();
   };
   cleanup(win.on("closePress", hide));
   cleanup(
     win.on("focusChange", ({ focused }) => {
-      if (focused) setMainTipsSuppressed(false);
+      if (focused && !hidden()) setMainTipsSuppressed(false);
     }),
   );
   // GTK can miss key-up after hide. Accept the next press even if it
@@ -296,6 +313,7 @@ export function setupTray(
   function stop() {
     if (stopped()) return;
     stopped.set(true);
+    cancelPendingHide();
     setMainTipsSuppressed(false);
     unwatch();
     lastMenuKey = null;

@@ -43,7 +43,7 @@
 
 - [#7798 通知操作按钮](https://github.com/longbridge/nsh/pull/7798)和 [#7834 通知图标](https://github.com/longbridge/nsh/pull/7834)。在无 GJS 的 Linux 和 Windows 上复测首条头像、隐藏预览、点击定位、快捷回复及关闭通知。确认原生接口覆盖现有行为后再评估替换通知桥接。
 - [#7808 Linux 文本控件释放](https://github.com/longbridge/nsh/pull/7808)。按 [Linux 内存验证](#linux-内存验证)复测 X11 和 Wayland。Fcitx、IBus 的修复由各自的发行包单独跟进。
-- [#8015 Linux Wayland 托盘恢复窗口的 xdg_activation_v1 令牌顺序](https://github.com/longbridge/nsh/issues/8015)与 [#8005 隐藏窗口期间的 popover/tooltip 处理](https://github.com/longbridge/nsh/pull/8005)。升级后在 KDE Plasma 6 Wayland 实机复测：点击右上角 `×` 隐藏后，首次单击托盘图标及右键菜单「显示」均应一次直接恢复窗口。见[Linux Wayland 托盘恢复分析与上游缺陷](#linux-wayland-托盘恢复分析与上游缺陷)。
+- [#8015 Linux Wayland 托盘恢复窗口的 xdg_activation_v1 令牌顺序](https://github.com/longbridge/nsh/issues/8015)（上游 PR [#8041](https://github.com/longbridge/nsh/pull/8041)）与 [#8005 隐藏窗口期间的 popover/tooltip 处理](https://github.com/longbridge/nsh/pull/8005)（已合入主分支）。升级后在 KDE Plasma 6 Wayland 实机复测：点击右上角 `×` 隐藏后，首次单击托盘图标及右键菜单「显示」均应一次直接恢复窗口。见[Linux Wayland 托盘恢复分析与上游缺陷](#linux-wayland-托盘恢复分析与上游缺陷)。
 
 升级时同步开发环境、[桌面 CI](.github/workflows/ci.yml)、[发布工作流](.github/workflows/release.yml)及中英文 README，记录目标稳定版、发行链接和回归结果。
 
@@ -710,10 +710,10 @@
 
 - **应用侧已修复（[src/tray.ts](src/tray.ts)、[src/ui.tsx](src/ui.tsx)）**：
   - 右键菜单「显示」改为 `showFromMenu`：仅在主窗口未隐藏且 `visible === true && !minimized` 时直接 `return`，经 `×` 隐藏或最小化时调用 `win.focus()` 恢复显示；单击托盘图标仍始终执行 `show()`。
-  - 点击 `×` 调用 `hide()` 时通过 `setMainTipsSuppressed(true)` 立即关闭标题栏关闭按钮上的 `<Tip>` 悬浮提示，并在主窗口隐藏/最小化期间阻止延迟 250ms 的悬浮提示在后台窗口弹出，避免触发 NSH 0.11.0 隐藏窗口残留 `GtkPopover` 问题（[Desktop.test.ts](tests/Desktop.test.ts) 已补回归测试）。
+  - 点击 `×` 调用 `hide()` 时通过 `setMainTipsSuppressed(true)` 立即关闭标题栏 `<Tip>`（移除 110ms `endingStyle` 退出延迟）及主窗口已打开的 `<Popover>`（`useMainPopup`），在主窗口隐藏/最小化期间阻止延迟 250ms 的悬浮提示在后台窗口弹出；Linux 上若当时存在活动弹层，延后一帧（16ms）调用 `win.hide()`（期间调用 `show()` 立即取消），在隔离 KWin 6.8.4 + Plasma 6.8.4 下实测确认 `xdg_popup.destroy()` 在 `xdg_toplevel.destroy()` 前 40ms 完成，隐藏后不再残留 `popup=true` 窗口（[Desktop.test.ts](tests/Desktop.test.ts) 已补回归测试）。
 - **NSH 上游缺陷（需随稳定版升级跟进）**：
-  - **已提 Issue [#8015](https://github.com/longbridge/nsh/issues/8015)**：`crates/nsh-platform-linux/src/window.rs` 的 `present()` 先调用 `window.set_startup_id(&token)` 再调用 `window.present()`。在 GTK 4.24.2 Wayland 下，主窗口经 `win.hide()` 处于 unmapped 状态时，`gtk_window_set_startup_id` 不直接下发令牌给 GDK，随后的 `gtk_window_present()` 会先通过 `gdk_wayland_toplevel_focus()` 用隐藏前的过期输入 serial 向合成器申请令牌（当其他窗口获焦时 KWin 返回 `"not-granted-666"`），先发出无效的 `xdg_activation_v1.activate("not-granted-666", wl_surface)`，之后才发送面板通过 `ProvideXdgActivationToken` 传入的令牌；已映射窗口（第二次点击）则会在第一时间发送面板令牌，还会重复触发三次 `activate`。实测改用 `gdk_wayland_display_set_startup_notification_id(display, token)` 后再 `window.present()`，unmapped 和 mapped 两种状态都只会发出一次干净的 `xdg_activation_v1.activate(token, wl_surface)`。
-  - **上游待合入 PR [#8005](https://github.com/longbridge/nsh/pull/8005)**：`linux: Show a popup only while its window shows`，修复 Wayland 上窗口隐藏/恢复期间已有或延迟打开的 `GtkPopover`/tooltip 导致托盘恢复异常或卡死。
+  - **已提 Issue [#8015](https://github.com/longbridge/nsh/issues/8015)（上游修复 PR [#8041](https://github.com/longbridge/nsh/pull/8041)）**：`crates/nsh-platform-linux/src/window.rs` 的 `present()`（及嵌入视图的 `notifications.rs`）先调用 `window.set_startup_id(&token)` 再调用 `window.present()`，在 GTK 4.24.2 Wayland 下会先用过期 serial 申请并发送无效的 `xdg_activation_v1.activate("not-granted-666", wl_surface)`，再发送面板令牌（已映射窗口还会重复发送 3 次）。与上游在虚拟 KWin 6.8.4 交叉 A/B 验证确认：无效请求本身不会阻断 KWin 6.8.4 首次拉起，但 PR `#8041` 改为在窗口 `GdkToplevel` 上直接设置令牌后仅发送一次干净的 `activate`。
+  - **上游已合入 PR [#8005](https://github.com/longbridge/nsh/pull/8005)**：`linux: Show a popup only while its window shows`，从 GTK4 层根治 Wayland 上窗口隐藏/恢复期间已有或延迟打开的 `GtkPopover`/tooltip（含输入框原生右键菜单）导致托盘恢复异常或卡死。
 
 ### 日常桌面回归
 

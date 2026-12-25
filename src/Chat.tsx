@@ -116,7 +116,18 @@ import { linkStyle, palette as c } from "./theme";
 import { openMessageLink, openWeb } from "./ExternalLinks";
 import { CaptureAction } from "./Capture";
 import { CalendarPanel } from "./CalendarPanel";
-import { Action, authorName, Avatar, Icon, PresenceDot, RoleBadge, Tip, Tool, type Glyph } from "./ui";
+import {
+  Action,
+  authorName,
+  Avatar,
+  Icon,
+  PresenceDot,
+  RoleBadge,
+  Tip,
+  Tool,
+  useMainPopup,
+  type Glyph,
+} from "./ui";
 import { messageQuotes, quoteLink, reason, stripLeadingQuote, type Message, type Room } from "./protocol";
 import type { Workspace } from "./workspace";
 
@@ -1680,6 +1691,8 @@ function Row(p: {
   const hover = signal(false);
   const reacting = signal(false);
   const moreOpen = signal(false);
+  useMainPopup(reacting, () => reacting.set(false));
+  useMainPopup(moreOpen, () => moreOpen.set(false));
   const copied = signal(false);
   const mine = () => p.message.uid === p.w.me.id;
   const starred = () => p.w.isStarred(p.message);
@@ -3421,6 +3434,12 @@ export function Chat(p: {
     if (visible.length >= 2 && find && !visible.includes(find)) visible[visible.length - 1] = find;
     return visible;
   });
+  useMainPopup(
+    () => p.tool() === "more",
+    () => {
+      if (p.tool() === "more") p.tool.set(null);
+    },
+  );
   const overflowHeaderSections = computed(() => {
     const rest = headerActions().filter((item) => !visibleHeaderActions().includes(item));
     const sections: HeaderToolboxItem[][] = [];

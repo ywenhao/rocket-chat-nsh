@@ -57,7 +57,18 @@ import {
 import type { RoomDialogTab } from "./Rooms";
 import { useDismiss } from "./overlay";
 import { palette as c, type Theme } from "./theme";
-import { Action, Avatar, Icon, LanguageSwitch, PresenceDot, ThemeSwitch, Tip, Tool, type Glyph } from "./ui";
+import {
+  Action,
+  Avatar,
+  Icon,
+  LanguageSwitch,
+  PresenceDot,
+  ThemeSwitch,
+  Tip,
+  Tool,
+  useMainPopup,
+  type Glyph,
+} from "./ui";
 import {
   Client,
   type OAuthProvider,
@@ -663,6 +674,8 @@ export function Toolbar(p: {
   const displayOpen = signal(false);
   const createOpen = signal(false);
   const searchFocused = signal(false);
+  useMainPopup(displayOpen, () => displayOpen.set(false));
+  useMainPopup(createOpen, () => createOpen.set(false));
   // Handle Escape before the global tray shortcut hides the main window.
   useDismiss(
     () => searchFocused() && !!p.query,

@@ -4,7 +4,7 @@ import { t } from "nsh/i18n";
 import { colorTransition, popoverMotion } from "./motion";
 import { presences } from "./protocol";
 import { palette as c } from "./theme";
-import { Avatar, Icon, PresenceDot, Tip, type Glyph } from "./ui";
+import { Avatar, Icon, PresenceDot, Tip, useMainPopup, type Glyph } from "./ui";
 import type { Workspace } from "./workspace";
 
 export type AccountPage = "profile" | "preferences" | "security" | "custom";
@@ -65,6 +65,10 @@ export function AccountMenu(p: {
   navigate: (page: AccountPage) => void;
   logout: () => void;
 }) {
+  useMainPopup(
+    () => p.open,
+    () => p.toggle(false),
+  );
   const statusLabel = () => [t(`presence.${p.w.presence()}`), p.w.statusText()].filter(Boolean).join(" · ");
   return (
     <Popover

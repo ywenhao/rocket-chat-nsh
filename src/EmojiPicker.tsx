@@ -13,7 +13,7 @@ import {
   stripColons,
 } from "./reactions";
 import { palette as c } from "./theme";
-import { Icon, Tip, type Glyph } from "./ui";
+import { Icon, Tip, useMainPopup, type Glyph } from "./ui";
 import type { Workspace } from "./workspace";
 
 type Category = EmojiCategory | "recent" | "custom";
@@ -523,6 +523,10 @@ export function EmojiPickerButton(p: {
   onOpenChange: (open: boolean) => void;
   insert: (text: string) => void;
 }) {
+  useMainPopup(
+    () => p.open && !p.disabled,
+    () => p.onOpenChange(false),
+  );
   return (
     <Popover
       open={p.open && !p.disabled}
