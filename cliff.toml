@@ -29,7 +29,14 @@ Desktop notifications now share pending avatar loads, honor the administrator `i
 
 桌面通知现已共享头像加载、支持管理员 `isNotificationQuickReplyEnabled` 快捷回复禁用策略并在恢复连接后复核权限；支持检查站点 HTTPS 证书详情与指纹变更提醒；修复 Linux AppImage 卸载后协议链接失效、X11 重启缩窗、编辑器快捷键与搜索框 Esc、以及设置弹窗缩放动画导致的内存增长。详见 Linux 上的[日常桌面回归](https://github.com/ywenhao/rocket-chat-nsh/blob/{{ version }}/TODO.md#日常桌面回归)和[跨版本聊天与支持期验证](https://github.com/ywenhao/rocket-chat-nsh/blob/{{ version }}/TODO.md#跨版本聊天和双站支持期验证)。
 {% endif %}
-{% if version == "v0.3.7" or version == "v0.3.8" or version == "v0.3.9" or version == "v0.3.10" %}
+{% if version == "v0.3.11" %}
+### Linux application icon and desktop ID
+
+Linux archives now keep `io.github.ywenhao.rocketchatnsh.desktop` and `io.github.ywenhao.rocketchatnsh.metainfo.xml` aligned with the GTK/Wayland application ID so systemd app scopes and KDE System Monitor display the application name and icon instead of a raw `rocketchatnsh` entry. On startup, Linux also installs the 256×256 icon into the user hicolor icon theme and preserves AppImage icons after unmount.
+
+Linux 发行包现统一保留与 GTK/Wayland 应用 ID 一致的 `io.github.ywenhao.rocketchatnsh.desktop` 和 `io.github.ywenhao.rocketchatnsh.metainfo.xml`，修复 KDE 系统监视器因 systemd 应用单元名不匹配而显示 `rocketchatnsh` 且无图标的问题；首次启动时同步写入用户 hicolor 主题图标，并支持 AppImage 卸载后保留图标。
+{% endif %}
+{% if version == "v0.3.7" or version == "v0.3.8" or version == "v0.3.9" or version == "v0.3.10" or version == "v0.3.11" %}
 ### Known issue on Linux
 
 On GTK 4.24.2, the Fcitx or IBus GTK module can retain closed text fields as you switch rooms or search. This affects X11 and Wayland sessions that force those modules. See the [Wayland workaround](https://github.com/ywenhao/rocket-chat-nsh/blob/{{ version }}/README.md#linux-input-method-memory-usage) and [upstream report](https://github.com/longbridge/nsh/issues/7797).
