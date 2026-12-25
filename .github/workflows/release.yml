@@ -54,7 +54,7 @@ jobs:
     name: Package · ${{ matrix.label }}
     runs-on: ${{ matrix.os }}
     # A cold NSH runner build can take longer on Intel macOS.
-    timeout-minutes: ${{ matrix.label == 'macos-x64' && 90 || 45 }}
+    timeout-minutes: ${{ matrix.label == 'macos' && 90 || 45 }}
     strategy:
       fail-fast: false
       matrix:
@@ -65,22 +65,14 @@ jobs:
             label: linux-x64
             icon: rocket-chat-nsh/io.github.ywenhao.rocketchatnsh.png
             artifact: rocket-chat-nsh-linux-x64.tar.gz
-          # GitHub-hosted macos-15 ARM64 runners hit capacity timeouts; package
-          # macOS arm64 on macos-15-intel using NSH's official macos-arm64 runtime.
+          # GitHub-hosted macOS ARM64 runners hit capacity timeouts and concurrent
+          # macOS jobs contend for scarce runners. Package both macOS architectures
+          # on one macos-15-intel runner using NSH's official macos-arm64 runtime
+          # and link kit for arm64 and the native build for x64.
           - os: macos-15-intel
             target: macos
-            arch: arm64
-            label: macos-arm64
+            label: macos
             icon: Rocket Chat NSH.app/Contents/Resources/AppIcon.icns
-            artifact: rocket-chat-nsh-macos-arm64.zip
-            update_arch: aarch64
-          - os: macos-15-intel
-            target: macos
-            arch: x86_64
-            label: macos-x64
-            icon: Rocket Chat NSH.app/Contents/Resources/AppIcon.icns
-            artifact: rocket-chat-nsh-macos-x64.zip
-            update_arch: x86_64
           - os: windows-latest
             target: windows
             label: windows-x64
@@ -101,13 +93,35 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --prod
       - name: Run headless tests
+        if: runner.os != 'macOS'
         run: nsh test --release --junit quality-${{ matrix.label }}.xml
+      - name: Run macOS headless tests
+        if: runner.os == 'macOS'
+        run: |
+          nsh test --release --junit quality-macos-x64.xml
+          cp quality-macos-x64.xml quality-macos-arm64.xml
       - name: Preserve headless results
-        if: always()
+        if: always() && runner.os != 'macOS'
         uses: actions/upload-artifact@v7
         with:
           name: tests-${{ matrix.label }}
           path: quality-${{ matrix.label }}.xml
+          if-no-files-found: warn
+          retention-days: 90
+      - name: Preserve macOS arm64 headless results
+        if: always() && runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: tests-macos-arm64
+          path: quality-macos-arm64.xml
+          if-no-files-found: warn
+          retention-days: 90
+      - name: Preserve macOS x64 headless results
+        if: always() && runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: tests-macos-x64
+          path: quality-macos-x64.xml
           if-no-files-found: warn
           retention-days: 90
       - name: Package Linux app and check archive entries
@@ -121,54 +135,70 @@ jobs:
             tar -tzf "dist/rocket-chat-nsh.tar.gz" "rocket-chat-nsh/$file"
           done
           mv "dist/rocket-chat-nsh.tar.gz" "dist/$ARTIFACT_NAME"
-      - name: Package macOS app
+      - name: Package macOS arm64 app
+        id: macos_arm64
         if: runner.os == 'macOS'
         env:
-          TARGET_ARCH: ${{ matrix.arch }}
+          ICON_FILE: ${{ matrix.icon }}
           NSH_TAG: ${{ steps.nsh.outputs.tag }}
         run: |
           set -euo pipefail
-          if [ "$TARGET_ARCH" = "arm64" ] && [ "$(uname -m)" != "arm64" ]; then
-            test -n "$NSH_TAG"
-            work="$RUNNER_TEMP/nsh-macos-arm64"
-            rm -rf "$work"
-            mkdir -p "$work"
-            base="https://github.com/longbridge/nsh/releases/download/$NSH_TAG"
-            curl -fsSL --retry 3 --retry-delay 2 -o "$work/nsh-macos-arm64.tar.gz" "$base/nsh-macos-arm64.tar.gz"
-            curl -fsSL --retry 3 --retry-delay 2 -o "$work/nsh-macos-arm64.tar.gz.sha256" "$base/nsh-macos-arm64.tar.gz.sha256"
-            (cd "$work" && shasum -a 256 -c nsh-macos-arm64.tar.gz.sha256)
-            tar -xzf "$work/nsh-macos-arm64.tar.gz" -C "$work" nsh/runtime/macos
-            export NSH_RUNTIME="$work/nsh/runtime"
-            if command -v rustc >/dev/null 2>&1; then
-              host_lld="$(rustc --print sysroot)/lib/rustlib/x86_64-apple-darwin/bin/rust-lld"
-              if [ -x "$host_lld" ]; then
-                export NSH_LLD="$host_lld"
-              fi
+          test -n "$NSH_TAG"
+          work="$RUNNER_TEMP/nsh-macos-arm64"
+          rm -rf "$work" "dist/Rocket Chat NSH.app"
+          mkdir -p "$work"
+          base="https://github.com/longbridge/nsh/releases/download/$NSH_TAG"
+          curl -fsSL --retry 3 --retry-delay 2 -o "$work/nsh-macos-arm64.tar.gz" "$base/nsh-macos-arm64.tar.gz"
+          curl -fsSL --retry 3 --retry-delay 2 -o "$work/nsh-macos-arm64.tar.gz.sha256" "$base/nsh-macos-arm64.tar.gz.sha256"
+          (cd "$work" && shasum -a 256 -c nsh-macos-arm64.tar.gz.sha256)
+          tar -xzf "$work/nsh-macos-arm64.tar.gz" -C "$work" nsh/runtime/macos
+          export NSH_RUNTIME="$work/nsh/runtime"
+          if command -v rustc >/dev/null 2>&1; then
+            host_lld="$(rustc --print sysroot)/lib/rustlib/x86_64-apple-darwin/bin/rust-lld"
+            if [ -x "$host_lld" ]; then
+              export NSH_LLD="$host_lld"
             fi
           fi
-          nsh package --target macos --arch "$TARGET_ARCH" --sign - --out dist
+          nsh package --target macos --arch arm64 --sign - --out dist
+          test -s "dist/$ICON_FILE"
+          lipo -archs "dist/Rocket Chat NSH.app/Contents/MacOS/RocketChatNSH" | grep -qx arm64
+          ditto -c -k --keepParent "dist/Rocket Chat NSH.app" "dist/rocket-chat-nsh-macos-arm64.zip"
+          version=$(node -p 'require("./nsh.json").version')
+          suffix="$version-macos-aarch64.tar.gz"
+          # Use an intermediate name on case-insensitive macOS volumes.
+          mv "dist/Rocket-Chat-NSH-$suffix" dist/updater.tar.gz
+          mv dist/updater.tar.gz "dist/rocket-chat-nsh-$suffix"
+          node scripts/release-evidence.ts macos-arm64 dist/rocket-chat-nsh-macos-arm64.zip quality-macos-arm64.xml
+          rm -rf "dist/Rocket Chat NSH.app"
+          echo "archive=dist/rocket-chat-nsh-$suffix" >> "$GITHUB_OUTPUT"
+      - name: Package macOS x64 app
+        id: macos_x64
+        if: runner.os == 'macOS'
+        env:
+          ICON_FILE: ${{ matrix.icon }}
+        run: |
+          set -euo pipefail
+          rm -rf "dist/Rocket Chat NSH.app"
+          nsh package --target macos --arch x86_64 --sign - --out dist
+          test -s "dist/$ICON_FILE"
+          lipo -archs "dist/Rocket Chat NSH.app/Contents/MacOS/RocketChatNSH" | grep -qx x86_64
+          ditto -c -k --keepParent "dist/Rocket Chat NSH.app" "dist/rocket-chat-nsh-macos-x64.zip"
+          version=$(node -p 'require("./nsh.json").version')
+          suffix="$version-macos-x86_64.tar.gz"
+          # Use an intermediate name on case-insensitive macOS volumes.
+          mv "dist/Rocket-Chat-NSH-$suffix" dist/updater.tar.gz
+          mv dist/updater.tar.gz "dist/rocket-chat-nsh-$suffix"
+          node scripts/release-evidence.ts macos-x64 dist/rocket-chat-nsh-macos-x64.zip quality-macos-x64.xml
+          echo "archive=dist/rocket-chat-nsh-$suffix" >> "$GITHUB_OUTPUT"
       - name: Package Windows app
         if: runner.os == 'Windows'
         run: nsh package --target windows --out dist
       - name: Verify packaged desktop icon
+        if: runner.os != 'macOS'
         shell: bash
         env:
           ICON_FILE: ${{ matrix.icon }}
         run: test -s "dist/$ICON_FILE"
-      - name: Archive macOS app and normalize the updater filename
-        id: macos
-        if: runner.os == 'macOS'
-        env:
-          ARTIFACT_NAME: ${{ matrix.artifact }}
-          UPDATE_ARCH: ${{ matrix.update_arch }}
-        run: |
-          ditto -c -k --keepParent "dist/Rocket Chat NSH.app" "dist/$ARTIFACT_NAME"
-          version=$(node -p 'require("./nsh.json").version')
-          suffix="$version-macos-$UPDATE_ARCH.tar.gz"
-          # Use an intermediate name on case-insensitive macOS volumes.
-          mv "dist/Rocket-Chat-NSH-$suffix" dist/updater.tar.gz
-          mv dist/updater.tar.gz "dist/rocket-chat-nsh-$suffix"
-          echo "archive=dist/rocket-chat-nsh-$suffix" >> "$GITHUB_OUTPUT"
       - name: Rename Windows archive
         if: runner.os == 'Windows'
         shell: bash
@@ -176,14 +206,17 @@ jobs:
           ARTIFACT_NAME: ${{ matrix.artifact }}
         run: mv "dist/Rocket Chat NSH.zip" "dist/$ARTIFACT_NAME"
       - name: Record build, host, package hashes and test evidence
+        if: runner.os != 'macOS'
         run: node scripts/release-evidence.ts ${{ matrix.label }} dist/${{ matrix.artifact }} quality-${{ matrix.label }}.xml
       - uses: actions/upload-artifact@v7
+        if: runner.os != 'macOS'
         with:
           name: evidence-${{ matrix.label }}
           path: quality-${{ matrix.label }}.json
           if-no-files-found: error
           retention-days: 90
       - uses: actions/upload-artifact@v7
+        if: runner.os != 'macOS'
         with:
           name: ${{ matrix.label }}
           path: dist/${{ matrix.artifact }}
@@ -192,8 +225,43 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: runner.os == 'macOS'
         with:
-          name: updater-${{ matrix.label }}
-          path: ${{ steps.macos.outputs.archive }}
+          name: evidence-macos-arm64
+          path: quality-macos-arm64.json
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          name: macos-arm64
+          path: dist/rocket-chat-nsh-macos-arm64.zip
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          name: updater-macos-arm64
+          path: ${{ steps.macos_arm64.outputs.archive }}
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          name: evidence-macos-x64
+          path: quality-macos-x64.json
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          name: macos-x64
+          path: dist/rocket-chat-nsh-macos-x64.zip
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          name: updater-macos-x64
+          path: ${{ steps.macos_x64.outputs.archive }}
           if-no-files-found: error
           retention-days: 7
 
