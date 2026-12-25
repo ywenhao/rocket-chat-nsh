@@ -53,8 +53,7 @@ jobs:
     needs: quality
     name: Package · ${{ matrix.label }}
     runs-on: ${{ matrix.os }}
-    # A cold NSH runner build can take longer on Intel macOS.
-    timeout-minutes: ${{ matrix.label == 'macos' && 90 || 45 }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -65,10 +64,11 @@ jobs:
             label: linux-x64
             icon: rocket-chat-nsh/io.github.ywenhao.rocketchatnsh.png
             artifact: rocket-chat-nsh-linux-x64.tar.gz
+            nsh_components: linux-linker
           # GitHub-hosted macOS ARM64 runners hit capacity timeouts and concurrent
           # macOS jobs contend for scarce runners. Package both macOS architectures
-          # on one macos-15-intel runner using NSH's official macos-arm64 runtime
-          # and link kit for arm64 and the native build for x64.
+          # on one macos-15-intel runner using NSH's official prebuilt runtimes
+          # (and link kit for arm64).
           - os: macos-15-intel
             target: macos
             label: macos
@@ -78,6 +78,7 @@ jobs:
             label: windows-x64
             icon: Rocket Chat NSH/nsh/icon.ico
             artifact: rocket-chat-nsh-windows-x64.zip
+            nsh_components: windows-linker
     steps:
       - uses: actions/checkout@v7
         with:
@@ -86,6 +87,7 @@ jobs:
         uses: native-shell/setup-nsh@v1
         with:
           version: "0.11.0"
+          components: ${{ matrix.nsh_components || '' }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -129,6 +131,10 @@ jobs:
         env:
           ARTIFACT_NAME: ${{ matrix.artifact }}
         run: |
+          set -euo pipefail
+          nsh_runtime="$(node -p 'const fs = require("node:fs"), path = require("node:path"); path.resolve(path.dirname(fs.realpathSync(process.argv[1])), "../runtime")' "$(command -v nsh)")"
+          test -x "$nsh_runtime/linux/nsh-linux-app"
+          export NSH_RUNTIME="$nsh_runtime"
           node scripts/package-linux.ts
           for file in io.github.ywenhao.rocketchatnsh.desktop io.github.ywenhao.rocketchatnsh.png io.github.ywenhao.rocketchatnsh.metainfo.xml; do
             test -s "dist/rocket-chat-nsh/$file"
@@ -179,6 +185,9 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf "dist/Rocket Chat NSH.app"
+          nsh_runtime="$(node -p 'const fs = require("node:fs"), path = require("node:path"); path.resolve(path.dirname(fs.realpathSync(process.argv[1])), "../runtime")' "$(command -v nsh)")"
+          test -x "$nsh_runtime/macos/nsh-macos-app"
+          export NSH_RUNTIME="$nsh_runtime"
           nsh package --target macos --arch x86_64 --sign - --out dist
           test -s "dist/$ICON_FILE"
           lipo -archs "dist/Rocket Chat NSH.app/Contents/MacOS/RocketChatNSH" | grep -qx x86_64
@@ -192,7 +201,17 @@ jobs:
           echo "archive=dist/rocket-chat-nsh-$suffix" >> "$GITHUB_OUTPUT"
       - name: Package Windows app
         if: runner.os == 'Windows'
-        run: nsh package --target windows --out dist
+        shell: pwsh
+        run: |
+          $nshExe = (Get-Command nsh -ErrorAction Stop).Source
+          $resolved = [System.IO.File]::ResolveLinkTarget($nshExe, $true)
+          if ($resolved) { $nshExe = $resolved.FullName }
+          $nshRuntime = [System.IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $nshExe) '..\runtime'))
+          if (-not (Test-Path -Path (Join-Path $nshRuntime 'windows\nsh-windows-app.exe') -PathType Leaf)) {
+            throw "Missing Windows NSH runtime at $nshRuntime"
+          }
+          $env:NSH_RUNTIME = $nshRuntime
+          nsh package --target windows --out dist
       - name: Verify packaged desktop icon
         if: runner.os != 'macOS'
         shell: bash
