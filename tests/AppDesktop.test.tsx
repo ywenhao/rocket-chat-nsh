@@ -772,9 +772,9 @@ test("automatic session recovery is bounded, retains credentials and lets the us
 
   await app.waitFor("id:retry-accounts");
   expect(app.shows("id:server")).toBe(false);
-  await app.wait(3500);
-  await app.wait(10500);
-  await app.wait(30000);
+  await app.clock!.fastForward(3500);
+  await app.clock!.fastForward(10500);
+  await app.clock!.fastForward(30000);
   expect(attempts).toBe(3);
   expect(app.storage().sessions).toContain("remember-this");
   expect(app.shows("id:restore-logs")).toBe(true);
@@ -959,7 +959,7 @@ test("service monitor stops polling on navigation and reports validate samples a
   await app.press("id:admin-service");
   await app.press("id:service-monitor");
   await app.waitFor("id:service-totals");
-  await app.wait(15500);
+  await app.clock!.fastForward(15500);
   expect(polls).toBe(2);
   await app.press("id:service-report");
   await app.waitFor("id:report-sample");
@@ -967,7 +967,7 @@ test("service monitor stops polling on navigation and reports validate samples a
   await app.press("id:report-search");
   await app.waitFor("text:desk");
   expect(app.texts()).toContain(zh.admin.checkTotal);
-  await app.wait(17000);
+  await app.clock!.fastForward(17000);
   expect(polls).toBe(2);
 });
 

@@ -345,7 +345,7 @@ test("phone links persist a workspace choice and drop a removed account", async 
   await preferences(app);
   await app.press("id:phone-paste");
   await app.waitFor("id:phone-account-1");
-  await app.wait(120001);
+  await app.clock!.fastForward(120001);
   expect(app.shows("id:phone-dialog")).toBe(false);
   expect(app.openedUrls()).toEqual([]);
   await preferences(app);
@@ -766,7 +766,7 @@ test("enterprise login refuses a mismatched account before loading any private d
   await app.waitFor("text:" + zh.error.account);
   expect(app.requests().some((r) => r.url === v1 + "me")).toBe(false);
   expect(app.storage().sessions).toBe(undefined);
-  await app.wait(300001);
+  await app.clock!.fastForward(300001);
   expect(app.shows("id:sso-dialog")).toBe(false);
 });
 
