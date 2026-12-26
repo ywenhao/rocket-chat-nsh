@@ -118,7 +118,7 @@ Click your avatar to open the [account menu](docs/account.png). Choose **Online*
 
 - **Profile** lets you edit your name, username, nickname, email and bio. Preview a local image, enter an HTTPS image URL or reset the avatar. Choose **Save avatar** to apply the change. Local PNG, JPEG, GIF and WebP images can be up to 8 MiB, subject to workspace limits.
 - **Security** lets you change your password (with current password digest, TOTP or email challenge), unlock/lock/reset E2EE keys, manage email and authenticator two-factor authentication and recovery codes, inspect/revoke active sessions and create/revoke Personal Access Tokens.
-- **Preferences** includes search filtering, language, appearance, message density (comfortable/compact), extended sidebar preview, font scaling, tray indicators, desktop notifications, idle auto-away, Launch at Login, window placement reset, offline cache clearing, server account preference sync (`users.getPreferences` / `setPreferences`), plus quick access to **Downloads**, **Diagnostics & Logs** (sanitized logs, server compatibility, in-app updates) and the role-gated **Admin & Omnichannel Console** for users, rooms, permissions, data imports, email, moderation, contacts, conversations and canned replies. Audit and device management require the corresponding site licenses and permissions. **Sign out** in the avatar menu ends the current account session.
+- **Preferences** includes search filtering, language, appearance, message density (comfortable/compact), extended sidebar preview, font scaling, platform-aligned unread indicators (Windows/Linux tray indicator, macOS Dock unread badge), desktop notifications, idle auto-away, Launch at Login, window placement reset, offline cache clearing, server account preference sync (`users.getPreferences` / `setPreferences`), plus quick access to **Downloads**, **Diagnostics & Logs** (sanitized logs, server compatibility, in-app updates) and the role-gated **Admin & Omnichannel Console** for users, rooms, permissions, data imports, email, moderation, contacts, conversations and canned replies. Audit and device management require the corresponding site licenses and permissions. **Sign out** in the avatar menu ends the current account session.
 
 Install the first updater-enabled release from GitHub Releases. In **Diagnostics & Logs → About & Updates**, choose **Check for updates**, then **Download update** and **Install and restart** for stable releases. Pre-releases and installations that NSH cannot replace use the GitHub release page for manual download.
 
@@ -132,18 +132,22 @@ The workspace tab bar doubles as the hidden native title bar (`titleBar.controls
 
 While composing a message, press **Ctrl+Tab** for the next workspace or **Ctrl+Shift+Tab** for the previous one. Each workspace keeps its own draft. Press **Ctrl+K** (**Command+K** on macOS) to find a conversation. With text in the search field, **Esc** clears the query first.
 
-In the main view, press **Esc** or close the window to hide it. Connections and drafts stay active. When the account menu or settings dialog is open, **Esc** dismisses it first. Click the tray icon once or choose **Show** from its menu to restore the window. Choose **Quit** from the tray menu to exit. Linux desktops need a StatusNotifierItem host to show the icon. On GNOME, enable AppIndicator support.
+In the main view, press **Esc** or close the window to hide it. Connections and drafts stay active. When the account menu or settings dialog is open, **Esc** dismisses it first. Click the tray or menu bar icon once or choose **Show** from its menu to restore the window. Choose **Quit** from the menu to exit. Linux desktops need a StatusNotifierItem host to show the icon. On GNOME, enable AppIndicator support.
 
-Click your avatar and choose **Preferences → Tray unread indicator**. The default is **Red dot**. Changes take effect immediately and are saved on this device.
+Unread indicators and settings match each desktop’s conventions:
 
-| Option  | Tray icon with unread messages                                                                               |
+- **Windows and Linux**: The app does not draw numeric overlays onto the taskbar button; unread indicators live in the system tray. Open **Preferences → Tray unread indicator** to pick a style. The default is **Red dot**; changes take effect immediately and are saved on this device.
+
+| Option  | Tray icon with unread messages (Windows / Linux)                                                             |
 | ------- | ------------------------------------------------------------------------------------------------------------ |
 | Red dot | Shows a single red dot.                                                                                      |
 | Number  | Shows the unread total across accounts, capped at 99. An alert without a count shows a dot.                  |
 | Blink   | The app icon alternates with a transparent image until all messages are read. Its tray slot stays clickable. |
 | Off     | Keeps the plain icon and hides unread information from the tooltip.                                          |
 
-Hover over the icon in the first three modes for the full unread total. The setting leaves room and workspace badges unchanged. A hidden window does not mark incoming messages as read.
+- **macOS**: The app uses the native **Dock icon unread badge** (toggle in **Preferences → Dock unread badge**, on by default). The top menu bar icon stays static with no badge overlay or blinking, serving as a quick show/presence/quit entry while keeping unread totals in its hover tooltip.
+
+Changing these settings leaves room and workspace badges unchanged. A hidden window does not mark incoming messages as read.
 
 Tray tooltips prioritize a lost connection over offline presence and can still show the unread count. Linux uses `gdbus` to detect a restarted StatusNotifierWatcher. With GJS, GdkPixbuf and an action-capable notification service, Linux notifications can show a small room avatar and open a native **Quick reply** dialog. The client verifies the original account, room, thread, message and posting rights again before sending. Other configurations keep standard NSH notifications. [GJS dependency](#linux-gjs-runtime-dependency)
 
@@ -182,7 +186,7 @@ On Linux, the stock NSH development host loads GTK 4 and WebKitGTK 6 libraries e
 
 Use `pnpm dev` to run with a separate data directory and a `.development` application ID. This leaves the installed app’s `rocketchat:` registration intact. Running `nsh run` directly from the repository root uses the product configuration.
 
-Settings show where each preference comes from. The [policy included in the build](src/overridden-settings.json) takes precedence over `overridden-settings.json` in the NSH app data directory, then personal choices and defaults. A policy is a JSON object such as `{"appearance":"system","notificationsPreview":"off","trayMode":"dot"}`. Only valid [desktop preference values](src/preferences.ts) are locked. Remove a policy and restart to restore personal choices. Two rotating snapshots preserve desktop preferences without storing tokens, drafts or messages. The app offers a retry when saving fails.
+Settings show where each preference comes from. The [policy included in the build](src/overridden-settings.json) takes precedence over `overridden-settings.json` in the NSH app data directory, then personal choices and defaults. A policy is a JSON object such as `{"appearance":"system","notificationsPreview":"off","trayMode":"dot","dockBadge":"on"}`. Only valid [desktop preference values](src/preferences.ts) are locked. Remove a policy and restart to restore personal choices. Two rotating snapshots preserve desktop preferences without storing tokens, drafts or messages. The app offers a retry when saving fails.
 
 Administrators can set `{"isNotificationQuickReplyEnabled":false}` in either policy file and restart the app to disable **Quick reply** across all workspaces. The packaged value takes precedence. New notifications omit the button and the app ignores reply actions from earlier notifications. Clicking a notification still opens the conversation. If neither policy sets the key, quick reply is available where the system and room permissions allow it. The app keeps this setting out of personal preferences.
 

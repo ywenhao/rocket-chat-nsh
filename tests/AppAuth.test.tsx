@@ -7,8 +7,10 @@ import zh from "../locales/zh-CN.json";
 import { emailAddresses, exportAccess, exportJSON, validDates } from "../src/export";
 import { clampImagePan, imagePanCursor } from "../src/ImageAttachment";
 import { decodeMessage, decodePresence, roomIndex, type Identity } from "../src/protocol";
+import { supportsTrayIndicator } from "../src/tray";
 import {
   fixtureFile,
+  hostPlatform,
   desktop,
   preferences,
   signedIn,
@@ -133,7 +135,14 @@ test("the avatar opens a compact menu and modal without moving the conversation"
   await app.press("id:settings-security");
   expect(app.enabled("id:save-password")).toBe(false);
   await app.press("id:settings-preferences");
-  expect(app.shows("id:tray-number")).toBe(true);
+  expect(
+    app.shows(supportsTrayIndicator(hostPlatform) ? "id:tray-number" : "id:dock-badge-on"),
+  ).toBe(true);
+
+  expect(
+    app.shows(supportsTrayIndicator(hostPlatform) ? "id:dock-badge-on" : "id:tray-number"),
+  ).toBe(false);
+
   await app.press("id:settings-close");
   expect(app.layout("id:composer")).toEqual(before);
 });

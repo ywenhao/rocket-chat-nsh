@@ -1,7 +1,16 @@
 import { managed, readPreference, savePreference } from "./preferences";
 import process, { type ChildProcess } from "process";
-import { platform } from "os";
-import { cleanup, computed, effect, keymap, OffscreenCanvas, signal, type Accessor } from "nsh";
+import { platform as hostPlatform } from "os";
+import {
+  cleanup,
+  computed,
+  effect,
+  keymap,
+  OffscreenCanvas,
+  platform,
+  signal,
+  type Accessor,
+} from "nsh";
 import { Application, currentWindow, focusedWindow, Tray, type TrayOptions } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import icon from "../assets/icon.png";
@@ -14,6 +23,10 @@ export const trayModes = ["dot", "number", "blink", "off"] as const;
 type TrayMode = (typeof trayModes)[number];
 
 type TrayFrame = Badge | "plain" | "transparent";
+
+export function supportsTrayIndicator(os: string = platform.os) {
+  return os === "linux" || os === "windows";
+}
 
 // NSH's Linux dbusmenu exposes labels and check marks but omits MenuItem.icon.
 const statusMarks = { online: "🟢", away: "🟡", busy: "⛔", offline: "⚪" };
@@ -31,8 +44,13 @@ async function statusIcon(status: Presence) {
   return [status, await pngUrl(canvas, 2)] as const;
 }
 
-export function trayFrame(mode: TrayMode, unread: Badge, blinkOn = true): TrayFrame {
-  if (!unread || mode === "off") {
+export function trayFrame(
+  mode: TrayMode,
+  unread: Badge,
+  blinkOn = true,
+  os: string = platform.os,
+): TrayFrame {
+  if (!supportsTrayIndicator(os) || !unread || mode === "off") {
     return "plain";
   }
 
@@ -176,7 +194,7 @@ export function setupTray(
   const stopped = signal(false);
   const statusIcons = signal<Partial<Record<Presence, string>>>({});
 
-  if (platform() === "macos" || platform() === "windows") {
+  if (hostPlatform() === "macos" || hostPlatform() === "windows") {
     void Promise.all(presences.map(statusIcon))
       .then((entries) => {
         if (!stopped()) {
@@ -194,7 +212,7 @@ export function setupTray(
     }
 
     // Qt underestimates emoji width. Leave space for the submenu arrow.
-    const pad = platform() === "linux" ? (submenuParent ? "\u2003\u2003" : "\u2002") : "";
+    const pad = hostPlatform() === "linux" ? (submenuParent ? "\u2003\u2003" : "\u2002") : "";
 
     return { label: statusMarks[status] + "  " + label + pad };
   }
@@ -230,7 +248,7 @@ export function setupTray(
     hidden.set(true);
     cancelPendingHide();
 
-    if (platform() === "linux" && hadPopup) {
+    if (hostPlatform() === "linux" && hadPopup) {
       hideTimer = setTimeout(() => {
         hideTimer = undefined;
         if (!stopped() && hidden()) {
@@ -277,19 +295,23 @@ export function setupTray(
   cleanup(keymap.bind("escape", escape, { when: "always", repeat: true }));
   cleanup(Application.on("reopen", show));
 
-  // Keep the icon plain until we know whether the user opted out of badges.
-  const mode = signal<TrayMode | null>(null);
+  const hasTrayIndicator = supportsTrayIndicator();
 
-  void readPreference("trayMode")
-    .catch(() => null)
-    .then((saved) => {
-      if (!mode()) {
-        mode.set(trayModes.find((choice) => choice === saved) ?? "dot");
-      }
-    });
+  // Keep the icon plain until we know whether the user opted out of badges.
+  const mode = signal<TrayMode | null>(hasTrayIndicator ? null : "off");
+
+  if (hasTrayIndicator) {
+    void readPreference("trayMode")
+      .catch(() => null)
+      .then((saved) => {
+        if (!mode()) {
+          mode.set(trayModes.find((choice) => choice === saved) ?? "dot");
+        }
+      });
+  }
 
   const unread = computed(() => combineBadges(spaces().map((w) => w.unread())));
-  const blinking = computed(() => mode() === "blink" && !!unread());
+  const blinking = computed(() => hasTrayIndicator && mode() === "blink" && !!unread());
   const blinkOn = signal(true);
 
   effect(() => {
@@ -328,8 +350,8 @@ export function setupTray(
     }
 
     host();
-    const display = mode() ?? "off";
-    const total = display === "off" ? 0 : unread();
+    const display = hasTrayIndicator ? (mode() ?? "off") : "off";
+    const total = hasTrayIndicator ? (display === "off" ? 0 : unread()) : unread();
     const frame = trayFrame(display, total, blinkOn());
     const workspace = active();
     const menuKey = workspace
@@ -346,7 +368,7 @@ export function setupTray(
       : ["none", t("tray.show"), t("tray.quit")].join("|");
     const options: TrayOptions = {
       onClick: show,
-      tooltip: traySummary(spaces(), total, display !== "off"),
+      tooltip: traySummary(spaces(), total, hasTrayIndicator ? display !== "off" : true),
       menu: [
         ...(workspace
           ? [
@@ -378,7 +400,7 @@ export function setupTray(
         return;
       }
 
-      if (platform() === "linux" && lastMenuKey !== null && lastMenuKey !== menuKey) {
+      if (hostPlatform() === "linux" && lastMenuKey !== null && lastMenuKey !== menuKey) {
         Tray.set(null);
       }
 
@@ -431,9 +453,9 @@ export function setupTray(
     stop,
     show,
     escape,
-    mode: () => mode() ?? "dot",
+    mode: () => (hasTrayIndicator ? (mode() ?? "dot") : "off"),
     select(choice: TrayMode) {
-      if (managed("trayMode")) {
+      if (!hasTrayIndicator || managed("trayMode")) {
         return;
       }
 

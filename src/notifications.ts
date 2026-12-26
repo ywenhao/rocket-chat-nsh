@@ -7,11 +7,12 @@ import {
   readPreference,
   savePreference,
 } from "./preferences";
-import { cleanup, computed, effect, Notifications, signal, type Accessor } from "nsh";
+import { cleanup, computed, effect, Notifications, platform, signal, type Accessor } from "nsh";
 import { t } from "nsh/i18n";
 import {
   combineBadges,
   hasRoomUnread,
+  type Badge,
   type IncomingNotification,
   type Presence,
 } from "./protocol";
@@ -20,6 +21,18 @@ import type { Workspace } from "./workspace";
 
 export interface NotificationTarget extends SavedNotification {
   workspaceKey: string;
+}
+
+export function supportsDockBadge(os: string = platform.os) {
+  return os === "macos";
+}
+
+export function appBadgeCount(unread: Badge, enabled: boolean, os: string = platform.os) {
+  if (!supportsDockBadge(os) || !enabled) {
+    return 0;
+  }
+
+  return typeof unread === "number" ? unread : unread === "dot" ? 1 : 0;
 }
 
 interface NotificationFilter {
@@ -373,6 +386,9 @@ export function setupNotifications(options: {
   const ringing = new Ringing<Workspace>(requestWindowAttention, (list) => calls.set(list));
   const enabled = signal(true);
   const preview = signal(true);
+  // Keep the Dock badge clear until we know whether the user opted out.
+  const dockBadge = signal<boolean | null>(null);
+  const hasDockBadge = supportsDockBadge();
   const desktop = desktopAlerts((id, event) => {
     if (!alive) {
       return;
@@ -415,6 +431,7 @@ export function setupNotifications(options: {
   } = routing;
   let enabledPicked = false;
   let previewPicked = false;
+  let dockBadgePicked = false;
   let alive = true;
   let stopPress: (() => void) | undefined;
 
@@ -428,7 +445,10 @@ export function setupNotifications(options: {
     desktop.stop();
     ringing.clear();
     reply.set(null);
-    void Notifications.setBadge(0).catch(() => {});
+
+    if (hasDockBadge) {
+      void Notifications.setBadge(0).catch(() => {});
+    }
   }
 
   cleanup(stop);
@@ -446,6 +466,20 @@ export function setupNotifications(options: {
       }
     })
     .catch(() => {});
+
+  if (hasDockBadge) {
+    void readPreference("dockBadge")
+      .then((saved) => {
+        if (alive && !dockBadgePicked && dockBadge() === null) {
+          dockBadge.set(saved !== "off");
+        }
+      })
+      .catch(() => {
+        if (alive && !dockBadgePicked && dockBadge() === null) {
+          dockBadge.set(true);
+        }
+      });
+  }
 
   async function ensurePermission() {
     try {
@@ -637,14 +671,12 @@ export function setupNotifications(options: {
     }
   });
 
-  const totalUnread = computed(() => {
-    const badge = combineBadges(options.spaces().map((w) => w.unread()));
-    return typeof badge === "number" ? badge : badge === "dot" ? 1 : 0;
-  });
+  const combinedUnread = computed(() => combineBadges(options.spaces().map((w) => w.unread())));
 
   effect(() => {
-    if (alive) {
-      void Notifications.setBadge(totalUnread()).catch(() => {});
+    if (alive && hasDockBadge) {
+      const count = appBadgeCount(combinedUnread(), dockBadge() === true);
+      void Notifications.setBadge(count).catch(() => {});
     }
   });
 
@@ -683,6 +715,7 @@ export function setupNotifications(options: {
 
     enabled: () => enabled(),
     preview: () => preview(),
+    dockBadge: () => dockBadge() ?? true,
     setEnabled(next: boolean) {
       if (managed("notifications")) {
         return;
@@ -707,6 +740,16 @@ export function setupNotifications(options: {
       previewPicked = true;
       preview.set(next);
       savePreference("notificationsPreview", next ? "on" : "off");
+    },
+
+    setDockBadge(next: boolean) {
+      if (!hasDockBadge || managed("dockBadge")) {
+        return;
+      }
+
+      dockBadgePicked = true;
+      dockBadge.set(next);
+      savePreference("dockBadge", next ? "on" : "off");
     },
 
     notify,

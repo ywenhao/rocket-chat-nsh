@@ -40,8 +40,8 @@ import { mailRequest } from "./accountLinks";
 import { AccountForm } from "./Profile";
 import { reason, type ServerUserPreferences } from "./protocol";
 import { palette as c, type Theme } from "./theme";
-import { trayModes, type setupTray } from "./tray";
-import type { setupNotifications } from "./notifications";
+import { supportsTrayIndicator, trayModes, type setupTray } from "./tray";
+import { supportsDockBadge, type setupNotifications } from "./notifications";
 import { Action, Avatar, Icon, LanguageSwitch, ThemeSwitch, Tip, Tool } from "./ui";
 import type { Workspace } from "./workspace";
 import { CustomStatus, NumberPreference, SidebarGroups, Source } from "./SettingsSections";
@@ -337,7 +337,11 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
         </View>
       </If>
 
-      <If when={matches("tray unread badge 托盘 未读 " + t("tray.display"))}>
+      <If
+        when={
+          supportsTrayIndicator() && matches("tray unread badge 托盘 未读 " + t("tray.display"))
+        }
+      >
         <View style={{ alignItems: "flex-start", gap: 10 }}>
           <View style={row}>
             <Text style={label()}>{t("tray.display")}</Text>
@@ -374,6 +378,63 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
                     }}
                   >
                     {t(`tray.${option()}`)}
+                  </Text>
+                </Radio>
+              )}
+            </Each>
+          </RadioGroup>
+        </View>
+      </If>
+
+      <If
+        when={
+          supportsDockBadge() &&
+          matches(
+            "dock badge unread icon 程序坞 角标 未读 图标 " +
+              t("notifications.dockBadge") +
+              " " +
+              t("notifications.dockBadgeOn") +
+              " " +
+              t("notifications.dockBadgeOff"),
+          )
+        }
+      >
+        <View style={{ alignItems: "flex-start", gap: 10 }}>
+          <View style={row}>
+            <Text style={label()}>{t("notifications.dockBadge")}</Text>
+            <Source name="dockBadge" />
+          </View>
+
+          <RadioGroup
+            axis="horizontal"
+            accessibilityLabel={t("notifications.dockBadge")}
+            style={{ ...row, padding: 2, gap: 2, borderRadius: 9, backgroundColor: c().title }}
+          >
+            <Each of={[true, false] as const}>
+              {(option) => (
+                <Radio
+                  testID={option() ? "dock-badge-on" : "dock-badge-off"}
+                  disabled={managed("dockBadge")}
+                  checked={p.notifications.dockBadge() === option()}
+                  onChange={() => p.notifications.setDockBadge(option())}
+                  style={{
+                    height: 32,
+                    paddingHorizontal: 13,
+                    cursor: "pointer",
+                    borderRadius: 7,
+                    justifyContent: "center",
+                  }}
+                  checkedStyle={{ backgroundColor: c().paper }}
+                  hoverStyle={{ backgroundColor: c().hover }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 13,
+                      color: p.notifications.dockBadge() === option() ? c().accent : c().text,
+                      fontWeight: p.notifications.dockBadge() === option() ? 600 : 400,
+                    }}
+                  >
+                    {t(option() ? "notifications.dockBadgeOn" : "notifications.dockBadgeOff")}
                   </Text>
                 </Radio>
               )}

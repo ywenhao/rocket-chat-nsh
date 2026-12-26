@@ -7,7 +7,14 @@ import { parseDeepLink } from "../src/deeplink";
 import { MediaUse } from "../src/devices";
 import { appImageEntry, needsDesktopIndex } from "../src/phone";
 import { Ringing, decodeRing, notificationIcon } from "../src/desktopAlerts";
-import { isMainWindowShown, traySummary, unreadLabel } from "../src/tray";
+import { appBadgeCount, supportsDockBadge } from "../src/notifications";
+import { parsePreferences } from "../src/preferences";
+import {
+  isMainWindowShown,
+  supportsTrayIndicator,
+  traySummary,
+  unreadLabel,
+} from "../src/tray";
 import { drawPresence, setMainTipsSuppressed, useMainPopup } from "../src/ui";
 import {
   ScreenQueue,
@@ -302,6 +309,33 @@ test("presence icons use the DM sidebar colors at both avatar and standalone siz
       ctx.restore();
     }
   }
+});
+
+test("platform unread indicators separate macOS Dock badges from Windows and Linux tray icons", () => {
+  expect(supportsDockBadge("macos")).toBe(true);
+  expect(supportsDockBadge("windows")).toBe(false);
+  expect(supportsDockBadge("linux")).toBe(false);
+
+  expect(supportsTrayIndicator("windows")).toBe(true);
+  expect(supportsTrayIndicator("linux")).toBe(true);
+  expect(supportsTrayIndicator("macos")).toBe(false);
+
+  expect(appBadgeCount(7, true, "macos")).toBe(7);
+  expect(appBadgeCount("dot", true, "macos")).toBe(1);
+  expect(appBadgeCount(0, true, "macos")).toBe(0);
+  expect(appBadgeCount(7, false, "macos")).toBe(0);
+
+  expect(appBadgeCount(7, true, "windows")).toBe(0);
+  expect(appBadgeCount("dot", true, "windows")).toBe(0);
+  expect(appBadgeCount(7, true, "linux")).toBe(0);
+  expect(appBadgeCount("dot", true, "linux")).toBe(0);
+
+  expect(parsePreferences({ dockBadge: "off", trayMode: "blink" })).toEqual({
+    dockBadge: "off",
+    trayMode: "blink",
+  });
+
+  expect(parsePreferences({ dockBadge: "invalid" })).toEqual({});
 });
 
 test("tray shows connection loss ahead of offline presence and retains enabled unread counts", () => {

@@ -8,7 +8,7 @@ import { displayMessage, messageDocument, messageSource, webLink } from "../src/
 import { initialLanguage } from "../src/language";
 import { type DownloadItem } from "../src/downloads";
 import { imageURL, maxAttachmentBytes, readImage } from "../src/images";
-import { trayFrame, trayModes } from "../src/tray";
+import { supportsTrayIndicator, trayFrame, trayModes } from "../src/tray";
 import {
   combineBadges,
   decodeMessage,
@@ -18,6 +18,7 @@ import {
 } from "../src/protocol";
 import {
   fixtureFile,
+  hostPlatform,
   desktop,
   preferences,
   signedIn,
@@ -89,7 +90,7 @@ test("preferences share the sign-in theme without changing tray preferences or d
   expect(app.texts()).toContain("Theme");
 
   for (const id of [
-    "tray-off",
+    supportsTrayIndicator(hostPlatform) ? "tray-off" : "dock-badge-off",
     "settings-theme-system",
     "settings-theme-light",
     "settings-theme-dark",
@@ -1558,10 +1559,21 @@ test("tray badges prefer counts over alerts and cap only the displayed number", 
   expect(combineBadges([0, "dot", "dot"])).toBe("dot");
   expect(combineBadges([0, "dot", 1])).toBe(1);
   expect(combineBadges([3, "dot", 5])).toBe(8);
-  expect(trayFrame("number", 0)).toBe("plain");
-  expect(trayFrame("number", "dot")).toBe("dot");
-  expect(trayFrame("number", 99)).toBe(99);
-  expect(trayFrame("number", 100)).toBe(99);
+
+  for (const os of ["linux", "windows"] as const) {
+    expect(trayFrame("number", 0, true, os)).toBe("plain");
+    expect(trayFrame("number", "dot", true, os)).toBe("dot");
+    expect(trayFrame("number", 99, true, os)).toBe(99);
+    expect(trayFrame("number", 100, true, os)).toBe(99);
+  }
+
+  for (const mode of trayModes) {
+    for (const unread of [0, "dot", 1, 99, 100] as const) {
+      expect(trayFrame(mode, unread, true, "macos")).toBe("plain");
+      expect(trayFrame(mode, unread, false, "macos")).toBe("plain");
+    }
+  }
+
   const rooms = roomIndex([{ _id: "r", name: "Lobby", t: "c" }], [{ rid: "r", alert: true }]);
   expect(rooms[0]).toMatchObject({ unread: 0, alert: true });
   const muted = roomIndex(
@@ -1572,23 +1584,25 @@ test("tray badges prefer counts over alerts and cap only the displayed number", 
   expect(muted[0]).toMatchObject({ unread: 0, alert: false });
 });
 
-test("blink alternates the whole unbadged icon with transparency only while unread", () => {
-  for (const mode of trayModes) {
-    expect(trayFrame(mode, 0, true)).toBe("plain");
-    expect(trayFrame(mode, 0, false)).toBe("plain");
-  }
+test("blink alternates the whole unbadged icon with transparency only while unread on Windows and Linux", () => {
+  for (const os of ["linux", "windows"] as const) {
+    for (const mode of trayModes) {
+      expect(trayFrame(mode, 0, true, os)).toBe("plain");
+      expect(trayFrame(mode, 0, false, os)).toBe("plain");
+    }
 
-  for (const unread of ["dot", 1, 150] as const) {
-    expect(trayFrame("dot", unread)).toBe("dot");
-    expect(trayFrame("blink", unread, true)).toBe("plain");
-    expect(trayFrame("blink", unread, false)).toBe("transparent");
-    expect(trayFrame("off", unread)).toBe("plain");
-  }
+    for (const unread of ["dot", 1, 150] as const) {
+      expect(trayFrame("dot", unread, true, os)).toBe("dot");
+      expect(trayFrame("blink", unread, true, os)).toBe("plain");
+      expect(trayFrame("blink", unread, false, os)).toBe("transparent");
+      expect(trayFrame("off", unread, true, os)).toBe("plain");
+    }
 
-  expect(trayFrame("number", 6)).toBe(6);
+    expect(trayFrame("number", 6, true, os)).toBe(6);
+  }
 });
 
-test("tray settings default to a dot, save immediately and keep in-app counts and drafts intact", async () => {
+test("Windows and Linux tray settings default to a dot, save immediately and never set taskbar badges", async () => {
   const unreadRoutes = {
     ...routes,
     [v1 + "subscriptions.get"]: {
@@ -1596,43 +1610,179 @@ test("tray settings default to a dot, save immediately and keep in-app counts an
     },
   };
 
-  const app = await signedIn({ width: 620, height: 475, clock: {}, network: unreadRoutes });
-  await app.type("id:composer", "unsent");
-  await preferences(app);
-  expect(app.texts()).toContain("托盘未读提醒");
-  const selected = app.viewStyle("id:tray-dot")!.backgroundColor;
-  expect(selected).toBe(app.viewStyle("id:root")!.backgroundColor);
-  expect(app.viewStyle("id:tray-number")!.backgroundColor).not.toBe(selected);
+  for (const os of ["linux", "windows"] as const) {
+    const badges: number[] = [];
+    const app = await signedIn({
+      platform: os,
+      width: 620,
+      height: 475,
+      clock: {},
+      network: unreadRoutes,
+      modules: {
+        nsh: {
+          "Notifications.setBadge": (count: number) => {
+            badges.push(count);
+          },
+        },
+      },
+    });
 
-  for (const choice of ["number", "blink", "off", "dot", "blink", "off"]) {
-    await app.press("id:tray-" + choice);
-    expect(app.storage().trayMode).toBe(choice);
-    expect(app.viewStyle("id:tray-" + choice)!.backgroundColor).toBe(selected);
-    await app.clock!.runFor(1500);
-    expect(app.shows("label:6 条未读")).toBe(true);
+    await app.type("id:composer", "unsent");
+    await preferences(app);
+    expect(app.texts()).toContain("托盘未读提醒");
+    expect(app.shows("id:dock-badge-on")).toBe(false);
+    expect(app.shows("id:dock-badge-off")).toBe(false);
+    expect(badges).toEqual([]);
+
+    const selected = app.viewStyle("id:tray-dot")!.backgroundColor;
+    expect(selected).toBe(app.viewStyle("id:root")!.backgroundColor);
+    expect(app.viewStyle("id:tray-number")!.backgroundColor).not.toBe(selected);
+
+    for (const choice of ["number", "blink", "off", "dot", "blink", "off"]) {
+      await app.press("id:tray-" + choice);
+      expect(app.storage().trayMode).toBe(choice);
+      expect(app.viewStyle("id:tray-" + choice)!.backgroundColor).toBe(selected);
+      await app.clock!.runFor(1500);
+      expect(app.shows("label:6 条未读")).toBe(true);
+    }
+
+    await app.press("id:language-en");
+    expect(app.texts()).toContain("Tray unread indicator");
+    expect(app.layout("id:tray-off")!.clipped).toBe(false);
+    expect(app.shows("label:6 unread")).toBe(true);
+    await app.keyboard.press("Escape");
+    expect(app.shows("id:settings-close")).toBe(false);
+    expect(app.window("main").state()?.visible).toBe(true);
+    await app.keyboard.press("Escape");
+    expect(app.window("main").state()?.visible).toBe(false);
+    await app.reopen();
+    expect(app.value("id:composer")).toBe("unsent");
+    expect(app.storage()).toMatchObject({ trayMode: "off", language: "en" });
+
+    const restarted = await desktop({
+      platform: os,
+      storage: app.storage(),
+      network: unreadRoutes,
+    });
+
+    await restarted.waitFor("id:room-one");
+    await preferences(restarted);
+    expect(restarted.viewStyle("id:tray-off")!.backgroundColor).toBe(selected);
+    expect(restarted.viewStyle("id:tray-dot")!.backgroundColor).not.toBe(selected);
+    expect(restarted.shows("label:6 unread")).toBe(true);
+
+    const invalid = await signedIn({
+      platform: os,
+      storage: { trayMode: "unknown" },
+      network: unreadRoutes,
+    });
+
+    await preferences(invalid);
+    expect(invalid.viewStyle("id:tray-dot")!.backgroundColor).toBe(selected);
+    expect(badges).toEqual([]);
   }
+});
+
+test("macOS keeps the menu bar icon static and exposes a Dock unread badge toggle in settings", async () => {
+  const unreadRoutes = {
+    ...routes,
+    [v1 + "subscriptions.get"]: {
+      body: { update: [{ rid: "one" }, { rid: "two", unread: 6 }] },
+    },
+  };
+
+  const badges: number[] = [];
+  const trayCalls: Array<{ icon?: unknown; tooltip?: string } | null> = [];
+  const app = await signedIn({
+    platform: "macos",
+    width: 620,
+    height: 475,
+    clock: {},
+    storage: { trayMode: "blink" },
+    network: unreadRoutes,
+    modules: {
+      nsh: {
+        "Notifications.setBadge": (count: number) => {
+          badges.push(count);
+        },
+      },
+
+      "nsh/desktop": {
+        "Tray.set": (options: { icon?: unknown; tooltip?: string } | null) => {
+          trayCalls.push(options);
+        },
+      },
+    },
+  });
+
+  await app.waitUntil(() => badges.includes(6));
+  await app.clock!.runFor(2100);
+  const nonNullTray = trayCalls.filter(
+    (item): item is { icon?: unknown; tooltip?: string } => item !== null,
+  );
+
+  expect(nonNullTray.length).toBeGreaterThan(0);
+  expect(
+    nonNullTray.every(
+      (item) => typeof item.icon !== "string" || !item.icon.startsWith("data:"),
+    ),
+  ).toBe(true);
+
+  expect(nonNullTray.at(-1)?.tooltip).toContain("6 条未读");
+
+  await preferences(app);
+  expect(app.texts()).toContain(zh.notifications.dockBadge);
+  expect(app.texts()).not.toContain(zh.tray.display);
+  expect(app.shows("id:tray-dot")).toBe(false);
+  expect(app.shows("id:tray-number")).toBe(false);
+  expect(app.shows("id:tray-blink")).toBe(false);
+  expect(app.shows("id:tray-off")).toBe(false);
+
+  const selected = app.viewStyle("id:dock-badge-on")!.backgroundColor;
+  expect(selected).toBe(app.viewStyle("id:root")!.backgroundColor);
+  expect(app.viewStyle("id:dock-badge-off")!.backgroundColor).not.toBe(selected);
+
+  await app.press("id:dock-badge-off");
+  expect(app.storage().dockBadge).toBe("off");
+  expect(app.viewStyle("id:dock-badge-off")!.backgroundColor).toBe(selected);
+  await app.waitUntil(() => badges.at(-1) === 0);
 
   await app.press("id:language-en");
-  expect(app.texts()).toContain("Tray unread indicator");
-  expect(app.layout("id:tray-off")!.clipped).toBe(false);
-  expect(app.shows("label:6 unread")).toBe(true);
-  await app.keyboard.press("Escape");
-  expect(app.shows("id:settings-close")).toBe(false);
-  expect(app.window("main").state()?.visible).toBe(true);
-  await app.keyboard.press("Escape");
-  expect(app.window("main").state()?.visible).toBe(false);
-  await app.reopen();
-  expect(app.value("id:composer")).toBe("unsent");
-  expect(app.storage()).toMatchObject({ trayMode: "off", language: "en" });
-  const restarted = await desktop({ storage: app.storage(), network: unreadRoutes });
+  expect(app.texts()).toContain(en.notifications.dockBadge);
+  expect(app.layout("id:dock-badge-off")!.clipped).toBe(false);
+
+  const restartedBadges: number[] = [];
+  const restarted = await desktop({
+    platform: "macos",
+    storage: app.storage(),
+    network: unreadRoutes,
+    modules: {
+      nsh: {
+        "Notifications.setBadge": (count: number) => {
+          restartedBadges.push(count);
+        },
+      },
+    },
+  });
+
   await restarted.waitFor("id:room-one");
   await preferences(restarted);
-  expect(restarted.viewStyle("id:tray-off")!.backgroundColor).toBe(selected);
-  expect(restarted.viewStyle("id:tray-dot")!.backgroundColor).not.toBe(selected);
-  expect(restarted.shows("label:6 unread")).toBe(true);
-  const invalid = await signedIn({ storage: { trayMode: "unknown" }, network: unreadRoutes });
+  expect(restarted.viewStyle("id:dock-badge-off")!.backgroundColor).toBe(selected);
+  expect(restarted.viewStyle("id:dock-badge-on")!.backgroundColor).not.toBe(selected);
+  expect(restartedBadges.every((n) => n === 0)).toBe(true);
+
+  await restarted.press("id:dock-badge-on");
+  expect(restarted.storage().dockBadge).toBe("on");
+  await restarted.waitUntil(() => restartedBadges.at(-1) === 6);
+
+  const invalid = await signedIn({
+    platform: "macos",
+    storage: { dockBadge: "unknown" },
+    network: unreadRoutes,
+  });
+
   await preferences(invalid);
-  expect(invalid.viewStyle("id:tray-dot")!.backgroundColor).toBe(selected);
+  expect(invalid.viewStyle("id:dock-badge-on")!.backgroundColor).toBe(selected);
 });
 
 test("hidden workspaces do not mark pending messages read until the window is restored", async () => {

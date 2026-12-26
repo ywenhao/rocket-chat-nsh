@@ -22,6 +22,7 @@ const values = {
   appearance: ["system", "light", "dark"],
   notifications: ["on", "off"],
   notificationsPreview: ["on", "off"],
+  dockBadge: ["on", "off"],
   trayMode: ["dot", "number", "blink", "off"],
   "rocket-chat-nsh.idle.v1": ["0", "5", "10", "15", "30"],
   updateChannel: ["stable", "prerelease"],
