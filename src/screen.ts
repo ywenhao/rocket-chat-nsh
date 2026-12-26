@@ -13,8 +13,8 @@ export interface PreviewFrame {
   sourceName?: string;
 }
 
-export function pickerKind(env: Record<string, string>) {
-  if (process.platform !== "linux") {
+export function pickerKind(env: Record<string, string>, platform: string = process.platform) {
+  if (platform !== "linux") {
     return "x11";
   }
   return env.XDG_SESSION_TYPE?.toLowerCase() === "x11" && !env.WAYLAND_DISPLAY && !!env.DISPLAY

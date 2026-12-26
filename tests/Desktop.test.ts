@@ -91,11 +91,16 @@ test("mention groups omit broadcasts, oneself, channels and duplicate contacts",
 });
 
 test("screen source parsing prefers the portal on Wayland and keeps physical X11 bounds", () => {
-  expect(pickerKind({ DISPLAY: ":1", XDG_SESSION_TYPE: "x11" })).toBe("x11");
+  expect(pickerKind({ DISPLAY: ":1", XDG_SESSION_TYPE: "x11" }, "linux")).toBe("x11");
   expect(
-    pickerKind({ DISPLAY: ":1", WAYLAND_DISPLAY: "wayland-0", XDG_SESSION_TYPE: "x11" }),
+    pickerKind(
+      { DISPLAY: ":1", WAYLAND_DISPLAY: "wayland-0", XDG_SESSION_TYPE: "x11" },
+      "linux",
+    ),
   ).toBe("portal");
-  expect(pickerKind({})).toBe("portal");
+  expect(pickerKind({}, "linux")).toBe("portal");
+  expect(pickerKind({ WAYLAND_DISPLAY: "wayland-0" }, "darwin")).toBe("x11");
+  expect(pickerKind({ WAYLAND_DISPLAY: "wayland-0" }, "win32")).toBe("x11");
   expect(monitors("Monitors: 2\n 0: +*DP-1 960/200x540/112+140+20 DP-1\n 1: invalid")).toEqual([
     { kind: "screen", id: "DP-1", name: "DP-1", bounds: [140, 20, 1099, 559] },
   ]);
