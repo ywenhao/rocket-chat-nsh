@@ -6,6 +6,7 @@ class SearchSocket {
   readyState = 1;
   onopen?: () => void;
   onmessage?: (event: { data: string }) => void;
+
   constructor() {
     queueMicrotask(() => this.onopen?.());
   }
@@ -19,12 +20,15 @@ class SearchSocket {
     if (msg === "connect") {
       this.deliver({ msg: "connected" });
     }
+
     if (method === "login") {
       this.deliver({ msg: "result", id, result: { id: "me" } });
     }
+
     if (method !== "rocketchatSearch.getProvider" && method !== "rocketchatSearch.search") {
       return;
     }
+
     void fetch("https://ddp.invalid/" + method, {
       method: "POST",
       body: JSON.stringify(params),
@@ -38,4 +42,5 @@ class SearchSocket {
     this.readyState = 3;
   }
 }
+
 Reflect.set(globalThis, "WebSocket", SearchSocket);

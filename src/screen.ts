@@ -17,6 +17,7 @@ export function pickerKind(env: Record<string, string>, platform: string = proce
   if (platform !== "linux") {
     return "x11";
   }
+
   return env.XDG_SESSION_TYPE?.toLowerCase() === "x11" && !env.WAYLAND_DISPLAY && !!env.DISPLAY
     ? "x11"
     : "portal";
@@ -24,17 +25,21 @@ export function pickerKind(env: Record<string, string>, platform: string = proce
 
 export function monitors(text: string): DisplaySource[] {
   const result: DisplaySource[] = [];
+
   for (const line of text.split("\n")) {
     const m = /^\s*\d+:\s+[+*]*([^\s]+)\s+(\d+)(?:\/\d+)?x(\d+)(?:\/\d+)?\+(\d+)\+(\d+)/.exec(
       line,
     );
+
     if (!m) {
       continue;
     }
+
     const [width, height, x, y] = m.slice(2).map(Number);
     if (width < 2 || height < 2 || width + x > 65535 || height + y > 65535) {
       continue;
     }
+
     result.push({
       kind: "screen",
       id: m[1],
@@ -42,6 +47,7 @@ export function monitors(text: string): DisplaySource[] {
       bounds: [x, y, x + width - 1, y + height - 1],
     });
   }
+
   return result;
 }
 
@@ -56,10 +62,13 @@ function validDisplaySource(raw: unknown): raw is DisplaySource {
   if (!raw || typeof raw !== "object") {
     return false;
   }
+
   const item = raw as Partial<DisplaySource>;
+
   if ((item.kind !== "screen" && item.kind !== "window") || !item.id || !item.name) {
     return false;
   }
+
   if (item.bounds !== undefined) {
     if (
       !Array.isArray(item.bounds) ||
@@ -69,6 +78,7 @@ function validDisplaySource(raw: unknown): raw is DisplaySource {
       return false;
     }
   }
+
   return true;
 }
 
@@ -78,15 +88,20 @@ async function enumerateFallbackLinux(kind: DisplaySource["kind"]): Promise<Disp
     if (r.code !== 0) {
       throw Error("source gone");
     }
+
     return r.stdout;
   };
+
   if (kind === "screen") {
     return monitors(await run("/usr/bin/xrandr", ["--listactivemonitors"]));
   }
+
   const ids = windowIds(
     await run("/usr/bin/xprop", ["-root", "_NET_CLIENT_LIST_STACKING", "_NET_CLIENT_LIST"]),
   );
+
   const list: DisplaySource[] = [];
+
   for (let i = 0; i < ids.length; i += 5) {
     await Promise.all(
       ids.slice(i, i + 5).map(async (id) => {
@@ -101,6 +116,7 @@ async function enumerateFallbackLinux(kind: DisplaySource["kind"]): Promise<Disp
         if (/_NET_WM_WINDOW_TYPE_(DOCK|DESKTOP)|_NET_WM_STATE_HIDDEN/.test(names)) {
           return;
         }
+
         const name = /^(?:_NET_WM_NAME|WM_NAME).*?= "(.+)"$/m
           .exec(names)?.[1]
           .trim()
@@ -111,6 +127,7 @@ async function enumerateFallbackLinux(kind: DisplaySource["kind"]): Promise<Disp
       }),
     );
   }
+
   return list.sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -127,9 +144,11 @@ async function enumerate(kind: DisplaySource["kind"]): Promise<DisplaySource[]> 
       }
     }
   }
+
   if (process.platform === "linux") {
     return enumerateFallbackLinux(kind);
   }
+
   return [];
 }
 
@@ -149,19 +168,23 @@ export class SourceList {
     if (pending) {
       return pending;
     }
+
     const old = this.values.get(kind);
     if (old && !verify && this.now() - old.at < 4000) {
       return Promise.resolve(old.items);
     }
+
     const query = this.serial
       .then(async () => {
         if (this.disposed) {
           return [];
         }
+
         const items = await this.read(kind);
         if (this.disposed) {
           return [];
         }
+
         this.values.set(kind, { at: this.now(), items });
         return items;
       })
@@ -171,6 +194,7 @@ export class SourceList {
       () => {},
       () => {},
     );
+
     return query;
   }
 
@@ -198,6 +222,7 @@ type RequestItem = {
 
 export class ScreenQueue {
   private entries: RequestItem[] = [];
+
   constructor(private readonly timeout = 60000) {}
 
   request(owner: Owner, valid: () => boolean, run: RequestItem["run"]) {
@@ -222,10 +247,12 @@ export class ScreenQueue {
     if (i < 0) {
       return;
     }
+
     this.entries.splice(i, 1);
     clearTimeout(item.timer);
     item.controller.abort();
     item.finish(value);
+
     if (!i) {
       queueMicrotask(() => {
         const first = this.entries[0];
@@ -241,6 +268,7 @@ export class ScreenQueue {
       this.settle(item, null);
       return;
     }
+
     item.timer = setTimeout(() => this.settle(item, null), this.timeout);
     void Promise.resolve()
       .then(() => item.controller.signal.throwIfAborted())
@@ -251,6 +279,7 @@ export class ScreenQueue {
             this.settle(item, item.valid() ? data : null);
           }
         },
+
         () => this.settle(item, null),
       );
   }
@@ -271,14 +300,17 @@ function validJpegDataUrl(url: unknown): url is string {
  * (pure-Rust X11 `x11rb` on X11, pure-Rust `zbus` ScreenCast Portal on Wayland,
  * `screencapture` on macOS, GDI on Windows — zero GJS).
  */
+
 export async function capturePreviewDetails(
   source: DisplaySource | undefined,
   signal: AbortSignal,
 ): Promise<PreviewFrame | "cancelled"> {
   signal.throwIfAborted();
+
   if (!isNativeHelperAvailable()) {
     throw new Error("Native screen capture helper unavailable");
   }
+
   const result = await nativeRequest<{
     dataUrl?: string;
     sourceName?: string;
@@ -290,16 +322,21 @@ export async function capturePreviewDetails(
       maxWidth: 480,
       quality: 78,
     },
+
     signal,
     60000,
   );
+
   signal.throwIfAborted();
+
   if (result?.cancelled) {
     return "cancelled";
   }
+
   if (!validJpegDataUrl(result?.dataUrl)) {
     throw new Error("No preview");
   }
+
   return {
     dataUrl: result.dataUrl,
     sourceName: typeof result.sourceName === "string" ? result.sourceName : source?.name,

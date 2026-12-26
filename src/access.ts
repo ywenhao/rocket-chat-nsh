@@ -2,7 +2,9 @@ import { RequestError } from "./protocol";
 import type { Request } from "./management";
 
 export type Attribute = { key: string; values: string[] };
+
 export type Definition = Attribute & { _id: string };
+
 export type ControlledRoom = {
   _id: string;
   name?: string;
@@ -12,6 +14,7 @@ export type ControlledRoom = {
 };
 
 type Verdict = "compliant" | "nonCompliant" | "inconclusive";
+
 export interface MemberPreview {
   members: { _id: string; name?: string; username?: string; verdict: Verdict }[];
   editor?: Verdict;
@@ -29,6 +32,7 @@ const tag = (s: unknown): s is string =>
   typeof s === "string" &&
   /^[a-zA-Z0-9_-]+$/.test(s) &&
   !["__proto__", "constructor", "prototype"].includes(s);
+
 export function validAttribute(a: Attribute) {
   return (
     !!a &&
@@ -49,6 +53,7 @@ export function assignment(fields: Attribute[]) {
   ) {
     return;
   }
+
   return Object.fromEntries(
     fields
       .map((a) => [a.key, [...a.values].sort()])
@@ -70,18 +75,21 @@ export function permitted(attrs: Attribute[], options: Attribute[], required: st
 
 export class AccessApi {
   constructor(private readonly request: Request) {}
+
   async definitions(offset: number, signal: AbortSignal) {
     const response = await this.request<{ attributes: Definition[]; total: number }>(
       "abac/attributes?count=30&offset=" + offset,
       undefined,
       signal,
     );
+
     if (
       !Array.isArray(response.attributes) ||
       response.attributes.some((a) => !validAttribute(a) || !a._id)
     ) {
       invalid();
     }
+
     return response;
   }
 
@@ -94,31 +102,38 @@ export class AccessApi {
     if (!validAttribute(a)) {
       invalid();
     }
+
     if (!initial) {
       if (remove) {
         invalid();
       }
+
       return this.request("abac/attributes", { key: a.key, values: a.values }, signal);
     }
+
     const path = "abac/attributes/" + encodeURIComponent(initial._id);
     const current = await this.request<Definition>(path, undefined, signal);
+
     if (
       current.key !== initial.key ||
       JSON.stringify(current.values) !== JSON.stringify(initial.values)
     ) {
       throw new RequestError(409, "error.staleSetup");
     }
+
     const { inUse } = await this.request<{ inUse: boolean }>(
       "abac/attributes/" + encodeURIComponent(initial.key) + "/is-in-use",
       undefined,
       signal,
     );
+
     if (
       inUse !== false &&
       (remove || a.key !== initial.key || initial.values.some((v) => !a.values.includes(v)))
     ) {
       throw new RequestError(409, "error.attributeUsed");
     }
+
     signal.throwIfAborted();
     return remove
       ? this.request(path, undefined, signal, "DELETE")
@@ -127,18 +142,22 @@ export class AccessApi {
 
   async rooms(key: string, offset: number, signal: AbortSignal) {
     const q = new URLSearchParams({ count: "30", offset: String(offset) });
+
     if (key) {
       q.set("filter", key);
       q.set("filterType", "attribute");
     }
+
     const r = await this.request<{ rooms: ControlledRoom[]; total: number }>(
       "abac/rooms?" + q,
       undefined,
       signal,
     );
+
     if (!Array.isArray(r.rooms) || r.rooms.some((room) => !room?._id)) {
       invalid();
     }
+
     return r;
   }
 
@@ -148,6 +167,7 @@ export class AccessApi {
       undefined,
       signal,
     );
+
     if (
       !Array.isArray(r.attributes) ||
       r.attributes.some((a) => !validAttribute(a)) ||
@@ -156,6 +176,7 @@ export class AccessApi {
     ) {
       invalid();
     }
+
     return r;
   }
 
@@ -169,11 +190,13 @@ export class AccessApi {
     if (!rid || !attributes || !draft.length) {
       invalid();
     }
+
     const r = await this.request<MemberPreview>(
       "abac/rooms.evaluateMembership",
       { rid, attributes, ...(after ? { after } : {}) },
       signal,
     );
+
     if (
       !Array.isArray(r.members) ||
       r.members.length !== r.count ||
@@ -185,6 +208,7 @@ export class AccessApi {
     ) {
       invalid();
     }
+
     return r;
   }
 
@@ -193,6 +217,7 @@ export class AccessApi {
     if (!rid || !permitted(draft, options, requiredKeys)) {
       invalid();
     }
+
     signal.throwIfAborted();
     await this.request(
       "abac/rooms/" + encodeURIComponent(rid) + "/attributes",

@@ -4,6 +4,7 @@ import type { Room, Message } from "./protocol";
 import type { Workspace } from "./workspace";
 
 export type Context = "messageAction" | "messageBoxAction" | "roomAction";
+
 export type AppButton = {
   appId: string;
   context: Context;
@@ -32,6 +33,7 @@ export const safeKey = (key: unknown): key is string =>
   key.length <= 200 &&
   !["constructor", "__proto__", "prototype"].includes(key) &&
   !/[\p{Cc}]/u.test(key);
+
 export function plain(value: unknown): string {
   return (
     typeof value === "string"
@@ -51,8 +53,10 @@ export function safeComponentUrl(input: unknown, base: string) {
   ) {
     return;
   }
+
   try {
     const url = new URL(input, base + "/");
+
     if (
       url.username ||
       url.password ||
@@ -64,6 +68,7 @@ export function safeComponentUrl(input: unknown, base: string) {
     ) {
       return;
     }
+
     if (
       [...url.searchParams.keys()].some((k) =>
         /^(?:t|rc_token|token|authToken|access_token|password|authorization)$/i.test(k),
@@ -71,6 +76,7 @@ export function safeComponentUrl(input: unknown, base: string) {
     ) {
       return;
     }
+
     return url.href;
   } catch {
     return;
@@ -79,9 +85,11 @@ export function safeComponentUrl(input: unknown, base: string) {
 
 export function supportLink(url: string, base: string, uid: string, rid: string) {
   const link = safeComponentUrl(url, base);
+
   if (!link || !uid || !rid) {
     return;
   }
+
   const target = new URL(link);
   target.searchParams.set("uid", uid);
   target.searchParams.set("rid", rid);
@@ -108,12 +116,14 @@ export function filterButton(
   ) {
     return false;
   }
+
   if (
     hidden.includes(action.actionId) ||
     hidden.includes(action.appId + "/" + action.actionId)
   ) {
     return false;
   }
+
   const when = action.when ?? {};
   const kinds = room.livechat
     ? ["livechat"]
@@ -128,12 +138,14 @@ export function filterButton(
               : []),
         ];
   const has = (id: string) => roles.includes(id);
+
   if (
     typeof when !== "object" ||
     Object.values(when).some((arr) => !Array.isArray(arr) || !arr.every(safeKey))
   ) {
     return false;
   }
+
   return (
     (!when.roomTypes || when.roomTypes.some((k) => kinds.includes(k))) &&
     (!when.messageActionContext ||
@@ -179,8 +191,10 @@ export type Form = {
 };
 
 export type ActionSource = { rid: string; appId: string; mid?: string; tmid?: string };
+
 type Pending = { source: ActionSource; timer: number; complete: (value: unknown) => void };
 type Surface = { view: Form; source: ActionSource; version: number };
+
 export function validForm(view: Form, app: string) {
   return (
     !!view &&
@@ -213,6 +227,7 @@ export function blockButtons(block: Control) {
 // Windows in a native app share the JS session. A vote is scoped to the
 // account, message, app and action, regardless of which window submitted it.
 const submitted = new Map<string, number>();
+
 export class AppActions {
   readonly actions = signal<AppButton[]>([]);
   readonly links = signal<ComponentLink[]>([]);
@@ -226,19 +241,24 @@ export class AppActions {
   private viewVersion = 0;
   private pending = new Map<string, Pending>();
   private controller?: AbortController;
+
   constructor(private w: Workspace) {}
+
   async refresh() {
     const seq = ++this.seq;
     if (this.w.cachedOffline() || this.w.status() === "expired") {
       return;
     }
+
     const [buttons, links] = await Promise.all([
       this.w.client.appButtons().catch(() => []),
       this.w.client.externalComponents().catch(() => []),
     ]);
+
     if (this.seq !== seq || this.w.status() === "expired") {
       return;
     }
+
     const seen = new Set<string>();
     this.actions.set(
       Array.isArray(buttons)
@@ -250,15 +270,18 @@ export class AppActions {
             ) {
               return false;
             }
+
             const key = JSON.stringify([button.context, button.appId, button.actionId]);
             if (seen.has(key)) {
               return false;
             }
+
             seen.add(key);
             return true;
           })
         : [],
     );
+
     this.links.set(
       Array.isArray(links)
         ? links
@@ -283,6 +306,7 @@ export class AppActions {
     ) {
       return [];
     }
+
     const roles = [...(this.w.me.roles ?? []), ...(room.roles ?? [])];
     const hidden = hiddenAppActions(context);
     return this.actions().filter((a) =>
@@ -292,6 +316,7 @@ export class AppActions {
 
   start(action: AppButton, rid: string, m?: Message, draft?: string, tmid?: string) {
     const room = this.w.room();
+
     if (
       !room ||
       room.id !== rid ||
@@ -299,12 +324,15 @@ export class AppActions {
     ) {
       return;
     }
+
     if (action.context === "messageAction" && (!m || m.rid !== rid || m.systemType === "rm")) {
       return;
     }
+
     if (action.context === "messageBoxAction" && (!this.w.canPost() || this.w.editing())) {
       return;
     }
+
     const source = { appId: action.appId, rid, mid: m?.id, tmid: tmid || m?.tmid };
     return this.send(source, {
       type: "actionButton",
@@ -329,26 +357,32 @@ export class AppActions {
     ) {
       return;
     }
+
     if (
       (block.appId && block.appId !== source.appId) ||
       (button.appId && button.appId !== source.appId)
     ) {
       return;
     }
+
     if (!viewId && (!this.w.canPost() || !source.mid)) {
       return;
     }
+
     const key = source.appId + "/" + button.actionId;
     if (hiddenAppActions("messageAction").some((k) => k === key || k === button.actionId)) {
       return;
     }
+
     const id = viewId ?? source.mid;
+
     if (
       !id ||
       (viewId && (this.surface()?.view.id !== viewId || this.surface()?.source !== source))
     ) {
       return;
     }
+
     return this.send(source, {
       type: "blockAction",
       actionId: button.actionId,
@@ -362,14 +396,17 @@ export class AppActions {
     if (front?.view !== view || this.busy() || (!cancel && view.submit_disabled)) {
       return;
     }
+
     if (cancel && view.notifyOnClose === false) {
       this.pop(view.clearOnClose);
       return;
     }
+
     const payload = {
       view: { ...view, state },
       ...(cancel ? { viewId: view.id, isCleared: true } : {}),
     };
+
     return this.send(front.source, {
       type: cancel ? "viewClosed" : "viewSubmit",
       viewId: view.id,
@@ -381,12 +418,14 @@ export class AppActions {
     if (all) {
       this.stack = [];
     }
+
     this.surface.set(this.stack.pop() ?? null);
     this.error.set("");
   }
 
   private valid(s: ActionSource) {
     const room = this.w.room();
+
     return (
       !!room &&
       !room.encrypted &&
@@ -401,6 +440,7 @@ export class AppActions {
   accept(data: unknown) {
     const r = data as { triggerId?: string; appId?: string; view?: Form };
     const job = r?.triggerId && this.pending.get(r.triggerId);
+
     if (
       !job ||
       !this.valid(job.source) ||
@@ -409,6 +449,7 @@ export class AppActions {
     ) {
       return false;
     }
+
     job.complete(data);
     return true;
   }
@@ -426,6 +467,7 @@ export class AppActions {
     if (!this.valid(source) || this.busy()) {
       return;
     }
+
     const { appId: app, rid, mid, tmid } = source;
     const key = JSON.stringify([
       this.w.key,
@@ -437,20 +479,25 @@ export class AppActions {
       action.actionId,
       action.viewId,
     ]);
+
     const now = Date.now();
+
     for (const [k, time] of submitted) {
       if (time < now) {
         submitted.delete(k);
       }
     }
+
     if (submitted.has(key)) {
       return;
     }
+
     submitted.set(key, now + 5500);
     // A new user action supersedes any deferred DDP result from an empty response.
     for (const job of this.pending.values()) {
       job.complete(null);
     }
+
     const triggerId = crypto.randomUUID().replace(/-/g, "").slice(0, 17);
     const generation = ++this.generation;
     this.busy.set(true);
@@ -463,12 +510,15 @@ export class AppActions {
       if (job) {
         clearTimeout(job.timer);
       }
+
       this.pending.delete(triggerId);
     };
+
     const fail = () => {
       if (this.generation !== generation || !this.valid(source)) {
         return;
       }
+
       if (action.type === "viewClosed") {
         this.pop();
       } else if (this.surface()) {
@@ -477,21 +527,26 @@ export class AppActions {
         this.w.error.set({ key: "error.appAction" });
       }
     };
+
     const apply = (value: unknown) => {
       if (generation !== this.generation || !this.valid(source) || !value) {
         return;
       }
+
       const response = value as {
         type?: string;
         view?: Form;
         viewId?: string;
         errors?: Record<string, string>[] | Record<string, string>;
       };
+
       const { type, view } = response;
+
       if (type === "errors") {
         if (response.viewId && response.viewId !== this.surface()?.view.id) {
           return;
         }
+
         const errors = Array.isArray(response.errors) ? response.errors : [response.errors];
         const reason = errors
           .flatMap((e) => Object.values(e ?? {}))
@@ -503,8 +558,10 @@ export class AppActions {
         } else {
           fail();
         }
+
         return;
       }
+
       if (
         [
           "modal.open",
@@ -518,13 +575,16 @@ export class AppActions {
           fail();
           return;
         }
+
         const current = this.surface();
         if (type?.endsWith("update") && (!current || current.view.id !== view.id)) {
           return;
         }
+
         if (current && type === "modal.push" && this.stack.length < 2) {
           this.stack.push(current);
         }
+
         this.surface.set({ view, source, version: ++this.viewVersion });
       } else if (type === "modal.clear") {
         this.pop(true);
@@ -537,17 +597,21 @@ export class AppActions {
       ) {
         this.pop(action.type === "viewClosed" && this.surface()?.view.clearOnClose);
       }
+
       answered = true;
     };
+
     try {
       const response = await new Promise<unknown>((resolve, reject) => {
         const complete = (value: unknown) => {
           if (!this.pending.has(triggerId)) {
             return;
           }
+
           forget();
           resolve(value);
         };
+
         const timer = setTimeout(() => {
           controller.abort();
           reject(Error("timeout"));
@@ -560,6 +624,7 @@ export class AppActions {
             if (!current) {
               return;
             }
+
             if (!value || !Object.keys(value).length) {
               if (action.type === "viewClosed" || action.type === "viewSubmit") {
                 complete({});
@@ -573,6 +638,7 @@ export class AppActions {
                 forget();
                 apply(event);
               };
+
               clearTimeout(current.timer);
               current.timer = setTimeout(forget, Math.max(0, now + 5000 - Date.now()));
               resolve(null);
@@ -585,6 +651,7 @@ export class AppActions {
             }
           }, reject);
       });
+
       apply(response);
     } catch {
       fail();
@@ -592,11 +659,13 @@ export class AppActions {
       if (!deferred) {
         forget();
       }
+
       if (answered && mid && action.type === "blockAction") {
         submitted.set(key, Date.now() + 1300);
       } else {
         submitted.delete(key);
       }
+
       if (this.generation === generation) {
         this.busy.set(false);
       }
@@ -610,6 +679,7 @@ export class AppActions {
     for (const item of this.pending.values()) {
       item.complete(null);
     }
+
     this.busy.set(false);
     this.pop(true);
   }

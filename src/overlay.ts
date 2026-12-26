@@ -9,12 +9,14 @@ interface DismissEntry {
 let nextId = 0;
 const stack: DismissEntry[] = [];
 const dialogActive = signal(false);
+
 function syncDialogs() {
   dialogActive.set(stack.some((entry) => entry.priority >= 20));
 }
 
 function remove(entry: DismissEntry) {
   const index = stack.indexOf(entry);
+
   if (index >= 0) {
     stack.splice(index, 1);
     syncDialogs();
@@ -27,11 +29,13 @@ function remove(entry: DismissEntry) {
  * lower priority (e.g. 10 for inline bars/popovers). Within the same priority,
  * the most recently opened overlay dismisses first (LIFO).
  */
+
 export function useDismiss(active: () => boolean, onDismiss: () => void, priority = 20) {
   effect(() => {
     if (!active()) {
       return;
     }
+
     const entry: DismissEntry = {
       id: ++nextId,
       priority,
@@ -39,12 +43,15 @@ export function useDismiss(active: () => boolean, onDismiss: () => void, priorit
         if (!active()) {
           return false;
         }
+
         onDismiss();
         return true;
       },
     };
+
     stack.push(entry);
     syncDialogs();
+
     return () => remove(entry);
   });
 }
@@ -52,6 +59,7 @@ export function useDismiss(active: () => boolean, onDismiss: () => void, priorit
 /**
  * Registers a dismissible handler for the full lifetime of a mounted overlay/Dialog.
  */
+
 export function useMountDismiss(onDismiss: () => void, priority = 20) {
   const entry: DismissEntry = {
     id: ++nextId,
@@ -61,28 +69,35 @@ export function useMountDismiss(onDismiss: () => void, priority = 20) {
       return true;
     },
   };
+
   stack.push(entry);
   syncDialogs();
+
   cleanup(() => remove(entry));
 }
 
 export function dismissTopOverlay(): boolean {
   while (stack.length > 0) {
     let bestIdx = -1;
+
     for (let i = stack.length - 1; i >= 0; i--) {
       if (bestIdx === -1 || stack[i].priority > stack[bestIdx].priority) {
         bestIdx = i;
       }
     }
+
     if (bestIdx < 0) {
       return false;
     }
+
     const entry = stack[bestIdx];
     if (entry.dismiss()) {
       return true;
     }
+
     remove(entry);
   }
+
   return false;
 }
 

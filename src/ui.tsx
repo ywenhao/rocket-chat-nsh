@@ -150,6 +150,7 @@ export function Icon(p: { name: Glyph; color?: string; size?: number; fill?: boo
         if (p.fill) {
           ctx.fill(path);
         }
+
         ctx.stroke(path);
         const overlay = filledOverlays[p.name];
         if (overlay) {
@@ -193,16 +194,21 @@ export function PresenceDot(p: { status: Presence; size?: number; label?: string
 let closeActiveTip: (() => void) | undefined;
 let mainTipsSuppressed = false;
 const mainPopups = new Set<() => void>();
+
 export function useMainPopup(active: () => boolean, close: () => void) {
   const win = isAvailable ? currentWindow() : null;
+
   if (win && !win.main) {
     return;
   }
+
   effect(() => {
     if (!active()) {
       return;
     }
+
     mainPopups.add(close);
+
     return () => {
       mainPopups.delete(close);
     };
@@ -213,6 +219,7 @@ export function dismissTip(): boolean {
   if (!closeActiveTip) {
     return false;
   }
+
   const close = closeActiveTip;
   closeActiveTip = undefined;
   close();
@@ -221,12 +228,14 @@ export function dismissTip(): boolean {
 
 export function dismissMainPopups(): boolean {
   let closed = dismissTip();
+
   if (mainPopups.size > 0) {
     closed = true;
     for (const close of Array.from(mainPopups)) {
       close();
     }
   }
+
   return closed;
 }
 
@@ -244,22 +253,27 @@ export function Tip(p: {
 }) {
   const shown = signal(false);
   const win = isAvailable ? currentWindow() : null;
+
   function close() {
     if (closeActiveTip === close) {
       closeActiveTip = undefined;
     }
+
     shown.set(false);
   }
+
   cleanup(() => {
     if (closeActiveTip === close) {
       closeActiveTip = undefined;
     }
   });
+
   return (
     <Tooltip
       open={shown()}
       onOpenChange={({ open }) => {
         const state = win?.state();
+
         if (
           !open ||
           (win?.main && mainTipsSuppressed) ||
@@ -269,9 +283,11 @@ export function Tip(p: {
           close();
           return;
         }
+
         if (closeActiveTip !== close) {
           dismissTip();
         }
+
         closeActiveTip = close;
         shown.set(true);
       }}
@@ -463,11 +479,14 @@ const swatches = [
   "#2672a8",
   "#337262",
 ];
+
 function swatch(s: string) {
   let hash = 0;
+
   for (const char of s) {
     hash = (hash * 33 + char.charCodeAt(0)) % swatches.length;
   }
+
   return swatches[hash];
 }
 
@@ -480,6 +499,7 @@ export function Avatar(p: {
   presence?: { status: Presence; backgroundColor: string };
 }) {
   const radius = () => p.cornerRadius ?? (p.square ? 7 : 12);
+
   return (
     <View
       style={{
@@ -497,6 +517,7 @@ export function Avatar(p: {
           {Array.from(p.name.trim())[0]?.toUpperCase() || "?"}
         </Text>
       </If>
+
       <If when={p.src}>
         <Image
           testID="avatar-image"
@@ -509,6 +530,7 @@ export function Avatar(p: {
           }}
         />
       </If>
+
       <If when={p.presence}>
         {(presence) => (
           <View
@@ -680,6 +702,7 @@ export function Action(p: {
           trackColor={p.primary ? "#ffffff55" : c().border}
         />
       </If>
+
       <Text style={{ fontSize: 14, fontWeight: 600, color: p.primary ? "#fff" : c().text }}>
         {p.label}
       </Text>

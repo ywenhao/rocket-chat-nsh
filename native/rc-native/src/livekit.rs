@@ -53,19 +53,23 @@ pub enum LiveKitCommand {
     SetMute {
         muted: bool,
     },
+
     SetCamera {
         enabled: bool,
         device: Option<String>,
     },
+
     SetScreen {
         source: Option<DisplaySource>,
         fps: u32,
     },
+
     SetDevices {
         mic: Option<String>,
         speaker: Option<String>,
         camera: Option<String>,
     },
+
     Leave,
 }
 
@@ -81,6 +85,7 @@ fn encode_varint(mut v: u64, out: &mut Vec<u8>) {
         out.push(((v as u8) & 0x7F) | 0x80);
         v >>= 7;
     }
+
     out.push(v as u8);
 }
 
@@ -98,68 +103,90 @@ fn encode_varint_field(field_num: u32, val: u64, out: &mut Vec<u8>) {
 fn decode_varint(buf: &[u8], pos: &mut usize) -> Option<u64> {
     let mut result = 0u64;
     let mut shift = 0u32;
+
     while *pos < buf.len() && shift < 64 {
         let byte = buf[*pos];
+
         if shift == 63 && byte > 1 {
             return None;
         }
+
         *pos += 1;
         result |= ((byte & 0x7F) as u64) << shift;
+
         if byte & 0x80 == 0 {
             return Some(result);
         }
+
         shift += 7;
     }
+
     None
 }
 
 fn decode_fields(buf: &[u8]) -> Vec<(u32, u8, Vec<u8>, u64)> {
     let mut fields = Vec::new();
     let mut pos = 0usize;
+
     while pos < buf.len() {
         let Some(tag) = decode_varint(buf, &mut pos) else {
             break;
         };
+
         let field_num = (tag >> 3) as u32;
+
         if field_num == 0 {
             break;
         }
+
         let wire_type = (tag & 7) as u8;
+
         match wire_type {
             0 => {
                 let Some(v) = decode_varint(buf, &mut pos) else {
                     break;
                 };
+
                 fields.push((field_num, 0, Vec::new(), v));
             }
+
             2 => {
                 let Some(len) = decode_varint(buf, &mut pos) else {
                     break;
                 };
+
                 let Ok(len) = usize::try_from(len) else {
                     break;
                 };
+
                 if pos.saturating_add(len) > buf.len() {
                     break;
                 }
+
                 fields.push((field_num, 2, buf[pos..pos + len].to_vec(), 0));
                 pos += len;
             }
+
             1 => {
                 if pos + 8 > buf.len() {
                     break;
                 }
+
                 pos += 8;
             }
+
             5 => {
                 if pos + 4 > buf.len() {
                     break;
                 }
+
                 pos += 4;
             }
+
             _ => break,
         }
     }
+
     fields
 }
 
@@ -190,6 +217,7 @@ pub fn encode_signal_ping(ts: u64) -> Vec<u8> {
 fn parse_sdp_message(bytes: &[u8]) -> Option<(String, String)> {
     let mut kind = String::new();
     let mut sdp = String::new();
+
     for (num, wire, data, _) in decode_fields(bytes) {
         if wire == 2 {
             if num == 1 {
@@ -199,6 +227,7 @@ fn parse_sdp_message(bytes: &[u8]) -> Option<(String, String)> {
             }
         }
     }
+
     if sdp.is_empty() {
         None
     } else {
@@ -211,6 +240,7 @@ fn parse_participant(bytes: &[u8]) -> Option<(LiveKitParticipant, u64)> {
     let mut identity = String::new();
     let mut name = String::new();
     let mut state = 0u64;
+
     for (num, wire, data, val) in decode_fields(bytes) {
         if wire == 2 {
             match num {
@@ -223,12 +253,15 @@ fn parse_participant(bytes: &[u8]) -> Option<(LiveKitParticipant, u64)> {
             state = val;
         }
     }
+
     if sid.is_empty() && identity.is_empty() {
         return None;
     }
+
     if name.is_empty() {
         name = identity.clone();
     }
+
     Some((
         LiveKitParticipant {
             sid,
@@ -246,18 +279,22 @@ pub fn build_livekit_rtc_url(server_url: &str, token: &str) -> Result<String, St
         "https" => {
             let _ = parsed.set_scheme("wss");
         }
+
         "http" => {
             let _ = parsed.set_scheme("ws");
         }
+
         "wss" | "ws" => {}
         other => return Err(format!("Unsupported LiveKit scheme: {other}")),
     }
+
     let trimmed = parsed.path().trim_end_matches('/');
     let next_path = if trimmed.ends_with("/rtc") {
         trimmed.to_string()
     } else {
         format!("{trimmed}/rtc")
     };
+
     parsed.set_path(&next_path);
     parsed
         .query_pairs_mut()
@@ -328,8 +365,10 @@ pub async fn join_livekit(
                         .as_secs();
                     let _ = ws.tx.send(WsMessage::Binary(encode_signal_ping(ts).into()));
                 }
+
                 ev = ws_emit_rx.recv() => {
                     let Some(ev) = ev else { break };
+
                     if ev["event"] == "ws-close" {
                         let _ = emit.send(serde_json::json!({
                             "event": "livekit-state",
@@ -339,14 +378,18 @@ pub async fn join_livekit(
                         }));
                         break;
                     }
+
                     if let Some(b64) = ev["base64"].as_str() {
                         use base64::Engine as _;
+
                         if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
                             let mut server_left = false;
+
                             for (field_num, wire, data, _) in decode_fields(&bytes) {
                                 if wire != 2 {
                                     continue;
                                 }
+
                                 match field_num {
                                     1 => {
                                         // JoinResponse: extract other_participants (field 3)
@@ -359,6 +402,7 @@ pub async fn join_livekit(
                                                 }
                                             }
                                         }
+
                                         let _ = emit.send(serde_json::json!({
                                             "event": "livekit-state",
                                             "sessionId": session_id,
@@ -374,11 +418,13 @@ pub async fn join_livekit(
                                             screen: false,
                                             reply: otx,
                                         });
+
                                         if let Ok(Ok(offer)) = orx.await {
                                             let frame = encode_signal_sdp(1, "offer", &offer.sdp);
                                             let _ = ws.tx.send(WsMessage::Binary(frame.into()));
                                         }
                                     }
+
                                     2 => {
                                         // Answer from LiveKit SFU
                                         if let Some((_, sdp)) = parse_sdp_message(&data) {
@@ -386,17 +432,20 @@ pub async fn join_livekit(
                                             let _ = peer.cmd_tx.send(PeerCommand::AcceptAnswer { sdp, reply: rtx });
                                         }
                                     }
+
                                     3 => {
                                         // Offer from LiveKit SFU
                                         if let Some((_, sdp)) = parse_sdp_message(&data) {
                                             let (atx, arx) = oneshot::channel();
                                             let _ = peer.cmd_tx.send(PeerCommand::AcceptOffer { sdp, reply: atx });
+
                                             if let Ok(Ok(answer)) = arx.await {
                                                 let frame = encode_signal_sdp(2, "answer", &answer.sdp);
                                                 let _ = ws.tx.send(WsMessage::Binary(frame.into()));
                                             }
                                         }
                                     }
+
                                     4 => {
                                         // TrickleResponse { candidate_init(1) JSON }
                                         for (tf, tw, tdata, _) in decode_fields(&data) {
@@ -413,6 +462,7 @@ pub async fn join_livekit(
                                             }
                                         }
                                     }
+
                                     5 => {
                                         // ParticipantUpdate { participants(1) }, state 3 = DISCONNECTED
                                         for (pf, pw, pdata, _) in decode_fields(&data) {
@@ -426,12 +476,14 @@ pub async fn join_livekit(
                                                 }
                                             }
                                         }
+
                                         let _ = emit.send(serde_json::json!({
                                             "event": "livekit-participants",
                                             "sessionId": session_id,
                                             "participants": participants.values().cloned().collect::<Vec<_>>(),
                                         }));
                                     }
+
                                     8 => {
                                         // LeaveRequest from server
                                         let _ = emit.send(serde_json::json!({
@@ -442,27 +494,34 @@ pub async fn join_livekit(
                                         server_left = true;
                                         break;
                                     }
+
                                     _ => {}
                                 }
                             }
+
                             if server_left {
                                 break;
                             }
                         }
                     }
                 }
+
                 cmd = cmd_rx.recv() => {
                     let Some(cmd) = cmd else { break };
+
                     match cmd {
                         LiveKitCommand::SetMute { muted } => {
                             let _ = peer.cmd_tx.send(PeerCommand::SetMute { muted, held: None });
                         }
+
                         LiveKitCommand::SetCamera { enabled, device } => {
                             let _ = peer.cmd_tx.send(PeerCommand::SetCamera { enabled, device });
                         }
+
                         LiveKitCommand::SetScreen { source, fps } => {
                             let _ = peer.cmd_tx.send(PeerCommand::SetScreen { source, fps });
                         }
+
                         LiveKitCommand::SetDevices { mic, speaker, camera } => {
                             let _ = peer.cmd_tx.send(PeerCommand::SetDevices {
                                 mic_device: mic,
@@ -470,6 +529,7 @@ pub async fn join_livekit(
                                 camera_device: camera,
                             });
                         }
+
                         LiveKitCommand::Leave => {
                             let _ = ws.tx.send(WsMessage::Binary(encode_signal_leave().into()));
                             let _ = ws.tx.send(WsMessage::Close(None));
@@ -492,12 +552,14 @@ pub async fn join_livekit(
         drop(ws_tx);
         let _ = peer_tx.send(PeerCommand::Close);
         drop(peer_tx);
+
         if tokio::time::timeout(Duration::from_millis(500), &mut ws_task)
             .await
             .is_err()
         {
             ws_task.abort();
         }
+
         if tokio::time::timeout(Duration::from_millis(800), &mut peer_task)
             .await
             .is_err()

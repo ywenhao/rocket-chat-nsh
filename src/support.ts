@@ -8,7 +8,9 @@ export const supportGrants = {
   sla: "manage-livechat-sla",
   priorities: "manage-livechat-priorities",
 } as const;
+
 export type Catalog = keyof typeof supportGrants;
+
 export interface Entry {
   _id: string;
   name?: string;
@@ -24,6 +26,7 @@ export interface Entry {
 }
 
 export type UnitMonitor = { monitorId: string; username: string };
+
 export interface UnitScope {
   monitors: UnitMonitor[];
   departments: string[];
@@ -43,11 +46,13 @@ function segment(value: string) {
   if (!value || value === "." || value === "..") {
     throw new RequestError(400, "error.invalidResponse");
   }
+
   return encodeURIComponent(value);
 }
 
 export class SupportApi {
   constructor(private readonly request: Request) {}
+
   async list(
     kind: Catalog,
     offset: number,
@@ -55,6 +60,7 @@ export class SupportApi {
     agent?: { department?: string },
   ) {
     const params = new URLSearchParams({ count: "50", offset: String(offset) });
+
     if (kind === "tags") {
       if (!agent) {
         params.set("viewAll", "true");
@@ -62,12 +68,15 @@ export class SupportApi {
         params.set("department", agent.department);
       }
     }
+
     const result = await this.request<Partial<Record<Catalog, Entry[]>> & { total: number }>(
       "livechat/" + kind + "?" + params.toString(),
       undefined,
       cancel,
     );
+
     const items = result[kind];
+
     if (
       !Array.isArray(items) ||
       !Number.isSafeInteger(result.total) ||
@@ -75,6 +84,7 @@ export class SupportApi {
     ) {
       throw new RequestError(0, "error.invalidResponse");
     }
+
     return {
       items:
         kind === "priorities"
@@ -91,6 +101,7 @@ export class SupportApi {
       undefined,
       cancel,
     );
+
     const departments: string[] = [];
     let total = 0;
     do {
@@ -99,7 +110,9 @@ export class SupportApi {
         undefined,
         cancel,
       );
+
       total = page.total;
+
       if (
         !Number.isSafeInteger(total) ||
         total > 5000 ||
@@ -107,9 +120,11 @@ export class SupportApi {
       ) {
         throw new RequestError(400, "error.invalidResponse");
       }
+
       departments.push(...page.departments.map((d) => d._id));
     } while (departments.length < total);
     const ids = new Set(departments);
+
     if (
       !Array.isArray(monitors) ||
       monitors.some((m) => !m.monitorId || !m.username) ||
@@ -120,6 +135,7 @@ export class SupportApi {
     ) {
       throw new RequestError(400, "error.invalidResponse");
     }
+
     return {
       monitors: monitors.map(({ monitorId, username }) => ({ monitorId, username })),
       departments,
@@ -132,6 +148,7 @@ export class SupportApi {
     if (!name.trim()) {
       throw new RequestError(400, "error.invalidResponse");
     }
+
     switch (kind) {
       case "monitors":
         return this.request("livechat/monitors.create", { username: name }, cancel);
@@ -143,12 +160,14 @@ export class SupportApi {
             tagData: { name, description },
             ...(departments.length ? { tagDepartments: departments } : {}),
           },
+
           cancel,
         );
       case "sla":
         if (!Number.isSafeInteger(minutes) || minutes < 1) {
           throw new RequestError(400, "error.invalidResponse");
         }
+
         return this.request(
           path,
           { name, description, dueTimeInMinutes: minutes },
@@ -159,11 +178,13 @@ export class SupportApi {
         if (!id) {
           throw new RequestError(400, "error.invalidResponse");
         }
+
         return this.request(path, { name }, cancel, "PUT");
       case "units":
         if (!departments.length || !monitors.length) {
           throw new RequestError(400, "error.invalidResponse");
         }
+
         return this.request(
           path,
           {
@@ -171,6 +192,7 @@ export class SupportApi {
             unitDepartments: departments.map((departmentId) => ({ departmentId })),
             unitMonitors: monitors,
           },
+
           cancel,
         );
     }
@@ -181,23 +203,29 @@ export class SupportApi {
     if (kind === "tags") {
       return this.request("livechat/tags.delete", { id: item._id }, cancel);
     }
+
     if (kind === "monitors") {
       return this.request("livechat/monitors.delete", { username: item.username }, cancel);
     }
+
     if (kind === "priorities") {
       return this.request(path, { reset: true }, cancel, "PUT");
     }
+
     return this.request(path, undefined, cancel, "DELETE");
   }
 
   setQueue(rid: string, kind: "sla" | "priorities", id: string, cancel: AbortSignal) {
     const room = segment(rid);
+
     if (kind === "sla") {
       if (!id) {
         throw new RequestError(400, "error.invalidResponse");
       }
+
       return this.request("livechat/inquiry.setSLA", { roomId: rid, sla: id }, cancel, "PUT");
     }
+
     return this.request(
       "livechat/room/" + room + "/priority",
       id ? { priorityId: id } : undefined,

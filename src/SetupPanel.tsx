@@ -10,14 +10,18 @@ import type { Workspace } from "./workspace";
 
 type Fields = Awaited<ReturnType<Client["setupFields"]>>;
 const labels = ["site", "organization", "industry", "size", "country"] as const;
+
 export function setupData(fields: Fields, values: Record<string, string>) {
   const edits: SiteOption[] = [];
+
   for (const key of setupKeys) {
     const field = fields.find((f) => f._id === key);
     if (!field) {
       continue;
     }
+
     const value = values[key]?.trim();
+
     if (
       !value ||
       value.length > 200 ||
@@ -25,10 +29,12 @@ export function setupData(fields: Fields, values: Record<string, string>) {
     ) {
       return;
     }
+
     if (value !== field.value) {
       edits.push({ _id: key, value });
     }
   }
+
   return fields.some((f) => f._id === "Site_Name") ? edits : undefined;
 }
 
@@ -44,6 +50,7 @@ export function SetupPanel(p: { w: Workspace }) {
   const canEdit = () =>
     p.w.isAdmin() && p.w.sitePermission("edit-privileged-setting") && p.w.setupPending();
   const changes = () => setupData(fields(), values());
+
   function load() {
     review.set(false);
     proof.set("");
@@ -67,17 +74,20 @@ export function SetupPanel(p: { w: Workspace }) {
     if (!canEdit() || task.busy()) {
       return;
     }
+
     const edits = changes();
     const kind = method();
     if (!edits || (kind && !proof())) {
       return;
     }
+
     const check = kind ? { method: kind, code: proof() } : undefined;
     proof.set("");
     void task.run(
       async (signal) => {
         // A completed wizard returns 403. Never write without a fresh server step.
         const current = await client.setupFields(signal);
+
         if (
           !setupData(current, values()) ||
           setupKeys.some(
@@ -88,9 +98,11 @@ export function SetupPanel(p: { w: Workspace }) {
         ) {
           throw new RequestError(400, "error.staleSetup");
         }
+
         if (!canEdit() || signal.aborted) {
           throw new RequestError(403, "error.forbidden");
         }
+
         try {
           await client.saveDeployment(
             edits,
@@ -103,12 +115,15 @@ export function SetupPanel(p: { w: Workspace }) {
           if (!signal.aborted && e instanceof RequestError && e.challenge) {
             method.set(e.challenge);
           }
+
           throw e;
         }
+
         if (complete && (await client.publicSettings()).setupWizard) {
           throw new RequestError(400, "error.staleSetup");
         }
       },
+
       () => {
         p.w.siteName.set(values().Site_Name.trim());
         saved.set(true);
@@ -120,7 +135,9 @@ export function SetupPanel(p: { w: Workspace }) {
       },
     );
   }
+
   load();
+
   return (
     <View style={card()}>
       <Text style={{ ...body(), fontWeight: 600 }}>{t("deploy.title")}</Text>
@@ -129,14 +146,17 @@ export function SetupPanel(p: { w: Workspace }) {
       <If when={saved()}>
         <Text style={note()}>{t("admin.sent")}</Text>
       </If>
+
       <Each of={setupKeys}>
         {(key, i) => {
           const field = () => fields().find((f) => f._id === key());
           const value = () => values()[key()] ?? "";
+
           function edit(v: string) {
             values.update((old) => ({ ...old, [key()]: v }));
             saved.set(false);
           }
+
           const input = signal("");
           const options = () =>
             field()
@@ -150,6 +170,7 @@ export function SetupPanel(p: { w: Workspace }) {
             <If when={field()}>
               <View style={{ gap: 5 }}>
                 <Text style={body()}>{t(`deploy.${labels[i()]}`) + " · " + value()}</Text>
+
                 <If when={!review() && !task.busy()}>
                   <If
                     when={!!field()?.values?.length}
@@ -162,6 +183,7 @@ export function SetupPanel(p: { w: Workspace }) {
                         value={input}
                       />
                     </View>
+
                     <View style={row}>
                       <Each of={options()}>
                         {(entry) => (
@@ -185,6 +207,7 @@ export function SetupPanel(p: { w: Workspace }) {
           );
         }}
       </Each>
+
       <If when={method()}>
         <View style={row}>
           <Field
@@ -195,6 +218,7 @@ export function SetupPanel(p: { w: Workspace }) {
           />
         </View>
       </If>
+
       <View style={row}>
         <If
           when={review()}
@@ -217,12 +241,14 @@ export function SetupPanel(p: { w: Workspace }) {
               method.set(undefined);
             }}
           />
+
           <Action
             id="setup-save"
             label={t("deploy.later")}
             disabled={task.busy() || !changes()?.length || (!!method() && !proof().trim())}
             action={() => save(false)}
           />
+
           <Action
             id="setup-finish"
             label={t("deploy.finish")}
@@ -231,6 +257,7 @@ export function SetupPanel(p: { w: Workspace }) {
             action={() => save(true)}
           />
         </If>
+
         <Action label={t("nav.refresh")} disabled={task.busy()} action={load} />
       </View>
     </View>

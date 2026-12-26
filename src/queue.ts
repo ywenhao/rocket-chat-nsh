@@ -24,19 +24,24 @@ export async function loadQueuedMessages(workspaceKey: string): Promise<QueuedMe
     if (!raw) {
       return [];
     }
+
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) {
       return [];
     }
+
     const out: QueuedMessage[] = [];
+
     for (const item of parsed) {
       if (!item || typeof item !== "object") {
         continue;
       }
+
       const q = item as Record<string, unknown>;
       if (typeof q.id !== "string" || typeof q.rid !== "string" || typeof q.text !== "string") {
         continue;
       }
+
       out.push({
         id: q.id,
         rid: q.rid,
@@ -48,6 +53,7 @@ export async function loadQueuedMessages(workspaceKey: string): Promise<QueuedMe
         createdAt: typeof q.createdAt === "number" ? q.createdAt : Date.now(),
       });
     }
+
     return out.slice(-maxQueued);
   } catch {
     return [];
@@ -60,10 +66,12 @@ export function saveQueuedMessages(
   encryptedRooms: ReadonlySet<string>,
 ) {
   const safe = list.filter((item) => !encryptedRooms.has(item.rid)).slice(-maxQueued);
+
   if (!safe.length) {
     void writeAccountData(keyFor(workspaceKey), null);
     return;
   }
+
   void writeAccountData(keyFor(workspaceKey), JSON.stringify(safe));
 }
 

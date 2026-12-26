@@ -19,10 +19,12 @@ export function OAuthPanel(p: { w: Workspace }) {
   const created = signal<{ clientId: string; secret: string } | undefined>(undefined);
   const reveal = signal(false);
   const can = () => p.w.sitePermission("manage-oauth-apps");
+
   function refresh() {
     if (!can()) {
       return;
     }
+
     void task.run(
       (token) => api.oauthApps(token),
       (list) => apps.set(list),
@@ -45,6 +47,7 @@ export function OAuthPanel(p: { w: Workspace }) {
     if (!app || !can() || task.busy() || !action()) {
       return;
     }
+
     const deleting = action() === "delete";
     void task.run(
       async (signal) => {
@@ -52,8 +55,10 @@ export function OAuthPanel(p: { w: Workspace }) {
           await api.removeOAuth(app.id, signal);
           return;
         }
+
         return api.saveOAuth(app, signal);
       },
+
       (result) => {
         edit();
         created.set(result);
@@ -61,7 +66,9 @@ export function OAuthPanel(p: { w: Workspace }) {
       },
     );
   }
+
   refresh();
+
   return (
     <View style={{ gap: 8 }}>
       <If when={created()}>
@@ -71,6 +78,7 @@ export function OAuthPanel(p: { w: Workspace }) {
             <View selectable>
               <Text style={body()}>Client ID · {app().clientId}</Text>
             </View>
+
             <If
               when={reveal()}
               else={
@@ -85,6 +93,7 @@ export function OAuthPanel(p: { w: Workspace }) {
                 <Text style={body()}>{app().secret}</Text>
               </View>
             </If>
+
             <Action
               id="oauth-dismiss"
               label={t("admin.discardSecret")}
@@ -96,6 +105,7 @@ export function OAuthPanel(p: { w: Workspace }) {
           </View>
         )}
       </If>
+
       <If
         when={pending()}
         else={
@@ -107,6 +117,7 @@ export function OAuthPanel(p: { w: Workspace }) {
                 label={t("admin.assetName")}
                 disabled={task.busy()}
               />
+
               <Action
                 id="oauth-active"
                 primary={active()}
@@ -115,6 +126,7 @@ export function OAuthPanel(p: { w: Workspace }) {
                 action={() => active.set(!active())}
               />
             </View>
+
             <View style={row}>
               <Field
                 id="oauth-callback"
@@ -123,9 +135,11 @@ export function OAuthPanel(p: { w: Workspace }) {
                 disabled={task.busy()}
               />
             </View>
+
             <If when={callbacks() && !callbackAddresses(callbacks())}>
               <Text style={note()}>{t("error.callback")}</Text>
             </If>
+
             <View style={row}>
               <Action
                 primary
@@ -143,6 +157,7 @@ export function OAuthPanel(p: { w: Workspace }) {
                   });
                 }}
               />
+
               <If when={id()}>
                 <Action label={t("message.cancel")} action={() => edit()} />
               </If>
@@ -157,10 +172,13 @@ export function OAuthPanel(p: { w: Workspace }) {
                 ? t("admin.assetDelete", { name: app().name })
                 : t("admin.applyApp")}
             </Text>
+
             <Text style={body()}>
               {app().name} · {t(app().active ? "admin.activeApp" : "admin.inactiveApp")}
             </Text>
+
             <Text style={note()}>{app().redirectUri}</Text>
+
             <View style={row}>
               <Action
                 primary
@@ -169,6 +187,7 @@ export function OAuthPanel(p: { w: Workspace }) {
                 disabled={task.busy()}
                 action={save}
               />
+
               <Action
                 label={t("message.cancel")}
                 disabled={task.busy()}
@@ -178,18 +197,22 @@ export function OAuthPanel(p: { w: Workspace }) {
           </View>
         )}
       </If>
+
       <Feedback task={task} empty={!apps().length} />
+
       <Each of={apps()} key={(app) => app.id}>
         {(app) => (
           <View style={card()}>
             <Text style={body()}>
               {app().name} · {t(app().active ? "admin.activeApp" : "admin.inactiveApp")}
             </Text>
+
             <View selectable>
               <Text style={note()}>
                 {app().clientId} · {app().redirectUri}
               </Text>
             </View>
+
             <View style={row}>
               <Action
                 id={"oauth-edit-" + app().id}
@@ -197,6 +220,7 @@ export function OAuthPanel(p: { w: Workspace }) {
                 disabled={task.busy() || !!pending()}
                 action={() => edit(app())}
               />
+
               <Action
                 id={"oauth-delete-" + app().id}
                 label={t("admin.remove")}
@@ -238,15 +262,18 @@ export function TranscriptPanel(p: { w: Workspace; chat: Consultation; licensed:
           ? "admin.transcriptCancel"
           : "admin.transcript",
     );
+
   function submit() {
     if (!open() || !can() || !valid() || task.busy()) {
       return;
     }
+
     const kind = action();
     const targetEmail = kind === "email" ? (emailAddresses(email())?.[0] ?? "") : "";
     if (kind === "email" && !targetEmail) {
       return;
     }
+
     void task.run(
       (signal) =>
         p.w.client.management.transcript(p.chat.id, kind, signal, {
@@ -262,6 +289,7 @@ export function TranscriptPanel(p: { w: Workspace; chat: Consultation; licensed:
       },
     );
   }
+
   return (
     <If when={can()}>
       <View style={{ gap: 6 }}>
@@ -285,10 +313,12 @@ export function TranscriptPanel(p: { w: Workspace; chat: Consultation; licensed:
         >
           <Text style={note()}>{t("admin.transcriptReady")}</Text>
         </If>
+
         <If when={open()}>
           <Text style={body()}>
             {t("admin.transcriptConfirm", { name: p.chat.name })} · {label()}
           </Text>
+
           <If when={action() === "email"}>
             <View style={row}>
               <Field
@@ -297,6 +327,7 @@ export function TranscriptPanel(p: { w: Workspace; chat: Consultation; licensed:
                 label={t("admin.transcriptMail")}
                 disabled={task.busy()}
               />
+
               <Field
                 id="transcript-subject"
                 value={subject}
@@ -305,6 +336,7 @@ export function TranscriptPanel(p: { w: Workspace; chat: Consultation; licensed:
               />
             </View>
           </If>
+
           <View style={row}>
             <Action
               id="transcript-confirm"
@@ -313,6 +345,7 @@ export function TranscriptPanel(p: { w: Workspace; chat: Consultation; licensed:
               label={t("security.confirm")}
               action={submit}
             />
+
             <Action
               label={t("message.cancel")}
               disabled={task.busy()}
@@ -324,6 +357,7 @@ export function TranscriptPanel(p: { w: Workspace; chat: Consultation; licensed:
             />
           </View>
         </If>
+
         <Feedback task={task} />
         <If when={done()}>
           <Text style={note()}>{t("admin.sent")}</Text>

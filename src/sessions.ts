@@ -27,8 +27,10 @@ export function parseSidebarGroups(input: unknown): SidebarGroup[] {
   if (!Array.isArray(input)) {
     return [];
   }
+
   const groups: SidebarGroup[] = [];
   const used = new Set<string>();
+
   for (const entry of input) {
     if (
       !entry ||
@@ -42,16 +44,21 @@ export function parseSidebarGroups(input: unknown): SidebarGroup[] {
     ) {
       continue;
     }
+
     const roomIds: string[] = [];
+
     for (const id of entry.roomIds) {
       if (typeof id !== "string" || !id || used.has(id)) {
         continue;
       }
+
       used.add(id);
       roomIds.push(id);
     }
+
     groups.push({ id: entry.id, name: entry.name.trim().slice(0, 64), roomIds });
   }
+
   return groups;
 }
 
@@ -83,12 +90,16 @@ function parseReadingPositions(raw: unknown) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return undefined;
   }
+
   const positions: [string, ReadingPosition][] = [];
+
   for (const [rid, entry] of Object.entries(raw)) {
     if (!rid || !entry || typeof entry !== "object") {
       continue;
     }
+
     const { messageId, time, offset } = entry as Partial<ReadingPosition>;
+
     if (
       typeof messageId !== "string" ||
       !messageId ||
@@ -99,8 +110,10 @@ function parseReadingPositions(raw: unknown) {
     ) {
       continue;
     }
+
     positions.push([rid, { messageId, time, offset }]);
   }
+
   return positions.length ? Object.fromEntries(positions) : undefined;
 }
 
@@ -108,12 +121,16 @@ function parseNotifications(value: unknown): SavedNotification[] | undefined {
   if (!Array.isArray(value)) {
     return;
   }
+
   const saved: SavedNotification[] = [];
+
   for (const item of value.slice(-50)) {
     if (!item || typeof item !== "object") {
       continue;
     }
+
     const { id, rid, messageId, tmid, canReply } = item as Partial<SavedNotification>;
+
     if (
       typeof id !== "string" ||
       !id.startsWith("rc-") ||
@@ -123,6 +140,7 @@ function parseNotifications(value: unknown): SavedNotification[] | undefined {
     ) {
       continue;
     }
+
     saved.push({
       id,
       rid,
@@ -131,6 +149,7 @@ function parseNotifications(value: unknown): SavedNotification[] | undefined {
       canReply: canReply === true && !!messageId,
     });
   }
+
   return saved.length ? saved : undefined;
 }
 
@@ -138,23 +157,29 @@ export function parseSessions(raw: string | null, includeKeyring = false): Sessi
   if (!raw) {
     return { sessions: [] };
   }
+
   try {
     const parsed = JSON.parse(raw) as {
       active?: unknown;
       sessions?: unknown;
       removing?: unknown;
     };
+
     if (!parsed || !Array.isArray(parsed.sessions)) {
       return { sessions: [] };
     }
+
     const seen = new Set<string>();
     const sessions: SavedSession[] = [];
+
     for (const item of parsed.sessions) {
       if (!item || typeof item !== "object") {
         continue;
       }
+
       const entry = item as Record<string, unknown>;
       const token = entry.keyring === true ? (includeKeyring ? "" : undefined) : entry.token;
+
       if (
         typeof entry.base !== "string" ||
         typeof entry.uid !== "string" ||
@@ -164,16 +189,19 @@ export function parseSessions(raw: string | null, includeKeyring = false): Sessi
       ) {
         continue;
       }
+
       let base: string;
       try {
         base = workspaceURL(entry.base);
       } catch {
         continue;
       }
+
       const key = base + "|" + entry.uid;
       if (seen.has(key)) {
         continue;
       }
+
       seen.add(key);
       sessions.push({
         base,
@@ -193,6 +221,7 @@ export function parseSessions(raw: string | null, includeKeyring = false): Sessi
         notifications: parseNotifications(entry.notifications),
       });
     }
+
     const active =
       typeof parsed.active === "string" && seen.has(parsed.active) ? parsed.active : undefined;
     const removing = Array.isArray(parsed.removing)
@@ -212,6 +241,7 @@ const removing = new Set<string>();
 const forgotten = new Set<string>();
 let persistQueue = Promise.resolve();
 let saveVersion = 0;
+
 export class KeyringError extends Error {}
 
 function accountId(s: SavedSession) {
@@ -232,28 +262,35 @@ export function loadSessions(): Promise<SessionStore> {
   const run = persistQueue.then(async (): Promise<SessionStore> => {
     const stored = parseSessions(await Storage.getItem(storageKey), true);
     const present = new Set(stored.sessions.map(accountId));
+
     for (const key of locked.keys()) {
       if (!present.has(key)) {
         locked.delete(key);
       }
     }
+
     const sessions: SavedSession[] = [];
     for (const key of stored.removing ?? []) {
       removing.add(key);
     }
+
     let migrate = removing.size > 0;
+
     for (const s of stored.sessions) {
       const key = accountId(s);
+
       if (s.token) {
         migrate ||= hasSecretService();
         sessions.push(s);
         continue;
       }
+
       try {
         const token = protectedTokens.get(key) ?? (await vault.read("session", key));
         if (!token.trim()) {
           throw new KeyringError();
         }
+
         protectedTokens.set(key, token);
         locked.delete(key);
         sessions.push({ ...s, token });
@@ -261,12 +298,15 @@ export function loadSessions(): Promise<SessionStore> {
         locked.set(key, s);
       }
     }
+
     return { active: stored.active, sessions, locked: locked.size > 0, migrate };
   });
+
   persistQueue = run.then(
     () => {},
     () => {},
   );
+
   return run;
 }
 
@@ -276,27 +316,32 @@ export function forgetSavedAccounts() {
     for (const key of stored.removing ?? []) {
       await vault.remove("session", key);
     }
+
     for (const s of stored.sessions) {
       const key = accountId(s);
       if (!s.token) {
         await vault.remove("session", key);
       }
     }
+
     for (const name of await Storage.keys()) {
       if (name.startsWith(exchangePrefix)) {
         await vault.remove("exchange", name.slice(exchangePrefix.length));
       }
     }
+
     protectedTokens.clear();
     locked.clear();
     removing.clear();
     forgotten.clear();
   });
+
   persistQueue = run.catch(() => {});
   return run;
 }
 
 const exchangePrefix = "outlook:v1:";
+
 export function exchangeBinding(key: string) {
   return exchangePrefix + key;
 }
@@ -308,22 +353,28 @@ export async function persistSessions(sessions: readonly SavedSession[], active?
     if (version !== saveVersion) {
       return;
     }
+
     try {
       const next = new Set(snapshot.map(accountId));
+
       for (const key of forgotten) {
         forgotten.delete(key);
         if (next.has(key)) {
           continue;
         }
+
         if (locked.delete(key) || protectedTokens.delete(key)) {
           removing.add(key);
         }
       }
+
       const records: (SavedSession | ReturnType<typeof metadata>)[] = [];
       let previous: SavedSession[] | undefined;
       let failed = false;
+
       for (const s of snapshot) {
         const key = accountId(s);
+
         if (
           !hasSecretService() &&
           !protectedTokens.has(key) &&
@@ -333,6 +384,7 @@ export async function persistSessions(sessions: readonly SavedSession[], active?
           records.push(s);
           continue;
         }
+
         if (protectedTokens.get(key) !== s.token) {
           try {
             await vault.write("session", key, s.token);
@@ -347,30 +399,37 @@ export async function persistSessions(sessions: readonly SavedSession[], active?
             if (old) {
               records.push(old.token ? old : metadata(old));
             }
+
             failed = true;
             continue;
           }
         }
+
         records.push(metadata(s));
       }
+
       for (const [key, s] of locked) {
         if (!next.has(key)) {
           records.push(metadata(s));
         }
       }
+
       for (const key of protectedTokens.keys()) {
         if (next.has(key)) {
           continue;
         }
+
         protectedTokens.delete(key);
         removing.add(key);
       }
+
       // Commit logout before clearing the keyring. A locked service can then
       // retry removal on restart without resurrecting the signed-out account.
       async function commit() {
         if (!records.length && !removing.size) {
           return Storage.removeItem(storageKey);
         }
+
         await Storage.setItem(
           storageKey,
           JSON.stringify({
@@ -380,7 +439,9 @@ export async function persistSessions(sessions: readonly SavedSession[], active?
           }),
         );
       }
+
       await commit();
+
       if (removing.size) {
         for (const key of removing) {
           try {
@@ -390,8 +451,10 @@ export async function persistSessions(sessions: readonly SavedSession[], active?
             failed = true;
           }
         }
+
         await commit();
       }
+
       if (failed) {
         throw new KeyringError();
       }
@@ -401,6 +464,7 @@ export async function persistSessions(sessions: readonly SavedSession[], active?
       }
     }
   });
+
   persistQueue = run.catch(() => {});
   return run;
 }

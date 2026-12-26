@@ -9,7 +9,9 @@ import {
 import type { Workspace } from "./workspace";
 
 export type VoiceCallDirection = "inbound" | "outbound";
+
 export type VoiceCallKind = "user" | "sip";
+
 export type VoiceCallState =
   | "ringing-in"
   | "ringing-out"
@@ -67,10 +69,12 @@ function parseIceServers(raw?: string) {
   if (!raw?.trim()) {
     return [];
   }
+
   try {
     const parsed = JSON.parse(raw) as unknown;
     const list = Array.isArray(parsed) ? parsed : [parsed];
     const result: { urls: string[]; username?: string; credential?: string }[] = [];
+
     for (const item of list) {
       if (typeof item === "string" && item.trim()) {
         result.push({ urls: [item.trim()] });
@@ -81,6 +85,7 @@ function parseIceServers(raw?: string) {
           username?: unknown;
           credential?: unknown;
         };
+
         const urls = Array.isArray(obj.urls)
           ? obj.urls.filter((u): u is string => typeof u === "string" && !!u.trim())
           : typeof obj.urls === "string" && obj.urls.trim()
@@ -97,6 +102,7 @@ function parseIceServers(raw?: string) {
         }
       }
     }
+
     return result;
   } catch {
     return raw
@@ -165,14 +171,17 @@ export class MediaCallController {
     if (this.disposed) {
       return;
     }
+
     if (!this.canCallInternal() && !this.canDialSip()) {
       return;
     }
+
     this.w.sendMediaSignal({
       type: "register",
       contractId: this.contractId,
       ...(this.oldContractId ? { oldContractId: this.oldContractId } : {}),
     });
+
     const cur = this.activeCall();
     if (cur && cur.state === "reconnecting") {
       void this.reconnectMedia();
@@ -215,9 +224,11 @@ export class MediaCallController {
     if (!isNativeHelperAvailable()) {
       return Promise.resolve(false);
     }
+
     if (this.peerReady?.sessionId === session.sessionId) {
       return this.peerReady.promise;
     }
+
     const devs = selectedDevices();
     const sid = session.sessionId;
     const promise = nativeRequest(
@@ -232,6 +243,7 @@ export class MediaCallController {
         speakerDevice: devs.speaker,
         cameraDevice: "",
       },
+
       undefined,
       12000,
     ).then(
@@ -240,15 +252,19 @@ export class MediaCallController {
           void nativeRequest("rtc-close", { sessionId: sid }).catch(() => {});
           return false;
         }
+
         return true;
       },
+
       () => {
         if (this.peerReady?.sessionId === sid) {
           this.peerReady = null;
         }
+
         return false;
       },
     );
+
     this.peerReady = { sessionId: sid, promise };
     return promise;
   }
@@ -261,18 +277,23 @@ export class MediaCallController {
     if (this.disposed || this.w.status() === "expired") {
       return { ok: false, reason: "expired" };
     }
+
     if (!peer.id.trim()) {
       return { ok: false, reason: "invalid" };
     }
+
     if (globalIncomingPending || hasGlobalPendingIncoming() || this.hasPendingIncoming()) {
       return { ok: false, reason: "pending-incoming-call" };
     }
+
     if (this.activeCall() && this.activeCall()!.state !== "ended") {
       return { ok: false, reason: "busy" };
     }
+
     if (peer.type === "user" && !this.canCallInternal()) {
       return { ok: false, reason: "forbidden" };
     }
+
     if (peer.type === "sip" && !this.canDialSip()) {
       return { ok: false, reason: "forbidden" };
     }
@@ -288,6 +309,7 @@ export class MediaCallController {
         id: peer.id.trim(),
         displayName: peer.displayName || peer.username || peer.id.trim(),
       },
+
       state: "ringing-out",
       muted: false,
       held: false,
@@ -309,6 +331,7 @@ export class MediaCallController {
       supportedServices: ["webrtc"],
       supportedFeatures: ["hold", "dtmf"],
     });
+
     return { ok: true, callId };
   }
 
@@ -317,22 +340,26 @@ export class MediaCallController {
     if (!cur || cur.state !== "ringing-in") {
       return false;
     }
+
     this.stopRingAttention();
     const updated: VoiceCallSession = { ...cur, state: "connecting" };
     this.activeCall.set(updated);
     if (!this.micRelease) {
       this.micRelease = this.w.mediaUse.begin(["microphone"], cur.callId);
     }
+
     await this.ensureNativePeer(updated);
     if (this.activeCall()?.callId !== cur.callId) {
       return false;
     }
+
     this.w.sendMediaSignal({
       type: "answer",
       callId: cur.callId,
       contractId: this.contractId,
       answer: "accept",
     });
+
     return true;
   }
 
@@ -341,6 +368,7 @@ export class MediaCallController {
     if (!cur || cur.state !== "ringing-in") {
       return;
     }
+
     this.stopRingAttention();
     this.w.sendMediaSignal({
       type: "answer",
@@ -348,6 +376,7 @@ export class MediaCallController {
       contractId: this.contractId,
       answer: "reject",
     });
+
     this.teardownLocal("rejected");
   }
 
@@ -360,7 +389,9 @@ export class MediaCallController {
     if (!cur) {
       return;
     }
+
     this.stopRingAttention();
+
     if (this.w.status() === "connected") {
       this.w.sendMediaSignal({
         type: "hangup",
@@ -369,6 +400,7 @@ export class MediaCallController {
         reason: reasonText,
       });
     }
+
     this.teardownLocal(reasonText);
   }
 
@@ -377,12 +409,14 @@ export class MediaCallController {
     if (!cur || cur.state === "ended") {
       return;
     }
+
     this.activeCall.set({ ...cur, muted });
     if (muted) {
       this.releaseLocalAudio();
     } else if (!cur.held && !this.micRelease) {
       this.micRelease = this.w.mediaUse.begin(["microphone"], cur.callId);
     }
+
     if (isNativeHelperAvailable() && this.peerReady?.sessionId === cur.sessionId) {
       if (await this.peerReady.promise) {
         await nativeRequest("rtc-set-mute", {
@@ -392,6 +426,7 @@ export class MediaCallController {
         }).catch(() => {});
       }
     }
+
     if (this.w.status() === "connected") {
       this.w.sendMediaSignal({
         type: "local-state",
@@ -408,12 +443,14 @@ export class MediaCallController {
     if (!cur || cur.state === "ended") {
       return;
     }
+
     this.activeCall.set({ ...cur, held });
     if (held) {
       this.releaseLocalAudio();
     } else if (!cur.muted && !this.micRelease) {
       this.micRelease = this.w.mediaUse.begin(["microphone"], cur.callId);
     }
+
     if (isNativeHelperAvailable() && this.peerReady?.sessionId === cur.sessionId) {
       if (await this.peerReady.promise) {
         await nativeRequest("rtc-set-mute", {
@@ -423,6 +460,7 @@ export class MediaCallController {
         }).catch(() => {});
       }
     }
+
     if (this.w.status() === "connected") {
       this.w.sendMediaSignal({
         type: "local-state",
@@ -438,16 +476,20 @@ export class MediaCallController {
     if (devices.microphone !== undefined) {
       await chooseDevice("microphone", devices.microphone).catch(() => {});
     }
+
     if (devices.speaker !== undefined) {
       await chooseDevice("speaker", devices.speaker).catch(() => {});
     }
+
     const cur = this.activeCall();
     if (!cur || !isNativeHelperAvailable() || this.peerReady?.sessionId !== cur.sessionId) {
       return;
     }
+
     if (!(await this.peerReady.promise)) {
       return;
     }
+
     await nativeRequest("rtc-set-devices", {
       sessionId: cur.sessionId,
       micDevice: devices.microphone ?? selectedDevices().microphone,
@@ -460,14 +502,17 @@ export class MediaCallController {
     if (!/^[0-9*#A-D]$/.test(clean)) {
       return false;
     }
+
     const cur = this.activeCall();
     if (!cur || (cur.state !== "active" && cur.state !== "connecting")) {
       return false;
     }
+
     this.activeCall.set({
       ...cur,
       dtmfHistory: (cur.dtmfHistory + clean).slice(-32),
     });
+
     if (isNativeHelperAvailable() && this.peerReady?.sessionId === cur.sessionId) {
       if (await this.peerReady.promise) {
         await nativeRequest("rtc-send-dtmf", {
@@ -477,6 +522,7 @@ export class MediaCallController {
         }).catch(() => {});
       }
     }
+
     if (this.w.status() === "connected") {
       this.w.sendMediaSignal({
         type: "dtmf",
@@ -486,6 +532,7 @@ export class MediaCallController {
         duration: durationMs,
       });
     }
+
     return true;
   }
 
@@ -494,6 +541,7 @@ export class MediaCallController {
    */
   async reconnectMedia() {
     const cur = this.activeCall();
+
     if (
       !cur ||
       cur.state === "ended" ||
@@ -502,16 +550,20 @@ export class MediaCallController {
     ) {
       return false;
     }
+
     if (this.w.status() !== "connected") {
       return false;
     }
+
     this.activeCall.set({ ...cur, state: "reconnecting" });
     if (!isNativeHelperAvailable() || this.peerReady?.sessionId !== cur.sessionId) {
       return false;
     }
+
     if (!(await this.peerReady.promise)) {
       return false;
     }
+
     try {
       const restarted = await nativeRequest<{ sdp: string; type: string }>(
         "rtc-ice-restart",
@@ -519,14 +571,17 @@ export class MediaCallController {
         undefined,
         10000,
       );
+
       if (this.activeCall()?.callId !== cur.callId || this.w.status() !== "connected") {
         return false;
       }
+
       this.w.sendMediaSignal({
         type: "negotiation-needed",
         callId: cur.callId,
         contractId: this.contractId,
       });
+
       this.w.sendMediaSignal({
         type: "local-sdp",
         callId: cur.callId,
@@ -534,6 +589,7 @@ export class MediaCallController {
         negotiationId: this.currentNegotiationId || "ice-restart-" + Date.now(),
         sdp: { type: "offer", sdp: restarted.sdp },
       });
+
       return true;
     } catch {
       return false;
@@ -544,6 +600,7 @@ export class MediaCallController {
     if (this.disposed || !raw || typeof raw !== "object") {
       return;
     }
+
     const sig = raw as ServerMediaSignal;
     const type = sig.type;
     if (!type) {
@@ -558,6 +615,7 @@ export class MediaCallController {
 
     if (type === "new" && sig.callId) {
       const existing = this.activeCall();
+
       if (existing && existing.state !== "ended") {
         // Ignore duplicate `new` replay for the current call; reject distinct concurrent calls.
         if (existing.callId !== sig.callId && sig.role === "callee") {
@@ -568,8 +626,10 @@ export class MediaCallController {
             answer: "unavailable",
           });
         }
+
         return;
       }
+
       if (sig.role === "callee") {
         const peerType: VoiceCallKind = sig.caller?.type === "sip" ? "sip" : "user";
         const peerId = sig.caller?.id || "unknown";
@@ -584,6 +644,7 @@ export class MediaCallController {
             displayName: sig.caller?.displayName || sig.caller?.username || peerId,
             username: sig.caller?.username,
           },
+
           state: "ringing-in",
           muted: false,
           held: false,
@@ -591,6 +652,7 @@ export class MediaCallController {
           dtmfHistory: "",
           startedAt: Date.now(),
         };
+
         this.peerReady = null;
         this.activeCall.set(session);
         this.startRingAttention();
@@ -601,6 +663,7 @@ export class MediaCallController {
           answer: "ack",
         });
       }
+
       return;
     }
 
@@ -621,10 +684,12 @@ export class MediaCallController {
         this.teardownLocal("answered-elsewhere");
         return;
       }
+
       if (sig.state === "hangup" || sig.hangupReason) {
         this.teardownLocal(sig.hangupReason || "remote-hangup");
         return;
       }
+
       if (sig.state === "active") {
         if (cur.state === "ringing-in") {
           // Unaccepted incoming call became active elsewhere -> stop ringing.
@@ -632,6 +697,7 @@ export class MediaCallController {
           this.teardownLocal("answered-elsewhere");
           return;
         }
+
         if (cur.state !== "active") {
           this.stopRingAttention();
           this.activeCall.set({
@@ -643,6 +709,7 @@ export class MediaCallController {
       } else if (sig.state === "accepted" && cur.state === "ringing-out") {
         this.activeCall.set({ ...cur, state: "connecting" });
       }
+
       return;
     }
 
@@ -663,6 +730,7 @@ export class MediaCallController {
     if (!ready || this.activeCall()?.callId !== session.callId) {
       return;
     }
+
     try {
       const offer = await nativeRequest<{ sdp: string; type: string }>(
         "rtc-create-offer",
@@ -672,12 +740,15 @@ export class MediaCallController {
           video: false,
           screen: false,
         },
+
         undefined,
         10000,
       );
+
       if (this.activeCall()?.callId !== session.callId) {
         return;
       }
+
       this.w.sendMediaSignal({
         type: "local-sdp",
         callId: session.callId,
@@ -700,6 +771,7 @@ export class MediaCallController {
     if (!ready || this.activeCall()?.callId !== session.callId) {
       return;
     }
+
     try {
       if (sdpType === "offer") {
         const answer = await nativeRequest<{ sdp: string; type: string }>(
@@ -708,9 +780,11 @@ export class MediaCallController {
           undefined,
           10000,
         );
+
         if (this.activeCall()?.callId !== session.callId) {
           return;
         }
+
         this.w.sendMediaSignal({
           type: "local-sdp",
           callId: session.callId,
@@ -726,7 +800,9 @@ export class MediaCallController {
           10000,
         );
       }
+
       const latest = this.activeCall();
+
       if (latest?.callId === session.callId && latest.state === "reconnecting") {
         this.activeCall.set({
           ...latest,
@@ -744,16 +820,20 @@ export class MediaCallController {
       if (this.activeCall()) {
         this.teardownLocal("native-exit");
       }
+
       return;
     }
+
     const cur = this.activeCall();
     if (!cur || ev.sessionId !== cur.sessionId) {
       return;
     }
+
     if (ev.event === "rtc-state") {
       const ice = typeof ev.iceState === "string" ? ev.iceState : cur.iceState;
       const connected = ev.connected === true;
       let nextState = cur.state;
+
       if (
         connected &&
         (cur.state === "connecting" ||
@@ -764,6 +844,7 @@ export class MediaCallController {
       } else if (ice === "disconnected" && cur.state === "active") {
         nextState = "reconnecting";
       }
+
       this.activeCall.set({
         ...cur,
         iceState: ice,
@@ -788,6 +869,7 @@ export class MediaCallController {
     if (this.disposed) {
       return;
     }
+
     this.disposed = true;
     this.teardownLocal("workspace-closed");
     this.offNative?.();

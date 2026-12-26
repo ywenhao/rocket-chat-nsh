@@ -54,20 +54,26 @@ function read(){
 }
 read();loop.run();
 `;
+
 export function notificationIcon(value: string) {
   if (value.length > 350000) {
     return "";
   }
+
   const found = /^data:image\/(png|jpeg|gif);base64,([a-zA-Z0-9+/]+={0,2})$/.exec(value);
+
   if (!found) {
     return "";
   }
+
   const [, kind, raw] = found;
   const bytes = Buffer.from(raw, "base64");
   const signature = bytes.subarray(0, 8).toString("hex");
+
   if (bytes.length < 16 || bytes.length > 256 * 1024) {
     return "";
   }
+
   if (
     kind === "png"
       ? signature !== "89504e470d0a1a0a"
@@ -77,6 +83,7 @@ export function notificationIcon(value: string) {
   ) {
     return "";
   }
+
   return raw;
 }
 
@@ -97,6 +104,7 @@ export function desktopAlerts(onEvent: (id: string, event: Event) => void) {
   let child: ChildProcess | undefined;
   let unavailable = false;
   let timer: number | undefined;
+
   function idle() {
     clearTimeout(timer);
     if (!requests.size && !active.size && child) {
@@ -109,11 +117,13 @@ export function desktopAlerts(onEvent: (id: string, event: Event) => void) {
     if (!running) {
       return;
     }
+
     child = undefined;
     clearTimeout(timer);
     for (const resolve of requests.values()) {
       resolve(false);
     }
+
     requests.clear();
     active.clear();
     try {
@@ -127,33 +137,41 @@ export function desktopAlerts(onEvent: (id: string, event: Event) => void) {
     if (child) {
       return child;
     }
+
     const proc = process.spawn("/usr/bin/gjs", ["-c", notificationBridge], {
       stdin: "pipe",
       lines: true,
     });
+
     child = proc;
     proc.on("stdout", (line) => {
       if (child !== proc) {
         return;
       }
+
       try {
         const { id, event } = JSON.parse(line);
         const waiting = requests.get(id);
+
         if (waiting && (event === "shown" || event === "failed")) {
           if (event === "shown") {
             active.add(id);
           }
+
           waiting(event === "shown");
         }
+
         if (active.has(id) && (event === "default" || event === "reply" || event === "close")) {
           active.delete(id);
           onEvent(id, event);
         }
+
         idle();
       } catch {
         /* Ignore output outside the event protocol. */
       }
     });
+
     proc.on("exit", () => {
       if (child === proc) {
         unavailable = true;
@@ -161,13 +179,17 @@ export function desktopAlerts(onEvent: (id: string, event: Event) => void) {
         for (const done of requests.values()) {
           done(false);
         }
+
         for (const id of active) {
           onEvent(id, "close");
         }
+
         active.clear();
       }
+
       proc.dispose();
     });
+
     return proc;
   }
 
@@ -176,15 +198,18 @@ export function desktopAlerts(onEvent: (id: string, event: Event) => void) {
     if (!known) {
       return false;
     }
+
     requests.get(id)?.(false);
     try {
       child?.write(JSON.stringify({ id, close: true }) + "\n");
     } catch {
       /* Already closed. */
     }
+
     idle();
     return true;
   }
+
   return {
     stop,
     close,
@@ -205,6 +230,7 @@ export function desktopAlerts(onEvent: (id: string, event: Event) => void) {
           requests.delete(a.id);
           resolve(ok);
         });
+
         try {
           start().write(JSON.stringify(a) + "\n");
         } catch (e) {
@@ -212,6 +238,7 @@ export function desktopAlerts(onEvent: (id: string, event: Event) => void) {
             unavailable = true;
             stop();
           }
+
           requests.get(a.id)?.(false);
           idle();
         }
@@ -221,10 +248,12 @@ export function desktopAlerts(onEvent: (id: string, event: Event) => void) {
 }
 
 export type RingEvent = { rid: string; callId: string; uid: string; action: string };
+
 export function decodeRing(value: unknown) {
   const item = value as { action?: string; params?: RingEvent };
   const p = item?.params;
   const action = item?.action;
+
   if (
     !p ||
     !action ||
@@ -235,6 +264,7 @@ export function decodeRing(value: unknown) {
   ) {
     return;
   }
+
   return { rid: p.rid, callId: p.callId, uid: p.uid, action };
 }
 
@@ -242,26 +272,32 @@ export class Ringing<T extends { key: string }> {
   private entries = new Map<string, { w: T; call: RingEvent; timer: number }>();
   private pulse?: number;
   private dismissed = new Map<string, number>();
+
   constructor(
     private readonly attention: () => void,
     private readonly changed: (list: { w: T; call: RingEvent }[]) => void,
   ) {}
+
   update(w: T, event: RingEvent, self: string, allowed: boolean) {
     const key = JSON.stringify([w.key, event.rid, event.callId]);
     const now = Date.now();
+
     for (const [call, until] of this.dismissed) {
       if (until <= now) {
         this.dismissed.delete(call);
       }
     }
+
     const old = this.entries.get(key);
     if (old && old.w !== w) {
       return;
     }
+
     if (!["call", "ring"].includes(event.action)) {
       if (["join", "accepted", "rejected"].includes(event.action) && event.uid !== self) {
         return;
       }
+
       if (
         (event.action === "canceled" || event.action === "confirmed") &&
         old &&
@@ -269,13 +305,16 @@ export class Ringing<T extends { key: string }> {
       ) {
         return;
       }
+
       if (old) {
         this.dismiss(key);
       } else if (event.action === "end") {
         this.dismissed.delete(key);
       }
+
       return;
     }
+
     if (
       this.dismissed.has(key) ||
       !allowed ||
@@ -285,9 +324,11 @@ export class Ringing<T extends { key: string }> {
     ) {
       return;
     }
+
     if (old) {
       clearTimeout(old.timer);
     }
+
     this.entries.set(key, { w, call: event, timer: setTimeout(() => this.remove(key), 35000) });
     if (!old) {
       this.sync();
@@ -308,6 +349,7 @@ export class Ringing<T extends { key: string }> {
         }
       }
     }
+
     if (!w) {
       this.dismissed.clear();
     }
@@ -318,6 +360,7 @@ export class Ringing<T extends { key: string }> {
     if (this.dismissed.size > 128) {
       this.dismissed.delete(this.dismissed.keys().next().value!);
     }
+
     this.remove(key);
   }
 
@@ -326,6 +369,7 @@ export class Ringing<T extends { key: string }> {
     if (!item) {
       return;
     }
+
     clearTimeout(item.timer);
     this.entries.delete(key);
     this.sync();
@@ -336,10 +380,12 @@ export class Ringing<T extends { key: string }> {
       this.attention();
       this.pulse = setInterval(this.attention, 3000);
     }
+
     if (!this.entries.size) {
       clearInterval(this.pulse);
       this.pulse = undefined;
     }
+
     this.changed([...this.entries.values()].map(({ w, call }) => ({ w, call })));
   }
 }

@@ -14,6 +14,7 @@ import { localStamp } from "./language";
 import type { LivechatInquiry } from "./protocol";
 
 const catalogs = Object.keys(supportGrants) as Catalog[];
+
 export function availableCatalogs(w: Workspace) {
   return catalogs.filter(
     (k) =>
@@ -24,15 +25,19 @@ export function availableCatalogs(w: Workspace) {
 
 function caption(entry: Entry) {
   const name = entry.name || entry.i18n || entry.username || entry._id;
+
   if (entry.username) {
     return "@" + entry.username;
   }
+
   if (entry.dueTimeInMinutes) {
     return name + " · " + t("admin.slaMinutes", { minutes: String(entry.dueTimeInMinutes) });
   }
+
   if (entry.sortItem) {
     return String(entry.sortItem) + " · " + name;
   }
+
   return name;
 }
 
@@ -61,6 +66,7 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
         .filter(Boolean),
     ),
   ];
+
   function clear() {
     id.set("");
     name.set("");
@@ -78,6 +84,7 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
       list.set([]);
       total.set(0);
     }
+
     void task.run(
       (cancel) => api.list(kind, list().length, cancel),
       (page) => {
@@ -106,6 +113,7 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
       minutes.set(String(item.dueTimeInMinutes ?? ""));
       visibility.set(item.visibility ?? "private");
     };
+
     if (kind === "units") {
       void task.run(
         (cancel) => api.unitScope(item, cancel),
@@ -125,15 +133,19 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
     if (!name().trim()) {
       return false;
     }
+
     if (kind === "priorities") {
       return !!id();
     }
+
     if (kind === "units" && (!monitors().length || !scopes().length)) {
       return false;
     }
+
     if (kind === "tags" || kind === "units") {
       return scopes().every((d) => /^[\w-]+$/.test(d));
     }
+
     return (
       kind !== "sla" ||
       (/^[1-9]\d*$/.test(minutes()) && Number.isSafeInteger(Number(minutes())))
@@ -144,6 +156,7 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
     if (!valid() || locked()) {
       return;
     }
+
     pending.set({
       save: {
         id: id() || undefined,
@@ -162,6 +175,7 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
     if (!op || task.busy() || !availableCatalogs(p.w).includes(kind)) {
       return;
     }
+
     pending.set(null);
     void task.run(
       (cancel) =>
@@ -169,8 +183,10 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
       () => load(),
     );
   }
+
   const reset = () => t(kind === "priorities" ? "admin.resetPriority" : "admin.remove");
   load();
+
   return (
     <View style={{ gap: 7 }}>
       <If when={kind !== "priorities" || !!id()}>
@@ -182,6 +198,7 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
               value={name}
               disabled={locked()}
             />
+
             <If when={kind === "sla" || kind === "tags"}>
               <Field
                 id="policy-desc"
@@ -190,6 +207,7 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
                 disabled={locked()}
               />
             </If>
+
             <If when={kind === "sla"}>
               <Field
                 id="policy-minutes"
@@ -199,10 +217,12 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
               />
             </If>
           </View>
+
           <If when={kind === "units" || kind === "tags"}>
             <Text style={note()}>
               {t(kind === "units" ? "admin.unitScope" : "admin.tagScope")}
             </Text>
+
             <View style={row}>
               <Field
                 id="policy-departments"
@@ -212,6 +232,7 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
               />
             </View>
           </If>
+
           <If when={kind === "units"}>
             <View style={row}>
               <Action
@@ -221,6 +242,7 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
                 label={t(visibility() === "private" ? "admin.unitPrivate" : "admin.unitPublic")}
                 action={() => visibility.set(visibility() === "private" ? "public" : "private")}
               />
+
               <Each of={monitors()} key={(m) => m.monitorId}>
                 {(m) => (
                   <Action
@@ -234,6 +256,7 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
                 )}
               </Each>
             </View>
+
             <View style={row}>
               <If when={!choices().length || choices().length < available()}>
                 <Action
@@ -243,6 +266,7 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
                   action={loadChoices}
                 />
               </If>
+
               <Each
                 of={choices().filter(
                   (m) => !!m.username && !monitors().some((u) => u.monitorId === m._id),
@@ -265,6 +289,7 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
               </Each>
             </View>
           </If>
+
           <View style={row}>
             <Action
               id="policy-save"
@@ -273,10 +298,12 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
               label={t("admin.save")}
               action={prepare}
             />
+
             <Action label={t("message.cancel")} disabled={locked()} action={clear} />
           </View>
         </View>
       </If>
+
       <If when={pending()}>
         {(action) => {
           const summary = () => {
@@ -284,6 +311,7 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
             if ("remove" in op) {
               return [reset(), caption(op.remove)].join(" · ");
             }
+
             const data = op.save;
             return [
               t("admin.save"),
@@ -296,9 +324,11 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
               .filter(Boolean)
               .join(" · ");
           };
+
           return (
             <View style={card()}>
               <Text style={body()}>{summary()}</Text>
+
               <View style={row}>
                 <Action
                   id="policy-confirm"
@@ -306,18 +336,22 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
                   label={t("security.confirm")}
                   action={confirm}
                 />
+
                 <Action label={t("message.cancel")} action={() => pending.set(null)} />
               </View>
             </View>
           );
         }}
       </If>
+
       <Feedback task={task} empty={!list().length} />
+
       <Each of={list()} key={(item) => item._id}>
         {(item) => (
           <View style={card()}>
             <View style={row}>
               <Text style={{ ...body(), flex: 1 }}>{caption(item())}</Text>
+
               <If when={kind !== "monitors"}>
                 <Action
                   id={"policy-edit-" + item()._id}
@@ -326,6 +360,7 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
                   disabled={locked()}
                 />
               </If>
+
               <Action
                 id={"policy-remove-" + item()._id}
                 label={reset()}
@@ -333,6 +368,7 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
                 disabled={locked()}
               />
             </View>
+
             <Text style={note()}>
               {[item().description, item().visibility, ...(item().departments ?? [])]
                 .filter(Boolean)
@@ -341,6 +377,7 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
           </View>
         )}
       </Each>
+
       <If when={list().length < total()}>
         <Action disabled={locked()} label={t("room.loadMore")} action={() => load(true)} />
       </If>
@@ -358,12 +395,14 @@ export function QueuePolicy(p: {
   const mode = signal<"priorities" | "sla" | null>(null);
   const rows = signal<Entry[]>([]);
   const total = signal(0);
+
   function open(kind: "sla" | "priorities", more = false) {
     if (!more) {
       rows.set([]);
       total.set(0);
       mode.set(kind);
     }
+
     void task.run(
       (cancel) => api.list(kind, rows().length, cancel),
       (page) => {
@@ -378,6 +417,7 @@ export function QueuePolicy(p: {
     if (!kind || task.busy() || !p.w.isLivechatAgent()) {
       return;
     }
+
     const rid = p.item.rid;
     void task.run(
       async (cancel) => {
@@ -386,9 +426,11 @@ export function QueuePolicy(p: {
           await p.updated();
         }
       },
+
       () => mode.set(null),
     );
   }
+
   return (
     <View style={{ gap: 5 }}>
       <View style={row}>
@@ -399,6 +441,7 @@ export function QueuePolicy(p: {
           label={t("admin.catalogSla")}
           action={() => open("sla")}
         />
+
         <Action
           id={"queue-priority-" + p.item.id}
           primary={!!p.item.priorityId}
@@ -406,12 +449,14 @@ export function QueuePolicy(p: {
           label={t("admin.catalogPriorities")}
           action={() => open("priorities")}
         />
+
         <If when={p.item.due}>
           <Text style={note()}>
             {t("admin.slaDeadline")} · {localStamp(p.item.due!)}
           </Text>
         </If>
       </View>
+
       <If when={mode()}>
         <View style={row}>
           <Each of={rows()} key={(m) => m._id}>
@@ -425,6 +470,7 @@ export function QueuePolicy(p: {
               />
             )}
           </Each>
+
           <If when={mode() === "priorities" && p.item.priorityId}>
             <Action
               label={t("admin.resetPriority")}
@@ -432,6 +478,7 @@ export function QueuePolicy(p: {
               action={() => choose("")}
             />
           </If>
+
           <If when={rows().length < total()}>
             <Action
               label={t("room.loadMore")}
@@ -439,12 +486,14 @@ export function QueuePolicy(p: {
               action={() => open(mode()!, true)}
             />
           </If>
+
           <Action
             label={t("message.cancel")}
             disabled={task.busy()}
             action={() => mode.set(null)}
           />
         </View>
+
         <Feedback task={task} empty={!rows().length} />
       </If>
     </View>
@@ -469,6 +518,7 @@ export function CloseConversation(p: {
   const offset = signal(0);
   const total = signal(0);
   const blocked = () => p.busy || task.busy() || (required() && !selected().length);
+
   function load() {
     const next = offset();
     void task.run(
@@ -479,14 +529,17 @@ export function CloseConversation(p: {
           : null;
         return { dept, page };
       },
+
       ({ dept, page }) => {
         if (dept) {
           required.set(!!dept.requestTagBeforeClosingChat);
         }
+
         const opts = page?.items.flatMap((item) => (item.name ? [item.name] : [])) ?? [];
         suggestions.update((old) => [
           ...new Set([...old, ...(dept?.chatClosingTags ?? []), ...opts]),
         ]);
+
         if (page) {
           offset.set(next + page.items.length);
           total.set(page.total);
@@ -494,6 +547,7 @@ export function CloseConversation(p: {
       },
     );
   }
+
   if (p.department || p.licensed) {
     load();
   }
@@ -502,6 +556,7 @@ export function CloseConversation(p: {
     if (!value.trim()) {
       return;
     }
+
     selected.update((old) =>
       old.includes(value) ? old.filter((v) => v !== value) : [...old, value],
     );
@@ -511,14 +566,17 @@ export function CloseConversation(p: {
     if (blocked() || p.rid !== p.w.selected()) {
       return;
     }
+
     await p.close(comment().trim(), selected());
   }
+
   return (
     <View style={{ gap: 5 }}>
       <If when={!!suggestions().length || required() || p.licensed}>
         <Text style={note()}>
           {t(required() ? "admin.depRequireTags" : "admin.catalogTags")}
         </Text>
+
         <View style={row}>
           <Each of={[...new Set([...suggestions(), ...selected()])]} key={(s) => s}>
             {(tag) => (
@@ -531,15 +589,18 @@ export function CloseConversation(p: {
               />
             )}
           </Each>
+
           <If when={offset() < total()}>
             <Action label={t("room.loadMore")} action={load} disabled={task.busy()} />
           </If>
+
           <Field
             id="close-custom"
             value={custom}
             label={t("admin.catalogTags")}
             disabled={p.busy}
           />
+
           <Action
             id="close-add"
             label={t("admin.add")}
@@ -551,10 +612,12 @@ export function CloseConversation(p: {
           />
         </View>
       </If>
+
       <If when={task.error()}>
         <Feedback task={task} />
         <Action label={t("nav.refresh")} action={load} />
       </If>
+
       <View style={row}>
         <Field
           id="livechat-close-comment"
@@ -562,6 +625,7 @@ export function CloseConversation(p: {
           value={comment}
           disabled={p.busy}
         />
+
         <Action
           id="livechat-close-go"
           disabled={blocked()}

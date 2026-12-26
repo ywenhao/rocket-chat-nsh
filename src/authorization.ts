@@ -12,9 +12,11 @@ export function parseAuthorization(input: string, base: string): Authorization |
   if (!input.trim() || input.length > 8192 || /[\s\\#]/.test(input.trim())) {
     return;
   }
+
   try {
     const url = new URL(input.trim());
     const expected = new URL(base + "/oauth/authorize");
+
     if (
       url.origin !== expected.origin ||
       url.pathname !== expected.pathname ||
@@ -23,6 +25,7 @@ export function parseAuthorization(input: string, base: string): Authorization |
     ) {
       return;
     }
+
     const params = url.searchParams;
     const fields = [
       "response_type",
@@ -33,15 +36,18 @@ export function parseAuthorization(input: string, base: string): Authorization |
       "code_challenge",
       "code_challenge_method",
     ];
+
     for (const key of params.keys()) {
       if (!fields.includes(key) || params.getAll(key).length !== 1) {
         return;
       }
     }
+
     const clientId = params.get("client_id") ?? "";
     const state = params.get("state") ?? "";
     const scope = params.get("scope") ?? "";
     const redirect = params.get("redirect_uri") ?? "";
+
     if (
       params.get("response_type") !== "code" ||
       !/^[a-zA-Z0-9._~-]{1,256}$/.test(clientId) ||
@@ -50,6 +56,7 @@ export function parseAuthorization(input: string, base: string): Authorization |
     ) {
       return;
     }
+
     if (params.has("code_challenge") || params.has("code_challenge_method")) {
       if (
         params.get("code_challenge_method") !== "S256" ||
@@ -58,6 +65,7 @@ export function parseAuthorization(input: string, base: string): Authorization |
         return;
       }
     }
+
     if (
       !/^https?:\/\//.test(redirect) ||
       /[\\#,\s]/.test(redirect) ||
@@ -65,7 +73,9 @@ export function parseAuthorization(input: string, base: string): Authorization |
     ) {
       return;
     }
+
     const dest = new URL(redirect);
+
     if (
       !dest.hostname ||
       dest.username ||
@@ -76,6 +86,7 @@ export function parseAuthorization(input: string, base: string): Authorization |
     ) {
       return;
     }
+
     return { clientId, state, redirect, scope, query: params.toString() };
   } catch {
     return;
@@ -89,10 +100,12 @@ export function authorizedCallback(request: Authorization, location: string) {
     if (!location || /[\s\\#]/.test(location)) {
       return;
     }
+
     const target = new URL(location);
     const expected = new URL(request.redirect);
     const params = target.searchParams;
     const code = params.get("code") ?? "";
+
     if (
       target.username ||
       target.password ||
@@ -105,11 +118,13 @@ export function authorizedCallback(request: Authorization, location: string) {
     ) {
       return;
     }
+
     params.delete("state");
     params.delete("code");
     if (params.toString() !== expected.searchParams.toString()) {
       return;
     }
+
     expected.searchParams.set("code", code);
     expected.searchParams.set("state", request.state);
     return expected.toString();

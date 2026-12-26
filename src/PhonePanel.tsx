@@ -33,18 +33,23 @@ export function PhoneSettings(p: { phone: Phone }) {
   const checking = signal(false);
   const copied = signal(false);
   let recorder: ViewRef | undefined;
+
   function reset() {
     draft.set(phone.shortcut());
     record.set(false);
     invalid.set(false);
   }
+
   useDismiss(record, reset, 35);
+
   async function check() {
     if (checking()) {
       return;
     }
+
     checking.set(true);
     copied.set(false);
+
     try {
       results.set(await associations());
       timestamp.set(new Date().toISOString());
@@ -52,9 +57,11 @@ export function PhoneSettings(p: { phone: Phone }) {
       checking.set(false);
     }
   }
+
   return (
     <View style={{ gap: 10 }}>
       <Text style={{ ...body(), fontWeight: 600 }}>{t("phone.title")}</Text>
+
       <View style={row}>
         <Action
           id="phone-enable"
@@ -66,6 +73,7 @@ export function PhoneSettings(p: { phone: Phone }) {
             phone.toggle();
           }}
         />
+
         <If when={phone.enabled()}>
           <Action id="phone-open" label={t("phone.open")} action={() => phone.start()} />
           <Action
@@ -75,12 +83,15 @@ export function PhoneSettings(p: { phone: Phone }) {
           />
         </If>
       </View>
+
       <If when={phone.saveError()}>
         <Text style={note()}>{t("error.saveLocal")}</Text>
       </If>
+
       <If when={phone.registrationError()}>
         <Text style={note()}>{t("phone.needsInstall")}</Text>
       </If>
+
       <If when={phone.enabled()}>
         <Text style={note()}>
           {t(
@@ -93,8 +104,10 @@ export function PhoneSettings(p: { phone: Phone }) {
                   : "phone.limited",
           )}
         </Text>
+
         <If when={phone.available().length > 1}>
           <Text style={body()}>{t("phone.prefer")}</Text>
+
           <View style={row}>
             <Action
               id="phone-auto"
@@ -102,6 +115,7 @@ export function PhoneSettings(p: { phone: Phone }) {
               label={t("phone.auto")}
               action={() => phone.setDefault("")}
             />
+
             <Each of={phone.available()} key={(w) => w.key}>
               {(w) => (
                 <Action
@@ -113,7 +127,9 @@ export function PhoneSettings(p: { phone: Phone }) {
             </Each>
           </View>
         </If>
+
         <Text style={body()}>{t("phone.shortcut")}</Text>
+
         <View style={row}>
           <View
             testID="phone-record"
@@ -132,13 +148,16 @@ export function PhoneSettings(p: { phone: Phone }) {
               if (!record() || e.repeat || e.isComposing) {
                 return;
               }
+
               if (e.key === "Escape") {
                 reset();
                 return;
               }
+
               if (["Control", "Alt", "Meta", "Shift"].includes(e.key)) {
                 return;
               }
+
               const m = e.modifiers;
               const value = phoneShortcut(
                 [
@@ -150,7 +169,9 @@ export function PhoneSettings(p: { phone: Phone }) {
                   .filter(Boolean)
                   .join("+"),
               );
+
               invalid.set(!value);
+
               if (value) {
                 draft.set(value);
                 record.set(false);
@@ -167,12 +188,14 @@ export function PhoneSettings(p: { phone: Phone }) {
               {record() ? t("phone.press") : draft() || t("phone.record")}
             </Text>
           </View>
+
           <Action
             id="phone-shortcut-save"
             label={t("phone.save")}
             disabled={record() || !draft()}
             action={() => phone.setShortcut(draft())}
           />
+
           <Action
             id="phone-shortcut-clear"
             label={t("phone.clear")}
@@ -183,9 +206,11 @@ export function PhoneSettings(p: { phone: Phone }) {
             }}
           />
         </View>
+
         <If when={invalid()}>
           <Text style={{ ...note(), color: c().accent }}>{t("phone.invalid")}</Text>
         </If>
+
         <If when={phone.registered() !== "off"}>
           <Text testID="phone-shortcut-state" style={note()}>
             {t(
@@ -197,6 +222,7 @@ export function PhoneSettings(p: { phone: Phone }) {
             )}
           </Text>
         </If>
+
         <View style={row}>
           <Action
             id="phone-check"
@@ -204,6 +230,7 @@ export function PhoneSettings(p: { phone: Phone }) {
             label={t("phone.check")}
             action={() => void check()}
           />
+
           <If when={results().length}>
             <Action
               id="phone-copy-status"
@@ -217,9 +244,11 @@ export function PhoneSettings(p: { phone: Phone }) {
             />
           </If>
         </View>
+
         <If when={results().length}>
           <Text style={note()}>{describeAssociation([], timestamp())}</Text>
         </If>
+
         <Each of={results()}>
           {(item) => (
             <Text style={note()}>
@@ -244,6 +273,7 @@ export function PhoneSettings(p: { phone: Phone }) {
 
 export function PhoneDialog(p: { phone: Phone; hasPendingIncoming?: () => boolean }) {
   const phone = p.phone;
+
   useMountDismiss(phone.cancel, 35);
   const number = signal(phone.target()?.request.number ?? "");
   const remember = signal(false);
@@ -257,11 +287,13 @@ export function PhoneDialog(p: { phone: Phone; hasPendingIncoming?: () => boolea
     if (!request || !w || !phone.available().includes(w) || opening() || !phone.enabled()) {
       return;
     }
+
     failed.set("");
     const result = w.mediaCall.dial(
       { type: "sip", id: request.number, displayName: request.number },
       p.hasPendingIncoming?.() ?? false,
     );
+
     if (!result.ok) {
       failed.set(
         t(
@@ -272,8 +304,10 @@ export function PhoneDialog(p: { phone: Phone; hasPendingIncoming?: () => boolea
               : "phone.failed",
         ),
       );
+
       return;
     }
+
     if (phone.target()?.workspace === w) {
       phone.cancel();
     }
@@ -285,12 +319,15 @@ export function PhoneDialog(p: { phone: Phone; hasPendingIncoming?: () => boolea
     if (!request || !w || !phone.available().includes(w) || opening() || !phone.enabled()) {
       return;
     }
+
     if (p.hasPendingIncoming?.() || w.mediaCall.hasPendingIncoming()) {
       failed.set(t("voice.blockedByIncoming"));
       return;
     }
+
     opening.set(true);
     failed.set("");
+
     try {
       const result = await openUrl("sip:" + request.number.replaceAll("#", "%23"));
       if (!result.opened) {
@@ -304,6 +341,7 @@ export function PhoneDialog(p: { phone: Phone; hasPendingIncoming?: () => boolea
       opening.set(false);
     }
   }
+
   return (
     <Dialog
       testID="phone-dialog"
@@ -331,6 +369,7 @@ export function PhoneDialog(p: { phone: Phone; hasPendingIncoming?: () => boolea
               <Text style={{ ...body(), fontSize: 16, fontWeight: 600 }}>
                 {t("phone.pick")}
               </Text>
+
               <Each of={phone.available()} key={(w) => w.key}>
                 {(w, index) => (
                   <View
@@ -345,6 +384,7 @@ export function PhoneDialog(p: { phone: Phone; hasPendingIncoming?: () => boolea
                   </View>
                 )}
               </Each>
+
               <Action
                 id="phone-remember"
                 primary={remember()}
@@ -359,16 +399,20 @@ export function PhoneDialog(p: { phone: Phone; hasPendingIncoming?: () => boolea
               <Text testID="phone-account" style={body()}>
                 {account(selected())}
               </Text>
+
               <Field id="phone-number" label={t("phone.number")} value={number} />
               <If when={number() && !parsed()}>
                 <Text style={{ ...note(), color: c().accent }}>{t("phone.invalidNumber")}</Text>
               </If>
+
               <Text style={note()}>{t("phone.confirm")}</Text>
+
               <If when={failed()}>
                 <Text testID="phone-error" style={{ ...note(), color: c().accent }}>
                   {failed()}
                 </Text>
               </If>
+
               <View style={row}>
                 <If when={selected().mediaCall.canDialSip()}>
                   <Action
@@ -379,6 +423,7 @@ export function PhoneDialog(p: { phone: Phone; hasPendingIncoming?: () => boolea
                     action={() => void dialInApp()}
                   />
                 </If>
+
                 <Action
                   id="phone-confirm"
                   disabled={!parsed() || opening()}
@@ -390,6 +435,7 @@ export function PhoneDialog(p: { phone: Phone; hasPendingIncoming?: () => boolea
             </View>
           )}
         </If>
+
         <Action id="phone-cancel" label={t("message.cancel")} action={phone.cancel} />
       </Scroll>
     </Dialog>
@@ -410,13 +456,16 @@ export function CallHistory(p: { w: Workspace; phone: Phone }) {
     e.externalContactName ||
     e.contactExtension ||
     t("calls.unknown");
+
   function load(next: CallFilter, append = false) {
     selected.set(null);
     filter.set(next);
+
     if (!append) {
       items.set([]);
       total.set(0);
     }
+
     void task.run(
       (signal) => p.w.client.callHistory(next, items().length, signal),
       (result) => {
@@ -443,6 +492,7 @@ export function CallHistory(p: { w: Workspace; phone: Phone }) {
       );
     }
   }
+
   return (
     <View style={{ gap: 8 }}>
       <View style={row}>
@@ -463,6 +513,7 @@ export function CallHistory(p: { w: Workspace; phone: Phone }) {
           }}
         />
       </View>
+
       <If when={visible()}>
         <View style={row}>
           <Each of={["all", "inbound", "outbound", "missed"] as const}>
@@ -476,7 +527,9 @@ export function CallHistory(p: { w: Workspace; phone: Phone }) {
             )}
           </Each>
         </View>
+
         <Feedback task={task} empty={!items().length} />
+
         <If
           when={selected()}
           else={
@@ -497,12 +550,14 @@ export function CallHistory(p: { w: Workspace; phone: Phone }) {
                     <Text style={body()}>
                       {name(item()) + " · " + t(`calls.${item().direction}`)}
                     </Text>
+
                     <Text style={note()}>
                       {localStamp(item().ts) + " · " + t(`calls.${item().state}`)}
                     </Text>
                   </View>
                 )}
               </Each>
+
               <If when={items().length < total()}>
                 <Action
                   id="calls-more"
@@ -522,9 +577,11 @@ export function CallHistory(p: { w: Workspace; phone: Phone }) {
                   " · " +
                   t("calls.duration", { seconds: Math.max(0, item().duration || 0) })}
               </Text>
+
               <Text style={body()}>
                 {item().contactExtension || item().contactUsername || ""}
               </Text>
+
               <View style={row}>
                 <Action
                   id="call-back"
@@ -534,6 +591,7 @@ export function CallHistory(p: { w: Workspace; phone: Phone }) {
                     selected.set(null);
                   }}
                 />
+
                 <If when={item().contactUsername || item().contactId}>
                   <Action
                     id="call-contact"
@@ -541,6 +599,7 @@ export function CallHistory(p: { w: Workspace; phone: Phone }) {
                     action={() => showContact(item())}
                   />
                 </If>
+
                 <Action
                   id="call-dial"
                   disabled={!p.phone.enabled()}
@@ -555,6 +614,7 @@ export function CallHistory(p: { w: Workspace; phone: Phone }) {
             </View>
           )}
         </If>
+
         <If when={contact()}>
           <UserCardDialog w={p.w} username={contact()} close={() => contact.set("")} />
         </If>

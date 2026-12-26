@@ -47,6 +47,7 @@ execFileSync(
     stdio: "inherit",
   },
 );
+
 if (!statSync(join(dir, "nsh", "assets", "rc-native")).size) {
   throw new Error("Missing staged native helper nsh/assets/rc-native");
 }

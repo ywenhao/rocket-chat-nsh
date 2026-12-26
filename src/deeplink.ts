@@ -14,9 +14,11 @@ export interface DeepLinkTarget {
 
 function normalizeHost(host: string): string | null {
   const trimmed = host.trim();
+
   if (!trimmed) {
     return null;
   }
+
   try {
     return workspaceURL(trimmed);
   } catch {
@@ -26,9 +28,11 @@ function normalizeHost(host: string): string | null {
 
 export function parseDeepLink(raw: string): DeepLinkTarget | null {
   const input = raw.trim();
+
   if (!input) {
     return null;
   }
+
   let parsed: URL;
   try {
     parsed = new URL(input);
@@ -63,6 +67,7 @@ export function parseDeepLink(raw: string): DeepLinkTarget | null {
       ? { kind: "invite", base: link.base, invitation: link.token, rawUrl: "" }
       : null;
   }
+
   if (
     parsed.username ||
     parsed.password ||
@@ -72,12 +77,14 @@ export function parseDeepLink(raw: string): DeepLinkTarget | null {
   ) {
     return null;
   }
+
   const hostParam = params.get("host") ?? "";
   const base = normalizeHost(
     hostParam && params.get("secure") === "no" && !hostParam.includes("://")
       ? "http://" + hostParam
       : hostParam,
   );
+
   if (!base) {
     return null;
   }
@@ -92,9 +99,11 @@ export function parseDeepLink(raw: string): DeepLinkTarget | null {
     ) {
       return null;
     }
+
     if (parsed.protocol === "https:" && !/^\/auth\/?$/i.test(parsed.pathname)) {
       return null;
     }
+
     return { kind: "auth", action, base, rawUrl: input };
   }
 
@@ -109,8 +118,10 @@ export function parseDeepLink(raw: string): DeepLinkTarget | null {
     const roomPath = params.get("path")?.trim() || params.get("name")?.trim() || undefined;
     const msgId = params.get("msg")?.trim() || params.get("messageId")?.trim() || undefined;
     let callId: string | undefined;
+
     if (action === "conference") {
       callId = params.get("callId") || undefined;
+
       if (
         params.has("callUrl") ||
         params.getAll("path").length > 1 ||
@@ -121,44 +132,56 @@ export function parseDeepLink(raw: string): DeepLinkTarget | null {
       ) {
         return null;
       }
+
       if (
         parsed.protocol === "rocketchat:" &&
         (!/^conference$/i.test(parsed.hostname) || !["", "/"].includes(parsed.pathname))
       ) {
         return null;
       }
+
       if (parsed.protocol === "https:" && !/^\/conference\/?$/i.test(parsed.pathname)) {
         return null;
       }
+
       if (roomPath) {
         const found = /^\/?conference\/([\w-]{1,160})\/?(?:\?scheduled=(?:true|1))?$/.exec(
           roomPath,
         );
+
         if (!found || (callId && callId !== found[1])) {
           return null;
         }
+
         callId = found[1];
       }
+
       if (!callId || !/^([\w-]{1,160})$/.test(callId)) {
         return null;
       }
     }
+
     if (!rid && !roomPath && !callId) {
       return null;
     }
+
     const target: DeepLinkTarget = { kind: "room", action, base, rawUrl: input };
     if (rid) {
       target.rid = rid;
     }
+
     if (roomPath) {
       target.roomPath = roomPath;
     }
+
     if (msgId) {
       target.msgId = msgId;
     }
+
     if (callId) {
       target.callId = callId;
     }
+
     return target;
   }
 
@@ -171,6 +194,7 @@ export function extractDeepLinkFromArgs(args: readonly string[]): DeepLinkTarget
     if (!trimmed) {
       continue;
     }
+
     if (/^(?:rocketchat:|https:\/\/go\.rocket\.chat\/)/i.test(trimmed)) {
       const target = parseDeepLink(trimmed);
       if (target) {
@@ -178,5 +202,6 @@ export function extractDeepLinkFromArgs(args: readonly string[]): DeepLinkTarget
       }
     }
   }
+
   return null;
 }

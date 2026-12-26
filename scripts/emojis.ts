@@ -34,6 +34,7 @@ const data = loadJson<EmojibaseItem[]>("emojibase-data/en/data.json");
 const chinese = new Map(
   loadJson<EmojibaseItem[]>("emojibase-data/zh/data.json").map((item) => [item.hexcode, item]),
 );
+
 const joypixels = loadJson<ShortcodeMap>("emojibase-data/en/shortcodes/joypixels.json");
 const emojibase = loadJson<ShortcodeMap>("emojibase-data/en/shortcodes/emojibase.json");
 
@@ -48,6 +49,7 @@ const categories = {
   8: "symbols",
   9: "flags",
 } as const;
+
 type Category = (typeof categories)[keyof typeof categories];
 
 const legacyEmojione: Record<string, string> = {
@@ -79,9 +81,11 @@ const legacyEmojione: Record<string, string> = {
 
 function codesOf(map: ShortcodeMap, hexcode: string): string[] {
   const entry = map[hexcode];
+
   if (!entry) {
     return [];
   }
+
   return Array.isArray(entry) ? entry : [entry];
 }
 
@@ -94,6 +98,7 @@ function isRegionalIndicator(hexcode: string): boolean {
   if (hexcode.includes("-")) {
     return false;
   }
+
   const cp = Number.parseInt(hexcode, 16);
   return cp >= 0x1f1e6 && cp <= 0x1f1ff;
 }
@@ -103,6 +108,7 @@ function normalizeEmoji(emoji: string, type?: number): string {
   if (type === 1 && !emoji.includes("\u200D") && emoji.endsWith("\uFE0F")) {
     return emoji.slice(0, -1);
   }
+
   return emoji;
 }
 
@@ -111,6 +117,7 @@ const picker: [code: string, glyph: string, category: Category, keywords: string
 
 function register(code: string, emoji: string) {
   const key = code.toLowerCase();
+
   if (key && !shortcodes.has(key)) {
     shortcodes.set(key, emoji);
   }
@@ -120,19 +127,23 @@ for (const item of data) {
   if (item.group === 2) {
     continue;
   }
+
   const isRegional = isRegionalIndicator(item.hexcode);
   const codes = primaryCodes(item.hexcode);
+
   if (!codes.length) {
     continue;
   }
 
   const glyph = normalizeEmoji(item.emoji, item.type);
   const primary = codes[0];
+
   for (const code of codes) {
     register(code, glyph);
   }
 
   const category = categories[item.group as keyof typeof categories];
+
   if (!item.tone && !isRegional && category) {
     const zh = chinese.get(item.hexcode);
     const keywords = new Set([
@@ -142,6 +153,7 @@ for (const item of data) {
       ...(item.tags ?? []),
       ...(zh ? [zh.label, ...(zh.tags ?? [])] : []),
     ]);
+
     keywords.delete(primary);
     picker.push([primary, glyph, category, [...keywords].join("|")]);
   }
@@ -151,12 +163,14 @@ for (const item of data) {
       if (!skin.tone) {
         continue;
       }
+
       const tones = Array.isArray(skin.tone) ? skin.tone : [skin.tone];
       const skinGlyph = normalizeEmoji(skin.emoji, item.type);
       const skinCodes = primaryCodes(skin.hexcode);
       for (const code of skinCodes) {
         register(code, skinGlyph);
       }
+
       register(`${primary}_tone${tones.join("-")}`, skinGlyph);
       if (tones.length > 1 && tones.every((tone) => tone === tones[0])) {
         register(`${primary}_tone${tones[0]}`, skinGlyph);
@@ -224,10 +238,12 @@ export function allPickerEmojis(): readonly PickerEmoji[] {
 
 if (process.argv.includes("--check")) {
   const existing = readFileSync(outPath, "utf8");
+
   if (existing !== content) {
     console.error("src/emojiData.ts is out of date. Run `pnpm emojis`.");
     process.exit(1);
   }
+
   console.log(
     `Verified src/emojiData.ts (${shortcodes.size} shortcodes, ${picker.length} picker emojis)`,
   );

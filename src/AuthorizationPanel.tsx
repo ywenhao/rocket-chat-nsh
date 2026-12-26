@@ -14,7 +14,9 @@ export function AuthorizationPanel(p: { w: Workspace; login: () => void }) {
   const grant = signal<Grant | null>(null);
   const outcome = signal<"declined" | "sent" | null>(null);
   let expires: number | undefined;
+
   cleanup(() => clearTimeout(expires));
+
   function clear() {
     clearTimeout(expires);
     task.clear();
@@ -27,6 +29,7 @@ export function AuthorizationPanel(p: { w: Workspace; login: () => void }) {
     if (task.busy() || !link().trim()) {
       return;
     }
+
     const input = link();
     clear();
     void task.run(
@@ -43,6 +46,7 @@ export function AuthorizationPanel(p: { w: Workspace; login: () => void }) {
     if (task.busy() || !request) {
       return;
     }
+
     clearTimeout(expires);
     grant.set(null);
     const w = p.w;
@@ -52,12 +56,15 @@ export function AuthorizationPanel(p: { w: Workspace; login: () => void }) {
         if (cancel.aborted || w !== p.w || w.status() === "expired") {
           return false;
         }
+
         const result = await openUrl(callback).catch(() => ({ opened: false }));
         if (!result.opened) {
           throw new RequestError(0, "error.openLink");
         }
+
         return true;
       },
+
       (sent) => {
         if (sent) {
           outcome.set("sent");
@@ -65,9 +72,11 @@ export function AuthorizationPanel(p: { w: Workspace; login: () => void }) {
       },
     );
   }
+
   return (
     <View style={card()}>
       <Text style={body()}>{t("prefs.oauthTitle")}</Text>
+
       <If
         when={grant()}
         else={
@@ -95,6 +104,7 @@ export function AuthorizationPanel(p: { w: Workspace; login: () => void }) {
                 paddingHorizontal: 8,
               }}
             />
+
             <Action
               id="oauth-review"
               label={t("prefs.oauthReview")}
@@ -109,14 +119,18 @@ export function AuthorizationPanel(p: { w: Workspace; login: () => void }) {
             <Text style={body()}>
               {info().name} · {info().clientId}
             </Text>
+
             <Text style={body()}>
               @{p.w.me.profile.username} · {p.w.client.base}
             </Text>
+
             <Text style={note()}>
               {t("prefs.oauthScope")} · {info().scope || t("prefs.oauthDefault")}
             </Text>
+
             <Text style={body()}>{t("prefs.oauthFull")}</Text>
             <Text style={note()}>{info().redirect}</Text>
+
             <View style={row}>
               <Action
                 id="oauth-deny"
@@ -126,12 +140,15 @@ export function AuthorizationPanel(p: { w: Workspace; login: () => void }) {
                   outcome.set("declined");
                 }}
               />
+
               <Action id="oauth-allow" primary label={t("prefs.oauthAllow")} action={allow} />
             </View>
           </View>
         )}
       </If>
+
       <Feedback task={task} />
+
       <If when={task.error()}>
         <View style={row}>
           <Action id="oauth-clear" label={t("prefs.oauthRetry")} action={clear} />
@@ -145,6 +162,7 @@ export function AuthorizationPanel(p: { w: Workspace; login: () => void }) {
           />
         </View>
       </If>
+
       <If when={outcome()}>
         <Text style={note()}>
           {t(outcome() === "declined" ? "prefs.oauthDeclined" : "prefs.oauthSent")}

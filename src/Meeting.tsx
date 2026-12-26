@@ -58,10 +58,13 @@ export function openMeeting(
   if (!/^[\w-]{1,160}$/.test(id) || w.status() === "expired") {
     return;
   }
+
   const current = meeting();
+
   if (current?.w === w && current?.id === id) {
     return;
   }
+
   meeting.set({
     w,
     id,
@@ -124,12 +127,15 @@ export function ScreenCheck(p: {
   }
 
   const off = win.on("close", clear);
+
   cleanup(win.on("closePress", clear));
+
   effect(() => {
     if (win.state()?.visible === false || win.state()?.minimized) {
       clear();
     }
   });
+
   cleanup(() => {
     alive = false;
     off();
@@ -139,11 +145,13 @@ export function ScreenCheck(p: {
 
   async function refresh(kind: DisplaySource["kind"]) {
     const token = seq;
+
     try {
       const found = await list.list(kind);
       if (!valid() || token !== seq || !open()) {
         return;
       }
+
       if (kind === tab()) {
         items.set(found);
         loaded.set(true);
@@ -151,7 +159,9 @@ export function ScreenCheck(p: {
           failed.set(false);
         }
       }
+
       const selected = selection();
+
       if (
         selected?.kind === kind &&
         !found.some(
@@ -182,6 +192,7 @@ export function ScreenCheck(p: {
         void refresh(tab());
       }
     }, 4200);
+
     cleanup(() => clearInterval(timer));
   }
 
@@ -189,6 +200,7 @@ export function ScreenCheck(p: {
     if (busy()) {
       return;
     }
+
     seq++;
     open.set(true);
     loaded.set(false);
@@ -206,6 +218,7 @@ export function ScreenCheck(p: {
     if (busy() || !valid()) {
       return;
     }
+
     const request = ++seq;
     failed.set(false);
     stale.set(false);
@@ -223,18 +236,22 @@ export function ScreenCheck(p: {
             v.name === source.name &&
             JSON.stringify(v.bounds) === JSON.stringify(source.bounds),
         );
+
         if (!current || !valid() || abortSignal.aborted) {
           throw Error("Unavailable");
         }
       }
+
       const release = w.mediaUse.begin(["screen"], owner.meeting);
       const done = () => release();
       abortSignal.addEventListener("abort", done);
+
       try {
         const details = await capturePreviewDetails(source, abortSignal);
         if (details === "cancelled") {
           return "cancelled";
         }
+
         capturedName = details.sourceName || source?.name || "";
         return details.dataUrl;
       } finally {
@@ -246,11 +263,14 @@ export function ScreenCheck(p: {
     if (request !== seq || !valid()) {
       return;
     }
+
     busy.set(false);
+
     if (image === "cancelled") {
       clear();
       return;
     }
+
     failed.set(!image);
     preview.set(image ?? "");
     previewSourceName.set(image ? capturedName : "");
@@ -261,11 +281,13 @@ export function ScreenCheck(p: {
     if (!img || !p.onShare) {
       return;
     }
+
     const src: DisplaySource = selection() ?? {
       kind: "screen",
       id: "portal-stream",
       name: previewSourceName() || t("share.screen"),
     };
+
     p.onShare(src, img);
   }
 
@@ -273,6 +295,7 @@ export function ScreenCheck(p: {
     <View style={card()}>
       <Text style={body()}>{t("share.title")}</Text>
       <Text style={note()}>{t("share.permission")}</Text>
+
       <If when={p.activeShare}>
         {(active) => (
           <View
@@ -282,6 +305,7 @@ export function ScreenCheck(p: {
             <Text style={{ ...body(), fontWeight: 600 }}>
               {t("share.sharingSource", { name: active().name })}
             </Text>
+
             <If when={p.onStopShare}>
               <Action
                 id="share-stop"
@@ -293,6 +317,7 @@ export function ScreenCheck(p: {
           </View>
         )}
       </If>
+
       <View style={row}>
         <If
           when={native}
@@ -317,6 +342,7 @@ export function ScreenCheck(p: {
             action={() => check()}
           />
         </If>
+
         <If when={busy() || preview() || open()}>
           <Action
             id="stop-selection"
@@ -325,12 +351,15 @@ export function ScreenCheck(p: {
           />
         </If>
       </View>
+
       <If when={busy()}>
         <Text style={note()}>{t("share.busy")}</Text>
       </If>
+
       <If when={open() && loaded() && !items().length && !failed() && !stale()}>
         <Text style={note()}>{t("share.noSources")}</Text>
       </If>
+
       <Each of={items()} key={(s) => s.id}>
         {(item) => (
           <Action
@@ -342,20 +371,24 @@ export function ScreenCheck(p: {
           />
         )}
       </Each>
+
       <If when={failed() || stale()}>
         <Text style={note()}>{t(stale() ? "share.stale" : "share.failed")}</Text>
       </If>
+
       <If when={previewSourceName()}>
         <Text testID="screen-source-name" style={{ ...body(), fontWeight: 600 }}>
           {previewSourceName()}
         </Text>
       </If>
+
       <If when={preview()}>
         <Image
           src={preview()}
           testID="local-screen-preview"
           style={{ width: "100%", height: 204, objectFit: "contain", borderRadius: 8 }}
         />
+
         <If when={p.onShare}>
           <Action
             id="share-start"
@@ -385,11 +418,14 @@ export function MeetingPanel(p: { item: Meeting; onClosed?: (item: Meeting) => v
     if (!s || s.workspaceKey !== w.key || s.callId !== id) {
       return null;
     }
+
     if (s.phase === "error" || s.phase === "ended") {
       return null;
     }
+
     return s;
   };
+
   const activeSessionId = computed(() => activeSession()?.sessionId ?? "");
 
   function closePanel() {
@@ -403,6 +439,7 @@ export function MeetingPanel(p: { item: Meeting; onClosed?: (item: Meeting) => v
     if (activeSession()) {
       await conference.leave(true);
     }
+
     closePanel();
   }
 
@@ -410,13 +447,16 @@ export function MeetingPanel(p: { item: Meeting; onClosed?: (item: Meeting) => v
     if (joining()) {
       return;
     }
+
     const data = info();
     const targetRid = data?.rid || rid || "";
     if (!targetRid) {
       return;
     }
+
     joining.set(true);
     joinError.set("");
+
     try {
       await conference.join(w, id, targetRid, {
         title: data?.title,
@@ -464,6 +504,7 @@ export function MeetingPanel(p: { item: Meeting; onClosed?: (item: Meeting) => v
         if (token.signal.aborted) {
           return;
         }
+
         if ((rid && rid !== data.rid) || !w.rooms().some((r) => r.id === data.rid)) {
           failed.set(true);
         } else {
@@ -479,6 +520,7 @@ export function MeetingPanel(p: { item: Meeting; onClosed?: (item: Meeting) => v
         }
       });
   }
+
   load();
 
   return (
@@ -505,6 +547,7 @@ export function MeetingPanel(p: { item: Meeting; onClosed?: (item: Meeting) => v
           <Text style={{ ...body(), fontSize: 17, fontWeight: 600, flex: 1 }}>
             {activeSession() ? t("call.inCall") : t("desk.ready")}
           </Text>
+
           <If when={activeSession()}>
             <Action id="meeting-minimize" label={t("call.minimize")} action={closePanel} />
             <Action
@@ -514,6 +557,7 @@ export function MeetingPanel(p: { item: Meeting; onClosed?: (item: Meeting) => v
               action={() => void leaveAndClose()}
             />
           </If>
+
           <If when={!activeSession()}>
             <Action id="meeting-close" label={t("message.cancel")} action={closePanel} />
           </If>
@@ -543,14 +587,17 @@ export function MeetingPanel(p: { item: Meeting; onClosed?: (item: Meeting) => v
                     .filter(Boolean)
                     .join(" · ")}
                 </Text>
+
                 <If when={session().phase === "reconnecting"}>
                   <Text testID="meeting-reconnecting" style={{ ...note(), color: c().accent }}>
                     {t("call.reconnecting")}
                   </Text>
                 </If>
+
                 <If when={session().error}>
                   <Text style={{ ...note(), color: c().accent }}>{session().error}</Text>
                 </If>
+
                 <If when={session().participants.length > 0}>
                   <Text testID="meeting-participants" style={note()}>
                     {t("call.participants", {
@@ -560,6 +607,7 @@ export function MeetingPanel(p: { item: Meeting; onClosed?: (item: Meeting) => v
                     })}
                   </Text>
                 </If>
+
                 <View style={row}>
                   <Action
                     id="meeting-mute"
@@ -567,12 +615,14 @@ export function MeetingPanel(p: { item: Meeting; onClosed?: (item: Meeting) => v
                     label={t(session().muted ? "call.unmute" : "call.mute")}
                     action={() => void conference.setMuted(!session().muted)}
                   />
+
                   <Action
                     id="meeting-camera"
                     primary={session().cameraEnabled}
                     label={t(session().cameraEnabled ? "call.cameraOn" : "call.cameraOff")}
                     action={() => void conference.setCamera(!session().cameraEnabled)}
                   />
+
                   <If when={session().screenShare}>
                     <Action
                       id="meeting-stop-screen"
@@ -580,6 +630,7 @@ export function MeetingPanel(p: { item: Meeting; onClosed?: (item: Meeting) => v
                       action={() => void conference.stopScreenShare()}
                     />
                   </If>
+
                   <If when={session().externalUrl}>
                     <Action
                       id="meeting-external"
@@ -597,6 +648,7 @@ export function MeetingPanel(p: { item: Meeting; onClosed?: (item: Meeting) => v
                       name: session().remoteScreenSourceName || t("share.screen"),
                     })}
                   </Text>
+
                   <Image
                     testID="remote-screen-frame"
                     src={session().remoteScreenFrame}
@@ -674,11 +726,13 @@ export function MeetingPanel(p: { item: Meeting; onClosed?: (item: Meeting) => v
                   .filter(Boolean)
                   .join(" · ")}
               </Text>
+
               <If
                 when={data().status < 2}
                 else={<Text style={note()}>{t("share.ended")}</Text>}
               >
                 <Text style={note()}>{t("share.note")}</Text>
+
                 <View style={card()}>
                   <View style={row}>
                     <Action
@@ -687,12 +741,14 @@ export function MeetingPanel(p: { item: Meeting; onClosed?: (item: Meeting) => v
                       label={t(preflightMic() ? "call.micOn" : "call.micOff")}
                       action={() => preflightMic.set(!preflightMic())}
                     />
+
                     <Action
                       id="meeting-preflight-cam"
                       primary={preflightCam()}
                       label={t(preflightCam() ? "call.cameraOn" : "call.cameraOff")}
                       action={() => preflightCam.set(!preflightCam())}
                     />
+
                     <Action
                       id="meeting-join"
                       primary
@@ -701,10 +757,12 @@ export function MeetingPanel(p: { item: Meeting; onClosed?: (item: Meeting) => v
                       action={() => void joinNow()}
                     />
                   </View>
+
                   <If when={joinError()}>
                     <Text style={{ ...note(), color: c().accent }}>{joinError()}</Text>
                   </If>
                 </View>
+
                 <DeviceSettings w={w} meeting={id} />
                 <ScreenCheck w={w} rid={data().rid} meeting={id} />
               </If>

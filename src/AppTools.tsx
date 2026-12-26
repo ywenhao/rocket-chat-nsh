@@ -31,6 +31,7 @@ const modal = () => ({
 });
 
 const backdrop = { backgroundColor: "#0b122080" };
+
 function buttonId(b: AppButton) {
   return b.appId + "/" + b.actionId;
 }
@@ -45,6 +46,7 @@ export function AppComposer(p: {
   const choose = signal(false);
   const items = () => p.w.apps.available("messageBoxAction", p.room, !!p.thread);
   useDismissIfOpen(choose);
+
   return (
     <If when={items().length > 0}>
       <Tool
@@ -54,6 +56,7 @@ export function AppComposer(p: {
         disabled={p.disabled || p.w.apps.busy()}
         action={() => choose.set(true)}
       />
+
       <If when={choose()}>
         <Dialog
           animation="none"
@@ -65,10 +68,12 @@ export function AppComposer(p: {
         >
           <Scroll contentStyle={{ gap: 8 }}>
             <Text style={body()}>{t("integrated.app")}</Text>
+
             <If when={!!p.value}>
               <Text style={note()}>{t("integrated.share")}</Text>
               <Text style={{ ...body(), numberOfLines: 3 }}>{p.value}</Text>
             </If>
+
             <Each of={items()} key={buttonId}>
               {(item) => (
                 <Action
@@ -84,6 +89,7 @@ export function AppComposer(p: {
                 />
               )}
             </Each>
+
             <Action label={t("message.cancel")} action={() => choose.set(false)} />
           </Scroll>
         </Dialog>
@@ -119,17 +125,21 @@ export function ExternalTools(p: {
     if (!allowed()) {
       return;
     }
+
     if (p.support) {
       return w.room()?.livechat && w.isLivechatAgent()
         ? supportLink(w.apps.support(), w.client.base, w.me.id, rid)
         : undefined;
     }
+
     const link = selected();
     if (link && w.apps.links().includes(link)) {
       return safeComponentUrl(link.url, w.client.base);
     }
+
     return;
   };
+
   function back() {
     if (selected() && !p.support) {
       selected.set(null);
@@ -138,29 +148,36 @@ export function ExternalTools(p: {
       p.close();
     }
   }
+
   useMountDismiss(back, 35);
+
   cleanup(() => {
     alive = false;
     selected.set(null);
   });
+
   effect(() => {
     if (!allowed() || (p.support && !target())) {
       p.close();
     }
   });
+
   async function open() {
     const url = target();
     if (!url || busy()) {
       return;
     }
+
     busy.set(true);
     failed.set(false);
+
     try {
       if (p.support) {
         const pub = await w.client.publicSettings();
         if (!allowed()) {
           return;
         }
+
         w.apps.support.set(pub.supportTool ?? "");
         const [rooms, access] = await Promise.all([w.refreshRooms(), w.refreshAccess()]);
         if (!rooms || !access) {
@@ -169,6 +186,7 @@ export function ExternalTools(p: {
       } else {
         const link = selected();
         const current = await w.client.externalComponents();
+
         if (
           !current.some(
             (c) => c.appId === link?.appId && c.name === link.name && c.url === link.url,
@@ -177,12 +195,15 @@ export function ExternalTools(p: {
           throw Error("disabled");
         }
       }
+
       if (!alive || url !== target()) {
         return;
       }
+
       if (!(await openWeb(url)).opened) {
         throw Error("open");
       }
+
       if (alive) {
         p.close();
       }
@@ -196,6 +217,7 @@ export function ExternalTools(p: {
       }
     }
   }
+
   return (
     <Dialog
       animation="none"
@@ -215,7 +237,9 @@ export function ExternalTools(p: {
             ? t("integrated.support")
             : (selected()?.name ?? t("integrated.component"))}
         </Text>
+
         <Text style={note()}>{w.displayName() + " · " + p.room.name}</Text>
+
         <If
           when={p.support || selected()}
           else={
@@ -236,10 +260,12 @@ export function ExternalTools(p: {
           <If when={failed()}>
             <Text style={{ ...body(), color: c().accent }}>{t("error.openLink")}</Text>
           </If>
+
           <View style={row}>
             <If when={!p.support}>
               <Action id="tools-back" label={t("integrated.back")} action={back} />
             </If>
+
             <Action
               primary
               id="tools-open"
@@ -249,6 +275,7 @@ export function ExternalTools(p: {
             />
           </View>
         </If>
+
         <Action id="tools-close" label={t("message.cancel")} action={p.close} />
       </Scroll>
     </Dialog>
@@ -256,8 +283,10 @@ export function ExternalTools(p: {
 }
 
 type State = NonNullable<Form["state"]>;
+
 function input(block: Control) {
   const e = block.element;
+
   if (
     !safeKey(block.blockId) ||
     !safeKey(e?.actionId) ||
@@ -268,6 +297,7 @@ function input(block: Control) {
   ) {
     return;
   }
+
   return { key: block.blockId, name: e.actionId, element: e };
 }
 
@@ -276,47 +306,58 @@ export function AppForm(p: { w: Workspace; view: Form }) {
   const apps = w.apps;
   const values = signal<State>({});
   const initial: State = {};
+
   for (const block of view.blocks) {
     const item = input(block);
     if (!item) {
       continue;
     }
+
     const { key, name, element } = item;
     initial[key] = {
       ...initial[key],
       [name]: plain(view.state?.[key]?.[name] ?? element.initialValue ?? element.initial_value),
     };
   }
+
   values.set(initial);
   const valid = () =>
     view.blocks.every((b) => {
       if (b.type !== "input") {
         return true;
       }
+
       const field = input(b);
       if (!field) {
         return false;
       }
+
       const value = values()[field.key]?.[field.name] ?? "";
       if (!value.trim()) {
         return !!b.optional;
       }
+
       if (field.element.type === "static_select") {
         return (
           Array.isArray(field.element.options) &&
           field.element.options.some((o) => o?.value === value)
         );
       }
+
       return true;
     });
+
   function close() {
     if (apps.busy()) {
       apps.cancel();
       return;
     }
+
     void apps.submit(view, values(), true);
   }
+
   useMountDismiss(close, 35);
+
   return (
     <Dialog
       animation="none"
@@ -334,18 +375,23 @@ export function AppForm(p: { w: Workspace; view: Form }) {
         <Text style={{ ...body(), fontWeight: 600, fontSize: 17 }}>
           {plain(view.title) || view.appId}
         </Text>
+
         <Text style={note()}>{view.appId + " · " + w.room()?.name}</Text>
+
         <Each of={view.blocks}>
           {(b) => {
             const field = () => input(b());
+
             return (
               <View style={{ gap: 5 }}>
                 <If when={b().type === "divider"}>
                   <View style={{ height: 1, backgroundColor: c().line }} />
                 </If>
+
                 <If when={plain(b().text) || plain(b().label)}>
                   <Text style={body()}>{plain(b().label) || plain(b().text)}</Text>
                 </If>
+
                 <If when={field()}>
                   {(f) => {
                     const value = () => values()[f().key]?.[f().name] ?? "";
@@ -401,6 +447,7 @@ export function AppForm(p: { w: Workspace; view: Form }) {
                     );
                   }}
                 </If>
+
                 <View style={row}>
                   <Each of={blockButtons(b())}>
                     {(button) => (
@@ -421,6 +468,7 @@ export function AppForm(p: { w: Workspace; view: Form }) {
             );
           }}
         </Each>
+
         <If when={!valid() || apps.error()}>
           <Text style={{ ...body(), color: c().accent }}>
             {apps.error() && apps.error() !== "invalid"
@@ -428,12 +476,14 @@ export function AppForm(p: { w: Workspace; view: Form }) {
               : t("integrated.invalid")}
           </Text>
         </If>
+
         <View style={row}>
           <Action
             id="app-close"
             label={plain(view.close?.text) || t("message.cancel")}
             action={close}
           />
+
           <If when={view.submit}>
             <Action
               id="app-submit"
@@ -457,10 +507,12 @@ export function MessageBlocks(p: { w: Workspace; message: Message }) {
           <If when={plain(block().text)}>
             <Text style={body()}>{plain(block().text)}</Text>
           </If>
+
           <View style={row}>
             <Each of={blockButtons(block())}>
               {(button) => {
                 const app = () => button().appId ?? block().appId;
+
                 return (
                   <If when={appId(app()) && p.w.apps.showBlock(app()!, button().actionId!)}>
                     <Action
@@ -475,6 +527,7 @@ export function MessageBlocks(p: { w: Workspace; message: Message }) {
                             mid: p.message.id,
                             tmid: p.message.tmid,
                           },
+
                           block(),
                           button(),
                         )

@@ -42,6 +42,7 @@ const categories: readonly { id: Category; icon: Glyph }[] = [
   { id: "flags", icon: "flag" },
   { id: "custom", icon: "rocket" },
 ];
+
 const tones = [0, 1, 2, 3, 4, 5] as const;
 const hands = ["✋", "✋🏻", "✋🏼", "✋🏽", "✋🏾", "✋🏿"];
 const columns = 9;
@@ -59,6 +60,7 @@ function loadPreferences() {
     Storage.getItem(recentKey)
       .then((raw) => {
         const saved: unknown = raw ? JSON.parse(raw) : [];
+
         if (Array.isArray(saved)) {
           recent.set(
             saved
@@ -103,6 +105,7 @@ interface EmojiRow {
 
 function rowsFor(items: readonly EmojiChoice[], category?: Category): EmojiRow[] {
   const rows: EmojiRow[] = [];
+
   for (let offset = 0; offset < items.length; offset += columns) {
     rows.push({
       id: (category ?? "search") + "-" + offset,
@@ -110,6 +113,7 @@ function rowsFor(items: readonly EmojiChoice[], category?: Category): EmojiRow[]
       items: items.slice(offset, offset + columns),
     });
   }
+
   return rows;
 }
 
@@ -117,6 +121,7 @@ function applyTone(item: EmojiChoice): EmojiChoice {
   if (!tone() || item.image) {
     return item;
   }
+
   const code = item.code + "_tone" + tone();
   const token = ":" + code + ":";
   const glyph = reactionGlyph(token);
@@ -126,6 +131,7 @@ function applyTone(item: EmojiChoice): EmojiChoice {
 function EmojiFace(p: { emoji: EmojiChoice; size: number }) {
   const failed = signal("");
   const source = () => (failed() === p.emoji.image ? undefined : p.emoji.image);
+
   return (
     <If
       when={source()}
@@ -176,6 +182,7 @@ export function EmojiPicker(p: {
   const tonesOpen = signal(false);
   const preview = signal<EmojiChoice | null>(null);
   let list: ListRef | undefined;
+
   useDismiss(() => true, p.close, 19);
   const declaredCustom = computed(() =>
     p.w.customEmojis().flatMap((item) => {
@@ -185,6 +192,7 @@ export function EmojiPicker(p: {
         : [];
     }),
   );
+
   const recents = computed(() => {
     const choices = recent().flatMap((token): EmojiChoice[] => {
       if (token.startsWith(":") && token.endsWith(":")) {
@@ -193,6 +201,7 @@ export function EmojiPicker(p: {
         if (custom) {
           return [custom];
         }
+
         const glyph = reactionGlyph(token);
         return glyph === token ? [] : [{ code, glyph }];
       }
@@ -201,15 +210,18 @@ export function EmojiPicker(p: {
       const item = catalog.find((entry) => entry.glyph.replace(/\uFE0F/g, "") === glyph);
       return item ? [applyTone(item)] : [];
     });
+
     const seen = new Set<string>();
     return choices.filter(({ code }) => {
       if (seen.has(code)) {
         return false;
       }
+
       seen.add(code);
       return true;
     });
   });
+
   const browse = computed(() =>
     categories.flatMap(({ id }) => {
       const items =
@@ -221,26 +233,32 @@ export function EmojiPicker(p: {
       if (!items.length) {
         return [];
       }
+
       const rows = rowsFor(items, id);
       if (id !== "people" || recents().length) {
         rows.unshift({ id: id + "-header", category: id, items: [] });
       }
+
       return rows;
     }),
   );
+
   const matches = computed(() => {
     const q = emojiQuery(query());
     if (!q) {
       return [];
     }
+
     const custom = declaredCustom().filter((item) =>
       [item.code, ...item.aliases].some(
         (code) => typeof code === "string" && emojiQuery(code).includes(q),
       ),
     );
+
     const customCodes = new Set(custom.map((item) => item.code.toLowerCase()));
     return [...custom, ...searchPickerEmojis(q).filter((item) => !customCodes.has(item.code))];
   });
+
   const searching = () => !!emojiQuery(query());
   const rows = computed(() => (searching() ? rowsFor(matches()) : browse()));
 
@@ -255,6 +273,7 @@ export function EmojiPicker(p: {
     if (index < 0) {
       return;
     }
+
     query.set("");
     preview.set(null);
     active.set(category);
@@ -317,6 +336,7 @@ export function EmojiPicker(p: {
           </Each>
         </View>
       </If>
+
       <View style={{ marginHorizontal: 12, marginTop: 12, flexShrink: 0 }}>
         <Input
           testID={p.searchId ?? "emoji-search"}
@@ -344,10 +364,12 @@ export function EmojiPicker(p: {
             backgroundColor: c().paper,
           }}
         />
+
         <View style={{ pointerEvents: "none", position: "absolute", right: 12, top: 11 }}>
           <Icon name="search" size={17} color={c().text} />
         </View>
       </View>
+
       <View
         role="tablist"
         style={{
@@ -368,6 +390,7 @@ export function EmojiPicker(p: {
               (category().id === "recent" && !recents().length) ||
               (category().id === "custom" && !declaredCustom().length);
             const label = () => t(`emoji.cat_${category().id}`);
+
             return (
               <View
                 role="tab"
@@ -395,6 +418,7 @@ export function EmojiPicker(p: {
           }}
         </Each>
       </View>
+
       <List
         ref={(node) => {
           list = node;
@@ -415,6 +439,7 @@ export function EmojiPicker(p: {
           if (searching() || !viewableItems.length) {
             return;
           }
+
           const last = viewableItems.at(-1);
           const first = viewableItems[0];
           const category = (last?.index === rows().length - 1 ? last.item : first.item)
@@ -446,6 +471,7 @@ export function EmojiPicker(p: {
                   const option = () =>
                     row().category === "recent" ? item() : applyTone(item());
                   const name = () => ":" + option().code + ":";
+
                   return (
                     <View
                       role="button"
@@ -474,6 +500,7 @@ export function EmojiPicker(p: {
           </View>
         )}
       </List>
+
       <View
         style={{
           height: 61,
@@ -513,6 +540,7 @@ export function EmojiPicker(p: {
                   )}
                 </If>
               </View>
+
               <View
                 role="button"
                 testID="emoji-skin-tone"
@@ -532,12 +560,14 @@ export function EmojiPicker(p: {
                 <Text style={{ fontSize: 12, fontWeight: 600, color: c().muted }}>
                   {t("emoji.skinTone")}
                 </Text>
+
                 <Text style={{ fontSize: 23 }}>{hands[tone()]}</Text>
               </View>
             </>
           }
         >
           <Text style={{ fontSize: 12, color: c().muted }}>{t("emoji.skinTone")}</Text>
+
           <Each of={tones}>
             {(value) => (
               <View
@@ -590,11 +620,13 @@ export function EmojiPickerButton(p: {
     () => p.open && !p.disabled,
     () => p.onOpenChange(false),
   );
+
   effect(() => {
     if (p.disabled && p.open) {
       p.onOpenChange(false);
     }
   });
+
   return (
     <Popover
       open={p.open && !p.disabled}

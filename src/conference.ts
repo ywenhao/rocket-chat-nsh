@@ -70,10 +70,12 @@ function parseIceServers(raw?: string) {
   if (!raw?.trim()) {
     return [];
   }
+
   try {
     const parsed = JSON.parse(raw) as unknown;
     const list = Array.isArray(parsed) ? parsed : [parsed];
     const result: { urls: string[]; username?: string; credential?: string }[] = [];
+
     for (const item of list) {
       if (typeof item === "string" && item.trim()) {
         result.push({ urls: [item.trim()] });
@@ -84,6 +86,7 @@ function parseIceServers(raw?: string) {
           username?: unknown;
           credential?: unknown;
         };
+
         const urls = Array.isArray(obj.urls)
           ? obj.urls.filter((u): u is string => typeof u === "string" && !!u.trim())
           : typeof obj.urls === "string" && obj.urls.trim()
@@ -100,6 +103,7 @@ function parseIceServers(raw?: string) {
         }
       }
     }
+
     return result;
   } catch {
     return raw
@@ -153,10 +157,12 @@ export class ConferenceController {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = undefined;
     }
+
     if (this.ringTimer !== undefined) {
       clearInterval(this.ringTimer);
       this.ringTimer = undefined;
     }
+
     this.ringAttempts = 0;
     this.ringingPeerUid = "";
   }
@@ -166,6 +172,7 @@ export class ConferenceController {
     if (!cur) {
       return;
     }
+
     this.state.set(updater(cur));
   }
 
@@ -183,6 +190,7 @@ export class ConferenceController {
     if (w.status() === "expired") {
       throw new Error("Workspace expired");
     }
+
     await this.leave(true);
     const token = ++this.generation;
     const created = await w.client.startVideoConference(
@@ -190,20 +198,25 @@ export class ConferenceController {
       options.title,
       options.allowRinging ?? true,
     );
+
     if (token !== this.generation || w.status() === "expired") {
       return created.callId;
     }
+
     const peerUid = options.peerUid || created.calleeId;
+
     if (created.type === "direct" && peerUid) {
       this.beginOutgoingRing(w, created.callId, rid, peerUid, options.title ?? "", options);
       return created.callId;
     }
+
     await this.join(w, created.callId, rid, {
       title: options.title,
       mic: options.mic ?? true,
       cam: options.cam ?? false,
       providerName: created.providerName,
     });
+
     return created.callId;
   }
 
@@ -244,6 +257,7 @@ export class ConferenceController {
 
     const pulse = () => {
       const cur = this.state();
+
       if (
         token !== this.generation ||
         !cur ||
@@ -254,10 +268,12 @@ export class ConferenceController {
         this.clearTimers();
         return;
       }
+
       if (this.ringAttempts >= RING_MAX_ATTEMPTS) {
         void this.cancelOutgoing();
         return;
       }
+
       this.ringAttempts++;
       w.notifyVideoConference(peerUid, "call", { callId, uid: w.me.id, rid });
       void w.client.ringVideoConference(callId, peerUid).catch(() => {});
@@ -275,6 +291,7 @@ export class ConferenceController {
     if (!cur || this.activeWorkspace !== w || cur.callId !== event.callId) {
       return;
     }
+
     if (cur.phase === "ringing-out") {
       if (event.action === "accepted" && event.uid === this.ringingPeerUid) {
         this.clearTimers();
@@ -283,6 +300,7 @@ export class ConferenceController {
           uid: w.me.id,
           rid: cur.rid,
         });
+
         void this.join(w, cur.callId, cur.rid, {
           title: cur.title,
           mic: !cur.muted,
@@ -306,9 +324,11 @@ export class ConferenceController {
     if (!cur || !w) {
       return;
     }
+
     ++this.generation;
     const peerUid = this.ringingPeerUid;
     this.clearTimers();
+
     if (peerUid) {
       w.notifyVideoConference(peerUid, "canceled", {
         callId: cur.callId,
@@ -316,6 +336,7 @@ export class ConferenceController {
         rid: cur.rid,
       });
     }
+
     await w.client.cancelVideoConference(cur.callId).catch(() => {});
     this.clearMediaReleases();
     this.activeWorkspace = null;
@@ -333,6 +354,7 @@ export class ConferenceController {
       uid: w.me.id,
       rid: call.rid,
     });
+
     await this.join(w, call.callId, call.rid, {
       mic: options.mic ?? true,
       cam: options.cam ?? false,
@@ -345,6 +367,7 @@ export class ConferenceController {
       uid: w.me.id,
       rid: call.rid,
     });
+
     await w.client.declineVideoConference(call.callId).catch(() => {});
   }
 
@@ -402,6 +425,7 @@ export class ConferenceController {
         mic: wantMic,
         cam: wantCam,
       });
+
       if (isStale()) {
         return;
       }
@@ -414,6 +438,7 @@ export class ConferenceController {
       if (isStale()) {
         return;
       }
+
       this.activeConfig = config;
 
       const devices = selectedDevices();
@@ -423,6 +448,7 @@ export class ConferenceController {
       if (wantMic) {
         this.micRelease = w.mediaUse.begin(["microphone"], callId);
       }
+
       if (wantCam) {
         this.camRelease = w.mediaUse.begin(["camera"], callId);
       }
@@ -434,6 +460,7 @@ export class ConferenceController {
           transport: "livekit",
           externalUrl: joined.url,
         }));
+
         await nativeRequest(
           "livekit-join",
           {
@@ -448,9 +475,11 @@ export class ConferenceController {
             cameraDevice: devices.camera,
             tls: buildSiteTlsPayload(w.client.base, w.key),
           },
+
           undefined,
           20000,
         );
+
         if (isStale()) {
           void nativeRequest("rtc-close", { sessionId }).catch(() => {});
           return;
@@ -462,6 +491,7 @@ export class ConferenceController {
           transport: joined.url ? "external" : "webrtc",
           externalUrl: joined.url,
         }));
+
         await nativeRequest(
           "rtc-create",
           {
@@ -474,16 +504,20 @@ export class ConferenceController {
             speakerDevice: devices.speaker,
             cameraDevice: devices.camera,
           },
+
           undefined,
           12000,
         );
+
         if (isStale()) {
           void nativeRequest("rtc-close", { sessionId }).catch(() => {});
           return;
         }
+
         if (!wantMic) {
           await nativeRequest("rtc-set-mute", { sessionId, muted: true }).catch(() => {});
         }
+
         if (!isStale() && wantCam) {
           await nativeRequest("rtc-set-camera", {
             sessionId,
@@ -504,12 +538,14 @@ export class ConferenceController {
         void nativeRequest("rtc-close", { sessionId }).catch(() => {});
         return;
       }
+
       this.patch((s) => ({ ...s, phase: "connected" }));
       this.startHeartbeat(w, callId);
     } catch (e) {
       if (token !== this.generation) {
         return;
       }
+
       this.clearTimers();
       this.clearMediaReleases();
       this.activeWorkspace = null;
@@ -518,6 +554,7 @@ export class ConferenceController {
       if (isNativeHelperAvailable()) {
         void nativeRequest("rtc-close", { sessionId }).catch(() => {});
       }
+
       const notice = reason(e);
       throw new Error(noticeText(notice) || notice.key);
     }
@@ -527,18 +564,22 @@ export class ConferenceController {
     if (this.heartbeatTimer !== undefined) {
       clearInterval(this.heartbeatTimer);
     }
+
     this.heartbeatTimer = setInterval(() => {
       const cur = this.state();
       if (!cur || cur.callId !== callId || this.activeWorkspace !== w) {
         return;
       }
+
       if (w.status() === "expired") {
         void this.leave(false);
         return;
       }
+
       if (w.status() !== "connected") {
         return;
       }
+
       void w.client.heartbeatVideoConference(callId).catch(() => {});
     }, HEARTBEAT_INTERVAL_MS);
   }
@@ -551,14 +592,17 @@ export class ConferenceController {
     if (!cur || this.activeWorkspace !== w) {
       return;
     }
+
     if (status === "expired") {
       await this.leave(false);
       return;
     }
+
     if (status === "reconnecting" && cur.phase === "connected") {
       this.patch((s) => ({ ...s, phase: "reconnecting" }));
       return;
     }
+
     if (status === "connected" && cur.phase === "reconnecting") {
       const token = this.generation;
       const sid = cur.sessionId;
@@ -571,7 +615,9 @@ export class ConferenceController {
         if (!isCurrent()) {
           return;
         }
+
         const latest = this.state()!;
+
         if (
           latest.transport === "livekit" &&
           this.activeConfig?.livekit &&
@@ -582,6 +628,7 @@ export class ConferenceController {
           if (!isCurrent()) {
             return;
           }
+
           await nativeRequest(
             "livekit-join",
             {
@@ -596,14 +643,18 @@ export class ConferenceController {
               cameraDevice: devices.camera,
               tls: buildSiteTlsPayload(w.client.base, w.key),
             },
+
             undefined,
             20000,
           );
+
           if (!isCurrent()) {
             void nativeRequest("rtc-close", { sessionId: sid }).catch(() => {});
             return;
           }
+
           const share = this.state()?.screenShare;
+
           if (share) {
             await nativeRequest("rtc-set-screen", {
               sessionId: sid,
@@ -614,6 +665,7 @@ export class ConferenceController {
         } else if (isNativeHelperAvailable()) {
           await nativeRequest("rtc-ice-restart", { sessionId: sid }).catch(() => {});
         }
+
         if (isCurrent()) {
           this.patch((s) => ({ ...s, phase: "connected", error: "" }));
         }
@@ -631,12 +683,14 @@ export class ConferenceController {
     if (!cur || !w) {
       return;
     }
+
     if (muted) {
       this.micRelease?.();
       this.micRelease = undefined;
     } else if (!this.micRelease) {
       this.micRelease = w.mediaUse.begin(["microphone"], cur.callId);
     }
+
     this.patch((s) => ({ ...s, muted }));
     if (isNativeHelperAvailable()) {
       await nativeRequest("rtc-set-mute", { sessionId: cur.sessionId, muted }).catch(() => {});
@@ -649,6 +703,7 @@ export class ConferenceController {
     if (!cur || !w) {
       return;
     }
+
     if (enabled) {
       if (!this.camRelease) {
         this.camRelease = w.mediaUse.begin(["camera"], cur.callId);
@@ -657,11 +712,13 @@ export class ConferenceController {
       this.camRelease?.();
       this.camRelease = undefined;
     }
+
     this.patch((s) => ({
       ...s,
       cameraEnabled: enabled,
       localCameraFrame: enabled ? s.localCameraFrame : "",
     }));
+
     if (isNativeHelperAvailable()) {
       await nativeRequest("rtc-set-camera", {
         sessionId: cur.sessionId,
@@ -676,6 +733,7 @@ export class ConferenceController {
     if (!cur || !isNativeHelperAvailable()) {
       return;
     }
+
     await nativeRequest("rtc-set-devices", {
       sessionId: cur.sessionId,
       micDevice: devices.microphone,
@@ -694,6 +752,7 @@ export class ConferenceController {
     if (!cur || !w || (cur.phase !== "connected" && cur.phase !== "reconnecting")) {
       return false;
     }
+
     if (w.key !== cur.workspaceKey) {
       return false;
     }
@@ -703,6 +762,7 @@ export class ConferenceController {
     if (!this.screenRelease) {
       this.screenRelease = w.mediaUse.begin(["screen"], cur.callId);
     }
+
     this.patch((s) => ({
       ...s,
       screenEndedReason: "",
@@ -713,6 +773,7 @@ export class ConferenceController {
         preview: initialPreview,
       },
     }));
+
     if (isNativeHelperAvailable()) {
       try {
         await nativeRequest("rtc-set-screen", {
@@ -724,9 +785,11 @@ export class ConferenceController {
         if (token === this.generation && this.state()?.sessionId === sid) {
           this.clearScreenShare("failed");
         }
+
         return false;
       }
     }
+
     return true;
   }
 
@@ -735,7 +798,9 @@ export class ConferenceController {
     if (!cur) {
       return;
     }
+
     this.clearScreenShare("");
+
     if (isNativeHelperAvailable()) {
       await nativeRequest("rtc-set-screen", {
         sessionId: cur.sessionId,
@@ -768,9 +833,11 @@ export class ConferenceController {
     if (!cur) {
       return;
     }
+
     if (isNativeHelperAvailable()) {
       await nativeRequest("rtc-close", { sessionId: cur.sessionId }).catch(() => {});
     }
+
     if (notifyServer && w && w.status() !== "expired") {
       if (cur.phase === "ringing-out") {
         if (peerUid) {
@@ -780,6 +847,7 @@ export class ConferenceController {
             rid: cur.rid,
           });
         }
+
         await w.client.cancelVideoConference(cur.callId).catch(() => {});
       } else {
         await w.client.leaveVideoConference(cur.callId).catch(() => {});
@@ -792,8 +860,10 @@ export class ConferenceController {
       if (this.state()) {
         void this.leave(false);
       }
+
       return;
     }
+
     const cur = this.state();
     if (!cur || ev.sessionId !== cur.sessionId) {
       return;
@@ -820,6 +890,7 @@ export class ConferenceController {
         void this.leave(false);
         return;
       }
+
       batch(() => {
         this.patch((s) => ({
           ...s,
@@ -873,5 +944,6 @@ export async function inspectConferenceWorkspace(w: Workspace) {
       })),
     w.client.videoConferenceJoinable().catch<VideoConferenceItem[]>(() => []),
   ]);
+
   return { providers, capabilities, joinable };
 }

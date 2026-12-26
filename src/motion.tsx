@@ -19,6 +19,7 @@ export function colorTransition(ms = 130): ViewStyle {
   if (reduceMotion()) {
     return {};
   }
+
   return {
     transitionProperty: "background-color, border-color, color",
     transitionDuration: ms,
@@ -30,6 +31,7 @@ export function pressTransition(): ViewStyle {
   if (reduceMotion()) {
     return {};
   }
+
   return {
     transitionProperty: "background-color, border-color, transform, opacity",
     transitionDuration: 120,
@@ -41,6 +43,7 @@ export function transformTransition(ms = 170): ViewStyle {
   if (reduceMotion()) {
     return {};
   }
+
   return {
     transitionProperty: "transform, opacity",
     transitionDuration: ms,
@@ -52,6 +55,7 @@ export function springTransform(): ViewStyle {
   if (reduceMotion()) {
     return {};
   }
+
   return {
     transitionProperty: "transform",
     transitionTimingFunction: "spring(440, 34)",
@@ -174,10 +178,12 @@ export function animateLayout(target?: ViewRef | null) {
   if (reduceMotion()) {
     return;
   }
+
   if (target) {
     target.animateLayout({ type: "bezier", bezier: easeSnappy, duration: 180 });
     return;
   }
+
   LayoutAnimation.configureNext({
     duration: 180,
     create: { type: "easeOut", property: "opacity" },
@@ -188,10 +194,12 @@ export function animateLayout(target?: ViewRef | null) {
 
 export function TypingDots(p: { color: string }) {
   const dots = [0, 1, 2].map(() => createAnimatedValue(0));
+
   effect(() => {
     if (reduceMotion()) {
       return;
     }
+
     const loop = Animated.stagger(
       140,
       dots.map((d) =>
@@ -203,20 +211,25 @@ export function TypingDots(p: { color: string }) {
               easing: Easing.out(Easing.quad),
               frameRate: 30,
             }),
+
             Animated.timing(d, {
               toValue: 0,
               duration: 320,
               easing: Easing.in(Easing.quad),
               frameRate: 30,
             }),
+
             Animated.delay(220),
           ]),
         ),
       ),
     );
+
     void loop.start();
+
     return () => loop.stop();
   });
+
   return (
     <View
       style={{ flexDirection: "row", alignItems: "center", gap: 3, height: 14, flexShrink: 0 }}
@@ -243,6 +256,7 @@ export function TypingDots(p: { color: string }) {
 
 export function PulseDot(p: { color: string; size?: number; active?: boolean }) {
   const size = () => p.size ?? 7;
+
   return (
     <View
       style={{
@@ -266,6 +280,7 @@ export function PulseDot(p: { color: string; size?: number; active?: boolean }) 
 
 export function Spinner(p: { size?: number; color: string; trackColor: string }) {
   const size = () => p.size ?? 14;
+
   return (
     <View
       style={{

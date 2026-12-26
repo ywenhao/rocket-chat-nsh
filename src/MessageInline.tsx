@@ -63,6 +63,7 @@ export function MessageAuthor(p: {
       >
         {p.name}
       </Text>
+
       <If when={p.username && p.username !== p.name}>
         <Text
           style={{
@@ -94,7 +95,9 @@ export function RemovalNotice(p: {
     if (mine()) {
       return p.w.me.name;
     }
+
     const { author, username } = person();
+
     return (
       (author !== username && author) ||
       profile()?.name ||
@@ -102,10 +105,12 @@ export function RemovalNotice(p: {
       username
     );
   });
+
   // Moderators are usually identified by ID and username only. Reuse the profile cache.
   effect(() => {
     const user = person();
     profile.set(null);
+
     if (
       !p.message.removedBy ||
       mine() ||
@@ -115,13 +120,17 @@ export function RemovalNotice(p: {
     ) {
       return;
     }
+
     if (user.username && untracked(() => p.w.displayNameOf(user.username!))) {
       return;
     }
+
     let active = true;
+
     cleanup(() => {
       active = false;
     });
+
     const request = user.username
       ? p.w.getUserProfile(user.username)
       : p.w.client.userInfo(user.uid, true);
@@ -133,6 +142,7 @@ export function RemovalNotice(p: {
       })
       .catch(() => {});
   });
+
   return (
     <View
       style={{
@@ -169,6 +179,7 @@ export function RemovalNotice(p: {
           )}
         </If>
       </View>
+
       <If when={name()}>
         {(label) => (
           <MessageAuthor
@@ -180,6 +191,7 @@ export function RemovalNotice(p: {
           />
         )}
       </If>
+
       <Text
         style={{
           fontSize: p.thread ? 13 : 14,
@@ -190,6 +202,7 @@ export function RemovalNotice(p: {
       >
         {name() ? formatSystemMessage(p.message) : t("system.deleted")}
       </Text>
+
       <If when={p.message.time}>
         <Text
           testID={"message-time-" + p.message.id}
@@ -227,9 +240,11 @@ function MentionProfile(p: {
   const roles = () => p.w.roomRolesOf(info()?.id ?? "");
   const isSelf = () => username().toLowerCase() === p.w.me.profile.username.toLowerCase();
   let alive = true;
+
   cleanup(() => {
     alive = false;
   });
+
   if (!cached) {
     void p.w.getUserProfile(p.username).then(
       (profile) => {
@@ -237,6 +252,7 @@ function MentionProfile(p: {
           info.set(profile);
         }
       },
+
       (e: unknown) => {
         if (alive) {
           error.set(reason(e));
@@ -249,7 +265,9 @@ function MentionProfile(p: {
     if (startingDm()) {
       return;
     }
+
     startingDm.set(true);
+
     try {
       await p.w.openDirectWith(username());
       if (alive) {
@@ -274,6 +292,7 @@ function MentionProfile(p: {
     >
       <View style={{ ...detailRow, minHeight: 36, gap: 8 }}>
         <Avatar name={name()} src={p.w.avatarOf(username())} size={36} square />
+
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
             <If when={presence()}>{(state) => <PresenceDot status={state().status} />}</If>
@@ -290,6 +309,7 @@ function MentionProfile(p: {
               {name()}
             </Text>
           </View>
+
           <If when={presence()}>
             {(state) => (
               <Text style={{ fontSize: 13, color: c().muted, numberOfLines: 1 }}>
@@ -299,6 +319,7 @@ function MentionProfile(p: {
           </If>
         </View>
       </View>
+
       <View style={{ gap: 4 }}>
         <View style={detailRow}>
           <Icon name="at" size={15} />
@@ -308,12 +329,14 @@ function MentionProfile(p: {
             {username()}
           </Text>
         </View>
+
         <If when={roles().length > 0}>
           <View style={detailRow}>
             <Icon name="shield" size={15} />
             <RoleBadge label={roles().join(", ")} roles={roles()} />
           </View>
         </If>
+
         <If when={info()?.utcOffset !== undefined}>
           <View style={detailRow}>
             <Icon name="clock" size={15} />
@@ -322,6 +345,7 @@ function MentionProfile(p: {
             </Text>
           </View>
         </If>
+
         <If when={p.openProfile}>
           <View
             role="link"
@@ -334,11 +358,13 @@ function MentionProfile(p: {
           </View>
         </If>
       </View>
+
       <If when={!info() || error()}>
         <Text style={{ fontSize: 12, color: error() ? c().accent : c().muted }}>
           {error() ? noticeText(error()) : t("userCard.loading")}
         </Text>
       </If>
+
       <If when={info() && !isSelf()}>
         <View
           role="button"
@@ -376,6 +402,7 @@ export function MessageInline(p: {
     void p.w.loadCustomEmojis();
     const failed = signal("");
     const url = () => customEmojiUrl(p.w.client.base, p.node.text ?? "", p.w.customEmojis());
+
     return (
       <If
         when={url() && url() !== failed() ? url() : undefined}
@@ -396,9 +423,11 @@ export function MessageInline(p: {
       </If>
     );
   }
+
   if (p.node.name !== "mention") {
     return <Text style={{ color: c().text }}>{p.node.text ?? ""}</Text>;
   }
+
   const kind = p.node.attributes?.kind === "channel" ? "channel" : "user";
   const value = p.node.attributes?.value ?? "";
 
@@ -412,6 +441,7 @@ export function MessageInline(p: {
         p.w.select(target.id);
       }
     }
+
     return (
       <MentionBadge
         kind={kind}
@@ -425,6 +455,7 @@ export function MessageInline(p: {
   const mention = () =>
     p.mentions?.find(({ username }) => username.replace(/^@/, "") === value);
   const username = () => mention()?.username ?? value;
+
   if (mention()?.teamId) {
     return (
       <MentionBadge
@@ -440,16 +471,21 @@ export function MessageInline(p: {
       />
     );
   }
+
   const displayName = () => {
     if (username() === p.w.me.profile.username) {
       return p.w.me.name;
     }
+
     return mention()?.name || p.w.displayNameOf(username());
   };
+
   const open = signal(false);
   const close = () => open.set(false);
   useMainPopup(open, close);
+
   useDismiss(open, close, 18);
+
   function openProfile(username: string) {
     close();
     p.openUser?.(username);

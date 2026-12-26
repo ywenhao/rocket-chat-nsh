@@ -21,13 +21,16 @@ export function mentionGroups(groups: SidebarGroup[], rooms: Room[], self: strin
       )
       .map((r) => [r.id, "@" + r.username]),
   );
+
   return groups.flatMap((g) => {
     const members = [
       ...new Set(g.roomIds.map((id) => peers.get(id)).filter((v): v is string => !!v)),
     ];
+
     if (!members.length) {
       return [];
     }
+
     const insert = members.join(" ");
     return [
       {
@@ -70,6 +73,7 @@ export async function editorMenu(
         : "";
   const url = webLink((editor.getAttributes("link") as { href?: string } | null)?.href);
   let list: string[] = [];
+
   if (spell && editable() && process.platform === "linux" && /^[a-zA-Z]{2,48}$/.test(text)) {
     list = await runPrivate(
       "/usr/bin/hunspell",
@@ -81,15 +85,18 @@ export async function editorMenu(
       .then((r) => spellings(r.output))
       .catch(() => []);
   }
+
   if (!valid()) {
     return;
   }
+
   const command = (cmd: Parameters<typeof editor.run>[0]) => () => {
     if (editable()) {
       editor.run(cmd);
       editor.focus();
     }
   };
+
   const replace = list.map((label) => ({ label, onSelect: command(insertText(label)) }));
   const items: MenuItem[] = [
     ...replace.slice(0, 6),
@@ -102,11 +109,13 @@ export async function editorMenu(
       disabled: !editable() || !editor.undoDepth,
       onSelect: command(undo()),
     },
+
     {
       label: t("composeTools.redo"),
       disabled: !editable() || !editor.redoDepth,
       onSelect: command(redo()),
     },
+
     { type: "separator" },
     {
       label: t("composeTools.cut"),
@@ -123,6 +132,7 @@ export async function editorMenu(
         }
       },
     },
+
     {
       label: t("message.copy"),
       disabled: !text,
@@ -132,6 +142,7 @@ export async function editorMenu(
         }
       },
     },
+
     ...(url
       ? [
           {
@@ -159,6 +170,7 @@ export async function editorMenu(
         }
       },
     },
+
     {
       label: t("composeTools.all"),
       disabled: editor.isEmpty,
@@ -169,5 +181,6 @@ export async function editorMenu(
       },
     },
   ];
+
   await Menu.popup(items, position);
 }

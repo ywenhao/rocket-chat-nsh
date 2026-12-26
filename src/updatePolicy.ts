@@ -4,6 +4,7 @@ import policy from "./update.json";
 
 type Source = { github?: string; url?: string; publicKey?: string };
 type Distribution = { canUpdate?: boolean; store?: { type: string; id: string } | null };
+
 export type UpdatePolicy =
   | { kind: "disabled" }
   | { kind: "store"; url: string }
@@ -14,6 +15,7 @@ function storeAddress(type: string, id: string) {
   if (typeof id !== "string") {
     return "";
   }
+
   switch (type) {
     case "apple":
       return /^[1-9]\d{4,15}$/.test(id) ? "https://apps.apple.com/app/id" + id : "";
@@ -42,22 +44,28 @@ export function resolveUpdates(
   if (build.canUpdate !== true) {
     return { kind: "disabled" };
   }
+
   if (build.store != null) {
     const url = storeAddress(build.store.type, build.store.id);
     return url ? { kind: "store", url } : { kind: "disabled" };
   }
+
   if (env.SNAP_NAME || env.FLATPAK_ID) {
     if (env.SNAP_NAME === "rocket-chat-nsh") {
       return { kind: "store", url: storeAddress("snap", env.SNAP_NAME) };
     }
+
     if (env.FLATPAK_ID === config.id) {
       return { kind: "store", url: storeAddress("flatpak", config.id) };
     }
+
     return { kind: "disabled" };
   }
+
   if (source?.url) {
     try {
       const url = new URL(source.url);
+
       if (
         url.protocol === "https:" &&
         !url.username &&
@@ -69,13 +77,17 @@ export function resolveUpdates(
     } catch {
       /* Invalid package policy. Fail closed. */
     }
+
     return { kind: "disabled" };
   }
+
   if (source?.github === "ywenhao/rocket-chat-nsh" && !source.publicKey) {
     return { kind: "direct" };
   }
+
   if (source?.github && /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/.test(source.github)) {
     const [owner, repo] = source.github.split("/");
+
     if (repo !== "." && repo !== ".." && !repo.includes("..")) {
       return {
         kind: "enterprise",
@@ -84,13 +96,16 @@ export function resolveUpdates(
       };
     }
   }
+
   return { kind: "disabled" };
 }
 
 export const updates = resolveUpdates(policy, config.updater, process.env);
+
 export function enterpriseRelease(url: string, origin: string, pathPrefix?: string) {
   try {
     const parsed = new URL(url);
+
     if (
       parsed.protocol === "https:" &&
       parsed.origin === origin &&
@@ -103,5 +118,6 @@ export function enterpriseRelease(url: string, origin: string, pathPrefix?: stri
   } catch {
     /* Keep an invalid manual link out of the UI. */
   }
+
   return "";
 }

@@ -79,6 +79,7 @@ export function AccountMenu(p: {
     () => p.open,
     () => p.toggle(false),
   );
+
   const menuMotion = computed(() => (p.open ? popoverMotion() : null));
   const statusLabel = () =>
     [t(`presence.${p.w.presence()}`), p.w.statusText()].filter(Boolean).join(" · ");
@@ -132,10 +133,12 @@ export function AccountMenu(p: {
           }}
         >
           <Avatar name={p.w.me.name} src={p.w.avatar()} size={36} square />
+
           <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
             <Text style={{ color: c().ink, fontSize: 15, fontWeight: 600, numberOfLines: 1 }}>
               {p.w.me.name}
             </Text>
+
             <If when={p.w.statusText()}>
               <Text style={{ color: c().muted, fontSize: 12, numberOfLines: 1 }}>
                 {p.w.statusText()}
@@ -143,6 +146,7 @@ export function AccountMenu(p: {
             </If>
           </View>
         </View>
+
         <Rule />
         <Section title={t("presence.section")} />
         <Entry
@@ -156,10 +160,12 @@ export function AccountMenu(p: {
           }
           action={() => p.navigate("custom")}
         />
+
         <RadioGroup axis="vertical" accessibilityLabel={t("presence.section")}>
           <Each of={presences}>
             {(value) => {
               const selected = () => p.w.presence() === value();
+
               return (
                 <Radio
                   testID={"status-" + value()}
@@ -177,6 +183,7 @@ export function AccountMenu(p: {
                   <Text style={{ flex: 1, fontSize: 14, color: c().text }}>
                     {t(`presence.${value()}`)}
                   </Text>
+
                   <View
                     style={{
                       height: 18,
@@ -192,6 +199,7 @@ export function AccountMenu(p: {
             }}
           </Each>
         </RadioGroup>
+
         <Rule />
         <Section title={t("account.section")} />
         <Entry
@@ -200,12 +208,14 @@ export function AccountMenu(p: {
           icon="user"
           action={() => p.navigate("profile")}
         />
+
         <Entry
           id="preferences"
           label={t("account.preferences")}
           icon="preferences"
           action={() => p.navigate("preferences")}
         />
+
         <Rule />
         <Entry id="logout" label={t("nav.logout")} icon="logout" action={p.logout} />
       </Scroll>

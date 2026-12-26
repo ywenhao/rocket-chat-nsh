@@ -44,13 +44,17 @@ test("Outlook discovery honors the server generation, endpoint prefix and local 
   expect(outlookAddress("7.7.9", user, old)).toBe(
     "https://legacy.example.test/ews/exchange.asmx",
   );
+
   expect(outlookAddress("7.8", user, old)).toBe(
     "https://mail.example.test/tenant/ews/exchange.asmx",
   );
+
   expect(outlookAddress("9.1.0", undefined, old)).toBe("");
+
   expect(ewsEndpoint("mail.test:8443/base/EWs/Exchange.ASMX")).toBe(
     "https://mail.test:8443/base/ews/exchange.asmx",
   );
+
   for (const value of [
     "file:///file",
     "https://a:b@host",
@@ -65,8 +69,10 @@ test("Outlook discovery honors the server generation, endpoint prefix and local 
     } catch {
       blocked = true;
     }
+
     expect(blocked).toBe(true);
   }
+
   expect(new Date(day.start).getDate()).toBe(1);
   expect(new Date(day.start).getHours()).toBe(0);
   expect(new Date(day.end).getHours()).toBe(23);
@@ -79,6 +85,7 @@ test("Exchange accepts a complete empty folder and rejects partial, faulty and m
     '<FindItemResponseMessage ResponseClass="Success"><ResponseCode>NoError</ResponseCode><RootFolder IncludesLastItemInRange="true" TotalItemsInView="0"><Items>';
   const end = "</Items></RootFolder></FindItemResponseMessage>";
   expect(parseExchange(start + end, "FindItem")).toEqual([]);
+
   for (const bad of [
     start.replace("true", "false") + end,
     start.replace('"0"', '"1"') + end,
@@ -97,8 +104,10 @@ test("Exchange accepts a complete empty folder and rejects partial, faulty and m
     } catch {
       rejected = true;
     }
+
     expect(rejected).toBe(true);
   }
+
   const xml =
     '<GetItemResponseMessage ResponseClass="Success"><ResponseCode>NoError</ResponseCode><Items><CalendarItem><ItemId Id="one"/><Subject>A &amp; B</Subject><Start>' +
     day.start +
@@ -106,6 +115,7 @@ test("Exchange accepts a complete empty folder and rejects partial, faulty and m
     day.end +
     "</End><IsCancelled>true</IsCancelled><LegacyFreeBusyStatus>Tentative</LegacyFreeBusyStatus></CalendarItem></Items></GetItemResponseMessage>";
   const parsed = exchangeEvent(parseExchange(xml, "GetItem")[0]);
+
   expect(parsed).toMatchObject({
     id: "one",
     subject: "A & B",
@@ -123,19 +133,23 @@ test("calendar changes use native event IDs, deduplicate external records and sk
     entry("rc4", "E4"),
     entry("local"),
   ];
+
   const remote = [{ ...entry("E1"), subject: "Updated" }, entry("E2"), entry("E3")];
   const writes = calendarChanges(local, remote, "7.5.0", now);
   expect(writes.map((v) => v.action)).toEqual(["update", "import", "delete", "delete"]);
+
   expect(writes[0].data).toMatchObject({
     eventId: "rc1",
     subject: "Updated",
     busy: true,
     endTime: remote[0].endTime,
   });
+
   expect(writes[1].data.externalId).toBe("E3");
   expect(writes.slice(2).map((v) => v.data.eventId)).toEqual(["duplicate", "rc4"]);
   expect(calendarChanges(local, remote, "7.4.9", now)[0].data.busy).toBe(undefined);
   expect(calendarChanges(local, remote, "7.4.9", now)[1].data.endTime).toBe(undefined);
+
   expect(
     calendarChanges(
       remote.map((v) => ({ ...v, id: "rc" + v.id, externalId: v.id })),
@@ -144,6 +158,7 @@ test("calendar changes use native event IDs, deduplicate external records and sk
       now,
     ),
   ).toEqual([]);
+
   expect(calendarChanges(local, [], "9.1", now).some((v) => v.data.eventId === "local")).toBe(
     false,
   );
@@ -153,11 +168,14 @@ test("calendar writes are blocked on an incomplete side and resume without retry
   const performed: string[] = [];
   const request: Client["calendarRequest"] = async (action) => {
     performed.push(action);
+
     return { ...response([entry("rc", "gone")]), hasMore: true };
   };
+
   const partial = await syncCalendar(request, now, "9.1", controller(), async () => []).catch(
     calendarProblem,
   );
+
   expect(partial).toBe("incomplete");
   const network = await syncCalendar(request, now, "9.1", controller(), async () => {
     throw new CalendarFailure("network");
@@ -169,12 +187,16 @@ test("calendar writes are blocked on an incomplete side and resume without retry
     if (action === "list") {
       return response([entry("rc", "gone")]);
     }
+
     if (data.externalId === "bad") {
       throw new RequestError(400, "error.generic");
     }
+
     completed.push(action);
+
     return { success: true };
   };
+
   expect(
     await syncCalendar(list, now, "9.1", controller(), async () => [
       entry("bad"),
@@ -184,6 +206,7 @@ test("calendar writes are blocked on an incomplete side and resume without retry
   expect(completed).toEqual(["import"]);
   expect(await syncCalendar(list, now, "9.1", controller(), async () => [])).toBe(1);
   expect(completed).toEqual(["import", "delete"]);
+
   expect(
     await calendarList(async () => ({ success: true, data: null }), now, controller()).catch(
       calendarProblem,
@@ -203,16 +226,20 @@ test("concurrent manual calendar syncs share one trailing run and never reuse cr
   const cal = new AccountCalendar(client, client.base + "|alpha", async (url, credentials) => {
     reads++;
     processed.push(url);
+
     if (reads === 2) {
       await new Promise<void>((ok) => {
         release = ok;
       });
     }
+
     if (!credentials.login) {
       throw Error("missing login");
     }
+
     return [];
   });
+
   await cal.bind("9.1.0", user);
   await cal.connect({ login: "private-login", password: "private-pass" }, false);
   expect(cal.ready()).toBe(true);
@@ -237,6 +264,7 @@ test("numeric settings clamp only valid integer input and keep policy separate",
   expect(boundedNumber("documentLimit", "0")).toBe(1);
   expect(boundedNumber("calendarMinutes", "3.5")).toBe(undefined);
   expect(boundedNumber("documentLimit", "x")).toBe(undefined);
+
   expect(
     parsePreferences({ calendarMinutes: 0, documentLimit: 1000, credential: "ignored" }),
   ).toEqual({
@@ -251,6 +279,7 @@ test("phone URI and clipboard parsing preserve parameters and reject command-lin
   expect(parsePhoneLink("callto://12345")?.number).toBe("12345");
   expect(parsePhoneLink("tel:１２３%20x99")?.number).toBe("123");
   expect(parsePhoneLink("tel:12%23")?.number).toBe("12#");
+
   for (const bad of [
     "--dial=123",
     "tel:broken",
@@ -262,11 +291,14 @@ test("phone URI and clipboard parsing preserve parameters and reject command-lin
   ]) {
     expect(parsePhoneLink(bad)).toBe(null);
   }
+
   expect(clipboardRequest("123 ext 99").number).toBe("123");
   expect(clipboardRequest("tel:1").number).toBe("1");
+
   for (const text of ["12", "a1b2c3", "1".repeat(257)]) {
     expect(clipboardRequest(text)).toEqual({ rawUri: "", number: "" });
   }
+
   expect(phoneShortcut("mod+c")).toBe("");
   expect(phoneShortcut("shift+mod+k")).toBe("mod+shift+k");
   expect(phoneShortcut("a".repeat(65))).toBe("");
@@ -276,6 +308,7 @@ test("PDF link extraction rejects local commands, credentials and nested documen
   const links = pdfLinks(
     "1 Annotation https://example.org/one\n1 Annotation file:///bad\n2 Annotation https://site/next.pdf?x=1\n3 Annotation https://a:b@host/",
   );
+
   expect([...links]).toEqual([[1, ["https://example.org/one"]]]);
 });
 
@@ -288,12 +321,14 @@ test("calendar cancellation stops in-flight Exchange data from reaching a reboun
     writes++;
     return response([]);
   };
+
   const cal = new AccountCalendar(client, client.base + "|alpha", (_, __, ___, signal) => {
     cancellation = signal;
     return new Promise((resolve) => {
       finish = resolve;
     });
   });
+
   await cal.bind("9.1", user);
   const connecting = cal.connect({ login: "a", password: "test-password" }, false);
   await Promise.resolve();
@@ -312,16 +347,19 @@ test("calendar diagnostics expose only the failing service, operation and catego
   const cal = new AccountCalendar(client, client.base + "|alpha", async () => [
     entry("confidential-id"),
   ]);
+
   client.calendarRequest = async () => {
     throw Object.assign(new Error("Private meeting, confidential-id, private-login"), {
       status: 503,
     });
   };
+
   await cal.bind("9.1", user);
   await cal.connect({ login: "private-login", password: "not-for-logs" }, false);
   expect(cal.issue()).toBe("network");
   const output = JSON.stringify(logEntries());
   expect(output).toContain("Calendar workspace list: network");
+
   for (const sensitive of [
     "Private meeting",
     "confidential-id",
@@ -331,6 +369,7 @@ test("calendar diagnostics expose only the failing service, operation and catego
   ]) {
     expect(output).not.toContain(sensitive);
   }
+
   await cal.close();
 });
 
@@ -343,6 +382,7 @@ test("canceled Exchange meetings are excluded from import and removed when previ
     "9.1.0",
     now,
   );
+
   expect(writes.map((w) => w.action)).toEqual(["import", "delete"]);
   expect(writes[0].data.externalId).toBe("E-active");
   expect(writes[1].data.eventId).toBe("rc-old");

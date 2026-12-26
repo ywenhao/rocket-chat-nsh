@@ -38,9 +38,11 @@ export function shouldNotify(input: NotificationFilter) {
   if (!input.enabled) {
     return false;
   }
+
   if (input.presence === "busy") {
     return false;
   }
+
   if (
     input.inForeground &&
     !input.adding &&
@@ -50,6 +52,7 @@ export function shouldNotify(input: NotificationFilter) {
   ) {
     return false;
   }
+
   return true;
 }
 
@@ -69,9 +72,11 @@ export function formatNotification(
 
 function allowsDesktop(workspace: Workspace, rid: string) {
   const room = workspace.rooms().find((item) => item.id === rid);
+
   if (!room || room.muted) {
     return false;
   }
+
   const mode =
     room.desktopNotifications && room.desktopNotifications !== "default"
       ? room.desktopNotifications
@@ -99,18 +104,23 @@ export function notificationRoutes(options: {
       target.rid,
       target.messageId || target.id,
     ]);
+
     if (recent.has(key) || targets.has(target.id)) {
       return false;
     }
+
     recent.set(key, target);
     targets.set(target.id, target);
+
     if (recent.size > 200) {
       const oldest = recent.entries().next().value;
+
       if (oldest) {
         recent.delete(oldest[0]);
         dismiss(oldest[1].id);
       }
     }
+
     return true;
   }
 
@@ -118,6 +128,7 @@ export function notificationRoutes(options: {
     if (connectingReply()?.id === id) {
       connectingReply.set(null);
     }
+
     return targets.delete(id);
   }
 
@@ -132,6 +143,7 @@ export function notificationRoutes(options: {
     if (!target) {
       return;
     }
+
     removeTarget(id);
     options.saveTargets();
     return target;
@@ -141,24 +153,31 @@ export function notificationRoutes(options: {
     if (action === "reply" && !notificationQuickReplyEnabled()) {
       return;
     }
+
     if (!ready) {
       if (id.startsWith("rc-") && pendingPresses.size < 100 && !pendingPresses.has(id)) {
         pendingPresses.set(id, action);
       }
+
       return;
     }
+
     const target = targets.get(id);
     const pending = connectingReply();
     if (!target || pending?.id === id) {
       return;
     }
+
     if (action === "reply" && !target.canReply) {
       return;
     }
+
     if (pending) {
       dismiss(pending.id);
     }
+
     const w = options.spaces().find((space) => space.key === target.workspaceKey);
+
     // REST can restore the account before DDP authenticates. Keep the target
     // dismissible until the socket is ready, without granting posting rights.
     if (
@@ -170,20 +189,25 @@ export function notificationRoutes(options: {
       if (pending) {
         options.saveTargets();
       }
+
       connectingReply.set({ id, workspace: w });
       return;
     }
+
     dismiss(id);
     options.saveTargets();
     if (!w || w.status() === "expired" || !w.rooms().some((room) => room.id === target.rid)) {
       return;
     }
+
     if (action === "reply") {
       if (target.messageId && w.canQuickReply(target.rid)) {
         options.openReply?.(w, target);
       }
+
       return;
     }
+
     options.openTarget(target);
   }
 
@@ -192,15 +216,19 @@ export function notificationRoutes(options: {
     if (!pending) {
       return;
     }
+
     const { workspace, id } = pending;
+
     if (!options.spaces().includes(workspace)) {
       dismiss(id);
       options.saveTargets();
       return;
     }
+
     if (workspace.status() === "connecting" && !workspace.cachedOffline()) {
       return;
     }
+
     connectingReply.set(null);
     openNotification(id, "reply");
   }
@@ -221,6 +249,7 @@ export function notificationRoutes(options: {
         dismiss(id);
       }
     }
+
     for (const [key, value] of recent) {
       if (value.workspaceKey === workspaceKey) {
         recent.delete(key);
@@ -235,19 +264,24 @@ export function notificationRoutes(options: {
     keepThreads?: readonly string[],
   ) {
     let changed = false;
+
     for (const [id, target] of targets) {
       if (target.workspaceKey !== workspaceKey || target.rid !== rid) {
         continue;
       }
+
       if (target.tmid && keepThreads?.includes(target.tmid)) {
         continue;
       }
+
       if (ids && !ids.has(target.messageId) && !(target.tmid && ids.has(target.tmid))) {
         continue;
       }
+
       dismiss(id);
       changed = true;
     }
+
     if (changed) {
       options.saveTargets();
     }
@@ -255,11 +289,13 @@ export function notificationRoutes(options: {
 
   function savedTargets(workspaceKey: string) {
     const saved: SavedNotification[] = [];
+
     for (const { workspaceKey: key, id, rid, tmid, messageId, canReply } of targets.values()) {
       if (key === workspaceKey) {
         saved.push({ id, rid, tmid, messageId, canReply });
       }
     }
+
     return saved.length ? saved.slice(-50) : undefined;
   }
 
@@ -298,6 +334,7 @@ export function notificationRoutes(options: {
     for (const [id, action] of pendingPresses) {
       openNotification(id, action);
     }
+
     pendingPresses.clear();
   }
 
@@ -340,27 +377,32 @@ export function setupNotifications(options: {
     if (!alive) {
       return;
     }
+
     if (event === "close") {
       routing.take(id);
     } else {
       routing.openNotification(id, event);
     }
   });
+
   const routing = notificationRoutes({
     ...options,
     openReply: (w, target) => {
       if (!alive || !enabled() || !preview() || reply()) {
         return;
       }
+
       options.openTarget(target);
       reply.set({ w, target });
     },
+
     close: (id) => {
       if (!desktop.close(id)) {
         void Notifications.close(id).catch(() => {});
       }
     },
   });
+
   const {
     remember,
     openNotification,
@@ -375,10 +417,12 @@ export function setupNotifications(options: {
   let previewPicked = false;
   let alive = true;
   let stopPress: (() => void) | undefined;
+
   function stop() {
     if (!alive) {
       return;
     }
+
     alive = false;
     stopPress?.();
     desktop.stop();
@@ -386,6 +430,7 @@ export function setupNotifications(options: {
     reply.set(null);
     void Notifications.setBadge(0).catch(() => {});
   }
+
   cleanup(stop);
   void readPreference("notifications")
     .then((saved) => {
@@ -408,9 +453,11 @@ export function setupNotifications(options: {
       if (status === "granted") {
         return true;
       }
+
       if (status === "default") {
         return (await Notifications.requestPermission()) === "granted";
       }
+
       return false;
     } catch {
       return false;
@@ -421,6 +468,7 @@ export function setupNotifications(options: {
     if (!(await ensurePermission()) || !alive) {
       return false;
     }
+
     try {
       return await Notifications.show({
         id: "desktop-notification-test",
@@ -436,9 +484,11 @@ export function setupNotifications(options: {
     if (!incoming.rid || incoming.senderId === workspace.me.id) {
       return false;
     }
+
     const room = () => workspace.rooms().find((r) => r.id === incoming.rid);
     const canShow = () => {
       const current = room();
+
       return (
         alive &&
         options.spaces().includes(workspace) &&
@@ -459,9 +509,11 @@ export function setupNotifications(options: {
         })
       );
     };
+
     if (!room() && alive && options.spaces().includes(workspace)) {
       await workspace.refreshRooms();
     }
+
     if (!canShow()) {
       return false;
     }
@@ -475,10 +527,13 @@ export function setupNotifications(options: {
       messageId: incoming.id,
       tmid: incoming.tmid,
     };
+
     if (!remember(target)) {
       return false;
     }
+
     let shown = false;
+
     try {
       if (!(await ensurePermission()) || !routing.has(id) || !canShow()) {
         return false;
@@ -488,11 +543,13 @@ export function setupNotifications(options: {
       const presentation = () => {
         const encrypted = incoming.encrypted || room()?.encrypted;
         const safe = encrypted ? { ...incoming, encrypted: true } : incoming;
+
         return {
           ...formatNotification(safe, workspace.name, preview()),
           private: encrypted || !preview(),
         };
       };
+
       if (desktop.available()) {
         const current = room();
         const avatar =
@@ -502,6 +559,7 @@ export function setupNotifications(options: {
         if (!routing.has(id) || !canShow()) {
           return false;
         }
+
         const { title, body, private: hidden } = presentation();
         const latest = room();
         target.canReply = !hidden && !!incoming.id && workspace.canQuickReply(incoming.rid);
@@ -518,21 +576,26 @@ export function setupNotifications(options: {
               : "",
         });
       }
+
       if (!shown && routing.has(id) && canShow()) {
         target.canReply = false;
         const { title, body } = presentation();
         shown = await Notifications.show({ id, title, body });
       }
+
       if (!shown) {
         return false;
       }
+
       if (!routing.has(id) || !canShow()) {
         if (!desktop.close(id)) {
           void Notifications.close(id).catch(() => {});
         }
+
         routing.forget(id);
         return false;
       }
+
       options.saveTargets();
       return true;
     } catch {
@@ -545,8 +608,10 @@ export function setupNotifications(options: {
   }
 
   effect(routing.resumeReply);
+
   effect(() => {
     const item = reply();
+
     if (
       item &&
       (!enabled() ||
@@ -557,6 +622,7 @@ export function setupNotifications(options: {
     ) {
       reply.set(null);
     }
+
     for (const { w, call } of calls()) {
       if (
         !enabled() ||
@@ -570,10 +636,12 @@ export function setupNotifications(options: {
       }
     }
   });
+
   const totalUnread = computed(() => {
     const badge = combineBadges(options.spaces().map((w) => w.unread()));
     return typeof badge === "number" ? badge : badge === "dot" ? 1 : 0;
   });
+
   effect(() => {
     if (alive) {
       void Notifications.setBadge(totalUnread()).catch(() => {});
@@ -585,6 +653,7 @@ export function setupNotifications(options: {
       if (!alive) {
         return;
       }
+
       const action = "action" in press ? press.action : null;
       if (!action || action === "reply") {
         openNotification(press.id, action === "reply" ? "reply" : "default");
@@ -603,6 +672,7 @@ export function setupNotifications(options: {
       if (!alive || !options.spaces().includes(w)) {
         return;
       }
+
       ringing.update(
         w,
         event,
@@ -610,12 +680,14 @@ export function setupNotifications(options: {
         enabled() && w.presence() !== "busy" && allowsDesktop(w, event.rid),
       );
     },
+
     enabled: () => enabled(),
     preview: () => preview(),
     setEnabled(next: boolean) {
       if (managed("notifications")) {
         return;
       }
+
       enabledPicked = true;
       enabled.set(next);
       savePreference("notifications", next ? "on" : "off");
@@ -626,14 +698,17 @@ export function setupNotifications(options: {
         options.saveTargets();
       }
     },
+
     setPreview(next: boolean) {
       if (managed("notificationsPreview")) {
         return;
       }
+
       previewPicked = true;
       preview.set(next);
       savePreference("notificationsPreview", next ? "on" : "off");
     },
+
     notify,
     savedTargets,
     restore,

@@ -15,6 +15,7 @@ type Warning = {
 };
 
 type Entry = { version: string; expiration: string; messages?: Warning[] };
+
 export type SupportList = {
   timestamp?: string;
   enforcementStartDate?: string;
@@ -34,6 +35,7 @@ export type SiteVersion = {
 
 const decode = (value: string) =>
   Buffer.from(value.replaceAll("-", "+").replaceAll("_", "/"), "base64");
+
 function validEntry(e: Entry) {
   return (
     !!e &&
@@ -54,12 +56,14 @@ export async function verifiedList(
   ) {
     return;
   }
+
   try {
     const [header, payload, signature] = token.split(".");
     const fields = JSON.parse(decode(header).toString("utf8"));
     if (fields?.alg !== "RS256" || fields.crit || fields.b64 === false) {
       return;
     }
+
     const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
     const publicKey = await crypto.subtle.importKey(
       "spki",
@@ -68,6 +72,7 @@ export async function verifiedList(
       false,
       ["verify"],
     );
+
     if (
       !(await crypto.subtle.verify(
         algorithm.name,
@@ -78,7 +83,9 @@ export async function verifiedList(
     ) {
       return;
     }
+
     const data = JSON.parse(decode(payload).toString("utf8"));
+
     if (
       !Array.isArray(data.versions) ||
       !data.versions.length ||
@@ -89,10 +96,12 @@ export async function verifiedList(
 
     // The official signed feed uses {} for a workspace without exceptions.
     const exceptions = data.exceptions;
+
     if (exceptions != null) {
       if (typeof exceptions !== "object" || Array.isArray(exceptions)) {
         return;
       }
+
       if (!Object.keys(exceptions).length) {
         delete data.exceptions;
       } else if (
@@ -102,13 +111,16 @@ export async function verifiedList(
         return;
       }
     }
+
     const now = Date.now() / 1000;
+
     if (
       (data.exp !== undefined && (!Number.isFinite(data.exp) || data.exp <= now)) ||
       (data.nbf !== undefined && (!Number.isFinite(data.nbf) || data.nbf > now))
     ) {
       return;
     }
+
     return data as SupportList;
   } catch {
     return;
@@ -128,9 +140,11 @@ export function evaluateSupport(
   cached = false,
 ) {
   const current = parseSemver(site.version);
+
   if (!current) {
     return;
   }
+
   const exceptions = list.exceptions;
   const domain = new URL(base).hostname;
   const scoped =
@@ -140,6 +154,7 @@ export function evaluateSupport(
   const special = scoped
     ? exceptions.versions.filter((e) => {
         const prefix = /^sha-\s*([a-f\d]+)\s*$/i.exec(e.version)?.[1];
+
         return (
           e.version === site.version ||
           (!!site.hash && e.version === site.hash) ||
@@ -154,6 +169,7 @@ export function evaluateSupport(
   const entry = exception ?? latest(normal) ?? latest(special);
   const enforcement = Date.parse(list.enforcementStartDate ?? "");
   let expires = entry ? Date.parse(entry.expiration) : enforcement;
+
   if (!entry && !current.pre.length) {
     const stable = list.versions
       .filter((e) => {
@@ -162,6 +178,7 @@ export function evaluateSupport(
       })
       .sort((a, b) => compareSemver(b.version, a.version));
     const max = stable.length && parseSemver(stable[0].version);
+
     if (
       max &&
       ((current.major === max.major &&
@@ -172,12 +189,15 @@ export function evaluateSupport(
       return { expired: false, expires: undefined, days: undefined, messages: [] };
     }
   }
+
   if (expires <= now && enforcement > now) {
     expires = enforcement;
   }
+
   if (!Number.isFinite(expires)) {
     return;
   }
+
   const fromSpecial = !!entry && special.includes(entry);
   const messages = fromSpecial
     ? (entry.messages ?? exceptions?.messages ?? list.messages)
@@ -203,6 +223,7 @@ export function warningText(
   if (check.expires === undefined) {
     return;
   }
+
   const hours = Math.floor((check.expires - now) / 3600000);
   const msg = check.messages
     .filter(
@@ -216,6 +237,7 @@ export function warningText(
   if (!msg) {
     return;
   }
+
   const params: Record<string, string> = {
     instance_version: site.version,
     instance_ws_name: name,
@@ -223,14 +245,17 @@ export function warningText(
     remaining_days: String(check.days),
     ...msg.params,
   };
+
   const phrases = [msg.title, msg.subtitle, msg.description].flatMap((key) => {
     if (typeof key !== "string") {
       return [];
     }
+
     const text = list.i18n?.[lang]?.[key] ?? list.i18n?.en?.[key];
     if (typeof text !== "string") {
       return [];
     }
+
     return [
       text
         .replace(/\{\{\s*([a-z_]+)\s*\}\}/gi, (_, k) =>
@@ -239,9 +264,11 @@ export function warningText(
         .slice(0, 640),
     ];
   });
+
   if (!phrases.length) {
     return;
   }
+
   return {
     text: phrases.join(" · "),
     link: typeof msg.link === "string" && msg.link.startsWith("https://") ? msg.link : "",
@@ -250,16 +277,19 @@ export function warningText(
 
 const mute = signal<Record<string, number>>({});
 const writes = new Map<string, Promise<void>>();
+
 export class SupportPolicy {
   private seq = 0;
   private state = signal<{ list: SupportList; site: SiteVersion; cached: boolean } | null>(
     null,
   );
+
   readonly busy = signal(false);
   readonly cloudSite = signal<SiteVersion | null>(null);
   readonly cloudFailed = signal(false);
   private cloudRequest?: AbortController;
   private readonly key: string;
+
   constructor(private base: string) {
     this.key = "server-support:v1:" + base;
   }
@@ -270,42 +300,52 @@ export class SupportPolicy {
     if (this.busy() || this.cloudSite() !== site || !site.uniqueId) {
       return;
     }
+
     const controller = (this.cloudRequest = new AbortController());
     const params = new URLSearchParams({
       domain: new URL(this.base).hostname,
       uniqueId: site.uniqueId,
       source: "desktop",
     });
+
     const url = "https://releases.rocket.chat/v2/server/supportedVersions?" + params.toString();
     this.busy.set(true);
     this.cloudFailed.set(false);
+
     try {
       for (let attempt = 0; attempt < 3; attempt++) {
         if (attempt) {
           await new Promise<void>((done) => setTimeout(done, 2000));
         }
+
         if (controller.signal.aborted) {
           return;
         }
+
         try {
           const response = await fetch(url, {
             redirect: "error",
             credentials: "omit",
             signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
           });
+
           if (!response.ok) {
             if (response.status >= 500) {
               continue;
             }
+
             break;
           }
+
           const { signed } = (await response.json()) as { signed?: string };
           if (!(await verifiedList(signed))) {
             break;
           }
+
           if (!controller.signal.aborted) {
             await this.update({ ...site, signed });
           }
+
           return;
         } catch {
           if (controller.signal.aborted) {
@@ -313,6 +353,7 @@ export class SupportPolicy {
           }
         }
       }
+
       if (!controller.signal.aborted) {
         this.cloudFailed.set(true);
       }
@@ -331,10 +372,12 @@ export class SupportPolicy {
     this.cloudSite.set(null);
     const seq = ++this.seq;
     this.busy.set(true);
+
     try {
       await writes.get(this.key);
       const raw = await Storage.getItem(this.key).catch(() => null);
       let saved: { signed?: string; site?: SiteVersion } = {};
+
       if (raw) {
         try {
           saved = JSON.parse(raw) ?? {};
@@ -342,18 +385,23 @@ export class SupportPolicy {
           /* Unreadable cache is not evidence. */
         }
       }
+
       const [fresh, prior] = await Promise.all([
         verifiedList(site?.signed),
         verifiedList(saved.signed),
       ]);
+
       const muted = Number(await Storage.getItem(this.key + ":mute").catch(() => 0));
       if (seq !== this.seq) {
         return;
       }
+
       if (muted > Date.now() && muted <= Date.now() + 43200000) {
         mute.update((m) => ({ ...m, [this.base]: muted }));
       }
+
       const actual = site?.version ? site : saved.site;
+
       if (
         !fresh &&
         site?.version &&
@@ -362,6 +410,7 @@ export class SupportPolicy {
       ) {
         this.cloudSite.set({ version: site.version, hash: site.hash, uniqueId: site.uniqueId });
       }
+
       const list =
         prior &&
         (!fresh ||
@@ -372,12 +421,15 @@ export class SupportPolicy {
         this.state.set(null);
         return;
       }
+
       const identity = {
         version: actual.version,
         hash: typeof actual.hash === "string" ? actual.hash : undefined,
         uniqueId: typeof actual.uniqueId === "string" ? actual.uniqueId : undefined,
       };
+
       this.state.set({ list, site: identity, cached: list !== fresh });
+
       if (site && fresh && list === fresh) {
         const write = Storage.setItem(
           this.key,
@@ -401,6 +453,7 @@ export class SupportPolicy {
     if (!s) {
       return;
     }
+
     const check = evaluateSupport(s.list, s.site, this.base, now, s.cached);
     return check ? { ...check, ...s } : undefined;
   }
@@ -410,10 +463,12 @@ export class SupportPolicy {
     if (!r || this.busy() || mute()[this.base] > now || r.days === undefined) {
       return;
     }
+
     const warning = warningText(r.list, r, r.site, this.base, name, roles, lang, now);
     if (!warning && (r.messages.length || (!r.expired && r.days > 30))) {
       return;
     }
+
     return { days: r.days, expired: r.expired, ...warning };
   }
 

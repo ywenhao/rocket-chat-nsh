@@ -77,10 +77,13 @@ export function normalizeSiteOrigin(
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
       return null;
     }
+
     if (parsed.username || parsed.password) {
       return null;
     }
+
     const port = parsed.port ? Number(parsed.port) : parsed.protocol === "https:" ? 443 : 80;
+
     return {
       origin: parsed.origin.toLowerCase(),
       host: parsed.hostname.toLowerCase(),
@@ -107,7 +110,9 @@ function validTrustEntry(raw: unknown): raw is SiteTrustEntry {
   if (!raw || typeof raw !== "object") {
     return false;
   }
+
   const e = raw as Partial<SiteTrustEntry>;
+
   return (
     typeof e.id === "string" &&
     !!e.id &&
@@ -130,9 +135,11 @@ export function restoreEnterpriseNetwork(): Promise<void> {
   if (restorePromise) {
     return restorePromise;
   }
+
   restorePromise = (async () => {
     try {
       const rawTrust = await Storage.getItem(TRUST_KEY);
+
       if (rawTrust) {
         const parsed = JSON.parse(rawTrust) as unknown[];
         if (Array.isArray(parsed)) {
@@ -142,10 +149,13 @@ export function restoreEnterpriseNetwork(): Promise<void> {
     } catch {
       /* Optional enterprise trust store. */
     }
+
     try {
       const rawRevoked = await Storage.getItem(REVOKED_KEY);
+
       if (rawRevoked) {
         const parsed = JSON.parse(rawRevoked) as unknown[];
+
         if (Array.isArray(parsed)) {
           revokedFingerprints.set(
             parsed
@@ -161,14 +171,18 @@ export function restoreEnterpriseNetwork(): Promise<void> {
     } catch {
       /* Optional revocation list. */
     }
+
     try {
       const rawNet = await Storage.getItem(NETWORK_KEY);
+
       if (rawNet) {
         const parsed = JSON.parse(rawNet) as Record<string, { proxyUrl?: string }>;
+
         if (parsed && typeof parsed === "object") {
           for (const [scope, entry] of Object.entries(parsed)) {
             if (typeof entry?.proxyUrl === "string" && validProxyUrl(entry.proxyUrl)) {
               const existing = workspaceNetworkConfigs.get(scope);
+
               if (!existing?.proxy) {
                 workspaceNetworkConfigs.set(scope, {
                   ...existing,
@@ -177,6 +191,7 @@ export function restoreEnterpriseNetwork(): Promise<void> {
               }
             }
           }
+
           networkConfigRevision.update((n) => n + 1);
         }
       }
@@ -197,17 +212,20 @@ async function persistRevokedStore() {
 
 async function persistProxyUrls() {
   const safeMeta: Record<string, { proxyUrl: string }> = {};
+
   for (const [scope, cfg] of workspaceNetworkConfigs) {
     if (cfg.proxy?.url && validProxyUrl(cfg.proxy.url)) {
       safeMeta[scope] = { proxyUrl: cfg.proxy.url };
     }
   }
+
   await Storage.setItem(NETWORK_KEY, JSON.stringify(safeMeta));
 }
 
 export function validProxyUrl(raw: string) {
   try {
     const parsed = new URL(raw.trim());
+
     return (
       (parsed.protocol === "http:" || parsed.protocol === "https:") &&
       !!parsed.hostname &&
@@ -236,19 +254,25 @@ export async function trustSiteCertificate(
   mode: TrustMode = "pin",
 ) {
   const site = normalizeSiteOrigin(info.origin);
+
   if (!site) {
     throw new Error("Invalid site origin");
   }
+
   if (info.expired) {
     throw new Error("Cannot trust expired certificate");
   }
+
   if (info.notYetValid) {
     throw new Error("Cannot trust certificate not yet valid");
   }
+
   if (info.revoked) {
     throw new Error("Cannot trust revoked certificate");
   }
+
   const fp = formatFingerprint(info.fingerprint);
+
   if (normalizeFingerprint(fp).length !== 64) {
     throw new Error("Invalid certificate fingerprint");
   }
@@ -278,8 +302,10 @@ export async function trustSiteCertificate(
           normalizeFingerprint(item.fingerprint) === normalizeFingerprint(fp)
         ),
     );
+
     return [entry, ...filtered].slice(0, 128);
   });
+
   await persistTrustStore();
   networkConfigRevision.update((n) => n + 1);
   return entry;
@@ -288,19 +314,23 @@ export async function trustSiteCertificate(
 export async function removeTrustedCertificate(id: string) {
   const before = trustedCertificates().length;
   trustedCertificates.update((list) => list.filter((item) => item.id !== id));
+
   if (trustedCertificates().length !== before) {
     await persistTrustStore();
     networkConfigRevision.update((n) => n + 1);
     return true;
   }
+
   return false;
 }
 
 export async function markCertificateRevoked(fingerprint: string) {
   const fp = formatFingerprint(fingerprint);
+
   if (normalizeFingerprint(fp).length !== 64) {
     throw new Error("Invalid certificate fingerprint");
   }
+
   revokedFingerprints.update((list) =>
     list.includes(fp) ? list : [fp, ...list].slice(0, 256),
   );
@@ -308,6 +338,7 @@ export async function markCertificateRevoked(fingerprint: string) {
   trustedCertificates.update((list) =>
     list.filter((item) => normalizeFingerprint(item.fingerprint) !== normalizeFingerprint(fp)),
   );
+
   await Promise.all([persistRevokedStore(), persistTrustStore()]);
   networkConfigRevision.update((n) => n + 1);
 }
@@ -317,6 +348,7 @@ export async function clearRevokedCertificate(fingerprint: string) {
   revokedFingerprints.update((list) =>
     list.filter((fp) => normalizeFingerprint(fp) !== target),
   );
+
   await persistRevokedStore();
   networkConfigRevision.update((n) => n + 1);
 }
@@ -325,6 +357,7 @@ export function workspaceNetworkScope(base: string, workspaceKey?: string) {
   if (workspaceKey) {
     return workspaceKey;
   }
+
   return normalizeSiteOrigin(base)?.origin ?? base.trim().toLowerCase();
 }
 
@@ -334,13 +367,16 @@ export function getWorkspaceNetworkConfig(
 ): WorkspaceNetworkConfig {
   if (workspaceKey) {
     const primary = workspaceNetworkConfigs.get(workspaceKey);
+
     return {
       clientIdentity: primary?.clientIdentity,
       proxy: primary?.proxy,
     };
   }
+
   const origin = normalizeSiteOrigin(base)?.origin;
   const byOrigin = origin ? workspaceNetworkConfigs.get(origin) : undefined;
+
   return {
     clientIdentity: byOrigin?.clientIdentity,
     proxy: byOrigin?.proxy,
@@ -354,16 +390,19 @@ export async function setWorkspaceClientIdentity(
 ) {
   const scope = workspaceNetworkScope(base, workspaceKey);
   const current = workspaceNetworkConfigs.get(scope) ?? {};
+
   if (!identity) {
     delete current.clientIdentity;
   } else {
     current.clientIdentity = { ...identity };
   }
+
   if (!current.clientIdentity && !current.proxy) {
     workspaceNetworkConfigs.delete(scope);
   } else {
     workspaceNetworkConfigs.set(scope, current);
   }
+
   networkConfigRevision.update((n) => n + 1);
 }
 
@@ -374,23 +413,27 @@ export async function setWorkspaceProxy(
 ) {
   const scope = workspaceNetworkScope(base, workspaceKey);
   const current = workspaceNetworkConfigs.get(scope) ?? {};
+
   if (!proxy || !proxy.url.trim()) {
     delete current.proxy;
   } else {
     if (!validProxyUrl(proxy.url)) {
       throw new Error("Invalid proxy URL");
     }
+
     current.proxy = {
       url: proxy.url.trim(),
       username: proxy.username?.trim() || undefined,
       password: proxy.password || undefined,
     };
   }
+
   if (!current.clientIdentity && !current.proxy) {
     workspaceNetworkConfigs.delete(scope);
   } else {
     workspaceNetworkConfigs.set(scope, current);
   }
+
   await persistProxyUrls().catch(() => {});
   networkConfigRevision.update((n) => n + 1);
 }
@@ -399,10 +442,13 @@ export function clearWorkspaceNetworkConfig(base: string, workspaceKey?: string)
   if (workspaceKey) {
     workspaceNetworkConfigs.delete(workspaceKey);
   }
+
   const origin = normalizeSiteOrigin(base)?.origin;
+
   if (origin && !workspaceKey) {
     workspaceNetworkConfigs.delete(origin);
   }
+
   void persistProxyUrls().catch(() => {});
   networkConfigRevision.update((n) => n + 1);
 }
@@ -417,6 +463,7 @@ export function buildSiteTlsPayload(base: string, workspaceKey?: string) {
     .filter((e) => e.trustMode === "pin")
     .map((e) => e.fingerprint);
   const net = getWorkspaceNetworkConfig(base, workspaceKey);
+
   return {
     trustedPems,
     trustedFingerprints,
@@ -443,7 +490,9 @@ export function workspaceUsesNativeNetwork(base: string, workspaceKey?: string) 
   if (!isNativeHelperAvailable()) {
     return false;
   }
+
   const payload = buildSiteTlsPayload(base, workspaceKey);
+
   return (
     payload.trustedPems.length > 0 ||
     payload.trustedFingerprints.length > 0 ||
@@ -459,9 +508,11 @@ export async function inspectSiteCertificate(
   workspaceKey?: string,
 ): Promise<InspectedCertificate | null> {
   const site = normalizeSiteOrigin(base);
+
   if (!site) {
     throw new Error("Invalid site");
   }
+
   if (!site.origin.startsWith("https:")) {
     return null;
   }
@@ -474,9 +525,11 @@ export async function inspectSiteCertificate(
           url: site.origin + "/",
           tls: buildSiteTlsPayload(base, workspaceKey),
         },
+
         signal,
         15000,
       );
+
       return {
         ...result,
         origin: site.origin,
@@ -486,6 +539,7 @@ export async function inspectSiteCertificate(
       if (signal?.aborted) {
         throw error;
       }
+
       const msg = error instanceof Error ? error.message : "";
       if (msg.includes("PROXY_AUTH_REQUIRED")) {
         throw error;
@@ -498,13 +552,16 @@ export async function inspectSiteCertificate(
   }
 
   const fallback = await curlInspect(base, signal ?? new AbortController().signal);
+
   if (!fallback) {
     return null;
   }
+
   const fp = formatFingerprint(fallback.fingerprint);
   const revoked = revokedFingerprints().some(
     (r) => normalizeFingerprint(r) === normalizeFingerprint(fp),
   );
+
   return {
     ...fallback,
     origin: site.origin,
@@ -533,9 +590,11 @@ export async function nativeHttpFetch(
   },
 ) {
   const site = normalizeSiteOrigin(url);
+
   if (!site) {
     throw new Error("Invalid URL");
   }
+
   return nativeRequest<{
     status: number;
     headers: Record<string, string>;
@@ -554,6 +613,7 @@ export async function nativeHttpFetch(
       timeoutMs: options.timeoutMs ?? 15000,
       tls: buildSiteTlsPayload(site.origin, options.workspaceKey),
     },
+
     options.signal,
     (options.timeoutMs ?? 15000) + 2000,
   );
@@ -563,6 +623,7 @@ export async function nativeHttpFetch(
  * WebSocket-compatible wrapper backed by `rc-native` for workspaces with custom
  * site TLS trust, mTLS client certificates, or HTTP CONNECT proxy authentication.
  */
+
 export class NativeEnterpriseWebSocket {
   readyState = 0;
   onopen: (() => void) | null = null;
@@ -589,9 +650,11 @@ export class NativeEnterpriseWebSocket {
         this.finishClose(1006, "Native helper exited", false);
         return;
       }
+
       if (ev.id !== this.id) {
         return;
       }
+
       if (ev.event === "ws-message" && typeof ev.text === "string") {
         if (this.readyState === 1) {
           this.onmessage?.({ data: ev.text });
@@ -617,6 +680,7 @@ export class NativeEnterpriseWebSocket {
         headers,
         tls: buildSiteTlsPayload(base, workspaceKey),
       },
+
       this.openAbort.signal,
       18000,
     ).then(
@@ -625,25 +689,31 @@ export class NativeEnterpriseWebSocket {
           void nativeRequest("ws-close", { id: this.id }).catch(() => {});
           return;
         }
+
         this.readyState = 1;
         this.onopen?.();
         const buffered = this.earlyMessages.splice(0);
+
         for (const msg of buffered) {
           if (this.closed) {
             break;
           }
+
           this.onmessage?.({ data: msg });
         }
+
         if (this.earlyClose && !this.closed) {
           const { code, reason } = this.earlyClose;
           this.earlyClose = null;
           this.finishClose(code, reason, true);
         }
       },
+
       (err: unknown) => {
         if (this.closed) {
           return;
         }
+
         const message = err instanceof Error ? err.message : "WebSocket connection failed";
         this.onerror?.({ message });
         this.finishClose(1006, message, false);
@@ -655,10 +725,12 @@ export class NativeEnterpriseWebSocket {
     if (this.readyState !== 1 || this.closed) {
       return;
     }
+
     this.sendChain = this.sendChain.then(async () => {
       if (this.readyState !== 1 || this.closed) {
         return;
       }
+
       try {
         await nativeRequest("ws-send", { id: this.id, text });
       } catch {
@@ -671,6 +743,7 @@ export class NativeEnterpriseWebSocket {
     if (this.closed) {
       return;
     }
+
     this.closed = true;
     this.readyState = 3;
     this.openAbort.abort();
@@ -682,6 +755,7 @@ export class NativeEnterpriseWebSocket {
     if (this.closed) {
       return;
     }
+
     this.closed = true;
     this.readyState = 3;
     this.openAbort.abort();
@@ -689,6 +763,7 @@ export class NativeEnterpriseWebSocket {
     if (notifyNative) {
       void nativeRequest("ws-close", { id: this.id }).catch(() => {});
     }
+
     this.onclose?.({ code, reason });
   }
 }

@@ -20,9 +20,12 @@ export async function openWeb(url: string, auth = false) {
   if (!webLink(url)) {
     return { opened: false };
   }
+
   const choice = await readPreference(auth ? "authBrowser" : "browser");
+
   if (choice && Object.hasOwn(browserIds, choice) && process.dataDir) {
     const [linux, mac] = browserIds[choice as keyof typeof browserIds];
+
     try {
       if (process.platform === "linux") {
         const names =
@@ -37,6 +40,7 @@ export async function openWeb(url: string, auth = false) {
             ["launch", "/usr/share/applications/" + name, url],
             { timeoutMs: 4000 },
           );
+
           if (status.code === 0) {
             return { opened: true };
           }
@@ -45,6 +49,7 @@ export async function openWeb(url: string, auth = false) {
         const status = await process.run("/usr/bin/open", ["-b", mac, url], {
           timeoutMs: 4000,
         });
+
         if (status.code === 0) {
           return { opened: true };
         }
@@ -53,12 +58,14 @@ export async function openWeb(url: string, auth = false) {
       /* A missing browser is recoverable through the default handler. */
     }
   }
+
   return openUrl(url);
 }
 
 type Choice = { w: Workspace; url: string; scheme: string };
 export const externalPrompt = signal<Choice | null>(null);
 const trustKey = (key: string) => "linkChoices:v1:" + key;
+
 export async function externalChoices(w: Workspace) {
   try {
     const list = JSON.parse((await Storage.getItem(trustKey(w.key))) ?? "[]");
@@ -81,10 +88,13 @@ async function launch({ w, url }: Choice) {
   if (w.status() === "expired") {
     return;
   }
+
   const result = await openUrl(url).catch(() => ({ opened: false }));
+
   if (!result.opened) {
     w.error.set({ key: "error.openLink" });
   }
+
   return result.opened;
 }
 
@@ -94,13 +104,18 @@ export async function openMessageLink(w: Workspace, url: string) {
     if (!result.opened) {
       w.error.set({ key: "error.openLink" });
     }
+
     return;
   }
+
   const safe = appLink(url);
+
   if (!safe) {
     return;
   }
+
   const choice = { w, url: safe, scheme: safe.split(":")[0].toLowerCase() };
+
   if ((await externalChoices(w)).includes(choice.scheme)) {
     await launch(choice);
   } else {
@@ -111,19 +126,25 @@ export async function openMessageLink(w: Workspace, url: string) {
 export function ExternalPrompt(p: { target: Choice }) {
   const remember = signal(false);
   const busy = signal(false);
+
   function close() {
     externalPrompt.set(null);
   }
+
   useMountDismiss(close, 40);
+
   async function confirm() {
     if (busy()) {
       return;
     }
+
     busy.set(true);
     const target = p.target;
+
     try {
       if ((await launch(target)) && remember() && externalPrompt() === target) {
         const list = await externalChoices(target.w);
+
         if (externalPrompt() === target) {
           await Storage.setItem(
             trustKey(target.w.key),
@@ -139,6 +160,7 @@ export function ExternalPrompt(p: { target: Choice }) {
       }
     }
   }
+
   return (
     <Dialog
       animation="none"
@@ -168,6 +190,7 @@ export function ExternalPrompt(p: { target: Choice }) {
         primary={remember()}
         action={() => remember.set(!remember())}
       />
+
       <View style={row}>
         <Action id="external-cancel" label={t("message.cancel")} action={close} />
         <Action
@@ -184,18 +207,23 @@ export function ExternalPrompt(p: { target: Choice }) {
 
 export function BrowserSettings(p: { w: Workspace }) {
   const choices = signal<string[]>([]);
+
   void externalChoices(p.w).then((v) => choices.set(v));
+
   return (
     <View style={{ gap: 8 }}>
       <Each of={["browser", "authBrowser"] as const}>
         {(kind) => {
           const selected = signal("system");
+
           void readPreference(kind()).then((v) => selected.set(v || "system"));
+
           return (
             <View style={{ gap: 6 }}>
               <Text style={body()}>
                 {t(kind() === "browser" ? "links.browser" : "links.enterprise")}
               </Text>
+
               <View style={row}>
                 <Each
                   of={
@@ -230,7 +258,9 @@ export function BrowserSettings(p: { w: Workspace }) {
           );
         }}
       </Each>
+
       <Text style={note()}>{t("links.fallback")}</Text>
+
       <If when={choices().length}>
         <Text style={body()}>{choices().join(", ")}</Text>
         <Action

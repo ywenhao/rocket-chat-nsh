@@ -38,9 +38,11 @@ export function RoomAccess(p: {
     if (p.admin) {
       return p.w.accessAdmin("rooms");
     }
+
     const room = p.w.room();
     return !!room && room.id === rid && p.w.manageAccess(room);
   };
+
   const permittedDraft = () =>
     allowed() && permitted(draft(), options(), required()) && !same(original(), draft());
   const canSave = () =>
@@ -49,10 +51,12 @@ export function RoomAccess(p: {
     !!preview() &&
     !preview()?.next &&
     preview()?.editor !== "inconclusive";
+
   function load() {
     if (!allowed()) {
       return;
     }
+
     open.set(true);
     preview.set(null);
     options.set([]);
@@ -65,9 +69,12 @@ export function RoomAccess(p: {
         if (!state || state.abacAttributesRedacted || !assignment(state.abacAttributes ?? [])) {
           throw new RequestError(403, "error.forbidden");
         }
+
         const list = await api.choices(rid, signal);
+
         return { list, attrs: state.abacAttributes ?? [] };
       },
+
       ({ list, attrs }) => {
         options.set(list.attributes);
         required.set(list.requiredKeys);
@@ -81,12 +88,14 @@ export function RoomAccess(p: {
     if (preview() || task.busy()) {
       return;
     }
+
     const next = draft().filter((a) => a.key !== key);
     const old = draft().find((a) => a.key === key)?.values ?? [];
     const values = old.includes(v) ? old.filter((item) => item !== v) : [...old, v];
     if (values.length) {
       next.push({ key, values });
     }
+
     draft.set(next);
     saved.set(false);
   }
@@ -95,6 +104,7 @@ export function RoomAccess(p: {
     if (task.busy() || !permittedDraft()) {
       return;
     }
+
     const previous = preview();
     void task.run(
       (signal) => api.preview(rid, draft(), signal, previous?.next),
@@ -116,10 +126,12 @@ export function RoomAccess(p: {
     if (!canSave()) {
       return;
     }
+
     const next = draft();
     void task.run(
       async (signal) => {
         const joined = p.w.rooms().find((r) => r.id === rid);
+
         if (
           !allowed() ||
           !(await p.w.refreshRooms()) ||
@@ -130,6 +142,7 @@ export function RoomAccess(p: {
         ) {
           throw new RequestError(409, "error.staleSetup");
         }
+
         await api.assign(rid, next, signal);
         if (preview()?.editor === "nonCompliant" && joined) {
           p.w.removeMembership(rid);
@@ -137,18 +150,21 @@ export function RoomAccess(p: {
         // Re-read the subscription even if the panel was closed in flight.
         const ok = await p.w.refreshRooms();
         const current = p.w.rooms().find((r) => r.id === rid);
+
         if (joined && !ok) {
           // A superseded or failed fetch is not a revocation. Block writes until
           // a fresh subscription snapshot confirms whether to purge the draft.
           p.w.invalidateAccess(rid);
           throw new RequestError(0, "error.network");
         }
+
         if (
           current &&
           (current.abacAttributesRedacted || !same(next, current.abacAttributes ?? []))
         ) {
           throw new RequestError(409, "error.staleSetup");
         }
+
         if ((current || p.admin) && !signal.aborted && allowed()) {
           const result = await api.preview(rid, next, signal);
           if (result.editor === "inconclusive") {
@@ -156,6 +172,7 @@ export function RoomAccess(p: {
           }
         }
       },
+
       () => {
         saved.set(true);
         preview.set(null);
@@ -165,6 +182,7 @@ export function RoomAccess(p: {
       },
     );
   }
+
   return (
     <View style={{ gap: 7 }}>
       <Action
@@ -181,11 +199,14 @@ export function RoomAccess(p: {
           }
         }}
       />
+
       <If when={saved()}>
         <Text style={note()}>{t("admin.sent")}</Text>
       </If>
+
       <If when={open() && allowed()}>
         <Feedback task={task} />
+
         <If
           when={preview()}
           else={
@@ -196,6 +217,7 @@ export function RoomAccess(p: {
                     <Text style={body()}>
                       {option().key + (required().includes(option().key) ? " *" : "")}
                     </Text>
+
                     <View style={row}>
                       <Each of={option().values}>
                         {(v) => (
@@ -216,6 +238,7 @@ export function RoomAccess(p: {
                   </View>
                 )}
               </Each>
+
               <Text style={note()}>{t("access.rules")}</Text>
               <Action
                 id="access-review"
@@ -233,6 +256,7 @@ export function RoomAccess(p: {
               <If when={info().editor && info().editor !== "compliant"}>
                 <Text style={body()}>{t("access.self")}</Text>
               </If>
+
               <Each of={info().members}>
                 {(m) => (
                   <Text style={body()}>
@@ -240,6 +264,7 @@ export function RoomAccess(p: {
                   </Text>
                 )}
               </Each>
+
               <If when={info().next}>
                 <Action
                   id="access-more"
@@ -248,12 +273,14 @@ export function RoomAccess(p: {
                   action={review}
                 />
               </If>
+
               <View style={row}>
                 <Action
                   label={t("login.back")}
                   disabled={task.busy()}
                   action={() => preview.set(null)}
                 />
+
                 <Action
                   id="access-apply"
                   label={t("admin.save")}
@@ -281,6 +308,7 @@ export function AccessAdmin(p: { w: Workspace }) {
   const key = signal("");
   const values = signal("");
   const confirm = signal<"remove" | "save" | null>(null);
+
   function clear() {
     editing.set(undefined);
     key.set("");
@@ -292,13 +320,16 @@ export function AccessAdmin(p: { w: Workspace }) {
     if (!p.w.accessAdmin("definitions")) {
       return;
     }
+
     clear();
     scope.set(null);
     rooms.set([]);
+
     if (!append) {
       list.set([]);
       total.set(0);
     }
+
     void task.run(
       (signal) => api.definitions(list().length, signal),
       (r) => {
@@ -312,12 +343,15 @@ export function AccessAdmin(p: { w: Workspace }) {
     if (!p.w.accessAdmin("rooms")) {
       return;
     }
+
     scope.set(name);
     clear();
+
     if (!append) {
       rooms.set([]);
       total.set(0);
     }
+
     void task.run(
       (signal) => api.rooms(name, rooms().length, signal),
       (r) => {
@@ -326,17 +360,20 @@ export function AccessAdmin(p: { w: Workspace }) {
       },
     );
   }
+
   const draft = () => ({
     key: key().trim(),
     values: values()
       .split(/[,，]/)
       .map((v) => v.trim()),
   });
+
   function save() {
     const mode = confirm();
     if (!mode || task.busy() || !p.w.accessAdmin("definitions") || !validAttribute(draft())) {
       return;
     }
+
     void task.run(
       (signal) => api.save(draft(), editing(), mode === "remove", signal),
       () => {
@@ -345,11 +382,13 @@ export function AccessAdmin(p: { w: Workspace }) {
       },
     );
   }
+
   if (p.w.accessAdmin("definitions")) {
     load();
   } else {
     assignments("");
   }
+
   return (
     <View style={{ gap: 8 }}>
       <View style={row}>
@@ -361,6 +400,7 @@ export function AccessAdmin(p: { w: Workspace }) {
             action={() => load()}
           />
         </If>
+
         <If when={p.w.accessAdmin("rooms")}>
           <Action
             label={t("access.rooms")}
@@ -371,7 +411,9 @@ export function AccessAdmin(p: { w: Workspace }) {
           />
         </If>
       </View>
+
       <Feedback task={task} />
+
       <If when={scope() === null && p.w.accessAdmin("definitions")}>
         <View style={card()}>
           <View style={row}>
@@ -381,6 +423,7 @@ export function AccessAdmin(p: { w: Workspace }) {
               value={key}
               disabled={!!confirm()}
             />
+
             <Field
               id="attribute-values"
               label={t("access.values")}
@@ -388,6 +431,7 @@ export function AccessAdmin(p: { w: Workspace }) {
               disabled={!!confirm()}
             />
           </View>
+
           <View style={row}>
             <If
               when={confirm()}
@@ -400,6 +444,7 @@ export function AccessAdmin(p: { w: Workspace }) {
                     action={() => confirm.set("save")}
                     disabled={task.busy() || !validAttribute(draft())}
                   />
+
                   <If when={editing()}>
                     <Action
                       id="attribute-delete"
@@ -418,6 +463,7 @@ export function AccessAdmin(p: { w: Workspace }) {
               <Text style={note()}>
                 {t(confirm() === "remove" ? "access.removeConfirm" : "admin.reviewSettings")}
               </Text>
+
               <Action
                 primary
                 id="attribute-confirm"
@@ -426,13 +472,16 @@ export function AccessAdmin(p: { w: Workspace }) {
                 disabled={task.busy()}
               />
             </If>
+
             <Action label={t("message.cancel")} action={clear} disabled={task.busy()} />
           </View>
         </View>
+
         <Each of={list()} key={(a) => a._id}>
           {(a) => (
             <View style={card()}>
               <Text style={body()}>{a().key + " · " + a().values.join(", ")}</Text>
+
               <View style={row}>
                 <Action
                   id={"attribute-edit-" + a()._id}
@@ -445,6 +494,7 @@ export function AccessAdmin(p: { w: Workspace }) {
                     values.set(a().values.join(","));
                   }}
                 />
+
                 <If when={p.w.accessAdmin("rooms")}>
                   <Action
                     id={"attribute-scope-" + a()._id}
@@ -457,16 +507,20 @@ export function AccessAdmin(p: { w: Workspace }) {
             </View>
           )}
         </Each>
+
         <If when={total() > list().length}>
           <Action label={t("room.loadMore")} disabled={task.busy()} action={() => load(true)} />
         </If>
       </If>
+
       <If when={scope() !== null && p.w.accessAdmin("rooms")}>
         <Text style={note()}>{(scope() || t("access.rooms")) + " · " + total()}</Text>
+
         <Each of={rooms()} key={(r) => r._id}>
           {(room) => (
             <View style={card()}>
               <Text style={body()}>{room().fname || room().name || room()._id}</Text>
+
               <If
                 when={!room().abacAttributesRedacted}
                 else={<Text style={note()}>{t("error.forbidden")}</Text>}
@@ -476,6 +530,7 @@ export function AccessAdmin(p: { w: Workspace }) {
                     <Text style={note()}>{item().key + " · " + item().values.join(", ")}</Text>
                   )}
                 </Each>
+
                 <RoomAccess
                   w={p.w}
                   room={room()}
@@ -486,6 +541,7 @@ export function AccessAdmin(p: { w: Workspace }) {
             </View>
           )}
         </Each>
+
         <If when={total() > rooms().length}>
           <Action
             label={t("room.loadMore")}

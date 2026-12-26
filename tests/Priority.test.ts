@@ -31,6 +31,7 @@ test("trusted login origin and path, challenge payloads and private callback dia
   const raw =
     "rocketchat://auth?type=saml&host=host.example:8800/team&credentialToken=single%2Fvalue";
   expect(parseAuthReturn(raw, base, "saml")).toEqual({ kind: "saml", token: "single/value" });
+
   for (const url of [
     raw + "&token=extra",
     raw + "&host=host.example",
@@ -42,23 +43,29 @@ test("trusted login origin and path, challenge payloads and private callback dia
   ]) {
     expect(parseAuthReturn(url, base)).toBe(undefined);
   }
+
   expect(parseAuthReturn(raw, base, "google")).toBe(undefined);
   expect(sanitizeLogText(raw)).not.toContain("single");
+
   expect(passwordPayload("user", "test", undefined, "ldap")).toEqual({
     ldap: true,
     username: "user",
     ldapPass: "test",
     ldapOptions: {},
   });
+
   expect(passwordPayload("user", "test", "123", "crowd")).toEqual({
     totp: { code: "123", login: { crowd: true, username: "user", crowdPassword: "test" } },
   });
+
   expect(loginPayload({ kind: "saml", token: "ticket" }, "123")).toEqual({
     totp: { code: "123", login: { saml: true, credentialToken: "ticket" } },
   });
+
   expect(loginPage(base, { name: "saml", label: "Login", provider: "tenant" }).url).toContain(
     "/team/_saml/authorize/tenant/",
   );
+
   expect(loginPage(base).url).toBe(base + "/login?loginClient=desktop");
 });
 
@@ -75,6 +82,7 @@ test("untrusted schemes and encoded line breaks are never forwarded, locations u
   ]) {
     expect(appLink(raw)).toBe(undefined);
   }
+
   for (const raw of [
     "mailto:contact@example.org",
     "geo:35.6,98",
@@ -83,10 +91,13 @@ test("untrusted schemes and encoded line breaks are never forwarded, locations u
   ]) {
     expect(appLink(raw)).toBe(raw);
   }
+
   expect(coordinates("30.125", "-123.4")).toEqual([-123.4, 30.125]);
+
   for (const lat of ["", "nan", "-91", "1e8", "90.1"]) {
     expect(coordinates(lat, "42")).toBe(null);
   }
+
   expect(coordinates("15", "181")).toBe(null);
   const display = locationText({ type: "Point", coordinates: [-123.4, 30.125] });
   expect(JSON.stringify(displayMessage(display))).toContain('"url":"geo:30.125,-123.4"');
@@ -116,10 +127,12 @@ test("media activity holds each recording independently and drops all timers whe
     ["one", "user-uploading"],
     ["one"],
   ]);
+
   expect(validDevice("microphone", "-bad")).toBe(false);
   expect(validDevice("microphone", "source.monitor")).toBe(false);
   expect(validDevice("camera", "../../video0")).toBe(false);
   expect(captureOptions("audio", defaults, "x.wav")).not.toContain("v4l2");
+
   expect(captureOptions("video", { ...defaults, camera: "video2" }, "x.webm")).toContain(
     "/dev/video2",
   );
@@ -137,25 +150,30 @@ test("desktop lock and suspend overlap, preserve manual status and release delay
         canSetStatus: () => true,
         changeStatus: async (change) => {
           calls.push(change.status);
+
           if (calls.length === 1) {
             await new Promise<void>((r) => {
               finish = r;
             });
           }
+
           presence = change.status;
           return true;
         },
       },
     ],
+
     5,
     () => 500,
   );
+
   expect(
     systemState(
       "/ScreenSaver: org.freedesktop.ScreenSaver.ActiveChanged (true,)",
       "ActiveChanged",
     ),
   ).toBe(true);
+
   expect(
     systemState("org.freedesktop.login1.Manager.PrepareForSleep (false,)", "PrepareForSleep"),
   ).toBe(false);
@@ -193,6 +211,7 @@ test("multipart uploads emit byte-based progress but never claim server confirma
     ETag: 'W/"weak"',
     "Last-Modified": "Mon, 21 Dec 2026 10:00:00 GMT",
   });
+
   expect(fileValidator(headers)).toBe(headers.get("last-modified"));
   headers.set("etag", '"strong"');
   expect(fileValidator(headers)).toBe('"strong"');
@@ -200,6 +219,7 @@ test("multipart uploads emit byte-based progress but never claim server confirma
 
 test("room visibility only follows confirmed subscriptions and the wizard rejects stale select values", () => {
   const status = ["PENDING", "REQUESTED", "DENIED", "REJECTED", "BANNED", "INVITED", "JOINED"];
+
   expect(
     roomIndex(
       status.map((_id) => ({ _id, t: "c", name: _id })),
@@ -210,9 +230,11 @@ test("room visibility only follows confirmed subscriptions and the wizard reject
     { _id: "Site_Name", value: "Site" },
     { _id: "Size", value: "1", values: [{ key: "1" }, { key: "2" }] },
   ];
+
   expect(setupData(fields, { Site_Name: " Site ", Size: "2" })).toEqual([
     { _id: "Size", value: "2" },
   ]);
+
   expect(setupData(fields, { Site_Name: " Site ", Size: "3" })).toBe(undefined);
 });
 
@@ -234,25 +256,32 @@ test("access definitions protect in-use values and preview validates room attrib
     if (method || data) {
       writes.push([url, data, method]);
     }
+
     if (url.endsWith("is-in-use")) {
       return { inUse: true } as T;
     }
+
     if (url.startsWith("abac/attributes.list")) {
       return { attributes: attrs, requiredKeys: ["region"] } as T;
     }
+
     if (url === "abac/rooms.evaluateMembership") {
       return { count: 1, checked: 1, members: [{ _id: "user", verdict: "nonCompliant" }] } as T;
     }
+
     return definition as T;
   };
+
   const api = new AccessApi(fake);
   const signal = new AbortController().signal;
+
   for (const remove of [true, false]) {
     const e = await api
       .save({ key: "region", values: ["west"] }, definition, remove, signal)
       .then(() => null, reason);
     expect(e?.key).toBe("error.attributeUsed");
   }
+
   expect(writes).toEqual([]);
   expect((await api.preview("a/b", attrs, signal)).members[0].verdict).toBe("nonCompliant");
   await api.assign("a/b", attrs, signal);
@@ -262,6 +291,7 @@ test("access definitions protect in-use values and preview validates room attrib
       { rid: "a/b", attributes: { region: ["east", "west"] } },
       undefined,
     ],
+
     ["abac/rooms/a%2Fb/attributes", { attributes: { region: ["east", "west"] } }, undefined],
   ]);
 });
@@ -276,19 +306,23 @@ test("deployment addresses retain package priority without importing credentials
         "https://bad:pass@host.test",
         "javascript:invalid",
       ],
+
       [personal, { url: "https://company.example/two", title: "Team" }],
     ],
   );
+
   expect(list).toEqual([
     { ...personal, title: "Company", policy: "installed" },
     { url: "https://company.example/two", title: "Team", policy: "managed" },
     { ...personal, url: "http://intranet" },
   ]);
+
   expect(combineWorkspaceAddresses([], ["ignored", null])).toEqual([]);
 });
 
 test("error reporting is opt-in and includes only counts, platform and version", () => {
   expect(reportEndpoint()).toBe(undefined);
+
   for (const url of [
     "https://x.example/?secret=value",
     "http://x.example",
@@ -297,14 +331,17 @@ test("error reporting is opt-in and includes only counts, platform and version",
   ]) {
     expect(reportEndpoint({ errorReportUrl: url })).toBe(undefined);
   }
+
   expect(reportEndpoint({ errorReportUrl: "https://x.example/errors" })).toBe(
     "https://x.example/errors",
   );
+
   const handlers = new Map<string, () => void>();
   const stop = listenForErrors({
     addEventListener: (name, fn) => handlers.set(name, fn),
     removeEventListener: (name) => handlers.delete(name),
   });
+
   const before = errorSummary().counts.app ?? 0;
   handlers.get("error")?.();
   handlers.get("unhandledrejection")?.();
@@ -312,6 +349,7 @@ test("error reporting is opt-in and includes only counts, platform and version",
   expect(errorSummary().counts.app).toBe(before + 3);
   expect(JSON.stringify(errorSummary())).not.toContain("private");
   expect(JSON.stringify(errorSummary())).not.toContain("internal");
+
   expect(
     sanitizeLogText(
       JSON.stringify({
@@ -345,6 +383,7 @@ test("certificate diagnostics use only the verified leaf, with normalized dates 
       "-----END CERTIFICATE-----",
     ].join("\r\n"),
   );
+
   expect(info).toEqual({
     host: "chat.example.org:8443",
     subject: "CN = example.org",
@@ -354,9 +393,11 @@ test("certificate diagnostics use only the verified leaf, with normalized dates 
     fingerprint:
       "BA:78:16:BF:8F:01:CF:EA:41:41:40:DE:5D:AE:22:23:B0:03:61:A3:96:17:7A:9C:B4:10:FF:61:F2:00:15:AD",
   });
+
   expect(await certificate("http://chat.example.org", new AbortController().signal)).toBe(
     undefined,
   );
+
   for (const value of [
     "Subject:spoof",
     "-----BEGIN CERTIFICATE-----?-----BEGIN CERTIFICATE-----YQ==-----END CERTIFICATE-----",

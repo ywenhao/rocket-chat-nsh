@@ -42,38 +42,48 @@ function createMockTransport(
   const transport: NativeTransport = {
     async request<T>(cmd: string, params: Record<string, unknown> = {}, signal?: AbortSignal) {
       calls.push({ cmd, params });
+
       return (await handler(cmd, params, signal)) as T;
     },
+
     onEvent(fn) {
       listeners.add(fn);
+
       return () => listeners.delete(fn);
     },
+
     close() {
       listeners.clear();
     },
   };
+
   const emit = (ev: NativeEvent) => {
     for (const fn of listeners) {
       fn(ev);
     }
   };
+
   return { transport, calls, emit };
 }
 
 test("LINK-07 & LINK-08: per-site TLS trust, expiry/revocation blocking, host filtering and removal", async () => {
   resetEnterpriseNetworkForTests();
+
   try {
     let activeFp = FP_A;
     const { transport } = createMockTransport(async (cmd, params) => {
       if (cmd !== "tls-inspect") {
         throw new Error("unexpected " + cmd);
       }
+
       const tls = params.tls as {
         trustedFingerprints: string[];
         revokedFingerprints: string[];
       };
+
       const revoked = tls.revokedFingerprints.includes(formatFingerprint(activeFp));
       const pinned = tls.trustedFingerprints.includes(formatFingerprint(activeFp));
+
       return {
         host: "corp-a.internal",
         port: 443,
@@ -91,6 +101,7 @@ test("LINK-07 & LINK-08: per-site TLS trust, expiry/revocation blocking, host fi
         error: revoked ? "Certificate revoked" : pinned ? undefined : "Unknown CA",
       };
     });
+
     setNativeBridgeTransport(transport);
 
     // 1. Untrusted self-signed cert returns details with verified=false.
@@ -105,12 +116,14 @@ test("LINK-07 & LINK-08: per-site TLS trust, expiry/revocation blocking, host fi
       ...first!,
       expired: true,
     };
+
     let threwExpired = false;
     try {
       await trustSiteCertificate(expiredCert, "pin");
     } catch {
       threwExpired = true;
     }
+
     expect(threwExpired).toBe(true);
 
     // 3. Trusting for corp-a.internal scopes trust ONLY to corp-a.internal.
@@ -152,6 +165,7 @@ test("LINK-07 & LINK-08: per-site TLS trust, expiry/revocation blocking, host fi
 
 test("LINK-09: client cert and proxy auth stay strictly isolated across workspaces and abort on cancel", async () => {
   resetEnterpriseNetworkForTests();
+
   try {
     const scopeA = "https://alpha.corp|user-1";
     const scopeB = "https://beta.corp|user-2";
@@ -163,8 +177,10 @@ test("LINK-09: client cert and proxy auth stay strictly isolated across workspac
         p12Base64: "AQID",
         p12Passphrase: "secret",
       },
+
       scopeA,
     );
+
     await setWorkspaceProxy(
       "https://alpha.corp",
       {
@@ -172,6 +188,7 @@ test("LINK-09: client cert and proxy auth stay strictly isolated across workspac
         username: "proxy-alice",
         password: "pw",
       },
+
       scopeA,
     );
 
@@ -199,17 +216,21 @@ test("LINK-09: client cert and proxy auth stay strictly isolated across workspac
             () => resolve({ status: 200, headers: {}, body: "ok", bodyBase64: false }),
             2000,
           );
+
           signal?.addEventListener("abort", () => {
             clearTimeout(timer);
             reject(new Error("Cancelled"));
           });
         });
       }
+
       if (cmd === "ws-open") {
         return { opened: true };
       }
+
       return { ok: true };
     });
+
     setNativeBridgeTransport(transport);
 
     const abortController = new AbortController();
@@ -217,6 +238,7 @@ test("LINK-09: client cert and proxy auth stay strictly isolated across workspac
       signal: abortController.signal,
       workspaceKey: scopeA,
     });
+
     abortController.abort();
 
     let aborted = false;
@@ -225,6 +247,7 @@ test("LINK-09: client cert and proxy auth stay strictly isolated across workspac
     } catch {
       aborted = true;
     }
+
     expect(aborted).toBe(true);
 
     // Verify enterprise WebSocket bridge forwards scoped TLS payload and cleans up on close.
@@ -234,6 +257,7 @@ test("LINK-09: client cert and proxy auth stay strictly isolated across workspac
       "https://alpha.corp",
       scopeA,
     );
+
     await new Promise((r) => setTimeout(r, 10));
     ws.onmessage = (ev) => received.push(ev.data);
     const openCall = calls.find((c) => c.cmd === "ws-open");

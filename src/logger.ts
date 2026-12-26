@@ -4,6 +4,7 @@ import { platform } from "os";
 import { cleanup, signal, Storage } from "nsh";
 
 export type LogLevel = "info" | "warn" | "error";
+
 export type LogCategory = "app" | "network" | "ddp" | "files" | "e2e" | "deeplink";
 
 export interface LogEntry {
@@ -27,39 +28,48 @@ const sensitivePatterns: [RegExp, string][] = [
     /([?&](?:X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token|X-Goog-Signature|sig|signature|secret|access_token|refresh_token|auth|ticket|key|otp|totp)=)[^&\s#]*/gi,
     "$1[REDACTED]",
   ],
+
   [
     /(\b(?:passphrase|password|ldapPass|crowdPassword|credentialSecret|secret|authToken|resumeToken|credentialToken|loginCode|loginToken|saml_idp_credentialToken|access_token|refresh_token|private_key|privateKey|suggestedE2EKey|apiKey)\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&]+)/gi,
     "$1[REDACTED]",
   ],
+
   [
     /(\bauthorization\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:(?:Bearer|Basic|Digest)\s+)?[^\s,;'"&]+)/gi,
     "$1[REDACTED]",
   ],
+
   [/(\b(?:cookie|set-cookie)\s*[:=]\s*)[^\r\n]+/gi, "$1[REDACTED]"],
   [
     /(\b(?:x-auth-token|rc_token|x-2fa-code)\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;'"&]+)/gi,
     "$1[REDACTED]",
   ],
+
   [
     /("(?:authToken|token|password|ldapPass|crowdPassword|credentialSecret|newPassword|currentPassword|private_key|privateKey|passphrase|secret|code|totp|credentialToken|loginCode|loginToken|saml_idp_credentialToken|resume|E2EKey|E2ESuggestedKey|e2eKey|suggestedE2EKey|X-Amz-Security-Token)"\s*:\s*")((?:\\.|[^"\\])*)(")/gi,
     "$1[REDACTED]$3",
   ],
+
   [
     /([?&](?:token|authToken|rc_token|resumeToken|credentialToken|loginCode|loginToken|saml_idp_credentialToken|password|code|pass)=)([^&\s#]+)/gi,
     "$1[REDACTED]",
   ],
+
   [
     /("(?:x-auth-token|x-2fa-code|authorization|cookie|set-cookie|access_token|refresh_token|apiKey|resumeToken|k|d|p|q|dp|dq|qi)"\s*:\s*")((?:\\.|[^"\\])*)(")/gi,
     "$1[REDACTED]$3",
   ],
+
   [/((?:https?|wss?):\/\/)([^/\s]+)@/gi, "$1[REDACTED]@"],
 ];
 
 export function sanitizeLogText(text: string): string {
   let clean = text;
+
   for (const [pattern, replacement] of sensitivePatterns) {
     clean = clean.replace(pattern, replacement);
   }
+
   return clean.slice(0, 1200);
 }
 
@@ -74,6 +84,7 @@ export function logEvent(
   queueLogWrite();
   const current = entries();
   const last = current[current.length - 1];
+
   if (
     last &&
     last.level === level &&
@@ -86,6 +97,7 @@ export function logEvent(
     entries.set(updated);
     return;
   }
+
   const next: LogEntry = {
     id: nextId++,
     time: Date.now(),
@@ -95,6 +107,7 @@ export function logEvent(
     message: cleanMessage,
     count: 1,
   };
+
   const list =
     current.length >= maxEntries
       ? current.slice(current.length - maxEntries + 1)
@@ -128,15 +141,19 @@ export function filterLogs(
     if (filter.workspace && item.workspace !== filter.workspace) {
       return false;
     }
+
     if (filter.level && filter.level !== "all" && item.level !== filter.level) {
       return false;
     }
+
     if (filter.category && filter.category !== "all" && item.category !== filter.category) {
       return false;
     }
+
     if (!q) {
       return true;
     }
+
     return (
       item.message.toLowerCase().includes(q) ||
       item.category.toLowerCase().includes(q) ||
@@ -163,21 +180,27 @@ let hydrated = false;
 let logGeneration = 0;
 let timer: number | undefined;
 let saved: Promise<void> = Promise.resolve();
+
 export function parseLogHistory(raw: string | null, now = Date.now()): LogEntry[] {
   if (!raw) {
     return [];
   }
+
   try {
     const data: unknown = JSON.parse(raw);
     if (!Array.isArray(data)) {
       return [];
     }
+
     const rows: LogEntry[] = [];
+
     for (const line of data.slice(-maxEntries)) {
       if (!line || typeof line !== "object") {
         continue;
       }
+
       const item = line as LogEntry;
+
       if (
         !["error", "warn", "info"].includes(item.level) ||
         !["app", "network", "ddp", "files", "e2e", "deeplink"].includes(item.category) ||
@@ -188,6 +211,7 @@ export function parseLogHistory(raw: string | null, now = Date.now()): LogEntry[
       ) {
         continue;
       }
+
       rows.push({
         id: nextId++,
         time: item.time,
@@ -199,6 +223,7 @@ export function parseLogHistory(raw: string | null, now = Date.now()): LogEntry[
         count: Number.isSafeInteger(item.count) && item.count > 0 ? item.count : 1,
       });
     }
+
     return rows;
   } catch {
     return [];
@@ -209,22 +234,27 @@ function queueLogWrite() {
   if (!capturing || !hydrated || timer !== undefined) {
     return;
   }
+
   timer = setTimeout(() => void flushLogHistory(), 1500);
 }
 
 export function flushLogHistory() {
   clearTimeout(timer);
   timer = undefined;
+
   if (!capturing || !hydrated) {
     return saved;
   }
+
   const now = Date.now();
   const recent = entries().filter((item) => now - item.time <= maxAge);
   let payload = JSON.stringify(recent);
+
   while (Buffer.byteLength(payload) > 96 * 1024 && recent.length) {
     recent.splice(0, Math.max(1, Math.floor(recent.length / 8)));
     payload = JSON.stringify(recent);
   }
+
   saved = saved
     .then(() =>
       recent.length
@@ -246,10 +276,12 @@ export function listenForErrors(host: ErrorEvents) {
   if (!host.addEventListener || !host.removeEventListener) {
     return () => {};
   }
+
   const error = () => logEvent("error", "app", "Unhandled application error");
   const rejection = () => logEvent("error", "app", "Unhandled promise rejection");
   host.addEventListener("error", error);
   host.addEventListener("unhandledrejection", rejection);
+
   return () => {
     host.removeEventListener?.("error", error);
     host.removeEventListener?.("unhandledrejection", rejection);
@@ -258,11 +290,14 @@ export function listenForErrors(host: ErrorEvents) {
 
 export function reportEndpoint(raw: unknown = policy) {
   const target = (raw as { errorReportUrl?: unknown } | null)?.errorReportUrl;
+
   if (typeof target !== "string") {
     return;
   }
+
   try {
     const url = new URL(target);
+
     if (
       url.protocol === "https:" &&
       !url.username &&
@@ -275,16 +310,19 @@ export function reportEndpoint(raw: unknown = policy) {
   } catch {
     /* An invalid reporting policy disables outbound reports. */
   }
+
   return;
 }
 
 export function errorSummary() {
   const counts: Partial<Record<LogCategory, number>> = {};
+
   for (const row of entries()) {
     if (row.level === "error") {
       counts[row.category] = Math.min((counts[row.category] ?? 0) + row.count, 1000000);
     }
   }
+
   return { version: config.version, platform: platform(), counts };
 }
 
@@ -293,9 +331,11 @@ export async function sendErrorSummary(
   signal: AbortSignal,
 ) {
   const url = reportEndpoint();
+
   if (!url) {
     throw new Error();
   }
+
   const result = await fetch(url, {
     method: "POST",
     redirect: "error",
@@ -304,7 +344,9 @@ export async function sendErrorSummary(
     signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
     body: JSON.stringify(summary),
   });
+
   await result.body?.cancel().catch(() => {});
+
   if (!result.ok) {
     throw new Error();
   }
@@ -320,6 +362,7 @@ export function setupLogHistory() {
       if (!capturing || generation !== logGeneration) {
         return;
       }
+
       hydrated = true;
       const history = parseLogHistory(raw);
       entries.update((list) => [...history, ...list].slice(-maxEntries));
@@ -331,6 +374,7 @@ export function setupLogHistory() {
       if (!capturing || generation !== logGeneration) {
         return;
       }
+
       hydrated = true;
       if (entries().length) {
         queueLogWrite();
@@ -344,6 +388,7 @@ export function setupLogHistory() {
       clearTimeout(timer);
       timer = undefined;
     }
+
     capturing = false;
     hydrated = false;
   });

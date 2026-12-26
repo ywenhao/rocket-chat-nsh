@@ -17,6 +17,7 @@ export async function runPrivate(
   if (signal?.aborted) {
     throw new Error("Cancelled");
   }
+
   const child = process.spawn(command, args, { stdin: "pipe", timeoutMs });
   let retry: number | undefined;
   const abort = () => {
@@ -24,9 +25,11 @@ export async function runPrivate(
     retry = undefined;
     child.kill();
   };
+
   signal?.addEventListener("abort", abort);
   let output = "";
   let tooLarge = false;
+
   try {
     const result = await new Promise<{ code?: number | null; errorCode?: string | null }>(
       (resolve, reject) => {
@@ -34,6 +37,7 @@ export async function runPrivate(
           if (tooLarge) {
             return;
           }
+
           if (output.length + chunk.length > 4 * 1024 * 1024) {
             tooLarge = true;
             clearTimeout(retry);
@@ -41,6 +45,7 @@ export async function runPrivate(
             child.kill();
             return;
           }
+
           output += chunk;
         });
         // NSH limits queued stdin to 1 MiB. The offline SQL stream is ASCII
@@ -51,10 +56,12 @@ export async function runPrivate(
           retry = undefined;
           resolve(result);
         });
+
         const write = () => {
           if (tooLarge || signal?.aborted) {
             return;
           }
+
           try {
             if (command === "/usr/bin/sqlite3") {
               while (offset < input.length) {
@@ -65,31 +72,39 @@ export async function runPrivate(
             } else {
               child.write(input);
             }
+
             child.end();
           } catch (e) {
             const code = (e as { code?: string }).code;
+
             if (command === "/usr/bin/sqlite3" && code === "ERR_NSH_QUOTA_EXCEEDED") {
               retry = setTimeout(write, 8);
               return;
             }
+
             if (code === "EPIPE") {
               return;
             }
+
             clearTimeout(retry);
             retry = undefined;
             child.kill();
             reject(new Error("Cannot write input"));
           }
         };
+
         write();
       },
     );
+
     if (tooLarge || signal?.aborted) {
       throw new Error("Cancelled");
     }
+
     if (result.errorCode) {
       throw Object.assign(new Error("Native command stopped"), { code: result.errorCode });
     }
+
     return { code: result.code, output };
   } finally {
     clearTimeout(retry);
@@ -102,6 +117,7 @@ export async function runPrivate(
 export const hasSecretService = () =>
   process.platform === "linux" && !!process.dataDir && !!process.env.DBUS_SESSION_BUS_ADDRESS;
 export type SecretKind = "session" | "exchange";
+
 async function attributes(kind: SecretKind, key: string) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
   return [
@@ -119,6 +135,7 @@ export const vault = {
     if (!hasSecretService()) {
       throw new Error("System keyring unavailable");
     }
+
     const result = await process.run(
       "/usr/bin/secret-tool",
       ["lookup", ...(await attributes(kind, key))],
@@ -126,38 +143,48 @@ export const vault = {
         timeoutMs: 15000,
       },
     );
+
     if (result.code !== 0 || !result.stdout) {
       throw new Error("Cannot unlock system keyring");
     }
+
     return result.stdout.replace(/\n$/, "");
   },
+
   async write(kind: SecretKind, key: string, value: string) {
     if (!hasSecretService()) {
       throw new Error("System keyring unavailable");
     }
+
     const result = await runPrivate(
       "/usr/bin/secret-tool",
       ["store", "--label=" + config.name + " · " + kind, ...(await attributes(kind, key))],
       value,
     );
+
     if (result.code !== 0) {
       throw new Error("Cannot save to system keyring");
     }
   },
+
   async remove(kind: SecretKind, key: string) {
     if (!hasSecretService()) {
       throw new Error("System keyring unavailable");
     }
+
     const attrs = await attributes(kind, key);
     const result = await process.run("/usr/bin/secret-tool", ["clear", ...attrs], {
       timeoutMs: 15000,
     });
+
     if (result.code !== 0 && (result.code !== 1 || result.stderr.trim())) {
       throw new Error("Cannot clear system keyring");
     }
+
     const remaining = await process.run("/usr/bin/secret-tool", ["search", "--all", ...attrs], {
       timeoutMs: 15000,
     });
+
     if (
       (remaining.code === 0 &&
         (remaining.stdout.trim() !== "" || remaining.stderr.trim() !== "")) ||

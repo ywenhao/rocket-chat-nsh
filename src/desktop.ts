@@ -14,19 +14,24 @@ import { t } from "nsh/i18n";
 import { logEvent } from "./logger";
 
 type MessageDensity = "comfortable" | "compact";
+
 export type SidebarViewMode = "extended" | "medium" | "condensed";
+
 export type SidebarSortBy = "activity" | "alphabetical";
 export const fontScales = [0.9, 1, 1.1, 1.25] as const;
+
 type FontScaleOption = (typeof fontScales)[number];
 
 export const navigationModes = ["tabs", "rail", "hidden"] as const;
 const navigationKey = "workspaceNavigation";
 let navigationTouched = false;
 export const workspaceNavigation = signal<(typeof navigationModes)[number]>("tabs");
+
 export function setWorkspaceNavigation(next: (typeof navigationModes)[number]) {
   if (managed(navigationKey)) {
     return;
   }
+
   navigationTouched = true;
   workspaceNavigation.set(next);
   savePreference(navigationKey, next);
@@ -68,6 +73,7 @@ export function setSidebarViewMode(next: SidebarViewMode) {
   if (managed(sidebarViewKey)) {
     return;
   }
+
   sidebarTouched = true;
   viewMode.set(next);
   savePreference(sidebarViewKey, next);
@@ -90,6 +96,7 @@ export function setSidebarHideAvatars(next: boolean) {
   if (managed(sidebarHideAvatarsKey)) {
     return;
   }
+
   hideAvatarsTouched = true;
   hideAvatars.set(next);
   savePreference(sidebarHideAvatarsKey, next ? "1" : "0");
@@ -103,6 +110,7 @@ export function setSidebarSortBy(next: SidebarSortBy) {
   if (managed(sidebarSortKey)) {
     return;
   }
+
   sortByTouched = true;
   sortBy.set(next);
   savePreference(sidebarSortKey, next);
@@ -116,6 +124,7 @@ export function setSidebarGroupUnread(next: boolean) {
   if (managed(sidebarGroupUnreadKey)) {
     return;
   }
+
   groupUnreadTouched = true;
   groupUnread.set(next);
   savePreference(sidebarGroupUnreadKey, next ? "1" : "0");
@@ -129,6 +138,7 @@ export function setSidebarGroupFavorites(next: boolean) {
   if (managed(sidebarGroupFavoritesKey)) {
     return;
   }
+
   groupFavoritesTouched = true;
   groupFavorites.set(next);
   savePreference(sidebarGroupFavoritesKey, next ? "1" : "0");
@@ -142,6 +152,7 @@ export function setSidebarGroupTypes(next: boolean) {
   if (managed(sidebarGroupTypesKey)) {
     return;
   }
+
   groupTypesTouched = true;
   groupTypes.set(next);
   savePreference(sidebarGroupTypesKey, next ? "1" : "0");
@@ -155,6 +166,7 @@ export function setMessageDensity(next: MessageDensity) {
   if (managed(densityKey)) {
     return;
   }
+
   densityTouched = true;
   density.set(next);
   savePreference(densityKey, next);
@@ -168,6 +180,7 @@ export function updateFontScale(next: FontScaleOption) {
   if (managed(fontScaleKey)) {
     return;
   }
+
   fontScaleTouched = true;
   fontScale.set(next);
   try {
@@ -175,6 +188,7 @@ export function updateFontScale(next: FontScaleOption) {
   } catch {
     // headless or unsupported platform
   }
+
   savePreference(fontScaleKey, String(next));
 }
 
@@ -202,10 +216,12 @@ export function initDesktopPreferences() {
         if (sidebarTouched) {
           return;
         }
+
         if (saved === "extended" || saved === "medium" || saved === "condensed") {
           viewMode.set(saved);
           return;
         }
+
         return readPreference(sidebarExtendedKey).then((legacy) => {
           if (!sidebarTouched && legacy === "1") {
             viewMode.set("extended");
@@ -253,10 +269,13 @@ export function initDesktopPreferences() {
         if (fontScaleTouched) {
           return;
         }
+
         const value = Number(saved);
         const valid = fontScales.find((v) => v === value);
+
         if (valid) {
           fontScale.set(valid);
+
           if (valid !== 1) {
             try {
               setFontScale(valid);
@@ -274,11 +293,13 @@ export function parsePlacement(raw: string | null): WindowPlacement | null {
   if (!raw) {
     return null;
   }
+
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object") {
       return null;
     }
+
     const p = parsed as Record<string, unknown>;
     const mode =
       p.mode === "fullScreen" || p.mode === "maximized"
@@ -290,13 +311,16 @@ export function parsePlacement(raw: string | null): WindowPlacement | null {
     if (!bounds || typeof bounds !== "object") {
       return null;
     }
+
     const origin = (bounds.origin ?? bounds) as Record<string, unknown>;
     const size = (bounds.size ?? bounds) as Record<string, unknown>;
     if (!origin || !size || typeof origin !== "object" || typeof size !== "object") {
       return null;
     }
+
     const { x, y } = origin;
     const { width, height } = size;
+
     if (
       typeof x !== "number" ||
       typeof y !== "number" ||
@@ -315,6 +339,7 @@ export function parsePlacement(raw: string | null): WindowPlacement | null {
     ) {
       return null;
     }
+
     return { mode, bounds: { origin: { x, y }, size: { width, height } } };
   } catch {
     return null;
@@ -327,10 +352,13 @@ export function parsePlacement(raw: string | null): WindowPlacement | null {
 export function gtkRestorePlacement(saved: WindowPlacement, initial: Size): WindowPlacement {
   const defaults = config.window.defaultSize;
   const inset = defaults.width - initial.width;
+
   if (inset <= 0 || inset > 4 || inset !== defaults.height - initial.height) {
     return saved;
   }
+
   const { origin, size } = saved.bounds;
+
   return {
     mode: saved.mode,
     bounds: { origin, size: { width: size.width + inset, height: size.height + inset } },
@@ -341,20 +369,25 @@ export function setupWindowPlacement() {
   if (!isAvailable) {
     return;
   }
+
   const win = currentWindow();
   let active = true;
   let loaded = false;
   const pending = signal<WindowPlacement | null>(null);
+
   effect(() => {
     const saved = pending();
     if (!saved) {
       return;
     }
+
     const state = win.state();
     if (!state) {
       return;
     }
+
     pending.set(null);
+
     try {
       win.setPlacement(
         platform() === "linux" && state.mode === "normal"
@@ -365,6 +398,7 @@ export function setupWindowPlacement() {
       // The host can reject a placement after a display change.
     }
   });
+
   void Storage.getItem(placementKey)
     .then((raw) => raw ?? Storage.getItem("windowPlacement"))
     .then(
@@ -374,6 +408,7 @@ export function setupWindowPlacement() {
           pending.set(parsePlacement(raw));
         }
       },
+
       () => {
         loaded = true;
       },
@@ -383,18 +418,22 @@ export function setupWindowPlacement() {
     if (!loaded || pending()) {
       return;
     }
+
     clearTimeout(timer);
     timer = setTimeout(() => {
       if (!loaded || pending()) {
         return;
       }
+
       const state = win.state();
       if (!state?.placement) {
         return;
       }
+
       void Storage.setItem(placementKey, JSON.stringify(state.placement)).catch(() => {});
     }, 300);
   };
+
   const stopBounds = win.on("boundsChange", scheduleSave);
   const stopMode = win.on("modeChange", scheduleSave);
   const stopQuit = Application.on("quit", () => {
@@ -402,12 +441,14 @@ export function setupWindowPlacement() {
     if (!loaded || pending()) {
       return;
     }
+
     const state = win.state();
     logEvent("info", "app", "Saving window placement on exit");
     return state?.placement
       ? Storage.setItem(placementKey, JSON.stringify(state.placement)).catch(() => {})
       : undefined;
   });
+
   cleanup(() => {
     active = false;
     clearTimeout(timer);
@@ -420,9 +461,11 @@ export function setupWindowPlacement() {
 export function resetWindowPlacement() {
   void Storage.removeItem(placementKey).catch(() => {});
   void Storage.removeItem("windowPlacement").catch(() => {});
+
   if (!isAvailable) {
     return;
   }
+
   try {
     const win = currentWindow();
     win.setMode("normal");
@@ -437,6 +480,7 @@ export function requestWindowAttention() {
   if (!isAvailable) {
     return;
   }
+
   try {
     const win = currentWindow();
     if (!win.state()?.focused) {
@@ -461,6 +505,7 @@ export function setupApplicationMenu(actions: {
   if (!isAvailable) {
     return;
   }
+
   effect(() => {
     const ws = actions.workspaces();
     const workspaceItems: (MenuItem | false)[] = ws.map((item, idx) => ({
@@ -469,6 +514,7 @@ export function setupApplicationMenu(actions: {
       shortcut: idx < 9 ? `mod+${idx + 1}` : undefined,
       onSelect: item.select,
     }));
+
     try {
       Menu.setApplicationMenu([
         {
@@ -480,17 +526,20 @@ export function setupApplicationMenu(actions: {
               shortcut: "mod+,",
               onSelect: actions.openPreferences,
             },
+
             { type: "separator" },
             {
               label: t("menu.downloads"),
               shortcut: "mod+shift+d",
               onSelect: actions.openDownloads,
             },
+
             { label: t("menu.diagnostics"), onSelect: actions.openDiagnostics },
             { type: "separator" },
             { label: t("tray.quit"), shortcut: "mod+q", onSelect: actions.quit },
           ],
         },
+
         {
           label: t("menu.edit"),
           submenu: [
@@ -503,6 +552,7 @@ export function setupApplicationMenu(actions: {
             { role: "selectAll" },
           ],
         },
+
         {
           label: t("menu.workspaces"),
           submenu: [
@@ -511,10 +561,12 @@ export function setupApplicationMenu(actions: {
               label: t("directory.title"),
               onSelect: actions.openDirectory,
             },
+
             ws.length > 0 && { type: "separator" },
             ...workspaceItems,
           ],
         },
+
         {
           label: t("menu.window"),
           submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "toggleFullScreen" }],
@@ -524,6 +576,7 @@ export function setupApplicationMenu(actions: {
       // ignore if unsupported in headless test runner
     }
   });
+
   cleanup(() => {
     try {
       Menu.setApplicationMenu(null);

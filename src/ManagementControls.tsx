@@ -9,6 +9,7 @@ const row = { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap:
 const body = () => ({ fontSize: 13, color: c().ink });
 const note = () => ({ fontSize: 12, color: c().muted });
 const card = () => ({ backgroundColor: c().panel, padding: 10, gap: 6, borderRadius: 8 });
+
 function Field(p: {
   id: string;
   label: string;
@@ -53,13 +54,16 @@ function useTask() {
   let pending: AbortController | undefined;
   const busy = signal(false);
   const error = signal<Notice | null>(null);
+
   function clear() {
     pending?.abort();
     pending = undefined;
     busy.set(false);
     error.set(null);
   }
+
   cleanup(() => pending?.abort());
+
   async function run<T>(
     action: (cancel: AbortSignal) => Promise<T>,
     apply: (value: T) => void,
@@ -68,6 +72,7 @@ function useTask() {
     const token = new AbortController();
     pending = token;
     busy.set(true);
+
     try {
       const result = await action(token.signal);
       if (!token.signal.aborted) {
@@ -83,6 +88,7 @@ function useTask() {
       }
     }
   }
+
   return { busy, error, clear, run };
 }
 
@@ -92,9 +98,11 @@ function Feedback(p: { task: ReturnType<typeof useTask>; empty?: boolean }) {
       <If when={p.task.busy()}>
         <Text style={note()}>{t("room.loading")}</Text>
       </If>
+
       <If when={p.task.error()}>
         <Text style={{ ...body(), color: c().accent }}>{noticeText(p.task.error())}</Text>
       </If>
+
       <If when={!p.task.busy() && !p.task.error() && p.empty}>
         <Text style={note()}>{t("admin.noResults")}</Text>
       </If>

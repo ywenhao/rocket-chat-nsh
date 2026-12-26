@@ -3,6 +3,7 @@ import { locale, localeSettings } from "nsh";
 import { setLocale, t, type TranslationKey } from "nsh/i18n";
 
 export const languages = ["zh-CN", "en"] as const;
+
 export type Language = (typeof languages)[number];
 
 export function initialLanguage(tag: string): Language {
@@ -25,14 +26,17 @@ export function useLanguage() {
     if (managed("language")) {
       return;
     }
+
     selected = true;
     setLocale(language);
     savePreference("language", language);
   };
+
   return Object.assign(choose, { ready });
 }
 
 export type ErrorKey = Extract<TranslationKey, `error.${string}`>;
+
 export interface Notice {
   key: ErrorKey;
   status?: number;
@@ -43,6 +47,7 @@ export function noticeText(notice: Notice | null) {
   if (!notice) {
     return "";
   }
+
   const text =
     notice.key === "error.http"
       ? t("error.http", { status: notice.status ?? 0 })
@@ -55,14 +60,17 @@ function formatLocale() {
   const system = localeSettings().languages.find((lang) =>
     lang.toLowerCase().startsWith(active.split("-")[0].toLowerCase() + "-"),
   );
+
   return system || active;
 }
 
 export function formatLocalDate(time: number | string | Date, long = false) {
   const date = time instanceof Date ? time : new Date(time);
+
   if (!Number.isFinite(date.getTime())) {
     return "";
   }
+
   return date.toLocaleDateString(formatLocale(), {
     year: "numeric",
     month: long ? "long" : "numeric",
@@ -72,9 +80,11 @@ export function formatLocalDate(time: number | string | Date, long = false) {
 
 export function formatLocalTime(time: number | string | Date, seconds = false) {
   const date = time instanceof Date ? time : new Date(time);
+
   if (!Number.isFinite(date.getTime())) {
     return "";
   }
+
   return date.toLocaleTimeString(formatLocale(), {
     hour: "2-digit",
     minute: "2-digit",
@@ -91,6 +101,7 @@ export function localNumber(value: number, decimals = 0) {
   if (!Number.isFinite(value)) {
     return "—";
   }
+
   return value.toLocaleString(formatLocale(), {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,

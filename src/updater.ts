@@ -39,8 +39,10 @@ function safeReleaseUrl(raw: unknown): string {
   if (typeof raw !== "string") {
     return releasesFallbackUrl;
   }
+
   try {
     const parsed = new URL(raw);
+
     if (
       parsed.protocol === "https:" &&
       parsed.hostname.toLowerCase() === "github.com" &&
@@ -53,6 +55,7 @@ function safeReleaseUrl(raw: unknown): string {
   } catch {
     // fall through
   }
+
   return releasesFallbackUrl;
 }
 
@@ -62,20 +65,27 @@ export function parseSemver(version: string): ParsedSemver | null {
   const core = dash >= 0 ? withoutBuild.slice(0, dash) : withoutBuild;
   const prePart = dash >= 0 ? withoutBuild.slice(dash + 1) : "";
   const parts = core.split(".");
+
   if (parts.length < 2 || parts.length > 3) {
     return null;
   }
+
   if (parts.some((p) => !/^\d+$/.test(p))) {
     return null;
   }
+
   const nums = parts.map((p) => Number(p));
+
   if (nums.some((n) => !Number.isSafeInteger(n) || n < 0)) {
     return null;
   }
+
   const pre = prePart ? prePart.split(".") : [];
+
   if (pre.some((id) => !id)) {
     return null;
   }
+
   return {
     major: nums[0],
     minor: nums[1],
@@ -87,39 +97,51 @@ export function parseSemver(version: string): ParsedSemver | null {
 export function compareSemver(a: string, b: string): number {
   const pa = parseSemver(a);
   const pb = parseSemver(b);
+
   if (!pa || !pb) {
     return 0;
   }
+
   if (pa.major !== pb.major) {
     return pa.major - pb.major;
   }
+
   if (pa.minor !== pb.minor) {
     return pa.minor - pb.minor;
   }
+
   if (pa.patch !== pb.patch) {
     return pa.patch - pb.patch;
   }
+
   if (pa.pre.length === 0 && pb.pre.length === 0) {
     return 0;
   }
+
   if (pa.pre.length === 0) {
     return 1;
   }
+
   if (pb.pre.length === 0) {
     return -1;
   }
+
   const len = Math.max(pa.pre.length, pb.pre.length);
+
   for (let i = 0; i < len; i++) {
     const sa = pa.pre[i];
     const sb = pb.pre[i];
     if (sa === undefined) {
       return -1;
     }
+
     if (sb === undefined) {
       return 1;
     }
+
     const isNumA = /^\d+$/.test(sa);
     const isNumB = /^\d+$/.test(sb);
+
     if (isNumA && isNumB) {
       const na = Number(sa);
       const nb = Number(sb);
@@ -133,6 +155,7 @@ export function compareSemver(a: string, b: string): number {
       return sa < sb ? -1 : 1;
     }
   }
+
   return 0;
 }
 
@@ -174,25 +197,32 @@ export async function checkAppUpdate(
   if (updates.kind === "disabled" || updates.kind === "store") {
     throw new Error("Updates are managed by the distributor");
   }
+
   const enterprise = updates.kind === "enterprise" ? updates : null;
+
   if (enterprise) {
     channel = "stable";
   }
+
   const language = locale();
   const key = `${channel}|${currentVersion}|${endpoint}|${language}`;
   const existing = inflight.get(key);
+
   if (existing) {
     return existing;
   }
+
   const run = (async (): Promise<UpdateResult> => {
     const installedVersion =
       channel === "stable" ? (await Promise.resolve(shellInfo())).version : null;
     if (enterprise && !installedVersion) {
       throw new Error("Installed updater unavailable");
     }
+
     if (installedVersion) {
       try {
         const update = await checkForUpdate({ locale: language });
+
         if (!update) {
           return {
             status: "latest",
@@ -203,7 +233,9 @@ export async function checkAppUpdate(
             prerelease: false,
           };
         }
+
         const skipped = await skippedUpdateVersion();
+
         return {
           status: skipped === update.version ? "skipped" : "available",
           currentVersion: installedVersion,
@@ -224,20 +256,25 @@ export async function checkAppUpdate(
         logEvent("warn", "app", `Native update check failed: ${String(error)}`);
       }
     }
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
+
     try {
       const response = await fetch(endpoint, {
         headers: { accept: "application/vnd.github+json" },
         signal: controller.signal,
       });
+
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
       }
+
       const list = (await response.json()) as unknown;
       if (!Array.isArray(list)) {
         throw new Error("Invalid releases payload");
       }
+
       const candidates = list
         .filter((item): item is Record<string, unknown> => !!item && typeof item === "object")
         .filter((item) => !item.draft && (channel === "prerelease" || !item.prerelease))
@@ -250,6 +287,7 @@ export async function checkAppUpdate(
         .filter((item) => parseSemver(item.tag) !== null)
         .sort((a, b) => compareSemver(b.tag, a.tag));
       const newest = candidates[0];
+
       if (!newest || compareSemver(newest.tag, currentVersion) <= 0) {
         return {
           status: "latest",
@@ -260,7 +298,9 @@ export async function checkAppUpdate(
           prerelease: newest?.prerelease ?? false,
         };
       }
+
       const skipped = await skippedUpdateVersion();
+
       return {
         status: skipped === newest.tag ? "skipped" : "available",
         currentVersion,
@@ -275,6 +315,7 @@ export async function checkAppUpdate(
         "app",
         `Update check failed: ${error instanceof Error ? error.message : String(error)}`,
       );
+
       throw error;
     } finally {
       clearTimeout(timer);
@@ -298,6 +339,7 @@ export function evaluateServerCompatibility(
   if (!serverVersion.trim()) {
     return { status: "unknown", serverVersion: "" };
   }
+
   if (
     minimumDesktop &&
     parseSemver(minimumDesktop) &&
@@ -305,5 +347,6 @@ export function evaluateServerCompatibility(
   ) {
     return { status: "clientOutdated", serverVersion, minimumDesktop };
   }
+
   return { status: "supported", serverVersion, minimumDesktop };
 }

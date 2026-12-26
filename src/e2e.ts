@@ -3,6 +3,7 @@ import { signal } from "nsh";
 import { logEvent } from "./logger";
 
 export type E2ECryptoKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>;
+
 export interface E2EJsonWebKey {
   kty?: string;
   crv?: string;
@@ -70,11 +71,13 @@ async function deriveAesKey(
     false,
     ["deriveBits"],
   );
+
   const bits = await crypto.subtle.deriveBits(
     { name: "PBKDF2", salt: toArrayBuffer(enc.encode(salt)), iterations, hash: "SHA-256" },
     baseKey,
     256,
   );
+
   return crypto.subtle.importKey("raw", bits, { name: algorithm, length: 256 }, false, [
     "encrypt",
     "decrypt",
@@ -87,9 +90,11 @@ export async function decryptPrivateKeyJwk(
   passphrase: string,
 ): Promise<E2EJsonWebKey> {
   const parsed: unknown = JSON.parse(storedPrivateKey);
+
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("Unsupported E2EE private key format");
   }
+
   const obj = parsed as Record<string, unknown>;
   let iv: Uint8Array<ArrayBuffer>;
   let ciphertext: Uint8Array<ArrayBuffer>;
@@ -102,6 +107,7 @@ export async function decryptPrivateKeyJwk(
     if (raw.byteLength < 17) {
       throw new Error("Invalid v1 E2EE private key");
     }
+
     iv = toArrayBuffer(raw.slice(0, 16));
     ciphertext = toArrayBuffer(raw.slice(16));
     salt = userId;
@@ -120,9 +126,11 @@ export async function decryptPrivateKeyJwk(
     if (!Number.isInteger(iterations) || iterations < 1000 || iterations > 1_000_000) {
       throw new Error("Invalid E2EE PBKDF2 iteration count");
     }
+
     if (iv.byteLength !== 12) {
       throw new Error("Invalid E2EE IV length");
     }
+
     alg = "AES-GCM";
   } else {
     throw new Error("Unsupported E2EE private key format");
@@ -131,9 +139,11 @@ export async function decryptPrivateKeyJwk(
   const key = await deriveAesKey(passphrase, salt, iterations, alg);
   const plain = await crypto.subtle.decrypt({ name: alg, iv }, key, ciphertext);
   const jwk: unknown = JSON.parse(dec.decode(new Uint8Array(plain)));
+
   if (!jwk || typeof jwk !== "object" || Array.isArray(jwk)) {
     throw new Error("Invalid E2EE private key");
   }
+
   return jwk as E2EJsonWebKey;
 }
 
@@ -149,6 +159,7 @@ export async function encryptPrivateKeyJwk(
   const key = await deriveAesKey(passphrase, salt, iterations, "AES-GCM");
   const plaintext = toArrayBuffer(enc.encode(JSON.stringify(privateJwk)));
   const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plaintext);
+
   return { iv: toBase64(iv), ciphertext: toBase64(new Uint8Array(cipher)), salt, iterations };
 }
 
@@ -165,11 +176,14 @@ export async function generateUserKeyPair(): Promise<{
       publicExponent: new Uint8Array([1, 0, 1]),
       hash: "SHA-256",
     },
+
     true,
     ["encrypt", "decrypt"],
   );
+
   const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
   const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+
   return { publicKey: pair.publicKey, privateKey: pair.privateKey, publicJwk, privateJwk };
 }
 
@@ -182,7 +196,9 @@ export async function generateRoomSessionKey(): Promise<{
     "encrypt",
     "decrypt",
   ]);
+
   const jwk = await crypto.subtle.exportKey("jwk", key);
+
   return { key, jwkString: JSON.stringify(jwk), keyId: crypto.randomUUID() };
 }
 
@@ -201,11 +217,13 @@ export async function wrapRoomKeyForPublicKey(
     true,
     ["encrypt"],
   );
+
   const encrypted = await crypto.subtle.encrypt(
     { name: "RSA-OAEP" },
     publicKey,
     toArrayBuffer(enc.encode(roomKeyJwkString)),
   );
+
   return keyId + toBase64(new Uint8Array(encrypted));
 }
 
@@ -216,26 +234,32 @@ export async function unwrapRoomKey(
   if (prefixedGroupKey.length <= rsaCipherBase64Len) {
     throw new Error("Invalid E2EE group key length");
   }
+
   const keyId = prefixedGroupKey.slice(0, -rsaCipherBase64Len);
   const encrypted = fromBase64(prefixedGroupKey.slice(-rsaCipherBase64Len));
   const decrypted = await crypto.subtle.decrypt({ name: "RSA-OAEP" }, privateKey, encrypted);
   const jwkString = dec.decode(new Uint8Array(decrypted));
   const parsedJwk: unknown = JSON.parse(jwkString);
+
   if (!parsedJwk || typeof parsedJwk !== "object" || Array.isArray(parsedJwk)) {
     throw new Error("Unsupported E2EE room key");
   }
+
   const jwk = parsedJwk as E2EJsonWebKey;
+
   // Rocket.Chat uses the same rc.v2 envelope for both room key algorithms.
   // Only the unwrapped JWK determines the cipher, including after rotation.
   if (jwk.alg !== "A256GCM" && jwk.alg !== "A128CBC") {
     throw new Error("Unsupported E2EE room key");
   }
+
   const algorithm =
     jwk.alg === "A256GCM" ? { name: "AES-GCM", length: 256 } : { name: "AES-CBC", length: 128 };
   const key = await crypto.subtle.importKey("jwk", jwk, algorithm, true, [
     "encrypt",
     "decrypt",
   ]);
+
   return { keyId, key, jwkString };
 }
 
@@ -256,6 +280,7 @@ async function encryptPayload(
   const iv = crypto.getRandomValues(new Uint8Array(name === "AES-GCM" ? 12 : 16));
   const payload = toArrayBuffer(enc.encode(JSON.stringify(data)));
   const cipher = await crypto.subtle.encrypt({ name, iv }, roomKey, payload);
+
   return {
     algorithm: "rc.v2.aes-sha2",
     kid: keyId,
@@ -306,9 +331,11 @@ async function decryptPayload(
   if (typeof input === "string") {
     input = { algorithm: "rc.v1.aes-sha2", ciphertext: input };
   }
+
   if (!input || typeof input !== "object") {
     return null;
   }
+
   if (
     input.algorithm === "rc.v2.aes-sha2" &&
     typeof input.kid === "string" &&
@@ -331,6 +358,7 @@ async function decryptPayload(
     if (decoded.byteLength < 17) {
       return null;
     }
+
     iv = toArrayBuffer(decoded.slice(0, 16));
     ciphertext = toArrayBuffer(decoded.slice(16));
   } else {
@@ -338,9 +366,11 @@ async function decryptPayload(
   }
 
   const key = keysById.get(kid);
+
   if (!key || iv.length !== (key.algorithm.name === "AES-GCM" ? 12 : 16)) {
     return null;
   }
+
   const plain = await crypto.subtle.decrypt({ name: key.algorithm.name, iv }, key, ciphertext);
   const parsed = JSON.parse(dec.decode(new Uint8Array(plain))) as Payload;
   return parsed && typeof parsed === "object" ? parsed : null;
@@ -368,13 +398,16 @@ export function generateRecoveryPassphrase(): string {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const bytes = crypto.getRandomValues(new Uint8Array(30));
   const groups: string[] = [];
+
   for (let i = 0; i < 6; i++) {
     let chunk = "";
     for (let j = 0; j < 5; j++) {
       chunk += alphabet[bytes[i * 5 + j] & 31];
     }
+
     groups.push(chunk);
   }
+
   return groups.join("-");
 }
 
@@ -405,6 +438,7 @@ export class WorkspaceE2E {
     if (this.privateKey) {
       return;
     }
+
     this.state.set(hasKeys ? "locked" : "uninitialized");
   }
 
@@ -423,7 +457,9 @@ export class WorkspaceE2E {
       true,
       ["decrypt"],
     );
+
     const parsedPublic: unknown = JSON.parse(publicKeyStr);
+
     if (
       !parsedPublic ||
       typeof parsedPublic !== "object" ||
@@ -436,6 +472,7 @@ export class WorkspaceE2E {
     ) {
       throw new Error("Mismatched E2EE public key");
     }
+
     await crypto.subtle.importKey(
       "jwk",
       parsedPublic as E2EJsonWebKey,
@@ -443,9 +480,11 @@ export class WorkspaceE2E {
       true,
       ["encrypt"],
     );
+
     if (this.lockVersion !== version) {
       return;
     }
+
     this.privateKey = privateKey;
     this.publicJwkString = publicKeyStr;
     this.state.set("ready");
@@ -461,6 +500,7 @@ export class WorkspaceE2E {
     const encryptedPrivate = await encryptPrivateKeyJwk(userId, pair.privateJwk, passphrase);
     const publicKey = JSON.stringify(pair.publicJwk);
     const privateKey = JSON.stringify(encryptedPrivate);
+
     return {
       publicKey,
       privateKey,
@@ -468,6 +508,7 @@ export class WorkspaceE2E {
         if (this.lockVersion !== version) {
           return;
         }
+
         this.privateKey = pair.privateKey;
         this.publicJwkString = publicKey;
         this.state.set("ready");
@@ -482,6 +523,7 @@ export class WorkspaceE2E {
   ): Promise<{ publicKey: string; privateKey: string }> {
     const prepared = await this.prepareNewKeys(userId, passphrase);
     prepared.commit();
+
     return { publicKey: prepared.publicKey, privateKey: prepared.privateKey };
   }
 
@@ -497,18 +539,23 @@ export class WorkspaceE2E {
     if (!owner || !e2eKey) {
       return false;
     }
+
     try {
       const current = await unwrapRoomKey(owner, e2eKey);
       if (expected && current.keyId !== expected) {
         return false;
       }
+
       const map = new Map<string, E2ECryptoKey>([[current.keyId, current.key]]);
       const triedOldKeys = new Set<string>();
+
       for (const old of oldKeys ?? []) {
         if (!old || typeof old.E2EKey !== "string" || !old.E2EKey) {
           continue;
         }
+
         triedOldKeys.add(old.E2EKey);
+
         try {
           const unwrapped = await unwrapRoomKey(owner, old.E2EKey);
           if (!map.has(unwrapped.keyId)) {
@@ -518,26 +565,33 @@ export class WorkspaceE2E {
           // ignore undecipherable historical keys
         }
       }
+
       if (this.privateKey !== owner || !valid()) {
         return false;
       }
+
       if (accept) {
         await accept();
       }
+
       if (this.privateKey !== owner || !valid()) {
         return false;
       }
+
       const existing = this.roomKeys.get(rid);
+
       if (existing) {
         for (const [id, key] of existing.allKeys) {
           if (!map.has(id)) {
             map.set(id, key);
           }
         }
+
         for (const raw of existing.triedOldKeys) {
           triedOldKeys.add(raw);
         }
       }
+
       this.roomKeys.set(rid, {
         currentKeyId: current.keyId,
         currentKey: current.key,
@@ -545,6 +599,7 @@ export class WorkspaceE2E {
         allKeys: map,
         triedOldKeys,
       });
+
       return true;
     } catch {
       logEvent("warn", "e2e", "Failed to import room key", this.workspaceName);
@@ -558,7 +613,9 @@ export class WorkspaceE2E {
     if (!owner || !entry || !oldKeys?.length) {
       return false;
     }
+
     const pending: string[] = [];
+
     for (const old of oldKeys) {
       if (
         !old ||
@@ -568,19 +625,24 @@ export class WorkspaceE2E {
       ) {
         continue;
       }
+
       entry.triedOldKeys.add(old.E2EKey);
       pending.push(old.E2EKey);
     }
+
     if (!pending.length) {
       return false;
     }
+
     let added = false;
+
     for (const raw of pending) {
       try {
         const unwrapped = await unwrapRoomKey(owner, raw);
         if (this.privateKey !== owner || this.roomKeys.get(rid) !== entry) {
           return false;
         }
+
         if (!entry.allKeys.has(unwrapped.keyId)) {
           entry.allKeys.set(unwrapped.keyId, unwrapped.key);
           added = true;
@@ -589,6 +651,7 @@ export class WorkspaceE2E {
         // ignore undecipherable historical keys
       }
     }
+
     return added;
   }
 
@@ -603,15 +666,18 @@ export class WorkspaceE2E {
     if (!owner || !publicKey) {
       return null;
     }
+
     const generated = await generateRoomSessionKey();
     const myWrappedKey = await wrapRoomKeyForPublicKey(
       publicKey,
       generated.keyId,
       generated.jwkString,
     );
+
     if (this.privateKey !== owner) {
       return null;
     }
+
     return {
       keyId: generated.keyId,
       myWrappedKey,
@@ -620,19 +686,23 @@ export class WorkspaceE2E {
         if (this.privateKey !== owner) {
           return;
         }
+
         const existing = this.roomKeys.get(rid);
         const allKeys = new Map<string, E2ECryptoKey>([[generated.keyId, generated.key]]);
         const triedOldKeys = new Set<string>();
+
         if (existing) {
           for (const [id, key] of existing.allKeys) {
             if (!allKeys.has(id)) {
               allKeys.set(id, key);
             }
           }
+
           for (const raw of existing.triedOldKeys) {
             triedOldKeys.add(raw);
           }
         }
+
         this.roomKeys.set(rid, {
           currentKeyId: generated.keyId,
           currentKey: generated.key,
@@ -651,7 +721,9 @@ export class WorkspaceE2E {
     if (!prepared) {
       return null;
     }
+
     prepared.commit();
+
     return {
       keyId: prepared.keyId,
       myWrappedKey: prepared.myWrappedKey,
@@ -664,9 +736,11 @@ export class WorkspaceE2E {
     if (!entry) {
       return false;
     }
+
     if (expectedKeyId && entry.currentKeyId !== expectedKeyId) {
       return false;
     }
+
     return true;
   }
 
@@ -680,6 +754,7 @@ export class WorkspaceE2E {
     if (!entry) {
       return null;
     }
+
     const encrypted = await encryptE2EContent(entry.currentKey, entry.currentKeyId, text);
     return this.roomKeys.get(rid) === entry ? encrypted : null;
   }
@@ -692,6 +767,7 @@ export class WorkspaceE2E {
     if (!entry) {
       return null;
     }
+
     try {
       const text = await decryptE2EContent(entry.allKeys, payload);
       return this.roomKeys.get(rid) === entry ? text : null;
@@ -706,15 +782,19 @@ export class WorkspaceE2E {
     if (!entry) {
       return null;
     }
+
     try {
       const data = await decryptPayload(entry.allKeys, payload);
       if (!data || this.roomKeys.get(rid) !== entry) {
         return null;
       }
+
       const sealed: SealedFile[] = [];
+
       if (Array.isArray(data.attachments) && Array.isArray(data.files)) {
         for (const item of data.attachments.slice(0, 20)) {
           const id = item?.fileId;
+
           if (
             typeof id !== "string" ||
             !/^[-\w]+$/.test(id) ||
@@ -722,10 +802,12 @@ export class WorkspaceE2E {
           ) {
             continue;
           }
+
           const url = imageURL(base, item.title_link);
           const file = data.files.find((f) => f?._id === id);
           const { key, iv } = item.encryption ?? {};
           const hash = item.hashes?.sha256;
+
           if (
             !file ||
             !url?.startsWith(base + "/file-upload/" + id + "/") ||
@@ -747,6 +829,7 @@ export class WorkspaceE2E {
           ) {
             continue;
           }
+
           const desc = item.image_alt ?? item.description;
           const view: SealedFile = {
             fileId: id,
@@ -756,10 +839,12 @@ export class WorkspaceE2E {
             size: file.size,
             description: typeof desc === "string" ? desc : undefined,
           };
+
           this.secrets.set(view, { roomKey: entry.currentKey, rid, url, key, iv, hash });
           sealed.push(view);
         }
       }
+
       return { text: messageText(data), sealed: sealed.length ? sealed : undefined };
     } catch {
       return null;
@@ -768,6 +853,7 @@ export class WorkspaceE2E {
 
   canOpenFile(rid: string, file: SealedFile) {
     const record = this.secrets.get(file);
+
     return (
       !!record &&
       record.rid === rid &&
@@ -781,24 +867,29 @@ export class WorkspaceE2E {
     if (!secret || !this.canOpenFile(rid, file) || bytes.length !== file.size) {
       return null;
     }
+
     try {
       const key = await crypto.subtle.importKey("jwk", secret.key, { name: "AES-CTR" }, false, [
         "decrypt",
       ]);
+
       const plain = await crypto.subtle.decrypt(
         { name: "AES-CTR", counter: fromBase64(secret.iv), length: 64 },
         key,
         toArrayBuffer(bytes),
       );
+
       const ok = (await sha256(plain)) === secret.hash;
       const result = new Uint8Array(plain);
       if (ok && this.canOpenFile(rid, file)) {
         return result;
       }
+
       result.fill(0);
     } catch {
       /* Invalid metadata or a stale key must never yield bytes. */
     }
+
     return null;
   }
 
@@ -807,6 +898,7 @@ export class WorkspaceE2E {
     if (!entry || !validUploadName(name)) {
       return null;
     }
+
     const valid = () => this.roomKeys.get(rid) === entry;
     const seal = (data: object) => encryptPayload(entry.currentKey, entry.currentKeyId, data);
     const bytes = await source.arrayBuffer();
@@ -815,17 +907,20 @@ export class WorkspaceE2E {
       "encrypt",
       "decrypt",
     ]);
+
     const cipher = await crypto.subtle.encrypt(
       { name: "AES-CTR", counter, length: 64 },
       key,
       bytes,
     );
+
     const hashes = { sha256: await sha256(bytes) };
     new Uint8Array(bytes).fill(0);
     const encryption = {
       key: await crypto.subtle.exportKey("jwk", key),
       iv: toBase64(counter),
     };
+
     const type = source.type;
     const size = source.size;
     const typeGroup = type.split("/")[0];
@@ -836,6 +931,7 @@ export class WorkspaceE2E {
     if (!valid()) {
       return null;
     }
+
     return {
       file,
       content,
@@ -864,16 +960,19 @@ export class WorkspaceE2E {
               : { description: caption }
             : {}),
         };
+
         const body = await seal({
           msg,
           file: descriptor,
           files: [descriptor],
           attachments: [attachment],
         });
+
         const fileContent = await seal(raw);
         if (!valid()) {
           return null;
         }
+
         return { tmid, t: "e2e", msg: "", content: body, fileContent };
       },
     };

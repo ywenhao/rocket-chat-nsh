@@ -15,8 +15,10 @@ export type CalendarIssue =
   | "partial"
   | "managed"
   | "tool";
+
 export class CalendarFailure extends Error {
   readonly issue: CalendarIssue;
+
   constructor(issue: CalendarIssue) {
     super(issue);
     this.issue = issue;
@@ -44,6 +46,7 @@ export interface CalendarEvent {
 
 export function ewsEndpoint(input: string) {
   const raw = input.trim();
+
   if (
     !raw ||
     /[\\?#\p{Cc}\s]/u.test(raw) ||
@@ -51,8 +54,10 @@ export function ewsEndpoint(input: string) {
   ) {
     throw new CalendarFailure("endpoint");
   }
+
   try {
     const url = new URL(raw.includes("://") ? raw : "https://" + raw);
+
     if (
       !["https:", "http:"].includes(url.protocol) ||
       url.username ||
@@ -61,10 +66,12 @@ export function ewsEndpoint(input: string) {
     ) {
       throw new Error();
     }
+
     let prefix = url.pathname.replace(/\/+$/, "");
     while (/\/(ews|exchange\.asmx)$/i.test(prefix)) {
       prefix = prefix.replace(/\/+(ews|exchange\.asmx)$/i, "");
     }
+
     return url.origin + prefix + "/ews/exchange.asmx";
   } catch {
     throw new CalendarFailure("endpoint");
@@ -74,6 +81,7 @@ export function ewsEndpoint(input: string) {
 export function calendarDay(date: Date) {
   const start = new Date(date.getFullYear(), date.getMonth(), date.getDate());
   const next = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1);
+
   return {
     start: start.toISOString(),
     end: new Date(next.getTime() - 1).toISOString(),
@@ -89,6 +97,7 @@ async function soap(
   signal: AbortSignal,
 ) {
   const { login, password } = credentials;
+
   if (
     !login.trim() ||
     !password.trim() ||
@@ -97,6 +106,7 @@ async function soap(
   ) {
     throw new CalendarFailure("credentials");
   }
+
   const xml =
     '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages" xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types"><s:Header><t:RequestServerVersion Version="Exchange2013"/></s:Header><s:Body>' +
     body +
@@ -133,21 +143,27 @@ async function soap(
       "--config",
       "-",
     ],
+
     input,
     signal,
   ).catch((e) => {
     throw new CalendarFailure((e as { code?: string })?.code === "ENOENT" ? "tool" : "network");
   });
+
   const status = Number(result.output.slice(-3));
+
   if (result.code === 60 || result.code === 51 || result.code === 77) {
     throw new CalendarFailure("certificate");
   }
+
   if (status === 401 || status === 403) {
     throw new CalendarFailure("authentication");
   }
+
   if (result.code !== 0 || status !== 200) {
     throw new CalendarFailure("network");
   }
+
   return parseExchange(result.output.slice(0, -3).trim(), operation);
 }
 
@@ -163,9 +179,11 @@ export function parseExchange(xml: string, operation: "GetItem" | "FindItem") {
   let current: Record<string, string> | undefined;
   let field = "";
   let value = "";
+
   function invalid(): never {
     throw new CalendarFailure("incomplete");
   }
+
   try {
     const parser = new SaxesParser({ xmlns: true });
     parser.on("doctype", invalid);
@@ -176,19 +194,24 @@ export function parseExchange(xml: string, operation: "GetItem" | "FindItem") {
       if (stack.length > 48) {
         invalid();
       }
+
       const attr = (key: string) => tag.attributes[key]?.value;
       if (name === "Fault") {
         invalid();
       }
+
       if (name === operation + "ResponseMessage") {
         if (attr("ResponseClass") !== "Success") {
           rejected = true;
         }
+
         replies++;
       }
+
       if (name === "RootFolder") {
         roots++;
         const count = attr("TotalItemsInView");
+
         if (
           operation !== "FindItem" ||
           parent !== "FindItemResponseMessage" ||
@@ -198,49 +221,65 @@ export function parseExchange(xml: string, operation: "GetItem" | "FindItem") {
         ) {
           invalid();
         }
+
         total = Number(count);
       }
+
       if (name === "Items") {
         if (parent !== (operation === "FindItem" ? "RootFolder" : "GetItemResponseMessage")) {
           invalid();
         }
+
         containers++;
       }
+
       if (parent === "Items" && name !== "CalendarItem") {
         invalid();
       }
+
       if (name === "CalendarItem") {
         if (current || parent !== "Items") {
           invalid();
         }
+
         current = {};
       }
+
       if (current && parent === "CalendarItem" && name === "ItemId") {
         if (current.ItemId) {
           invalid();
         }
+
         current.ItemId = attr("Id") ?? "";
       }
+
       field = name;
       value = "";
     });
+
     parser.on("text", (s) => {
       value += s;
     });
+
     parser.on("cdata", (s) => {
       value += s;
     });
+
     parser.on("closetag", (tag) => {
       stack.pop();
+
       if (tag.local === "ResponseCode") {
         if (value === "ErrorAccessDenied" || value === "ErrorInvalidCredentials") {
           throw new CalendarFailure("authentication");
         }
+
         if (stack.at(-1) !== operation + "ResponseMessage" || value !== "NoError") {
           invalid();
         }
+
         successes++;
       }
+
       if (
         current &&
         stack.at(-1) === "CalendarItem" &&
@@ -260,17 +299,22 @@ export function parseExchange(xml: string, operation: "GetItem" | "FindItem") {
       ) {
         current[field] = value;
       }
+
       if (tag.local === "CalendarItem") {
         if (!current?.ItemId || items.length >= 1000) {
           invalid();
         }
+
         items.push(current);
         current = undefined;
       }
+
       field = "";
       value = "";
     });
+
     parser.write(xml).close();
+
     if (
       rejected ||
       !replies ||
@@ -281,17 +325,21 @@ export function parseExchange(xml: string, operation: "GetItem" | "FindItem") {
     ) {
       invalid();
     }
+
     if (operation === "FindItem" && (roots !== 1 || replies !== 1 || items.length !== total)) {
       invalid();
     }
+
     if (new Set(items.map((i) => i.ItemId)).size !== items.length) {
       invalid();
     }
+
     return items;
   } catch (e) {
     if (e instanceof CalendarFailure) {
       throw e;
     }
+
     throw new CalendarFailure("incomplete");
   }
 }
@@ -299,10 +347,13 @@ export function parseExchange(xml: string, operation: "GetItem" | "FindItem") {
 export function exchangeEvent(item: Record<string, string>): CalendarEvent {
   const start = Date.parse(item.Start);
   const end = Date.parse(item.End);
+
   if (!item.ItemId || !Number.isFinite(start) || !Number.isFinite(end) || end < start) {
     throw new CalendarFailure("incomplete");
   }
+
   const reminder = Number(item.ReminderMinutesBeforeStart);
+
   return {
     id: item.ItemId,
     subject: item.Subject || "",
@@ -335,12 +386,15 @@ export async function fetchExchange(
       '" MaxEntriesReturned="1000"/><m:ParentFolderIds><t:DistinguishedFolderId Id="calendar"/></m:ParentFolderIds></m:FindItem>',
     signal,
   );
+
   const result: CalendarEvent[] = [];
+
   for (let offset = 0; offset < listing.length; offset += 40) {
     const ids = listing.slice(offset, offset + 40).map((i) => i.ItemId);
     if (ids.some((id) => id.length > 2048 || !/^[\w+=/.-]+$/.test(id))) {
       throw new CalendarFailure("incomplete");
     }
+
     const items = await soap(
       endpoint,
       login,
@@ -350,9 +404,11 @@ export async function fetchExchange(
         "</m:ItemIds></m:GetItem>",
       signal,
     );
+
     if (items.length !== ids.length || items.some((i) => !ids.includes(i.ItemId))) {
       throw new CalendarFailure("incomplete");
     }
+
     for (const row of items) {
       const event = exchangeEvent(row);
       if (!event.isCanceled && event.endTime! > start && event.startTime < next) {
@@ -360,5 +416,6 @@ export async function fetchExchange(
       }
     }
   }
+
   return result;
 }

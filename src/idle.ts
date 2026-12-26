@@ -6,12 +6,16 @@ import type { Presence } from "./protocol";
 const STORAGE_KEY = "rocket-chat-nsh.idle.v1";
 
 export const autoAwayOptions = [0, 5, 10, 15, 30] as const;
+
 type AutoAwayMinutes = (typeof autoAwayOptions)[number];
 
 export interface IdleWorkspace {
   readonly key: string;
+
   presence(): Presence;
+
   canSetStatus(status: Presence): boolean;
+
   changeStatus(change: { status: Presence }, automatic?: boolean): Promise<boolean>;
 }
 
@@ -19,6 +23,7 @@ export function parseAutoAwayMinutes(raw: string | null): AutoAwayMinutes {
   if (raw === null || !raw.trim()) {
     return 5;
   }
+
   const value = Number(raw);
   return autoAwayOptions.includes(value as AutoAwayMinutes) ? (value as AutoAwayMinutes) : 5;
 }
@@ -49,6 +54,7 @@ export class IdleTracker {
 
   setMinutes(next: AutoAwayMinutes) {
     this.minutes = next;
+
     if (next === 0) {
       this.locks.clear();
       void this.restoreAll();
@@ -88,6 +94,7 @@ export class IdleTracker {
     if (this.locks.size) {
       return;
     }
+
     this.lastActivity = this.now();
     if (this.autoAway.size > 0) {
       void this.restoreAll();
@@ -98,15 +105,19 @@ export class IdleTracker {
     if (this.checking) {
       return;
     }
+
     if (!this.due()) {
       return;
     }
+
     this.checking = true;
+
     try {
       for (const w of this.spaces()) {
         if (!this.due()) {
           break;
         }
+
         if (this.autoAway.has(w.key)) {
           continue;
         }
@@ -114,14 +125,17 @@ export class IdleTracker {
         if (w.presence() !== "online" || !w.canSetStatus("away")) {
           continue;
         }
+
         this.autoAway.add(w.key);
         this.sending.add(w.key);
         const ok = await w.changeStatus({ status: "away" }, true).catch(() => false);
         this.sending.delete(w.key);
+
         if (!ok) {
           this.autoAway.delete(w.key);
           continue;
         }
+
         // If user became active while the away request was in flight, restore immediately.
         if (!this.due()) {
           await this.restoreAll();
@@ -135,20 +149,26 @@ export class IdleTracker {
 
   async restoreAll() {
     const wait: Promise<void>[] = [];
+
     for (const key of Array.from(this.autoAway)) {
       const existing = this.restoring.get(key);
+
       if (existing) {
         wait.push(existing);
         continue;
       }
+
       if (this.sending.has(key)) {
         continue;
       }
+
       const w = this.spaces().find((item) => item.key === key);
+
       if (!w || w.presence() !== "away" || !w.canSetStatus("online")) {
         this.autoAway.delete(key);
         continue;
       }
+
       this.sending.add(key);
       const task = w
         .changeStatus({ status: "online" }, true)
@@ -163,6 +183,7 @@ export class IdleTracker {
       this.restoring.set(key, task);
       wait.push(task);
     }
+
     if (wait.length) {
       await Promise.all(wait);
     }
@@ -176,6 +197,7 @@ export function systemState(line: string, member: "ActiveChanged" | "PrepareForS
 
 function watchSystem(tracker: IdleTracker) {
   const monitors: ChildProcess[] = [];
+
   if (process.platform === "linux" && process.dataDir && process.env.DBUS_SESSION_BUS_ADDRESS) {
     for (const [bus, service, member] of [
       ["--session", "org.freedesktop.ScreenSaver", "ActiveChanged"],
@@ -192,8 +214,10 @@ function watchSystem(tracker: IdleTracker) {
             service,
             ...(bus === "--system" ? ["--object-path", "/org/freedesktop/login1"] : []),
           ],
+
           { lines: true },
         );
+
         monitors.push(child);
         child.on("stdout", (line) => {
           const active = systemState(line, member);
@@ -206,11 +230,13 @@ function watchSystem(tracker: IdleTracker) {
       }
     }
   }
+
   return () => {
     for (const child of monitors) {
       child.kill();
       child.dispose();
     }
+
     monitors.length = 0;
   };
 }
@@ -219,6 +245,7 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
   const minutes = signal<AutoAwayMinutes>(5);
   const tracker = new IdleTracker(() => spaces(), 5);
   let stopWatching: (() => void) | undefined;
+
   function watch(value: AutoAwayMinutes) {
     if (value) {
       stopWatching ??= watchSystem(tracker);
@@ -227,6 +254,7 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
       stopWatching = undefined;
     }
   }
+
   let alive = true;
   let picked = false;
 
@@ -235,6 +263,7 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
       if (!alive || picked || raw === null) {
         return;
       }
+
       const saved = parseAutoAwayMinutes(raw);
       minutes.set(saved);
       tracker.setMinutes(saved);
@@ -258,12 +287,14 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
     stopWatching = undefined;
     clearInterval(timer);
   }
+
   cleanup(stop);
 
   function setMinutes(next: AutoAwayMinutes) {
     if (managed(STORAGE_KEY)) {
       return;
     }
+
     picked = true;
     minutes.set(next);
     tracker.setMinutes(next);
@@ -281,6 +312,7 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
       tracker.touch();
       void tracker.check();
     },
+
     noteManualStatus: (key: string) => tracker.noteManualStatus(key),
   };
 }

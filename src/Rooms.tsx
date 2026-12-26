@@ -10,6 +10,7 @@ import { Action, Avatar, Icon, Tool } from "./ui";
 import type { Workspace } from "./workspace";
 
 export type RoomDialogTab = "dm" | "create" | "team" | "browse";
+
 type Tab = RoomDialogTab;
 const tabs: readonly {
   id: Tab;
@@ -55,19 +56,23 @@ function UserPicker(p: {
   let request = 0;
   let alive = true;
   let timer: number | undefined;
+
   cleanup(() => {
     alive = false;
     clearTimeout(timer);
   });
+
   effect(() => {
     const term = query().trim();
     clearTimeout(timer);
+
     if (!term) {
       ++request;
       results.set([]);
       searching.set(false);
       return;
     }
+
     const id = ++request;
     searching.set(true);
     timer = setTimeout(() => {
@@ -90,6 +95,7 @@ function UserPicker(p: {
         });
     }, 120);
   });
+
   const available = () =>
     results().filter(
       (u) => u.username !== p.w.me.profile.username && !p.selected.includes(u.username),
@@ -112,6 +118,7 @@ function UserPicker(p: {
                 }}
               >
                 <Text style={{ fontSize: 13, color: c().accent }}>@{username()}</Text>
+
                 <View
                   role="button"
                   testID={"remove-user-" + username()}
@@ -132,6 +139,7 @@ function UserPicker(p: {
           </Each>
         </View>
       </If>
+
       <Input
         testID={p.inputId}
         value={query()}
@@ -143,12 +151,15 @@ function UserPicker(p: {
         style={field()}
         focusStyle={{ borderColor: c().accent }}
       />
+
       <If when={searching()}>
         <Text style={{ fontSize: 12, color: c().muted }}>{t("export.searching")}</Text>
       </If>
+
       <If when={!searching() && query().trim() && !available().length}>
         <Text style={{ fontSize: 12, color: c().muted }}>{t("export.noUsers")}</Text>
       </If>
+
       <If when={available().length > 0}>
         <View
           style={{
@@ -183,6 +194,7 @@ function UserPicker(p: {
                   size={24}
                   square
                 />
+
                 <Text
                   style={{
                     fontSize: 13,
@@ -194,6 +206,7 @@ function UserPicker(p: {
                 >
                   {candidate().name || candidate().username}
                 </Text>
+
                 <Text style={{ fontSize: 12, color: c().muted }}>@{candidate().username}</Text>
               </View>
             )}
@@ -240,10 +253,12 @@ export function RoomDialog(p: {
   const directValue = signal(p.invitation || "");
   const directCode = signal("");
   const invites = signal<{ rid: string; name: string; inviter?: string }[]>([]);
+
   effect(() => {
     if (tab() !== "browse") {
       return;
     }
+
     let current = true;
     void p.w.client
       .pendingInvitations()
@@ -257,39 +272,49 @@ export function RoomDialog(p: {
       current = false;
     };
   });
+
   async function joinDirect(invitation?: { rid: string; accept: boolean }) {
     if (busy() || (!invitation && !directValue().trim())) {
       return;
     }
+
     busy.set(true);
     error.set(null);
+
     try {
       let id = "";
+
       if (invitation) {
         await p.w.client.respondToInvitation(invitation.rid, invitation.accept);
         if (!alive) {
           return;
         }
+
         invites.set(invites().filter((item) => item.rid !== invitation.rid));
         if (!invitation.accept) {
           return;
         }
+
         id = invitation.rid;
       } else {
         id = byInvitation()
           ? await p.w.client.joinByInvitation(directValue())
           : await p.w.client.joinByName(directValue(), directCode().trim());
       }
+
       if (!alive) {
         return;
       }
+
       await p.w.refreshRooms();
       if (!alive) {
         return;
       }
+
       if (!p.w.rooms().some((r) => r.id === id)) {
         throw new RequestError(0, "error.pendingRoom");
       }
+
       p.openRoom(id);
       p.close();
     } catch (e) {
@@ -302,6 +327,7 @@ export function RoomDialog(p: {
       }
     }
   }
+
   const previewRoom = signal<{ id: string; name: string; messages: Message[] } | null>(null);
   const loadingPreview = signal(false);
   let previewReq = 0;
@@ -310,11 +336,14 @@ export function RoomDialog(p: {
     if (loadingPreview() || p.w.joinRequests().has(item.id) || item.private) {
       return;
     }
+
     const req = ++previewReq;
     loadingPreview.set(true);
     error.set(null);
+
     try {
       const messages = await p.w.client.previewPublicChannel(item.id, 12);
+
       if (
         alive &&
         req === previewReq &&
@@ -333,10 +362,13 @@ export function RoomDialog(p: {
       }
     }
   }
+
   let dirReq = 0;
   let dirTimer: number | undefined;
   let alive = true;
+
   useMountDismiss(p.close, 20);
+
   cleanup(() => {
     alive = false;
     clearTimeout(dirTimer);
@@ -346,6 +378,7 @@ export function RoomDialog(p: {
     const activeTab = tab();
     const term = browseQuery();
     clearTimeout(dirTimer);
+
     if (activeTab !== "browse") {
       ++dirReq;
       ++previewReq;
@@ -356,6 +389,7 @@ export function RoomDialog(p: {
       previewRoom.set(null);
       return;
     }
+
     const id = ++dirReq;
     loadingDir.set(true);
     joinCodeFor.set(null);
@@ -381,6 +415,7 @@ export function RoomDialog(p: {
             }
           });
       },
+
       term ? 120 : 0,
     );
   });
@@ -389,14 +424,18 @@ export function RoomDialog(p: {
     if (busy() || !dmUsers().length) {
       return;
     }
+
     busy.set(true);
     error.set(null);
+
     try {
       const id = await p.w.createDirect(dmUsers());
+
       if (alive) {
         if (id) {
           p.openRoom(id);
         }
+
         p.close();
       }
     } catch (e) {
@@ -414,18 +453,22 @@ export function RoomDialog(p: {
     if (busy() || !channelName().trim()) {
       return;
     }
+
     busy.set(true);
     error.set(null);
+
     try {
       const id = await p.w.createChannel(channelName(), {
         private: isPrivate(),
         readOnly: readOnly(),
         members: channelMembers(),
       });
+
       if (alive) {
         if (id) {
           p.openRoom(id);
         }
+
         p.close();
       }
     } catch (e) {
@@ -443,14 +486,18 @@ export function RoomDialog(p: {
     if (busy() || !teamName().trim()) {
       return;
     }
+
     busy.set(true);
     error.set(null);
+
     try {
       const id = await p.w.createTeam(teamName(), teamPrivate(), teamMembers());
+
       if (alive) {
         if (id) {
           p.openRoom(id);
         }
+
         p.close();
       }
     } catch (e) {
@@ -468,24 +515,30 @@ export function RoomDialog(p: {
     if (busy()) {
       return;
     }
+
     busy.set(true);
     error.set(null);
+
     try {
       previewRoom.set(null);
       const id = await p.w.joinChannel(roomId, code);
+
       if (alive) {
         if (id) {
           p.openRoom(id);
         }
+
         p.close();
       }
     } catch (e) {
       if (!alive) {
         return;
       }
+
       if (e instanceof RequestError && e.key === "error.joinCode") {
         joinCodeFor.set(roomId);
       }
+
       error.set(reason(e));
     } finally {
       if (alive) {
@@ -533,6 +586,7 @@ export function RoomDialog(p: {
         <Text style={{ flex: 1, fontSize: 17, fontWeight: 700, color: c().ink }}>
           {t("rooms.title")}
         </Text>
+
         <Tool
           id="room-dialog-close"
           label={t("message.cancel")}
@@ -540,6 +594,7 @@ export function RoomDialog(p: {
           action={p.close}
         />
       </View>
+
       <View
         style={{
           ...row,
@@ -554,6 +609,7 @@ export function RoomDialog(p: {
         <Each of={tabs}>
           {(item) => {
             const active = () => tab() === item().id;
+
             return (
               <View
                 role="tab"
@@ -590,12 +646,14 @@ export function RoomDialog(p: {
           }}
         </Each>
       </View>
+
       <Scroll style={{ flex: 1 }} contentStyle={{ padding: 20, gap: 14 }}>
         <If when={error()}>
           <Text accessibilityLiveRegion="polite" style={{ color: c().accent, fontSize: 13 }}>
             {noticeText(error())}
           </Text>
         </If>
+
         <If when={tab() === "dm"}>
           <View style={{ gap: 12 }}>
             <Text style={{ fontSize: 13, color: c().muted }}>{t("rooms.dmHint")}</Text>
@@ -606,6 +664,7 @@ export function RoomDialog(p: {
               add={(u) => dmUsers.update((list) => (list.includes(u) ? list : [...list, u]))}
               remove={(u) => dmUsers.update((list) => list.filter((x) => x !== u))}
             />
+
             <View style={{ ...row, justifyContent: "flex-end", paddingTop: 4 }}>
               <Action
                 id="create-dm"
@@ -617,11 +676,13 @@ export function RoomDialog(p: {
             </View>
           </View>
         </If>
+
         <If when={tab() === "create"}>
           <View style={{ gap: 12 }}>
             <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>
               {t("rooms.name")}
             </Text>
+
             <Input
               testID="channel-name"
               value={channelName()}
@@ -635,6 +696,7 @@ export function RoomDialog(p: {
               style={field()}
               focusStyle={{ borderColor: c().accent }}
             />
+
             <View style={{ ...row, flexWrap: "wrap", gap: 8 }}>
               <Action
                 id="channel-public"
@@ -642,12 +704,14 @@ export function RoomDialog(p: {
                 label={t("rooms.public")}
                 action={() => isPrivate.set(false)}
               />
+
               <Action
                 id="channel-private"
                 primary={isPrivate()}
                 label={t("rooms.private")}
                 action={() => isPrivate.set(true)}
               />
+
               <Action
                 id="channel-readonly"
                 primary={readOnly()}
@@ -655,9 +719,11 @@ export function RoomDialog(p: {
                 action={() => readOnly.update((v) => !v)}
               />
             </View>
+
             <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>
               {t("rooms.members")}
             </Text>
+
             <UserPicker
               w={p.w}
               inputId="channel-member-search"
@@ -667,6 +733,7 @@ export function RoomDialog(p: {
               }
               remove={(u) => channelMembers.update((list) => list.filter((x) => x !== u))}
             />
+
             <View style={{ ...row, justifyContent: "flex-end", paddingTop: 4 }}>
               <Action
                 id="create-channel"
@@ -678,11 +745,13 @@ export function RoomDialog(p: {
             </View>
           </View>
         </If>
+
         <If when={tab() === "team"}>
           <View style={{ gap: 12 }}>
             <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>
               {t("rooms.teamName")}
             </Text>
+
             <Input
               testID="team-name"
               value={teamName()}
@@ -694,6 +763,7 @@ export function RoomDialog(p: {
               style={field()}
               focusStyle={{ borderColor: c().accent }}
             />
+
             <View style={{ ...row, flexWrap: "wrap" }}>
               <Action
                 id="team-public"
@@ -701,6 +771,7 @@ export function RoomDialog(p: {
                 label={t("rooms.public")}
                 action={() => teamPrivate.set(false)}
               />
+
               <Action
                 id="team-private"
                 primary={teamPrivate()}
@@ -708,9 +779,11 @@ export function RoomDialog(p: {
                 action={() => teamPrivate.set(true)}
               />
             </View>
+
             <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>
               {t("rooms.members")}
             </Text>
+
             <UserPicker
               w={p.w}
               inputId="team-member-search"
@@ -720,6 +793,7 @@ export function RoomDialog(p: {
               }
               remove={(u) => teamMembers.update((list) => list.filter((x) => x !== u))}
             />
+
             <View style={{ ...row, justifyContent: "flex-end", paddingTop: 4 }}>
               <Action
                 id="create-team"
@@ -731,6 +805,7 @@ export function RoomDialog(p: {
             </View>
           </View>
         </If>
+
         <If when={tab() === "browse"}>
           <View style={{ gap: 12 }}>
             <Input
@@ -744,18 +819,21 @@ export function RoomDialog(p: {
               style={field()}
               focusStyle={{ borderColor: c().accent }}
             />
+
             <Each of={invites()} key={(item) => item.rid}>
               {(item) => (
                 <View style={row}>
                   <Text style={{ fontSize: 13, color: c().ink, flex: 1 }}>
                     {item().name} · @{item().inviter}
                   </Text>
+
                   <Action
                     id={"invite-accept-" + item().rid}
                     label={t("rooms.accept")}
                     disabled={busy()}
                     action={() => void joinDirect({ rid: item().rid, accept: true })}
                   />
+
                   <Action
                     id={"invite-decline-" + item().rid}
                     label={t("rooms.decline")}
@@ -765,12 +843,14 @@ export function RoomDialog(p: {
                 </View>
               )}
             </Each>
+
             <Action
               id="join-direct"
               label={t("rooms.joinDirect")}
               disabled={busy()}
               action={() => joiningDirectly.set(!joiningDirectly())}
             />
+
             <If when={joiningDirectly()}>
               <View style={{ gap: 8 }}>
                 <View style={row}>
@@ -785,6 +865,7 @@ export function RoomDialog(p: {
                       directCode.set("");
                     }}
                   />
+
                   <Action
                     id="direct-room"
                     primary={!byInvitation()}
@@ -797,6 +878,7 @@ export function RoomDialog(p: {
                     }}
                   />
                 </View>
+
                 <Input
                   testID="direct-value"
                   masked={byInvitation()}
@@ -808,6 +890,7 @@ export function RoomDialog(p: {
                   readonly={busy()}
                   style={field()}
                 />
+
                 <If when={!byInvitation()}>
                   <Input
                     testID="direct-code"
@@ -820,6 +903,7 @@ export function RoomDialog(p: {
                     style={field()}
                   />
                 </If>
+
                 <Action
                   id="direct-join-submit"
                   primary
@@ -829,6 +913,7 @@ export function RoomDialog(p: {
                 />
               </View>
             </If>
+
             <If when={joinCodeFor()}>
               {(rid) => (
                 <View
@@ -844,6 +929,7 @@ export function RoomDialog(p: {
                     style={{ ...field(), flex: 1, minWidth: 0 }}
                     focusStyle={{ borderColor: c().accent }}
                   />
+
                   <Action
                     id="submit-join-code"
                     primary
@@ -854,12 +940,15 @@ export function RoomDialog(p: {
                 </View>
               )}
             </If>
+
             <If when={loadingDir()}>
               <Text style={{ fontSize: 13, color: c().muted }}>{t("export.searching")}</Text>
             </If>
+
             <If when={!loadingDir() && !directory().length}>
               <Text style={{ fontSize: 13, color: c().muted }}>{t("rooms.noChannels")}</Text>
             </If>
+
             <If when={previewRoom()}>
               {(prev) => (
                 <View
@@ -877,6 +966,7 @@ export function RoomDialog(p: {
                     <Text style={{ flex: 1, fontSize: 13, fontWeight: 700, color: c().ink }}>
                       #{prev().name}
                     </Text>
+
                     <Action
                       id="preview-join-now"
                       primary
@@ -884,6 +974,7 @@ export function RoomDialog(p: {
                       label={t("rooms.join")}
                       action={() => void join(prev().id)}
                     />
+
                     <Tool
                       id="preview-close"
                       icon="close"
@@ -891,11 +982,13 @@ export function RoomDialog(p: {
                       action={() => previewRoom.set(null)}
                     />
                   </View>
+
                   <If when={!prev().messages.length}>
                     <Text style={{ fontSize: 12, color: c().muted }}>
                       {t("extra.previewEmpty")}
                     </Text>
                   </If>
+
                   <Each of={prev().messages} key={(m) => m.id}>
                     {(m) => (
                       <Text style={{ fontSize: 12, color: c().text, numberOfLines: 2 }}>
@@ -906,9 +999,11 @@ export function RoomDialog(p: {
                 </View>
               )}
             </If>
+
             <Each of={directory()} key={(item) => item.id}>
               {(item) => {
                 const joined = () => joinedIds().has(item().id);
+
                 return (
                   <View
                     style={{
@@ -925,6 +1020,7 @@ export function RoomDialog(p: {
                       size={16}
                       color={c().muted}
                     />
+
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                       <Text
                         style={{
@@ -936,12 +1032,14 @@ export function RoomDialog(p: {
                       >
                         {item().name}
                       </Text>
+
                       <If when={item().topic}>
                         <Text style={{ fontSize: 12, color: c().muted, numberOfLines: 1 }}>
                           {item().topic}
                         </Text>
                       </If>
                     </View>
+
                     <If when={!joined() && p.w.joinRequests().get(item().id) === "pending"}>
                       <Action
                         id={"check-join-" + item().id}
@@ -953,6 +1051,7 @@ export function RoomDialog(p: {
                         }}
                       />
                     </If>
+
                     <If
                       when={!joined() && !item().private && !p.w.joinRequests().has(item().id)}
                     >
@@ -963,6 +1062,7 @@ export function RoomDialog(p: {
                         action={() => void openPreview(item())}
                       />
                     </If>
+
                     <Action
                       id={(joined() ? "open-" : "join-") + item().id}
                       primary={!joined()}

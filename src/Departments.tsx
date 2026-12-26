@@ -20,6 +20,7 @@ const flags = [
   ["allowReceiveForwardOffline", "depForward"],
   ["requestTagBeforeClosingChat", "depRequireTags"],
 ] as const;
+
 type Flag = (typeof flags)[number][0];
 type Change =
   | { kind: "save"; data: DepartmentSettings }
@@ -57,16 +58,19 @@ export function Departments(p: { w: Workspace }) {
         .filter(Boolean),
     ),
   ];
+
   const valid = () =>
     !!name().trim() &&
     /^[^\s@]+@[^\s@]+$/.test(email().trim()) &&
     (!settings().requestTagBeforeClosingChat || parsedTags().length > 0);
+
   function load(more = false) {
     if (!more) {
       list.set([]);
       total.set(0);
       search = query().trim();
     }
+
     stale.set(false);
     pending.set(null);
     selected.set(null);
@@ -122,6 +126,7 @@ export function Departments(p: { w: Workspace }) {
     if (!term || !selected() || locked()) {
       return;
     }
+
     candidates.set([]);
     void task.run(
       (signal) => api.operators("agent", term, false, 0, signal),
@@ -142,6 +147,7 @@ export function Departments(p: { w: Workspace }) {
     if (!manager() || !valid() || locked()) {
       return;
     }
+
     pending.set({
       kind: "save",
       data: {
@@ -164,11 +170,14 @@ export function Departments(p: { w: Workspace }) {
     if (!change || task.busy() || !departmentAccess(p.w)) {
       return;
     }
+
     pending.set(null);
+
     if (change.kind === "member") {
       if (!dept || dept.archived) {
         return;
       }
+
       void task.run(
         (signal) => api.changeDepartmentMember(dept._id, change.member, change.remove, signal),
         () => {
@@ -197,7 +206,9 @@ export function Departments(p: { w: Workspace }) {
       }
     }
   }
+
   load();
+
   return (
     <View style={{ gap: 8 }}>
       <If when={!editing()}>
@@ -209,12 +220,14 @@ export function Departments(p: { w: Workspace }) {
             disabled={locked()}
             submit={() => load()}
           />
+
           <Action
             id="dep-search"
             label={t("nav.refresh")}
             action={() => load()}
             disabled={locked()}
           />
+
           <Action
             id="dep-archived"
             label={t("admin.depArchived")}
@@ -225,6 +238,7 @@ export function Departments(p: { w: Workspace }) {
               load();
             }}
           />
+
           <If when={manager() && !archived()}>
             <Action
               id="dep-new"
@@ -235,6 +249,7 @@ export function Departments(p: { w: Workspace }) {
             />
           </If>
         </View>
+
         <Each of={list()} key={(d) => d._id}>
           {(dept) => (
             <View style={card()}>
@@ -242,6 +257,7 @@ export function Departments(p: { w: Workspace }) {
                 <Text style={{ ...body(), flex: 1 }}>
                   {dept().name} · {t(dept().enabled ? "admin.enabled" : "admin.disabled")}
                 </Text>
+
                 <If when={!archived()}>
                   <Action
                     id={"dep-open-" + dept().name}
@@ -250,6 +266,7 @@ export function Departments(p: { w: Workspace }) {
                     action={() => open(dept())}
                   />
                 </If>
+
                 <If when={manager()}>
                   <Action
                     id={"dep-archive-" + dept().name}
@@ -259,6 +276,7 @@ export function Departments(p: { w: Workspace }) {
                   />
                 </If>
               </View>
+
               <View selectable>
                 <Text style={note()}>
                   {dept()._id} · {dept().email}
@@ -267,10 +285,12 @@ export function Departments(p: { w: Workspace }) {
             </View>
           )}
         </Each>
+
         <If when={list().length < total()}>
           <Action label={t("room.loadMore")} disabled={locked()} action={() => load(true)} />
         </If>
       </If>
+
       <If when={editing()}>
         <Action
           id="dep-back"
@@ -278,6 +298,7 @@ export function Departments(p: { w: Workspace }) {
           action={() => load()}
           disabled={locked()}
         />
+
         <If when={manager()} else={<Text style={body()}>{selected()?.name}</Text>}>
           <View style={card()}>
             <View style={row}>
@@ -287,6 +308,7 @@ export function Departments(p: { w: Workspace }) {
                 label={t("admin.departmentTitle")}
                 disabled={locked()}
               />
+
               <Field
                 id="dep-email"
                 value={email}
@@ -294,6 +316,7 @@ export function Departments(p: { w: Workspace }) {
                 disabled={locked()}
               />
             </View>
+
             <View style={row}>
               <Field
                 id="dep-description"
@@ -301,6 +324,7 @@ export function Departments(p: { w: Workspace }) {
                 label={t("admin.ruleDescription")}
                 disabled={locked()}
               />
+
               <Field
                 id="dep-tags"
                 value={tags}
@@ -308,6 +332,7 @@ export function Departments(p: { w: Workspace }) {
                 disabled={locked()}
               />
             </View>
+
             <View style={row}>
               <Each of={flags}>
                 {(item) => (
@@ -323,6 +348,7 @@ export function Departments(p: { w: Workspace }) {
                 )}
               </Each>
             </View>
+
             <Action
               id="dep-save"
               label={t("admin.save")}
@@ -332,12 +358,14 @@ export function Departments(p: { w: Workspace }) {
             />
           </View>
         </If>
+
         <If when={selected()}>
           {(dept) => (
             <View style={card()}>
               <Text style={body()}>
                 {t("admin.agents")} · {count()}
               </Text>
+
               <View style={row}>
                 <Field
                   id="dep-agent"
@@ -346,6 +374,7 @@ export function Departments(p: { w: Workspace }) {
                   submit={find}
                   disabled={locked()}
                 />
+
                 <Action
                   id="dep-find"
                   label={t("admin.depFind")}
@@ -353,6 +382,7 @@ export function Departments(p: { w: Workspace }) {
                   action={find}
                 />
               </View>
+
               <Each of={candidates()} key={(m) => m.agentId}>
                 {(m) => (
                   <Action
@@ -363,6 +393,7 @@ export function Departments(p: { w: Workspace }) {
                   />
                 )}
               </Each>
+
               <Each of={members()} key={(m) => m.agentId}>
                 {(m) => (
                   <View style={row}>
@@ -376,6 +407,7 @@ export function Departments(p: { w: Workspace }) {
                   </View>
                 )}
               </Each>
+
               <If when={members().length < count()}>
                 <Action
                   label={t("room.loadMore")}
@@ -387,14 +419,17 @@ export function Departments(p: { w: Workspace }) {
           )}
         </If>
       </If>
+
       <Feedback task={task} empty={!editing() && !list().length} />
       <If when={stale()}>
         <Text style={note()}>{t("admin.changedSettings")}</Text>
       </If>
+
       <If when={pending()}>
         {(change) => {
           const summary = () => {
             const action = change();
+
             if (action.kind === "member") {
               return [
                 selected()?.name,
@@ -402,21 +437,25 @@ export function Departments(p: { w: Workspace }) {
                 "@" + action.member.username,
               ].join(" · ");
             }
+
             if (action.kind === "archive") {
               return [
                 action.department.name,
                 t(archived() ? "admin.depRestore" : "admin.depArchive"),
               ].join(" · ");
             }
+
             return [
               action.data.name,
               action.data.email,
               t(action.data.enabled ? "admin.enabled" : "admin.disabled"),
             ].join(" · ");
           };
+
           return (
             <View style={card()}>
               <Text style={body()}>{summary()}</Text>
+
               <View style={row}>
                 <Action id="dep-confirm" label={t("security.confirm")} primary action={apply} />
                 <Action label={t("message.cancel")} action={() => pending.set(null)} />

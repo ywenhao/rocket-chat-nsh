@@ -25,6 +25,7 @@ export function passwordPayload(
       ? { user: username, password, code: code.trim() }
       : { user: username, password };
   }
+
   const login =
     directory === "ldap"
       ? { ldap: true, username, ldapPass: password, ldapOptions: {} }
@@ -34,12 +35,15 @@ export function passwordPayload(
 
 export function loginPage(base: string, service?: OAuthProvider) {
   const nonce = crypto.randomUUID().replaceAll("-", "");
+
   if (service?.name === "cas" && service.casURL) {
     const url = new URL(service.casURL);
     if (url.protocol !== "https:" || url.username || url.password || url.hash) {
       throw new Error("CAS URL");
     }
+
     url.searchParams.set("service", base + "/_cas/" + nonce);
+
     return { url: url.href, cas: nonce };
   }
 
@@ -74,9 +78,11 @@ export function parseAuthReturn(
   if (!raw || raw.length > 8192 || /[\s\\\p{Cc}]/u.test(raw)) {
     return;
   }
+
   try {
     const url = new URL(raw);
     const params = url.searchParams;
+
     if (
       url.protocol !== "rocketchat:" ||
       url.host !== "auth" ||
@@ -87,27 +93,34 @@ export function parseAuthReturn(
     ) {
       return;
     }
+
     const host = workspaceURL(params.get("host") ?? "");
     if (host !== expected && host !== new URL(expected).origin) {
       return;
     }
+
     const saml = params.get("type") === "saml";
     if (service && (service === "saml") !== saml) {
       return;
     }
+
     const keys = saml ? ["host", "type", "credentialToken"] : ["host", "token", "userId"];
+
     for (const key of params.keys()) {
       if (!keys.includes(key) || params.getAll(key).length !== 1) {
         return;
       }
     }
+
     const token = params.get(saml ? "credentialToken" : "token") ?? "";
     if (!token || token.length > 4096 || /[\s\p{Cc}]/u.test(token)) {
       return;
     }
+
     if (saml) {
       return { kind: "saml", token };
     }
+
     const uid = params.get("userId") ?? "";
     if (/^[a-zA-Z0-9_.-]{1,160}$/.test(uid)) {
       return { kind: "resume", token, uid };
@@ -115,12 +128,15 @@ export function parseAuthReturn(
   } catch {
     return;
   }
+
   return;
 }
 
 let receiver: ((raw: string) => void) | undefined;
+
 export function listenForLogin(handler: (raw: string) => void) {
   receiver = handler;
+
   return () => {
     if (receiver === handler) {
       receiver = undefined;

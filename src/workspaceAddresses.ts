@@ -15,9 +15,12 @@ export function parseWorkspaceAddresses(raw: string): WorkspaceAddress[] {
   if (raw.length > 1024 * 1024) {
     return [];
   }
+
   let data: unknown;
+
   try {
     data = JSON.parse(raw);
+
     if (data && typeof data === "object" && !Array.isArray(data)) {
       const source = data as Record<string, unknown>;
       if (Array.isArray(source.servers)) {
@@ -32,12 +35,14 @@ export function parseWorkspaceAddresses(raw: string): WorkspaceAddress[] {
         data = source["rocket.chat"].hosts;
       }
     }
+
     if (typeof data === "string" && data.trim().startsWith("[")) {
       data = JSON.parse(data);
     }
   } catch {
     return [];
   }
+
   const entries = new Map<string, WorkspaceAddress>();
   const add = (value: unknown, title?: unknown) => {
     if (
@@ -48,6 +53,7 @@ export function parseWorkspaceAddresses(raw: string): WorkspaceAddress[] {
     ) {
       return;
     }
+
     try {
       const url = workspaceURL(value);
       const name =
@@ -59,6 +65,7 @@ export function parseWorkspaceAddresses(raw: string): WorkspaceAddress[] {
       /* Invalid or credential-bearing address. */
     }
   };
+
   if (typeof data === "string") {
     add(data);
   } else if (Array.isArray(data)) {
@@ -74,6 +81,7 @@ export function parseWorkspaceAddresses(raw: string): WorkspaceAddress[] {
       add(address, title);
     }
   }
+
   return [...entries.values()];
 }
 
@@ -82,21 +90,25 @@ export function combineWorkspaceAddresses(
   sources = provisionedServers(),
 ) {
   const list = new Map<string, WorkspaceAddress>();
+
   for (const [i, source] of sources.entries()) {
     if (!Array.isArray(source)) {
       continue;
     }
+
     for (const entry of parseWorkspaceAddresses(JSON.stringify(source))) {
       if (!list.has(entry.url)) {
         list.set(entry.url, { ...entry, policy: i === 0 ? "installed" : "managed" });
       }
     }
   }
+
   for (const item of personal) {
     if (!list.has(item.url)) {
       list.set(item.url, item);
     }
   }
+
   return [...list.values()];
 }
 
@@ -104,6 +116,7 @@ export async function workspaceAddresses() {
   const saved = parseWorkspaceAddresses(
     (await Storage.getItem(addressKey).catch(() => null)) || "[]",
   );
+
   return combineWorkspaceAddresses(saved);
 }
 

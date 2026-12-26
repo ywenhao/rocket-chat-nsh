@@ -35,6 +35,7 @@ export function isPdf(file: Pick<AttachmentFile, "title" | "type">) {
 
 export function isPreviewableDocument(file: Pick<AttachmentFile, "title" | "type">): boolean {
   const mime = (file.type ?? "").toLowerCase();
+
   return (
     isPdf(file) ||
     mime.startsWith("text/") ||
@@ -52,6 +53,7 @@ function formatSeconds(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) {
     return "0:00";
   }
+
   const total = Math.floor(sec);
   const mins = Math.floor(total / 60);
   const rem = total % 60;
@@ -67,6 +69,7 @@ const playbackRoot =
     ? (process.cacheDir ?? process.dataDir) + "/playback"
     : null;
 const pendingFiles = new Set<Promise<unknown>>();
+
 function trackFile<T>(task: Promise<T>) {
   pendingFiles.add(task);
   return task.finally(() => pendingFiles.delete(task));
@@ -83,10 +86,12 @@ async function removePlayback(path: string) {
 }
 
 let cleanupStarted: Promise<void> | undefined;
+
 export function cleanPlaybackFiles() {
   if (!playbackRoot) {
     return;
   }
+
   cleanupStarted ??= readdir(playbackRoot)
     .then(async (names) => {
       for (const name of names) {
@@ -103,6 +108,7 @@ export async function stopMedia() {
   for (const release of activeMedia) {
     release();
   }
+
   while (pendingFiles.size) {
     await Promise.allSettled(pendingFiles);
   }
@@ -130,13 +136,16 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
       } catch {
         // ignore dispose errors
       }
+
       player = null;
     }
+
     playing.set(false);
   }
 
   function clearSource() {
     dataUrl.set("");
+
     if (tempPath) {
       void trackFile(removePlayback(tempPath));
       tempPath = "";
@@ -147,26 +156,31 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
     if (!alive) {
       return;
     }
+
     alive = false;
     activeMedia.delete(release);
     abort?.abort();
     disposePlayer();
     clearSource();
   }
+
   cleanup(release);
 
   async function ensureMediaSrc(): Promise<string> {
     if (!alive) {
       throw new Error("Closed");
     }
+
     activeMedia.add(release);
     if (dataUrl()) {
       return dataUrl();
     }
+
     const url = imageURL(p.w.client.base, p.file.url);
     if (!url) {
       throw new Error("Untrusted media URL");
     }
+
     abort?.abort();
     const controller = new AbortController();
     abort = controller;
@@ -184,20 +198,24 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
       if (!alive || controller.signal.aborted) {
         throw new Error("Closed");
       }
+
       if (playbackRoot && canStage()) {
         const path = playbackRoot + "/rc-" + crypto.randomUUID() + ".media";
         return await trackFile(
           (async () => {
             await cleanPlaybackFiles();
             await mkdir(playbackRoot, { recursive: true, mode: 0o700 });
+
             try {
               if (!canStage()) {
                 throw new Error("Closed");
               }
+
               await writeFile(path, bytes);
               if (!canStage()) {
                 throw new Error("Closed");
               }
+
               tempPath = path;
               const src = "file://" + path.split("/").map(encodeURIComponent).join("/");
               dataUrl.set(src);
@@ -209,16 +227,19 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
           })(),
         );
       }
+
       const mime = p.file.type || (isAudio ? "audio/mpeg" : "video/mp4");
       const encoded = `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`;
       if (alive && abort === controller) {
         dataUrl.set(encoded);
       }
+
       return encoded;
     } catch (e) {
       if (alive && !controller.signal.aborted) {
         error.set(reason(e));
       }
+
       throw e;
     } finally {
       if (alive && abort === controller) {
@@ -231,14 +252,17 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
     if (!alive || loading() || startingAudio) {
       return;
     }
+
     if (player && playing()) {
       player.pause();
       playing.set(false);
       return;
     }
+
     if (player) {
       error.set(null);
       startingAudio = true;
+
       try {
         await player.play();
         if (alive) {
@@ -252,15 +276,19 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
       } finally {
         startingAudio = false;
       }
+
       return;
     }
+
     error.set(null);
     startingAudio = true;
+
     try {
       const src = await ensureMediaSrc();
       if (!alive) {
         return;
       }
+
       disposePlayer();
       const instance = new AudioPlayer(src);
       player = instance;
@@ -269,17 +297,20 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
           duration.set(info.duration);
         }
       });
+
       instance.on("progress", (prog) => {
         if (alive && player === instance) {
           position.set(prog.currentTime);
         }
       });
+
       instance.on("end", () => {
         if (alive && player === instance) {
           playing.set(false);
           position.set(0);
         }
       });
+
       instance.on("error", () => {
         if (alive && player === instance) {
           disposePlayer();
@@ -287,6 +318,7 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
           error.set({ key: "error.generic" });
         }
       });
+
       await instance.play();
       if (alive && player === instance) {
         playing.set(true);
@@ -321,14 +353,17 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Icon name={isAudio ? "smile" : "image"} size={16} color={c().accent} />
+
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
             {p.file.title}
           </Text>
+
           <Text style={{ fontSize: 11, color: c().muted }}>
             {[formatBytes(p.file.size), p.file.type].filter(Boolean).join(" · ")}
           </Text>
         </View>
+
         <If when={isAudio}>
           <Action
             id="audio-toggle"
@@ -340,6 +375,7 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
             action={() => void toggleAudio()}
           />
         </If>
+
         <If when={isVideo && !dataUrl()}>
           <Action
             id="video-load"
@@ -349,11 +385,13 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
           />
         </If>
       </View>
+
       <If when={isAudio && (duration() > 0 || position() > 0)}>
         <Text style={{ fontSize: 11, color: c().muted }}>
           {formatSeconds(position())} / {formatSeconds(duration())}
         </Text>
       </If>
+
       <If when={isVideo && dataUrl()}>
         <Video
           src={dataUrl()}
@@ -367,6 +405,7 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
           }}
         />
       </If>
+
       <If when={error()}>
         <Text style={{ fontSize: 12, color: c().accent }}>{noticeText(error())}</Text>
       </If>

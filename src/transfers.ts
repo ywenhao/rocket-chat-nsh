@@ -20,6 +20,7 @@ export function uploadStream(file: File, progress: (percent: number) => void) {
       mime +
       "\r\n\r\n",
   );
+
   let offset = 0;
   let last = 0;
   const body = new ReadableStream<Uint8Array>({
@@ -27,56 +28,68 @@ export function uploadStream(file: File, progress: (percent: number) => void) {
       progress(0);
       controller.enqueue(prefix);
     },
+
     async pull(controller) {
       if (offset === file.size) {
         controller.enqueue(text.encode("\r\n--" + boundary + "--\r\n"));
         controller.close();
         return;
       }
+
       const data = await file.slice(offset, offset + 65536).bytes();
       if (!data.length) {
         throw new Error("Empty upload chunk");
       }
+
       controller.enqueue(data);
       offset += data.length;
       const percent = Math.min(99, Math.floor((100 * offset) / file.size));
+
       if (percent > last) {
         last = percent;
         progress(percent);
       }
     },
   });
+
   return { body, type: "multipart/form-data; boundary=" + boundary };
 }
 
 export type Progress = (received: number, total?: number) => void;
 const prefix = "transfer:v1:";
 const active = new Map<Promise<unknown>, string>();
+
 export async function flushTransfers() {
   await Promise.allSettled(active.keys());
 }
 
 export function fileValidator(headers: Headers) {
   const etag = headers.get("etag");
+
   if (etag && /^"[^"\r\n]+"$/.test(etag)) {
     return etag;
   }
+
   const modified = headers.get("last-modified");
   return modified && Number.isFinite(Date.parse(modified)) ? modified : "";
 }
 
 type Pending = { dir: string; size: number; validator: string };
+
 async function readPending(key: string) {
   const text = await Storage.getItem(key);
+
   if (!text) {
     return;
   }
+
   let item: Pending | null;
   try {
     item = JSON.parse(text);
   } catch {
     return;
   }
+
   if (
     !item ||
     typeof item.dir !== "string" ||
@@ -86,15 +99,18 @@ async function readPending(key: string) {
   ) {
     return;
   }
+
   return item;
 }
 
 async function discard(key: string, dir: string) {
   const parent = await lstat(dir).catch(() => null);
+
   if (parent?.isDirectory() && !parent.isSymbolicLink()) {
     await unlink(dir + "/data").catch(() => {});
     await rmdir(dir).catch(() => {});
   }
+
   await Storage.removeItem(key);
 }
 
@@ -112,11 +128,14 @@ export async function clearPartials(account?: string) {
       .filter(([, key]) => account === undefined || key === account)
       .map(([job]) => job),
   );
+
   const start = account === undefined ? prefix : prefix + (await hash(account)) + ":";
+
   for (const key of await Storage.keys()) {
     if (!key.startsWith(start)) {
       continue;
     }
+
     const record = await readPending(key);
     if (record) {
       await discard(key, record.dir);
@@ -152,15 +171,19 @@ async function streamToFile(input: Transfer) {
       ? Math.max(destination.lastIndexOf("/"), destination.lastIndexOf("\\"))
       : destination.lastIndexOf("/");
   const parent = destination.slice(0, separator + 1);
+
   if (!process.dataDir || !parent || !Number.isSafeInteger(size) || size <= 0) {
     throw new RequestError(0, "error.downloadSize");
   }
+
   const key =
     prefix + (await hash(account)) + ":" + (await hash(JSON.stringify([source, destination])));
   const saved = await readPending(key);
   let offset = 0;
+
   if (saved && saved.dir === parent + ".rc-part-" + saved.dir.slice(-36)) {
     const info = await lstat(saved.dir + "/data").catch(() => null);
+
     if (
       validator &&
       saved.validator === validator &&
@@ -172,18 +195,23 @@ async function streamToFile(input: Transfer) {
     ) {
       offset = info.size;
     }
+
     if (!offset) {
       await discard(key, saved.dir);
     }
   }
+
   signal.throwIfAborted();
   const dir = offset && saved ? saved.dir : parent + ".rc-part-" + crypto.randomUUID();
   const file = dir + "/data";
+
   if (!offset) {
     await mkdir(dir, { mode: 0o700 });
   }
+
   let retain = false;
   let timer: number | undefined;
+
   try {
     await Storage.setItem(key, JSON.stringify({ dir, size, validator }));
     if (offset) {
@@ -191,6 +219,7 @@ async function streamToFile(input: Transfer) {
     } else if (validator) {
       headers[validator.startsWith('"') ? "If-Match" : "If-Unmodified-Since"] = validator;
     }
+
     const config =
       [
         "url = " + JSON.stringify(target),
@@ -199,6 +228,7 @@ async function streamToFile(input: Transfer) {
           if (/[\r\n\0]/.test(v)) {
             throw new RequestError(0, "error.forbidden");
           }
+
           return "header = " + JSON.stringify(k + ": " + v);
         }),
       ].join("\n") + "\n";
@@ -214,6 +244,7 @@ async function streamToFile(input: Transfer) {
           .catch(() => {}),
       180,
     );
+
     const args = [
       "-q",
       "--silent",
@@ -234,9 +265,11 @@ async function streamToFile(input: Transfer) {
       "--config",
       "-",
     ];
+
     if (offset) {
       args.push("--continue-at", String(offset));
     }
+
     const result = await runPrivate(
       process.platform === "windows" ? "curl.exe" : "/usr/bin/curl",
       args,
@@ -248,6 +281,7 @@ async function streamToFile(input: Transfer) {
       retain = !!validator && code !== "ENOENT";
       throw new RequestError(0, code === "ENOENT" ? "error.transferTool" : "error.network");
     });
+
     const [status, range, etag, modified] = result.output.split(/\r?\n/);
     const complete = offset
       ? status === "206" && range === "bytes " + offset + "-" + (size - 1) + "/" + size
@@ -259,23 +293,28 @@ async function streamToFile(input: Transfer) {
       retain = !!offset && (status === "000" || Number(status) >= 500);
       throw new RequestError(0, offset && !retain ? "error.rangeRejected" : "error.network");
     }
+
     const actual = await lstat(file).catch(() => null);
+
     if (result.code !== 0 || !actual?.isFile() || actual.size !== size) {
       retain = !!validator && !!actual?.isFile() && actual.size > 0 && actual.size < size;
       throw new RequestError(0, "error.network");
     }
+
     signal.throwIfAborted();
     await rename(file, destination);
     progress(size, size);
     return size;
   } finally {
     clearInterval(timer);
+
     if (retain) {
       const info = await lstat(file).catch(() => null);
       if (!info?.isFile() || info.isSymbolicLink() || info.size <= 0 || info.size >= size) {
         retain = false;
       }
     }
+
     if (!retain) {
       await discard(key, dir).catch(() => {});
     }

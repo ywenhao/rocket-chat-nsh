@@ -14,6 +14,7 @@ export function preferenceFiles(directory: string, fs = io) {
   let direct = false;
   const base = directory + "/desktop-preferences-";
   const file = (n: number) => base + (n % 2) + ".json";
+
   async function remove(path: string) {
     try {
       await fs.unlink(path);
@@ -31,16 +32,20 @@ export function preferenceFiles(directory: string, fs = io) {
       if (code(e) === "ENOENT") {
         return null;
       }
+
       throw e;
     }
   }
+
   return {
     async policy() {
       return read(directory + "/overridden-settings.json");
     },
+
     async restore() {
       let data: unknown;
       let damaged = false;
+
       for (const slot of [0, 1]) {
         try {
           const value = (await read(file(slot))) as {
@@ -50,6 +55,7 @@ export function preferenceFiles(directory: string, fs = io) {
           if (!value) {
             continue;
           }
+
           if (
             !Number.isSafeInteger(value.revision) ||
             value.revision < 1 ||
@@ -61,6 +67,7 @@ export function preferenceFiles(directory: string, fs = io) {
             damaged = true;
             continue;
           }
+
           if (value.revision > generation) {
             generation = value.revision;
             data = value.preferences;
@@ -69,14 +76,17 @@ export function preferenceFiles(directory: string, fs = io) {
           damaged = true;
         }
       }
+
       return { data, damaged };
     },
+
     async save(preferences: Record<string, string>) {
       const revision = generation + 1;
       const path = file(revision);
       const temp = base + "pending";
       const content = JSON.stringify({ revision, preferences });
       await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+
       if (!direct) {
         await fs.writeFile(temp, content);
         try {
@@ -86,14 +96,17 @@ export function preferenceFiles(directory: string, fs = io) {
           if (!recoverable.has(code(e))) {
             throw e;
           }
+
           await fs.writeFile(path, content);
           direct = true;
         }
       } else {
         await fs.writeFile(path, content);
       }
+
       generation = revision;
     },
+
     async clear() {
       for (const path of [file(0), file(1), base + "pending"]) {
         await remove(path);

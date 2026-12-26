@@ -10,6 +10,7 @@ import { drawPresence, setMainTipsSuppressed } from "./ui";
 import type { Workspace } from "./workspace";
 
 export const trayModes = ["dot", "number", "blink", "off"] as const;
+
 type TrayMode = (typeof trayModes)[number];
 
 type TrayFrame = Badge | "plain" | "transparent";
@@ -34,12 +35,15 @@ export function trayFrame(mode: TrayMode, unread: Badge, blinkOn = true): TrayFr
   if (!unread || mode === "off") {
     return "plain";
   }
+
   if (mode === "blink") {
     return blinkOn ? "plain" : "transparent";
   }
+
   if (mode === "number" && unread !== "dot") {
     return Math.min(unread, 99);
   }
+
   return "dot";
 }
 
@@ -55,6 +59,7 @@ export function unreadLabel(value: Badge) {
 async function drawTrayIcon(badge: Badge | "transparent") {
   const canvas = new OffscreenCanvas(64, 64);
   const ctx = canvas.getContext("2d");
+
   // A transparent frame keeps the tray item's hit target and menu alive.
   if (badge !== "transparent") {
     ctx.drawImage(icon, 0, 10, 54, 54);
@@ -71,6 +76,7 @@ async function drawTrayIcon(badge: Badge | "transparent") {
     ctx.strokeStyle = "#ffffff";
     ctx.lineWidth = 4;
     ctx.stroke();
+
     if (!dot) {
       ctx.fillStyle = "#ffffff";
       ctx.textAlign = "center";
@@ -79,6 +85,7 @@ async function drawTrayIcon(badge: Badge | "transparent") {
       ctx.fillText(String(badge), (left + 62) / 2, 19, 39);
     }
   }
+
   return pngUrl(canvas);
 }
 
@@ -98,6 +105,7 @@ export function traySummary(
     (w) =>
       w.status() === "reconnecting" || w.status() === "expired" || w.status() === "limited",
   );
+
   const offline = list.some((w) => w.cachedOffline() || w.presence() === "offline");
   return [
     "Rocket Chat NSH",
@@ -116,13 +124,16 @@ export function watchTrayHost(restart: () => void) {
   ) {
     return () => {};
   }
+
   let watcher: ChildProcess | undefined;
+
   try {
     watcher = process.spawn(
       "/usr/bin/gdbus",
       ["monitor", "--session", "--dest", "org.kde.StatusNotifierWatcher"],
       { lines: true },
     );
+
     let last = "";
     let initial = true;
     watcher.on("stdout", (line) => {
@@ -133,16 +144,19 @@ export function watchTrayHost(restart: () => void) {
       ) {
         return;
       }
+
       const owner = line.match(/:\d+\.\d+/)?.[0];
       if (owner && owner !== last && !initial) {
         restart();
       }
+
       last = owner ?? "";
       initial = false;
     });
   } catch {
     /* Host without an SNI watcher */
   }
+
   return () => {
     watcher?.kill();
     watcher?.dispose();
@@ -161,6 +175,7 @@ export function setupTray(
   const hidden = signal(false);
   const stopped = signal(false);
   const statusIcons = signal<Partial<Record<Presence, string>>>({});
+
   if (platform() === "macos" || platform() === "windows") {
     void Promise.all(presences.map(statusIcon))
       .then((entries) => {
@@ -180,8 +195,10 @@ export function setupTray(
 
     // Qt underestimates emoji width. Leave space for the submenu arrow.
     const pad = platform() === "linux" ? (submenuParent ? "\u2003\u2003" : "\u2002") : "";
+
     return { label: statusMarks[status] + "  " + label + pad };
   }
+
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
   const cancelPendingHide = () => {
     if (hideTimer !== undefined) {
@@ -189,18 +206,22 @@ export function setupTray(
       hideTimer = undefined;
     }
   };
+
   const show = () => {
     cancelPendingHide();
     setMainTipsSuppressed(false);
     win.focus();
     hidden.set(false);
   };
+
   const showFromMenu = () => {
     if (isMainWindowShown(hidden(), win.state())) {
       return;
     }
+
     show();
   };
+
   const hide = () => {
     // Close any active tooltip or popover before hiding, and on Linux wait one
     // frame when one was open so GTK4 pops down the GtkPopover before unmapping
@@ -208,6 +229,7 @@ export function setupTray(
     const hadPopup = setMainTipsSuppressed(true);
     hidden.set(true);
     cancelPendingHide();
+
     if (platform() === "linux" && hadPopup) {
       hideTimer = setTimeout(() => {
         hideTimer = undefined;
@@ -217,38 +239,47 @@ export function setupTray(
       }, 16);
       return;
     }
+
     win.hide();
   };
+
   cleanup(win.on("closePress", hide));
+
   cleanup(
     win.on("focusChange", ({ focused }) => {
       if (focused && hideTimer === undefined) {
         if (hidden() && win.state()?.visible) {
           hidden.set(false);
         }
+
         if (!hidden()) {
           setMainTipsSuppressed(false);
         }
       }
     }),
   );
+
   // GTK can miss key-up after hide. Accept the next press even if it
   // looks like a held key. Hiding a hidden window is idempotent.
   function escape() {
     const target = focusedWindow();
+
     if (target && !target.main) {
       target.close();
       return;
     }
+
     if (!dismiss()) {
       hide();
     }
   }
+
   cleanup(keymap.bind("escape", escape, { when: "always", repeat: true }));
   cleanup(Application.on("reopen", show));
 
   // Keep the icon plain until we know whether the user opted out of badges.
   const mode = signal<TrayMode | null>(null);
+
   void readPreference("trayMode")
     .catch(() => null)
     .then((saved) => {
@@ -260,11 +291,14 @@ export function setupTray(
   const unread = computed(() => combineBadges(spaces().map((w) => w.unread())));
   const blinking = computed(() => mode() === "blink" && !!unread());
   const blinkOn = signal(true);
+
   effect(() => {
     if (stopped() || !blinking()) {
       return;
     }
+
     const timer = setInterval(() => blinkOn.update((v) => !v), 700);
+
     return () => {
       clearInterval(timer);
       blinkOn.set(true);
@@ -287,10 +321,12 @@ export function setupTray(
       host.update((n) => n + 1);
     }
   });
+
   effect(() => {
     if (stopped()) {
       return;
     }
+
     host();
     const display = mode() ?? "off";
     const total = display === "off" ? 0 : unread();
@@ -303,6 +339,7 @@ export function setupTray(
             (status) =>
               `${t(`presence.${status}`)}:${workspace.canSetStatus(status) ? "1" : "0"}`,
           ),
+
           t("tray.show"),
           t("tray.quit"),
         ].join("|")
@@ -326,6 +363,7 @@ export function setupTray(
                   },
                 })),
               },
+
               { type: "separator" as const },
             ]
           : []),
@@ -334,16 +372,20 @@ export function setupTray(
         { label: t("tray.quit"), role: "quit" },
       ],
     };
+
     const apply = (iconData: typeof icon | string) => {
       if (stopped()) {
         return;
       }
+
       if (platform() === "linux" && lastMenuKey !== null && lastMenuKey !== menuKey) {
         Tray.set(null);
       }
+
       Tray.set({ ...options, icon: iconData });
       lastMenuKey = menuKey;
     };
+
     if (frame === "plain") {
       apply(icon);
       return;
@@ -369,10 +411,12 @@ export function setupTray(
       current = false;
     };
   });
+
   function stop() {
     if (stopped()) {
       return;
     }
+
     stopped.set(true);
     cancelPendingHide();
     setMainTipsSuppressed(false);
@@ -380,7 +424,9 @@ export function setupTray(
     lastMenuKey = null;
     Tray.set(null);
   }
+
   cleanup(stop);
+
   return {
     stop,
     show,
@@ -390,9 +436,11 @@ export function setupTray(
       if (managed("trayMode")) {
         return;
       }
+
       mode.set(choice);
       savePreference("trayMode", choice);
     },
+
     inForeground() {
       const state = win.state();
       return !hidden() && state?.visible && state.focused;

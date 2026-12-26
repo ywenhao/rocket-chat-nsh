@@ -10,6 +10,7 @@ function parseArgs(argv: string[]) {
   let target = "";
   let stageDir = "";
   let skipBuild = false;
+
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--target" && argv[i + 1]) {
@@ -20,6 +21,7 @@ function parseArgs(argv: string[]) {
       skipBuild = true;
     }
   }
+
   return { target, stageDir, skipBuild };
 }
 
@@ -29,9 +31,11 @@ const binName = isWindowsTarget ? "rc-native.exe" : "rc-native";
 
 if (!skipBuild) {
   const args = ["build", "--release", "--locked"];
+
   if (target) {
     args.push("--target", target);
   }
+
   execFileSync("cargo", args, {
     cwd: crateDir,
     stdio: "inherit",
@@ -52,9 +56,11 @@ if (stageDir) {
   mkdirSync(destDir, { recursive: true });
   const destPath = join(destDir, binName);
   copyFileSync(builtPath, destPath);
+
   if (!isWindowsTarget) {
     chmodSync(destPath, 0o755);
   }
+
   console.log(`Staged ${binName} (${info.size} bytes) -> ${destPath}`);
 } else {
   console.log(`Built ${binName} (${info.size} bytes) -> ${builtPath}`);

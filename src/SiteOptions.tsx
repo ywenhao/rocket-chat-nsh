@@ -44,10 +44,12 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
     );
   const valid = () => changes().every(validOption);
   const features = () => mergedFeatures(parseFeatures(value(previewDefaults)), []);
+
   function edit(id: ConfigId, next: SiteOption["value"]) {
     if (locked()) {
       return;
     }
+
     status.set(null);
     fields.update((list) =>
       list.map((item) => (item._id === id ? { ...item, value: next } : item)),
@@ -65,10 +67,12 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
     void task.run(
       async (token) => {
         const list: SiteOption[] = [];
+
         for (const id of ids) {
           if (token.aborted) {
             break;
           }
+
           try {
             list.push(await client.siteOption(id, token));
           } catch (e) {
@@ -77,8 +81,10 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
             }
           }
         }
+
         return list;
       },
+
       (list) => {
         initial.set(list);
         fields.set(list);
@@ -91,10 +97,12 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
     if (!canEdit() || !pending() || !edits.length || !valid() || task.busy()) {
       return;
     }
+
     const challenge = method();
     if (challenge && !proof().trim()) {
       return;
     }
+
     const verification = challenge ? { method: challenge, code: proof() } : undefined;
     proof.set("");
     void task.run(
@@ -105,22 +113,28 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
             return "changedSettings" as const;
           }
         }
+
         try {
           if (token.aborted || !canEdit()) {
             throw new RequestError(403, "error.forbidden");
           }
+
           await client.saveSiteOptions(edits, token, verification);
         } catch (error) {
           if (!token.aborted && error instanceof RequestError && error.challenge) {
             method.set(error.challenge);
           }
+
           throw error;
         }
+
         if (!token.aborted && p.features) {
           await p.w.recheckProfilePolicy().catch(() => {});
         }
+
         return "sent" as const;
       },
+
       (result) => {
         cancel();
         status.set(result);
@@ -130,12 +144,16 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
       },
     );
   }
+
   load();
+
   return (
     <View style={{ gap: 8 }}>
       <Feedback task={task} empty={!fields().length} />
+
       <If when={p.features}>
         <Text style={note()}>{t("admin.featureDefaults")}</Text>
+
         <If when={typeof value(previewSwitch) === "boolean"}>
           <Action
             id="feature-allow"
@@ -145,6 +163,7 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
             action={() => edit(previewSwitch, !value(previewSwitch))}
           />
         </If>
+
         <If when={value(previewDefaults) !== undefined}>
           <View style={row}>
             <Each of={previewNames}>
@@ -170,8 +189,10 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
           </View>
         </If>
       </If>
+
       <If when={p.privacy}>
         <Text style={note()}>{t("deploy.visitors")}</Text>
+
         <Each of={privacyKeys}>
           {(key) => (
             <If when={value(key()) !== undefined}>
@@ -185,6 +206,7 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
                         : "deploy.verification",
                   )}
                 </Text>
+
                 <If
                   when={key() === privacyKeys[2]}
                   else={
@@ -214,8 +236,10 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
           )}
         </Each>
       </If>
+
       <If when={!p.features && !p.privacy}>
         <Text style={note()}>{t("admin.aiNote")}</Text>
+
         <Each of={["AI_LLM_", "AI_Intelligent_Search_"]}>
           {(group) => {
             const spec = () =>
@@ -226,12 +250,15 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
                   <Text style={{ ...body(), fontWeight: 700 }}>
                     {t(group() === "AI_LLM_" ? "admin.aiProvider" : "admin.aiSearch")}
                   </Text>
+
                   <Each of={spec()} key={(s) => s[0]}>
                     {(entry) => {
                       const [id, label, type] = entry();
+
                       return (
                         <View style={row}>
                           <Text style={{ ...body(), width: 163 }}>{t(`admin.${label}`)}</Text>
+
                           <If
                             when={type === "toggle"}
                             else={
@@ -279,9 +306,11 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
           }}
         </Each>
       </If>
+
       <If when={status()}>
         {(result) => <Text style={note()}>{t(`admin.${result()}`)}</Text>}
       </If>
+
       <If
         when={pending()}
         else={
@@ -295,6 +324,7 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
                 action={() => pending.set(true)}
               />
             </If>
+
             <Action
               id="options-reload"
               label={t("nav.refresh")}
@@ -305,6 +335,7 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
         }
       >
         <Text style={body()}>{t("admin.reviewSettings")}</Text>
+
         <Each of={changes()}>
           {(s) => (
             <Text style={note()}>
@@ -312,6 +343,7 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
             </Text>
           )}
         </Each>
+
         <View style={row}>
           <If when={method()}>
             {(kind) => (
@@ -330,6 +362,7 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
               />
             )}
           </If>
+
           <Action
             id="options-confirm"
             primary
@@ -337,6 +370,7 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
             label={t("security.confirm")}
             action={save}
           />
+
           <Action label={t("message.cancel")} disabled={task.busy()} action={cancel} />
         </View>
       </If>

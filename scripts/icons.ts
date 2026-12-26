@@ -17,18 +17,22 @@ function render(artwork: number) {
 }
 
 const icons = new Map<string, number>();
+
 for (const platform of ["linux", "windows", "macos"] as const) {
   const path = config.icon[platform];
   const artwork = platform === "macos" ? 824 : size;
+
   if (!path?.endsWith(".png") || (icons.has(path) && icons.get(path) !== artwork)) {
     throw new Error("Invalid icon mapping for " + platform);
   }
+
   icons.set(path, artwork);
 }
 
 for (const [path, artwork] of icons) {
   const target = new URL(path, root);
   const png = render(artwork);
+
   if (check) {
     if (!readFileSync(target).equals(png)) {
       throw new Error(path + " is out of date. Run pnpm icons.");
@@ -36,5 +40,6 @@ for (const [path, artwork] of icons) {
   } else {
     writeFileSync(target, png);
   }
+
   console.log(check ? "Verified" : "Generated", path);
 }

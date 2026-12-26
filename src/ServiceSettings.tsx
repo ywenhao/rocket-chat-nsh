@@ -30,9 +30,11 @@ const hooks = [
   ["Livechat_webhook_on_agent_message", "hookAgent", "LivechatWebhookOnAgentMessage"],
   ["Livechat_webhook_on_visitor_message", "hookVisitor", "LivechatWebhookOnVisitorMessage"],
 ] as const;
+
 type SettingMap = Record<string, SettingValue>;
 const color = (value: SettingValue) =>
   typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
+
 export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
   const api = p.w.client.management;
   const task = useTask();
@@ -51,6 +53,7 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
   const changes = () =>
     fields().filter(([id]) => !locked().has(id) && original()[id] !== values()[id]);
   const can = () => p.w.sitePermission("view-livechat-manager");
+
   function refresh() {
     replacement.set("");
     confirm.set(null);
@@ -63,6 +66,7 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
             : undefined;
         return { list, allowed };
       },
+
       ({ list, allowed }) => {
         const settings = Object.fromEntries(list.map((item) => [item._id, item.value]));
         locked.set(new Set(list.filter((item) => item.blocked).map((item) => item._id)));
@@ -77,13 +81,16 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
     if (locked().has(id) || task.busy()) {
       return;
     }
+
     confirm.set(null);
     status.set(null);
     if (id === "Livechat_webhookUrl") {
       replacement.set("");
     }
+
     values.update((previous) => ({ ...previous, [id]: value }));
   }
+
   const valid = () =>
     (!changingHook() ||
       (!locked().has("Livechat_secret_token") && !/[\r\n]/.test(replacement()))) &&
@@ -92,10 +99,12 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
       if (id.endsWith("_color")) {
         return color(value);
       }
+
       if (id === "Livechat_webhookUrl") {
         const raw = String(value).trim();
         return !raw || (!/[\s,，]/u.test(raw) && callbackAddresses(raw) === raw);
       }
+
       if (id === "Livechat_http_timeout") {
         return (
           /^\d+$/.test(String(value)) &&
@@ -103,14 +112,17 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
           Number(value) > 0
         );
       }
+
       return true;
     });
+
   function apply() {
     const mode = confirm();
     const selected = changes();
     if (!mode || !can() || task.busy() || !valid()) {
       return;
     }
+
     if (
       mode === "test" &&
       (!p.w.sitePermission("view-livechat-webhooks") ||
@@ -119,12 +131,14 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
     ) {
       return;
     }
+
     confirm.set(null);
     status.set(null);
     void task.run(
       async (signal) => {
         const latest = await api.serviceSettings(!!p.webhook, signal);
         const keys = mode === "test" ? ["Livechat_webhookUrl"] : selected.map(([key]) => key);
+
         if (
           keys.some(
             (key) =>
@@ -138,19 +152,23 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
         ) {
           return false;
         }
+
         if (mode === "test") {
           await api.testServiceHooks(signal);
         } else if (p.webhook) {
           const data: SettingMap = {};
+
           if (keys.includes("Livechat_webhookUrl")) {
             // A different path may belong to a different integration even on the same host.
             if (latest.some((v) => v._id === "Livechat_secret_token" && v.blocked)) {
               return false;
             }
+
             data.LivechatSecretToken = String(values().Livechat_webhookUrl ?? "").trim()
               ? replacement().trim()
               : "";
           }
+
           for (const [id, , name] of hooks) {
             if (keys.includes(id)) {
               data[name] =
@@ -161,6 +179,7 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
                     : values()[id];
             }
           }
+
           await api.saveServiceHooks(data, signal);
         } else {
           await api.saveAppearance(
@@ -168,8 +187,10 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
             signal,
           );
         }
+
         return true;
       },
+
       (ok) => {
         status.set(ok ? "sent" : "changedSettings");
         if (ok && mode === "save") {
@@ -178,7 +199,9 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
       },
     );
   }
+
   refresh();
+
   return (
     <View style={{ gap: 8 }}>
       <If when={!p.webhook}>
@@ -189,12 +212,14 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
             {"\n"}
             {base}/rocketchat-livechat.min.js
           </Text>
+
           <If when={domains() !== undefined}>
             <Text style={note()}>
               {t("admin.widgetDomains")} · {domains() || "—"}
             </Text>
           </If>
         </View>
+
         <View style={row}>
           <Each of={["Livechat_title", "Livechat_offline_title"]}>
             {(id) => (
@@ -212,6 +237,7 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
                 <Text style={{ fontSize: 14, color: "#ffffff", fontWeight: 600 }}>
                   {String(values()[id()] ?? "")}
                 </Text>
+
                 <If when={id() === "Livechat_offline_title"}>
                   <Text style={{ fontSize: 12, color: "#fff" }}>
                     {String(values().Livechat_offline_message ?? "")}
@@ -222,15 +248,19 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
           </Each>
         </View>
       </If>
+
       <Feedback task={task} empty={!fields().length} />
+
       <Each of={fields()} key={(entry) => entry[0]}>
         {(entry) => {
           const id = entry()[0];
           const lockedNow = () => task.busy() || locked().has(id);
           const title = () => t(`admin.${entry()[1]}`);
+
           return (
             <View style={row}>
               <Text style={{ ...body(), width: 158 }}>{title()}</Text>
+
               <If
                 when={typeof values()[id] === "boolean"}
                 else={
@@ -265,8 +295,10 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
           );
         }}
       </Each>
+
       <If when={changingHook()}>
         <Text style={note()}>{t("admin.hookRotate")}</Text>
+
         <If when={!!values().Livechat_webhookUrl && !locked().has("Livechat_secret_token")}>
           <View style={row}>
             <Field
@@ -279,9 +311,11 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
           </View>
         </If>
       </If>
+
       <If when={!valid()}>
         <Text style={note()}>{t("admin.invalidSettings")}</Text>
       </If>
+
       <View style={row}>
         <Action
           id="config-save"
@@ -290,6 +324,7 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
           label={t("admin.save")}
           action={() => confirm.set("save")}
         />
+
         <Action
           id="config-reset"
           disabled={task.busy()}
@@ -299,6 +334,7 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
             refresh();
           }}
         />
+
         <If when={p.webhook && p.w.sitePermission("view-livechat-webhooks")}>
           <Action
             id="config-test"
@@ -308,15 +344,18 @@ export function ServiceSettings(p: { w: Workspace; webhook?: boolean }) {
           />
         </If>
       </View>
+
       <If when={confirm()}>
         <Text style={body()}>
           {t(confirm() === "save" ? "admin.reviewSettings" : "admin.hookConfirm")}
         </Text>
+
         <View style={row}>
           <Action id="config-confirm" primary label={t("security.confirm")} action={apply} />
           <Action label={t("message.cancel")} action={() => confirm.set(null)} />
         </View>
       </If>
+
       <If when={status()}>
         {(value) => (
           <Text testID="config-result" style={note()}>
@@ -334,13 +373,16 @@ const conditions = [
   ["chat-opened-by-visitor", "ruleChat"],
   ["after-guest-registration", "ruleRegister"],
 ] as const;
+
 // The widget tests page-url against the parent URL. Preview only bounded,
 // simple expressions on the UI thread. The server can store more complex ones.
 function testURL(pattern: string, example: string) {
   if (!pattern.trim() || !example.trim()) {
     return "";
   }
+
   const simple = pattern.replace(/\\./g, "");
+
   if (
     pattern.length > 256 ||
     example.length > 1024 ||
@@ -349,6 +391,7 @@ function testURL(pattern: string, example: string) {
   ) {
     return t("admin.rulePreviewLimited");
   }
+
   try {
     return t(
       new RegExp(pattern.trim(), "g").test(example.trim())
@@ -381,11 +424,13 @@ export function RulePanel(p: { w: Workspace }) {
     r.actions.length === 1 &&
     r.actions[0].name === "send-message" &&
     r.actions[0].params?.sender === "queue";
+
   function load(more = false) {
     if (!more) {
       list.set([]);
       total.set(0);
     }
+
     void task.run(
       (cancel) => api.rules(list().length, cancel),
       (r) => {
@@ -407,25 +452,31 @@ export function RulePanel(p: { w: Workspace }) {
     enabled.set(!!item?.enabled);
     once.set(item?.runOnce ?? true);
   }
+
   const hasValue = () => condition() === "page-url" || condition() === "time-on-site";
+
   function valid() {
     if (!name().trim() || !reply().trim()) {
       return false;
     }
+
     if (condition() === "time-on-site") {
       return /^\d+$/.test(value().trim()) && Number(value().trim()) <= 2147483;
     }
+
     if (condition() === "page-url") {
       const pattern = value().trim();
       if (!pattern) {
         return false;
       }
+
       try {
         new RegExp(pattern);
       } catch {
         return false;
       }
     }
+
     return true;
   }
 
@@ -433,6 +484,7 @@ export function RulePanel(p: { w: Workspace }) {
     if (!valid()) {
       return;
     }
+
     const rule: SupportRule = {
       _id: editing() || undefined,
       name: name().trim(),
@@ -442,6 +494,7 @@ export function RulePanel(p: { w: Workspace }) {
       conditions: [{ name: condition(), value: hasValue() ? value().trim() : "" }],
       actions: [{ name: "send-message", params: { sender: "queue", msg: reply().trim() } }],
     };
+
     pending.set({ rule, remove: false });
   }
 
@@ -450,6 +503,7 @@ export function RulePanel(p: { w: Workspace }) {
     if (!change || task.busy() || !p.w.sitePermission("view-livechat-manager")) {
       return;
     }
+
     void task.run(
       (cancel) =>
         change.remove
@@ -461,7 +515,9 @@ export function RulePanel(p: { w: Workspace }) {
       },
     );
   }
+
   load();
+
   return (
     <View style={{ gap: 8 }}>
       <View style={card()}>
@@ -472,6 +528,7 @@ export function RulePanel(p: { w: Workspace }) {
             value={name}
             disabled={task.busy()}
           />
+
           <Field
             id="rule-description"
             label={t("admin.ruleDescription")}
@@ -479,6 +536,7 @@ export function RulePanel(p: { w: Workspace }) {
             disabled={task.busy()}
           />
         </View>
+
         <View style={row}>
           <Each of={conditions}>
             {(kind) => (
@@ -496,6 +554,7 @@ export function RulePanel(p: { w: Workspace }) {
             )}
           </Each>
         </View>
+
         <If when={hasValue()}>
           <View style={row}>
             <Field
@@ -506,6 +565,7 @@ export function RulePanel(p: { w: Workspace }) {
             />
           </View>
         </If>
+
         <If when={condition() === "page-url"}>
           <View style={row}>
             <Field
@@ -514,11 +574,13 @@ export function RulePanel(p: { w: Workspace }) {
               label={t("admin.ruleExample")}
               disabled={task.busy()}
             />
+
             <Text testID="rule-preview" style={note()}>
               {testURL(value(), example())}
             </Text>
           </View>
         </If>
+
         <View style={row}>
           <Field
             id="rule-reply"
@@ -527,6 +589,7 @@ export function RulePanel(p: { w: Workspace }) {
             disabled={task.busy()}
           />
         </View>
+
         <View style={row}>
           <Action
             id="rule-enabled"
@@ -535,6 +598,7 @@ export function RulePanel(p: { w: Workspace }) {
             disabled={task.busy()}
             action={() => enabled.set(!enabled())}
           />
+
           <Action
             id="rule-once"
             label={t("admin.ruleOnce")}
@@ -542,6 +606,7 @@ export function RulePanel(p: { w: Workspace }) {
             disabled={task.busy()}
             action={() => once.set(!once())}
           />
+
           <Action
             id="rule-save"
             primary
@@ -549,10 +614,13 @@ export function RulePanel(p: { w: Workspace }) {
             label={t("admin.save")}
             action={prepare}
           />
+
           <Action label={t("message.cancel")} disabled={task.busy()} action={() => edit()} />
         </View>
       </View>
+
       <Feedback task={task} empty={!list().length} />
+
       <If when={pending()}>
         {(change) => (
           <View style={card()}>
@@ -565,6 +633,7 @@ export function RulePanel(p: { w: Workspace }) {
                     t(change().rule.enabled ? "admin.enabled" : "admin.disabled"),
                   ].join(" · ")}
             </Text>
+
             <View style={row}>
               <Action
                 id="rule-confirm"
@@ -573,6 +642,7 @@ export function RulePanel(p: { w: Workspace }) {
                 label={t("security.confirm")}
                 action={apply}
               />
+
               <Action
                 disabled={task.busy()}
                 label={t("message.cancel")}
@@ -582,16 +652,19 @@ export function RulePanel(p: { w: Workspace }) {
           </View>
         )}
       </If>
+
       <Each of={list()} key={(item) => item._id!}>
         {(item) => (
           <View style={card()}>
             <Text style={body()}>
               {item().name} · {t(item().enabled ? "admin.enabled" : "admin.disabled")}
             </Text>
+
             <Text style={note()}>{item().description}</Text>
             <If when={!simple(item())}>
               <Text style={note()}>{t("admin.ruleComplex")}</Text>
             </If>
+
             <View style={row}>
               <If when={simple(item())}>
                 <Action
@@ -601,6 +674,7 @@ export function RulePanel(p: { w: Workspace }) {
                   action={() => edit(item())}
                 />
               </If>
+
               <Action
                 id={"rule-toggle-" + item().name}
                 disabled={task.busy()}
@@ -609,6 +683,7 @@ export function RulePanel(p: { w: Workspace }) {
                   pending.set({ rule: { ...item(), enabled: !item().enabled }, remove: false })
                 }
               />
+
               <Action
                 id={"rule-delete-" + item().name}
                 disabled={task.busy()}
@@ -619,6 +694,7 @@ export function RulePanel(p: { w: Workspace }) {
           </View>
         )}
       </Each>
+
       <If when={list().length < total()}>
         <Action label={t("room.loadMore")} disabled={task.busy()} action={() => load(true)} />
       </If>

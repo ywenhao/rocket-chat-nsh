@@ -108,6 +108,7 @@ test("subscribes after DDP login, isolates room events and sends only activity s
     send: (data: string) => frames.push(JSON.parse(data)),
     close: () => {},
   };
+
   const incoming = (frame: object) => socket.onmessage({ data: JSON.stringify(frame) });
   const activity = (rid: string) =>
     incoming({
@@ -117,10 +118,12 @@ test("subscribes after DDP login, isolates room events and sends only activity s
     });
   const original = WebSocket;
   let live: LiveConnection | undefined;
+
   try {
     Reflect.set(globalThis, "WebSocket", function () {
       return socket;
     });
+
     live = new LiveConnection("https://chat.example.org", "me", "fixture-only", {
       activity: (args) => received.push(args),
       status: () => {},
@@ -130,6 +133,7 @@ test("subscribes after DDP login, isolates room events and sends only activity s
       ready: () => {},
       refreshRooms: () => {},
     });
+
     live.select("dm");
     live.publishActivity("dm", "Bob", ["user-typing"]);
     activity("dm");
@@ -166,14 +170,17 @@ test("releases pending DDP searches on abort and disconnect and ignores late res
     send: (data: string) => sent.push(JSON.parse(data)),
     close: () => {},
   };
+
   const result = (id: string, value: unknown) =>
     socket.onmessage({ data: JSON.stringify({ msg: "result", id, result: value }) });
   const original = WebSocket;
   let live: LiveConnection | undefined;
+
   try {
     Reflect.set(globalThis, "WebSocket", function () {
       return socket;
     });
+
     live = new LiveConnection("https://chat.example.org", "me", "fixture-only", {
       activity: () => {},
       status: () => {},
@@ -183,6 +190,7 @@ test("releases pending DDP searches on abort and disconnect and ignores late res
       ready: () => {},
       refreshRooms: () => {},
     });
+
     result("login", { id: "me" });
     const cancel = new AbortController();
     const pending = live.messageSearchProvider(cancel.signal);
@@ -215,6 +223,7 @@ test("ignores activity echoes, thread events and malformed frames", () => {
   ]) {
     expect(decodeActivity(args, "Alice")).toBe(undefined);
   }
+
   expect(
     decodeActivity(["Bob", ["user-playing", "user-typing", "user-uploading"]], "Alice"),
   ).toEqual({
@@ -244,6 +253,7 @@ test("groups each participant once, replaces snapshots and localizes a busy room
     for (const name of ["A", "B", "C", "D", "E"]) {
       receive(name, "user-typing");
     }
+
     expect(activityText(room.participants())).toBe("A, B, C, D and E are typing");
     receive("F", "user-typing");
     receive("G", "user-recording", "user-uploading");
@@ -251,6 +261,7 @@ test("groups each participant once, replaces snapshots and localizes a busy room
     expect(activityText(room.participants())).toBe(
       "G is recording, A, B, C, D and 2 others are typing, H is playing",
     );
+
     room.leave();
     expect(room.participants()).toEqual([]);
   } finally {
@@ -262,6 +273,7 @@ test("groups each participant once, replaces snapshots and localizes a busy room
 test("cancels short edits and finishes background uploads only in their original room", async () => {
   const frames: [string, string[]][] = [];
   const room = new RoomActivity((rid, actions) => frames.push([rid, actions]));
+
   try {
     room.typing("one");
     room.leave();
@@ -300,13 +312,16 @@ test("routes DDP notifications, avatar invalidations and thread replies separate
     send: (data: string) => frames.push(JSON.parse(data)),
     close: () => {},
   };
+
   const incoming = (frame: object) => socket.onmessage({ data: JSON.stringify(frame) });
   const original = WebSocket;
   let live: LiveConnection | undefined;
+
   try {
     Reflect.set(globalThis, "WebSocket", function () {
       return socket;
     });
+
     live = new LiveConnection("https://chat.example.org", "me", "fixture-only", {
       activity: () => {},
       status: () => {},
@@ -319,6 +334,7 @@ test("routes DDP notifications, avatar invalidations and thread replies separate
       ready: () => {},
       refreshRooms: () => {},
     });
+
     live.select("room1");
     incoming({ msg: "result", id: "login", result: { id: "me" } });
     expect(
@@ -356,6 +372,7 @@ test("routes DDP notifications, avatar invalidations and thread replies separate
         ],
       },
     });
+
     incoming({
       msg: "changed",
       collection: "stream-notify-user",
@@ -375,6 +392,7 @@ test("routes DDP notifications, avatar invalidations and thread replies separate
         ],
       },
     });
+
     incoming({
       msg: "changed",
       collection: "stream-notify-logged",
@@ -407,6 +425,7 @@ test("routes DDP notifications, avatar invalidations and thread replies separate
         args: [{ _id: "r2", rid: "room1", tmid: "m1", tshow: true, msg: "Broadcast", ts: 300 }],
       },
     });
+
     expect(notifications).toEqual([
       {
         id: "n1",
@@ -418,6 +437,7 @@ test("routes DDP notifications, avatar invalidations and thread replies separate
         senderName: "Alice",
         encrypted: false,
       },
+
       {
         id: "n2",
         rid: "room2",
@@ -429,6 +449,7 @@ test("routes DDP notifications, avatar invalidations and thread replies separate
         encrypted: true,
       },
     ]);
+
     expect(avatars).toEqual(["alice"]);
     expect(mainMessages.map((m) => m.id)).toEqual(["m1", "r2"]);
     expect(threadMessages.map((m) => m.id)).toEqual(["r1", "r2"]);
@@ -450,6 +471,7 @@ test("enforces notification suppression rules and hides encrypted or disabled pr
     workspaceKey: "ws1",
     rid: "r1",
   };
+
   expect(shouldNotify(baseFilter)).toBe(false);
   expect(shouldNotify({ ...baseFilter, enabled: false, rid: "r2" })).toBe(false);
   expect(shouldNotify({ ...baseFilter, presence: "busy", rid: "r2" })).toBe(false);
@@ -471,14 +493,17 @@ test("enforces notification suppression rules and hides encrypted or disabled pr
       senderName: "Alice",
       encrypted: false,
     };
+
     expect(formatNotification(plain, "chat.example.org", true)).toEqual({
       title: "#Lobby",
       body: "Visible body",
     });
+
     expect(formatNotification(plain, "chat.example.org", false)).toEqual({
       title: "#Lobby",
       body: "你收到了一条新消息",
     });
+
     const secret: IncomingNotification = { ...plain, body: "SECRET", encrypted: true };
     expect(formatNotification(secret, "chat.example.org", true).body).toBe("[加密消息]");
     expect(formatNotification(secret, "chat.example.org", false).body).toBe(
@@ -502,12 +527,14 @@ test("parses saved sessions, downloadable files and message quotes safely", () =
           username: "a",
           roomId: "r1",
         },
+
         { base: "https://chat.example.org/tenant", uid: "u1", token: "dup" },
         { base: "ftp://evil.example.org", uid: "u2", token: "bad" },
         { base: "https://chat.example.org", uid: "", token: "missing" },
       ],
     }),
   );
+
   expect(parsed).toEqual({
     active: "https://chat.example.org/tenant|u1",
     sessions: [
@@ -535,6 +562,7 @@ test("parses saved sessions, downloadable files and message quotes safely", () =
         title_link: "/file-upload/f1/spec.pdf",
         description: "Design",
       },
+
       {
         type: "file",
         title: "pic.png",
@@ -543,6 +571,7 @@ test("parses saved sessions, downloadable files and message quotes safely", () =
       },
     ],
   );
+
   expect(files).toEqual([
     {
       url: "/file-upload/f1/spec.pdf",
@@ -569,6 +598,7 @@ test("parses saved sessions, downloadable files and message quotes safely", () =
     unread: 0,
     alert: false,
   };
+
   const link = quoteLink("https://chat.example.org/tenant", room, "m1");
   expect(link).toBe("https://chat.example.org/tenant/channel/general?msg=m1");
   const quoted = decodeMessage({
@@ -578,8 +608,10 @@ test("parses saved sessions, downloadable files and message quotes safely", () =
     ts: 200,
     attachments: [{ author_name: "Bob", message_link: link, text: "Original note" }],
   });
+
   expect(messageQuotes(quoted)).toEqual([{ id: "m1", author: "Bob", text: "Original note" }]);
   expect(stripLeadingQuote(quoted.text)).toBe("Agreed!");
+
   expect(
     stripLeadingQuote(
       "[ ](https://chat/channel/A?msg=1) [ ](https://chat/channel/A?msg=2) Agreed!",
@@ -589,9 +621,11 @@ test("parses saved sessions, downloadable files and message quotes safely", () =
 
 test("decodes, toggles and renders emoji reactions cleanly", () => {
   expect(decodeReactions(null)).toBe(undefined);
+
   expect(decodeReactions({ ":thumbsup:": { usernames: ["alice", "alice", "", 42] } })).toEqual({
     ":thumbsup:": { usernames: ["alice"] },
   });
+
   expect(reactionGlyph(":thumbsup:")).toBe("👍");
   expect(reactionGlyph(":custom_emoji:")).toBe(":custom_emoji:");
 
@@ -618,6 +652,7 @@ test("enforces edit, delete, pin, star permissions, time limits and copy fallbac
     presence: "online",
     statusText: "",
   };
+
   const room: Room = {
     id: "r1",
     name: "general",
@@ -631,6 +666,7 @@ test("enforces edit, delete, pin, star permissions, time limits and copy fallbac
     unread: 0,
     roles: [],
   };
+
   const perms: WorkspacePermissions = {
     mail: ["admin"],
     pdf: ["admin"],
@@ -642,6 +678,7 @@ test("enforces edit, delete, pin, star permissions, time limits and copy fallbac
     pin: ["owner", "moderator", "admin"],
     postReadonly: ["owner", "admin"],
   };
+
   const now = 1_000_000;
   const freshMine: Message = {
     id: "m1",
@@ -652,6 +689,7 @@ test("enforces edit, delete, pin, star permissions, time limits and copy fallbac
     time: now - 60_000,
     updated: now,
   };
+
   const oldMine: Message = { ...freshMine, id: "m2", time: now - 10 * 60_000 };
   const otherMsg: Message = { ...freshMine, id: "m3", uid: "u2", author: "Bob" };
 
@@ -664,6 +702,7 @@ test("enforces edit, delete, pin, star permissions, time limits and copy fallbac
     Message_AllowPinning: true,
     Message_AllowStarring: true,
   };
+
   expect(canEditMessage(me, room, freshMine, policy, perms, now)).toBe(true);
   const deadline = freshMine.time + 5 * 60_000;
   expect(canEditMessage(me, room, freshMine, policy, perms, deadline - 1)).toBe(true);
@@ -685,12 +724,15 @@ test("enforces edit, delete, pin, star permissions, time limits and copy fallbac
   expect(canPostInRoom(me, roRoom, perms)).toBe(false);
   expect(canPostInRoom(admin, roRoom, perms)).toBe(true);
   expect(canEditMessage(admin, roRoom, otherMsg, policy, perms, now)).toBe(true);
+
   expect(
     canEditMessage(admin, { ...room, federated: true }, otherMsg, policy, perms, now),
   ).toBe(false);
+
   expect(
     canDeleteMessage(admin, { ...room, federated: true }, otherMsg, policy, perms, now),
   ).toBe(false);
+
   expect(
     canDeleteMessage(admin, { ...room, livechat: true }, otherMsg, policy, perms, now),
   ).toBe(false);
@@ -705,15 +747,18 @@ test("enforces edit, delete, pin, star permissions, time limits and copy fallbac
         text: "",
         attachments: [{ description: "Caption text", title: "file.pdf" }],
       },
+
       "",
     ),
   ).toBe("Caption text");
+
   expect(
     copyableMessageText(
       { ...freshMine, text: "", attachments: [{ title: "diagram.png" }] },
       "",
     ),
   ).toBe("diagram.png");
+
   expect(
     copyableMessageText(
       { ...freshMine, text: "", placeholder: "message.encrypted" },
@@ -741,6 +786,7 @@ test("builds, sanitizes and bounds offline workspace cache without storing encry
     muted: true,
     lastMessageTime: 100,
   };
+
   const secretRoom: Room = { ...plainRoom, id: "r2", name: "vault", encrypted: true };
   const msgs: Message[] = [
     decodeMessage({
@@ -756,6 +802,7 @@ test("builds, sanitizes and bounds offline workspace cache without storing encry
         null,
       ],
     }),
+
     {
       id: "m2",
       rid: "r1",
@@ -767,11 +814,13 @@ test("builds, sanitizes and bounds offline workspace cache without storing encry
       updated: 101,
     },
   ];
+
   const cache = buildWorkspaceCache([plainRoom, secretRoom], null, {
     id: "r1",
     encrypted: false,
     messages: msgs,
   });
+
   const encoded = serializeWorkspaceCache(cache);
   const restored = parseWorkspaceCache(encoded);
   expect(restored?.rooms.map((r) => r.id)).toEqual(["r1", "r2"]);
@@ -781,6 +830,7 @@ test("builds, sanitizes and bounds offline workspace cache without storing encry
     { username: "bob", name: "Bob Li" },
     { username: "all" },
   ]);
+
   expect(restored?.messages.r2).toBe(undefined);
   expect(parseWorkspaceCache("{broken json")).toBe(null);
 });
@@ -803,6 +853,7 @@ test("transitions online workspaces to away on idle while preserving manual busy
       return true;
     },
   };
+
   const ws2: IdleWorkspace = {
     key: "ws2",
     presence: () => busyState,
@@ -819,6 +870,7 @@ test("transitions online workspaces to away on idle while preserving manual busy
     5,
     () => now,
   );
+
   now += 4 * 60_000;
   await tracker.check();
   expect(calls).toEqual([]);
@@ -861,13 +913,17 @@ test("routes DDP deletions and key requests only to the selected room and honors
         subscribed.push(frame.params[0]);
       }
     },
+
     close: () => {},
   };
+
   const original = Reflect.get(globalThis, "WebSocket");
   Reflect.set(globalThis, "WebSocket", function FakeSocket() {
     return socket;
   });
+
   let live: LiveConnection | undefined;
+
   try {
     live = new LiveConnection("https://chat.example.org", "u1", "tok", {
       status: (status) => statuses.push(status),
@@ -883,10 +939,12 @@ test("routes DDP deletions and key requests only to the selected room and honors
       ready: () => {},
       refreshRooms: () => {},
     });
+
     socket.onmessage({ data: JSON.stringify({ msg: "connected", session: "current" }) });
     socket.onmessage({
       data: JSON.stringify({ msg: "result", id: "login", result: { id: "u1" } }),
     });
+
     live.select("r1", "current-key");
     expect(subscribed).toContain("u1/force_logout");
     expect(subscribed).toContain("r1/deleteMessageBulk");
@@ -898,6 +956,7 @@ test("routes DDP deletions and key requests only to the selected room and honors
         fields: { eventName: "r1/deleteMessage", args: [{ _id: "gone-1" }] },
       }),
     });
+
     const emit = (collection: string, eventName: string, arg: unknown) =>
       socket.onmessage({
         data: JSON.stringify({
@@ -918,6 +977,7 @@ test("routes DDP deletions and key requests only to the selected room and honors
       rid: "r1",
       ids: ["gone-2", "gone-3", "gone-2"],
     });
+
     emit("stream-notify-logged", "roles-change", { scope: "r1", u: { _id: "peer" } });
     emit("stream-notify-logged", "roles-change", { scope: "r2", u: { _id: "peer" } });
     emit("stream-notify-logged", "roles-change", { scope: "r2", u: { _id: "u1" } });
@@ -966,6 +1026,7 @@ test("performs Rocket.Chat 9.1 E2EE v2 and v1 key wrapping, message encryption a
   } catch {
     wrongFailed = true;
   }
+
   expect(wrongFailed).toBe(true);
 
   // Independent v2 envelope and PBKDF2 iteration bound.
@@ -974,11 +1035,13 @@ test("performs Rocket.Chat 9.1 E2EE v2 and v1 key wrapping, message encryption a
   const v2Base = await crypto.subtle.importKey("raw", enc.encode(passphrase), "PBKDF2", false, [
     "deriveBits",
   ]);
+
   const v2Bits = await crypto.subtle.deriveBits(
     { name: "PBKDF2", salt: enc.encode(v2Salt), iterations: 100_000, hash: "SHA-256" },
     v2Base,
     256,
   );
+
   const v2Key = await crypto.subtle.importKey(
     "raw",
     v2Bits,
@@ -986,22 +1049,26 @@ test("performs Rocket.Chat 9.1 E2EE v2 and v1 key wrapping, message encryption a
     false,
     ["encrypt"],
   );
+
   const v2Iv = crypto.getRandomValues(new Uint8Array(12));
   const v2Cipher = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv: v2Iv },
     v2Key,
     enc.encode(JSON.stringify(pair.privateJwk)),
   );
+
   const storedV2 = JSON.stringify({
     ciphertext: Buffer.from(v2Cipher).toString("base64"),
     iv: Buffer.from(v2Iv).toString("base64"),
     salt: v2Salt,
     iterations: 100_000,
   });
+
   const unwrappedV2 = await decryptPrivateKeyJwk("u1", storedV2, passphrase);
   expect(unwrappedV2.n).toBe(pair.privateJwk.n);
 
   let dosRejected = false;
+
   try {
     await decryptPrivateKeyJwk(
       "u1",
@@ -1011,11 +1078,13 @@ test("performs Rocket.Chat 9.1 E2EE v2 and v1 key wrapping, message encryption a
         salt: v2Salt,
         iterations: 10_000_000,
       }),
+
       passphrase,
     );
   } catch {
     dosRejected = true;
   }
+
   expect(dosRejected).toBe(true);
 
   // Explicit $binary PBKDF2(uid, 1000) + AES-256-CBC interop check
@@ -1026,11 +1095,13 @@ test("performs Rocket.Chat 9.1 E2EE v2 and v1 key wrapping, message encryption a
     false,
     ["deriveBits"],
   );
+
   const bits = await crypto.subtle.deriveBits(
     { name: "PBKDF2", salt: enc.encode("u1"), iterations: 1000, hash: "SHA-256" },
     baseKey,
     256,
   );
+
   const v1Key = await crypto.subtle.importKey(
     "raw",
     bits,
@@ -1038,12 +1109,14 @@ test("performs Rocket.Chat 9.1 E2EE v2 and v1 key wrapping, message encryption a
     false,
     ["encrypt"],
   );
+
   const v1Iv = crypto.getRandomValues(new Uint8Array(16));
   const v1Cipher = await crypto.subtle.encrypt(
     { name: "AES-CBC", iv: v1Iv },
     v1Key,
     enc.encode(JSON.stringify(pair.privateJwk)),
   );
+
   const v1Combined = new Uint8Array(16 + v1Cipher.byteLength);
   v1Combined.set(v1Iv, 0);
   v1Combined.set(new Uint8Array(v1Cipher), 16);
@@ -1053,15 +1126,18 @@ test("performs Rocket.Chat 9.1 E2EE v2 and v1 key wrapping, message encryption a
 
   // A current room uses a UUID prefix and an A256GCM key.
   const room = await generateRoomSessionKey();
+
   expect(room.keyId).toMatch(
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
   );
+
   expect(JSON.parse(room.jwkString).alg).toBe("A256GCM");
   const wrapped = await wrapRoomKeyForPublicKey(
     JSON.stringify(pair.publicJwk),
     room.keyId,
     room.jwkString,
   );
+
   expect(wrapped.length).toBe(36 + 344);
   const restored = await unwrapRoomKey(pair.privateKey, wrapped);
   expect(restored.keyId).toBe(room.keyId);
@@ -1083,12 +1159,14 @@ test("performs Rocket.Chat 9.1 E2EE v2 and v1 key wrapping, message encryption a
     "encrypt",
     "decrypt",
   ]);
+
   const cbcId = "0123456789ab";
   const cbcWrapped = await wrapRoomKeyForPublicKey(
     JSON.stringify(pair.publicJwk),
     cbcId,
     JSON.stringify(await crypto.subtle.exportKey("jwk", cbc)),
   );
+
   const previous = await unwrapRoomKey(pair.privateKey, cbcWrapped);
   keyMap.set(previous.keyId, previous.key);
   const cbcEnvelope = await encryptE2EContent(previous.key, previous.keyId, "Existing room");
@@ -1100,6 +1178,7 @@ test("performs Rocket.Chat 9.1 E2EE v2 and v1 key wrapping, message encryption a
     cbc,
     enc.encode(JSON.stringify({ msg: "Legacy v1 secret" })),
   );
+
   const msgCombined = new Uint8Array(16 + msgCipher.byteLength);
   msgCombined.set(msgIv, 0);
   msgCombined.set(new Uint8Array(msgCipher), 16);
@@ -1115,11 +1194,13 @@ test("performs Rocket.Chat 9.1 E2EE v2 and v1 key wrapping, message encryption a
     JSON.stringify(stored),
     passphrase,
   );
+
   expect(mgr.isReady()).toBe(true);
   expect(await mgr.importRoomKey("secret-room", wrapped, [{ E2EKey: cbcWrapped }])).toBe(true);
   expect(await mgr.decryptForRoom("secret-room", v1Payload)).toBe("Legacy v1 secret");
   const damaged = Buffer.from(encrypted.ciphertext, "base64");
   damaged[damaged.length - 1] ^= 1;
+
   expect(
     await mgr.openMessage(
       "secret-room",
@@ -1150,12 +1231,14 @@ test("parses rocketchat:// and go.rocket.chat deep links and rejects unsafe targ
     msgId: "m9",
     rawUrl: "rocketchat://room?host=chat.example.org/tenant&rid=r1&path=channel/general&msg=m9",
   });
+
   expect(parseDeepLink("https://go.rocket.chat/auth?host=https://chat.example.org")).toEqual({
     kind: "auth",
     action: "auth",
     base: "https://chat.example.org",
     rawUrl: "https://go.rocket.chat/auth?host=https://chat.example.org",
   });
+
   expect(parseDeepLink("rocketchat://room?host=http://chat.test.com&rid=r1")).toEqual({
     kind: "room",
     action: "room",
@@ -1163,7 +1246,9 @@ test("parses rocketchat:// and go.rocket.chat deep links and rejects unsafe targ
     rid: "r1",
     rawUrl: "rocketchat://room?host=http://chat.test.com&rid=r1",
   });
+
   expect(parseDeepLink("rocketchat://room?host=ftp://insecure.example.org&rid=r1")).toBe(null);
+
   expect(
     parseDeepLink("rocketchat://room?host=https://user:pass@chat.example.org&rid=r1"),
   ).toBe(null);
@@ -1194,8 +1279,10 @@ test("parses rocketchat:// and go.rocket.chat deep links and rejects unsafe targ
       rawUrl: "ROCKETCHAT://conference?host=chat.example.org&callId=call-42",
     },
   );
+
   expect(parseDeepLink("rocketchat://room?host=chat.example.org")).toBe(null);
   expect(parseDeepLink("https://go.rocket.chat:8443/auth?host=chat.example.org")).toBe(null);
+
   expect(parseDeepLink("https://user:pass@go.rocket.chat/auth?host=chat.example.org")).toBe(
     null,
   );
@@ -1228,6 +1315,7 @@ test("sanitizes secrets in diagnostic logs, deduplicates repeats and filters cle
     workspace: "https://chat.example.org/a",
     level: "warn",
   });
+
   expect(scoped).toHaveLength(1);
   expect(scoped[0].workspace).toBe("https://chat.example.org/a");
   expect(formatted).toContain("[WARN] [network] [chat.example.org] Reconnect failed (×2)");
@@ -1242,11 +1330,13 @@ test("compares semver versions strictly and evaluates Rocket.Chat server compati
   expect(compareSemver("0.2.0", "0.2.0")).toBe(0);
 
   expect(evaluateServerCompatibility("")).toEqual({ status: "unknown", serverVersion: "" });
+
   expect(evaluateServerCompatibility("9.1.0", "4.0.0", "4.20.0")).toEqual({
     status: "supported",
     serverVersion: "9.1.0",
     minimumDesktop: "4.0.0",
   });
+
   expect(evaluateServerCompatibility("9.1.0", "5.0.0", "4.20.0")).toEqual({
     status: "clientOutdated",
     serverVersion: "9.1.0",
@@ -1266,10 +1356,12 @@ test("tracks downloads lifecycle and detects audio, video and previewable docume
     cancel: () => {
       cancelled = true;
     },
+
     retry: () => {
       retried = true;
     },
   });
+
   expect(downloadItems()[0].status).toBe("downloading");
   cancelDownload(id1);
   expect(cancelled).toBe(true);
@@ -1281,6 +1373,7 @@ test("tracks downloads lifecycle and detects audio, video and previewable docume
 
   const id2 = beginDownload({ name: "notes.md", workspace: "chat.example.org" });
   finishDownload(id2, "/tmp/notes.md", 512);
+
   expect(
     filterDownloads(downloadItems(), { status: "completed", query: "notes" }),
   ).toHaveLength(1);
@@ -1299,22 +1392,28 @@ test("tracks downloads lifecycle and detects audio, video and previewable docume
 
 test("formats Rocket.Chat system messages across types and preserves wrapped inline code marks", () => {
   setLocale("en");
+
   expect(formatSystemMessage({ systemType: "uj", author: "Alice", text: "" })).toContain(
     "Alice",
   );
+
   expect(formatSystemMessage({ systemType: "ru", author: "Alice", text: "bob" })).toContain(
     "bob",
   );
+
   expect(
     formatSystemMessage({ systemType: "room_e2e_enabled", author: "Alice", text: "" }),
   ).toContain("Alice");
   expect(formatSystemMessage({ systemType: "rm", author: "Alice", text: "" })).toBeTruthy();
+
   expect(formatSystemMessage({ systemType: "e2e", author: "Alice", text: "secret" })).toBe(
     null,
   );
+
   expect(formatSystemMessage({ systemType: "unknown_custom", author: "Alice", text: "" })).toBe(
     null,
   );
+
   setLocale("zh-CN");
   expect(formatSystemMessage({ systemType: "uj", author: "林", text: "" })).toContain("林");
   setLocale("en");
@@ -1323,12 +1422,14 @@ test("formats Rocket.Chat system messages across types and preserves wrapped inl
   const doc = displayMessage("*`flag`* ~`old()`~");
   const para = doc.blocks[0];
   expect(para?.type).toBe("paragraph");
+
   if (para?.type === "paragraph") {
     const boldNode = para.content.find((n) => n.type === "strong");
     expect(boldNode).toEqual({
       type: "strong",
       content: [{ type: "code", code: "flag" }],
     });
+
     const strikeNode = para.content.find((n) => n.type === "strikethrough");
     expect(strikeNode).toEqual({
       type: "strikethrough",
@@ -1347,6 +1448,7 @@ test("hardens log redaction, filenames, semver, E2EE confidentiality, idle autom
     "wss://alice:s3cr3t@chat.example.org/websocket",
   ].join(" ");
   const sanitized = sanitizeLogText(sensitive);
+
   for (const leaked of [
     "eyJhbGciOiJIUzI1NiJ9",
     "tok_secret",
@@ -1391,6 +1493,7 @@ test("hardens log redaction, filenames, semver, E2EE confidentiality, idle autom
     e2eKey: "kid123456789BASE64WRAPPED",
     suggestedE2EKey: "kid123456789SUGGESTED",
   };
+
   const plainRoom: Room = {
     id: "r-plain",
     name: "general",
@@ -1404,6 +1507,7 @@ test("hardens log redaction, filenames, semver, E2EE confidentiality, idle autom
     unread: 0,
     exportable: true,
   };
+
   const decryptedMsg: Message = {
     id: "m-dec",
     rid: "r-plain",
@@ -1415,6 +1519,7 @@ test("hardens log redaction, filenames, semver, E2EE confidentiality, idle autom
     decrypted: true,
     systemType: "e2e",
   };
+
   const plainMsg: Message = {
     id: "m-ok",
     rid: "r-plain",
@@ -1424,11 +1529,13 @@ test("hardens log redaction, filenames, semver, E2EE confidentiality, idle autom
     time: 200,
     updated: 200,
   };
+
   const built = buildWorkspaceCache([encryptedRoom, plainRoom], null, {
     id: "r-plain",
     encrypted: false,
     messages: [decryptedMsg, plainMsg],
   });
+
   const json = serializeWorkspaceCache(built);
   expect(json).not.toContain("Decrypted secret text");
   expect(json).not.toContain("BASE64WRAPPED");
@@ -1450,6 +1557,7 @@ test("hardens log redaction, filenames, semver, E2EE confidentiality, idle autom
     pin: ["admin"],
     postReadonly: ["admin"],
   };
+
   const policy = {
     Message_AllowEditing: true,
     Message_AllowEditing_BlockEditInMinutes: 0,
@@ -1458,6 +1566,7 @@ test("hardens log redaction, filenames, semver, E2EE confidentiality, idle autom
     Message_AllowPinning: true,
     Message_AllowStarring: true,
   };
+
   const me: Identity = {
     id: "u1",
     name: "Alice",
@@ -1466,6 +1575,7 @@ test("hardens log redaction, filenames, semver, E2EE confidentiality, idle autom
     roles: ["admin"],
     profile: { name: "Alice", username: "alice", nickname: "", email: "", bio: "" },
   };
+
   const sysMsg: Message = {
     id: "s1",
     rid: "r-plain",
@@ -1476,6 +1586,7 @@ test("hardens log redaction, filenames, semver, E2EE confidentiality, idle autom
     updated: 100,
     systemType: "uj",
   };
+
   expect(canEditMessage(me, plainRoom, sysMsg, policy, perms, 200)).toBe(false);
   expect(canDeleteMessage(me, plainRoom, sysMsg, policy, perms, 200)).toBe(false);
   expect(canPinMessage(me, plainRoom, sysMsg, policy, perms)).toBe(false);
@@ -1496,12 +1607,14 @@ test("hardens log redaction, filenames, semver, E2EE confidentiality, idle autom
       return true;
     },
   };
+
   let now = 1_000;
   const tracker = new IdleTracker(
     () => [ws],
     5,
     () => now,
   );
+
   tracker.touch();
   now += 6 * 60_000;
   await tracker.check();
@@ -1538,6 +1651,7 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
   expect(reactionGlyph(":+1:")).toBe("👍");
   expect(reactionGlyph(":thumbsup_tone1:")).toBe("👍🏻");
   expect(reactionGlyph(":digit_one:")).toBe("1️⃣");
+
   expect(shortnameToUnicode("Great :palms_up_together: :rocket: :unknown_x:")).toBe(
     "Great 🤲 🚀 :unknown_x:",
   );
@@ -1545,6 +1659,7 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
   const doc = displayMessage(
     "Hi :palms_up_together: `:palms_up_together:` @all @here #general",
   );
+
   expect(JSON.stringify(doc)).toContain("🤲");
   expect(JSON.stringify(doc)).toContain(":palms_up_together:");
   expect(JSON.stringify(doc)).toContain('"name":"mention"');
@@ -1559,6 +1674,7 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
   ).toBe(true);
   expect(searchPickerEmojis("flag").length).toBeGreaterThan(64);
   expect(searchPickerEmojis("熊猫").some(({ glyph }) => glyph === "🐼")).toBe(true);
+
   expect(
     customEmojiUrl("https://chat.example.org", ":party_parrot:", [
       { name: "parrot", aliases: ["party_parrot"], extension: "gif" },
@@ -1571,6 +1687,7 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
       names: ["我", "唐元彬", "何诗海", "赵义博"],
     },
   });
+
   const [item] = reactionList(decoded, "me");
   const copy = {
     you: (emoji: string) => `你使用 ${emoji} 作出反应`,
@@ -1581,17 +1698,22 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
     usersAndMore: (users: string, count: number, emoji: string) =>
       `${users} 及另外 ${count} 人使用 ${emoji} 作出反应`,
   };
+
   expect(formatReactionTooltip(item, "me", () => undefined, copy)).toBe(
     "你和 唐元彬, 何诗海, 赵义博 使用 :palms_up_together: 作出反应",
   );
+
   const [solo] = reactionList(decodeReactions({ ":thumbsup:": { usernames: ["me"] } }), "me");
+
   expect(formatReactionTooltip(solo, "me", () => undefined, copy)).toBe(
     "你使用 :thumbsup: 作出反应",
   );
+
   const [othersOnly] = reactionList(
     decodeReactions({ ":fire:": { usernames: ["alice", "bob"] } }),
     "me",
   );
+
   expect(
     formatReactionTooltip(
       othersOnly,
@@ -1609,12 +1731,15 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
     send: () => {},
     close: () => {},
   };
+
   const original = WebSocket;
   let live: LiveConnection | undefined;
+
   try {
     Reflect.set(globalThis, "WebSocket", function () {
       return socket;
     });
+
     live = new LiveConnection("https://chat.example.org", "u1", "tok", {
       status: () => {},
       activity: () => {},
@@ -1625,10 +1750,12 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
       ready: () => {},
       refreshRooms: () => {},
     });
+
     socket.onmessage({ data: JSON.stringify({ msg: "connected" }) });
     socket.onmessage({
       data: JSON.stringify({ msg: "result", id: "login", result: { id: "u1" } }),
     });
+
     socket.onmessage({
       data: JSON.stringify({
         msg: "changed",
@@ -1636,6 +1763,7 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
         fields: { eventName: "updateAvatar", args: [{ rid: "team-web3", etag: "v2" }] },
       }),
     });
+
     expect(roomAvatarIds).toEqual(["team-web3"]);
   } finally {
     live?.stop();
@@ -1654,23 +1782,28 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
     status: "online",
     text: "In a call",
   });
+
   expect(decodeLoggedUserStatus(["u-bob", "bob", 3, null])).toEqual({
     id: "u-bob",
     username: "bob",
     status: "busy",
     text: "",
   });
+
   const dmRooms = roomIndex(
     [
       { _id: "dm-1", t: "d", uids: ["me-id", "u-alice"] },
       { _id: "me-idu-bob", t: "d" },
     ],
+
     [
       { rid: "dm-1", t: "d", name: "alice", fname: "Alice" },
       { rid: "me-idu-bob", t: "d", name: "bob", fname: "Bob" },
     ],
+
     "me-id",
   );
+
   expect(dmRooms[0]?.peerId).toBe("u-alice");
   expect(dmRooms[1]?.peerId).toBe("u-bob");
 
@@ -1684,12 +1817,15 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
     send: (data: string) => presenceFrames.push(JSON.parse(data)),
     close: () => {},
   };
+
   const origWS = WebSocket;
   let presenceLive: LiveConnection | undefined;
+
   try {
     Reflect.set(globalThis, "WebSocket", function () {
       return presenceSocket;
     });
+
     presenceLive = new LiveConnection("https://chat.example.org", "me-id", "tok", {
       status: () => {},
       activity: () => {},
@@ -1700,15 +1836,18 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
       ready: () => {},
       refreshRooms: () => {},
     });
+
     presenceLive.watchPresence(["u-alice"]);
     presenceSocket.onmessage({ data: JSON.stringify({ msg: "connected" }) });
     presenceSocket.onmessage({
       data: JSON.stringify({ msg: "result", id: "login", result: { id: "me-id" } }),
     });
+
     presenceLive.watchPresence(["u-bob"]);
     const presenceSubs = presenceFrames.filter(
       (f) => f.msg === "sub" && f.name === "stream-user-presence",
     );
+
     expect(presenceSubs.some((f) => JSON.stringify(f.params).includes("u-alice"))).toBe(true);
     expect(presenceSubs.some((f) => JSON.stringify(f.params).includes("u-bob"))).toBe(true);
     presenceSocket.onmessage({
@@ -1718,6 +1857,7 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
         fields: { eventName: "u-alice", args: [["alice", 2, "Lunch"]] },
       }),
     });
+
     presenceSocket.onmessage({
       data: JSON.stringify({
         msg: "changed",
@@ -1725,12 +1865,14 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
         fields: { eventName: "me-id", args: [["me", 3, "Deep work"]] },
       }),
     });
+
     expect(peerChanges).toContainEqual({
       id: "u-alice",
       username: "alice",
       status: "away",
       text: "Lunch",
     });
+
     expect(ownChanges).toContainEqual({ status: "busy", text: "Deep work" });
   } finally {
     presenceLive?.stop();
@@ -1751,16 +1893,19 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
         parsedUrl: { host: "example.org" },
         meta: { ogTitle: "Example Docs", ogDescription: "Reference guide" },
       },
+
       {
         url: "javascript:alert(1)",
         meta: { ogTitle: "Unsafe" },
       },
+
       {
         url: "https://ignored.example.org",
         ignoreParse: true,
         meta: { ogTitle: "Ignored" },
       },
     ],
+
     attachments: [
       {
         color: "#00aa88",
@@ -1772,6 +1917,7 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
       },
     ],
   });
+
   expect(richMsg.edited).toBe(true);
   expect(richMsg.editedAt).toBe(2000);
   expect(richMsg.editedBy).toBe("alice");
@@ -1784,6 +1930,7 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
       image: undefined,
     },
   ]);
+
   expect(richMsg.richAttachments).toEqual([
     {
       color: "#00aa88",
@@ -1801,13 +1948,17 @@ test("GTK window restoration compensates only for the frame measured on this lau
     mode: "maximized" as const,
     bounds: { origin: { x: -1050, y: 55 }, size: { width: 940, height: 610 } },
   };
+
   const x11 = { width: 1168, height: 778 };
   const request = gtkRestorePlacement(saved, x11);
+
   expect(request).toEqual({
     mode: "maximized",
     bounds: { origin: { x: -1050, y: 55 }, size: { width: 942, height: 612 } },
   });
+
   expect(saved.bounds.size).toEqual({ width: 940, height: 610 });
+
   for (const initial of [
     { width: 1170, height: 780 },
     { width: 1168, height: 780 },
@@ -1824,32 +1975,40 @@ test("workspaces validate official invites and migrate bounded window placements
       "https://go.rocket.chat/invite?host=chat.example%3A8080&path=invite%2Fabc&secure=no",
     ),
   ).toEqual({ base: "http://chat.example:8080", token: "abc" });
+
   expect(inviteLink("https://chat.example/team/invite/code")).toEqual({
     base: "https://chat.example/team",
     token: "code",
   });
+
   expect(inviteLink("https://chat.example/tenant/invite/code?token=private")).toBe(null);
+
   expect(
     inviteLink("rocketchat://invite?host=chat.example&path=invite%2Fone&path=invite%2Ftwo"),
   ).toBe(null);
+
   expect(
     parsePlacement(JSON.stringify({ width: 800, height: 600, x: 5, y: 10, maximized: true })),
   ).toEqual({
     mode: "maximized",
     bounds: { origin: { x: 5, y: 10 }, size: { width: 800, height: 600 } },
   });
+
   expect(parsePlacement(JSON.stringify({ width: 800, height: 600, x: 1e12, y: 10 }))).toBe(
     null,
   );
+
   const line = {
     time: Date.now(),
     category: "network",
     level: "info",
     message: "https://storage.test/?sig=secretValue",
   };
+
   const logs = parseLogHistory(
     JSON.stringify([{ ...line, time: 1 }, line, { ...line, level: "invalid" }]),
   );
+
   expect(logs).toHaveLength(1);
   expect(logs[0].message).not.toContain("secretValue");
 });
@@ -1857,31 +2016,38 @@ test("workspaces validate official invites and migrate bounded window placements
 test("audit regressions: URLs, invites, mentions, E2EE key binding, log redaction, rich text, filenames and idle retry", async () => {
   expect(() => workspaceURL("https://chat.example.org/?")).toThrow();
   expect(() => workspaceURL("https://chat.example.org/#")).toThrow();
+
   expect(workspaceURL("https://chat.example.org/tenant/")).toBe(
     "https://chat.example.org/tenant",
   );
 
   expect(inviteLink("https://go.rocket.chat/invite/abc")).toBe(null);
+
   expect(
     inviteLink("rocketchat://invite?host=chat.example/teamA&path=../teamB/invite/tok"),
   ).toBe(null);
+
   expect(inviteLink("rocketchat://invite:999/extra?host=chat.example&path=invite/tok")).toBe(
     null,
   );
+
   expect(
     inviteLink("rocketchat://invite?host=chat.example/teamA&path=/teamA/invite/tok"),
   ).toEqual({
     base: "https://chat.example/teamA",
     token: "tok",
   });
+
   expect(inviteLink("rocketchat:///invite?host=chat.example&path=invite/tok")).toEqual({
     base: "https://chat.example",
     token: "tok",
   });
+
   expect(inviteLink("rocketchat://INVITE?host=chat.example&path=invite/tok")).toEqual({
     base: "https://chat.example",
     token: "tok",
   });
+
   expect(
     inviteLink("https://go.rocket.chat/invite/?host=chat.example&path=invite/tok"),
   ).toEqual({
@@ -1894,6 +2060,7 @@ test("audit regressions: URLs, invites, mentions, E2EE key binding, log redactio
     { _id: "here", username: "here" },
     { _id: "u1", username: "alice", name: "alice" },
   ]);
+
   expect(mentions).toEqual([{ username: "all" }, { username: "here" }, { username: "alice" }]);
   const catchup = catchupNotification(
     {
@@ -1909,6 +2076,7 @@ test("audit regressions: URLs, invites, mentions, E2EE key binding, log redactio
       unread: 1,
       desktopNotifications: "mentions",
     },
+
     {
       id: "u1",
       name: "Alice",
@@ -1916,6 +2084,7 @@ test("audit regressions: URLs, invites, mentions, E2EE key binding, log redactio
       presence: "online",
       statusText: "",
     },
+
     [
       {
         id: "m1",
@@ -1928,9 +2097,11 @@ test("audit regressions: URLs, invites, mentions, E2EE key binding, log redactio
         mentions,
       },
     ],
+
     100,
     new Map(),
   );
+
   expect(catchup?.id).toBe("m1");
 
   const pair1 = await generateUserKeyPair();
@@ -1938,6 +2109,7 @@ test("audit regressions: URLs, invites, mentions, E2EE key binding, log redactio
   const stored1 = await encryptPrivateKeyJwk("u1", pair1.privateJwk, "passphrase-one");
   const mgr = new WorkspaceE2E("https://chat.example.org");
   let mismatched = false;
+
   try {
     await mgr.unlockWithKeys(
       "u1",
@@ -1948,10 +2120,12 @@ test("audit regressions: URLs, invites, mentions, E2EE key binding, log redactio
   } catch {
     mismatched = true;
   }
+
   expect(mismatched).toBe(true);
   expect(mgr.isReady()).toBe(false);
 
   let downgraded = false;
+
   try {
     await decryptPrivateKeyJwk(
       "u1",
@@ -1961,6 +2135,7 @@ test("audit regressions: URLs, invites, mentions, E2EE key binding, log redactio
   } catch {
     downgraded = true;
   }
+
   expect(downgraded).toBe(true);
 
   await mgr.unlockWithKeys(
@@ -1969,6 +2144,7 @@ test("audit regressions: URLs, invites, mentions, E2EE key binding, log redactio
     JSON.stringify(stored1),
     "passphrase-one",
   );
+
   const rk1 = await generateRoomSessionKey();
   const rk2 = await generateRoomSessionKey();
   const wrapped1 = await wrapRoomKeyForPublicKey(
@@ -1976,11 +2152,13 @@ test("audit regressions: URLs, invites, mentions, E2EE key binding, log redactio
     rk1.keyId,
     rk1.jwkString,
   );
+
   const wrapped2 = await wrapRoomKeyForPublicKey(
     JSON.stringify(pair1.publicJwk),
     rk2.keyId,
     rk2.jwkString,
   );
+
   expect(
     await mgr.importRoomKey("r1", wrapped1, [null as unknown as { E2EKey?: string }]),
   ).toBe(true);
@@ -1991,6 +2169,7 @@ test("audit regressions: URLs, invites, mentions, E2EE key binding, log redactio
   const redacted = sanitizeLogText(
     'authorization="Bearer secret123" passphrase="my multi word pass" {"d":"privD","loginToken":"lt1","suggestedE2EKey":"sk1"} https://u:p@ss@host/_saml/tok?X-Amz-Security-Token=sts1',
   );
+
   for (const secret of [
     "secret123",
     "my multi word pass",
@@ -2006,15 +2185,18 @@ test("audit regressions: URLs, invites, mentions, E2EE key binding, log redactio
 
   const quoted = "[ ](https://chat.example.org/channel/general?msg=m1) hello";
   expect(messageSource(messageDocument(quoted))).toBe(quoted);
+
   expect(messageSource(messageDocument("[Email Alice](mailto:alice@example.org)"))).toBe(
     "[Email Alice](mailto:alice@example.org)",
   );
+
   const nestedTasks = "- [ ] Parent\n  - [ ] Child";
   expect(taskUpdate(nestedTasks, 1, true)).toBe("- [ ] Parent\n  - [x] Child");
 
   expect(safeFileName("Project v2.0 - Q4 Architecture Notes")).toBe(
     "Project v2.0 - Q4 Architecture Notes",
   );
+
   expect(safeFileName("CON.tar.gz")).toBe("_CON.tar.gz");
   expect(safeFileName("NUL .txt")).toBe("_NUL .txt");
   expect(safeFileName(" .env")).toBe("env");
@@ -2025,6 +2207,7 @@ test("audit regressions: URLs, invites, mentions, E2EE key binding, log redactio
   ).toEqual({
     ":ok:": { usernames: ["bob"] },
   });
+
   expect(toggleReactionMap(undefined, "constructor", "bob")).toEqual({
     next: undefined,
     shouldReact: false,
@@ -2045,14 +2228,17 @@ test("audit regressions: URLs, invites, mentions, E2EE key binding, log redactio
           if (status === "online" && !allowOnline) {
             return false;
           }
+
           state = status;
           return true;
         },
       },
     ],
+
     5,
     () => now,
   );
+
   now += 6 * 60_000;
   await tracker.check();
   expect(state).toBe("away");

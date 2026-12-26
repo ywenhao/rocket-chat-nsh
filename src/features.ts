@@ -5,6 +5,7 @@ export const previewNames = [
   "realtimeMessageComposer",
   "sidebarRail",
 ] as const;
+
 export interface FeatureValue {
   name: string;
   value: boolean;
@@ -18,23 +19,29 @@ export function parseFeatures(raw: unknown): FeatureValue[] {
       return [];
     }
   }
+
   if (!Array.isArray(raw)) {
     return [];
   }
+
   const seen = new Map<string, boolean>();
+
   for (const entry of raw) {
     if (typeof entry?.name === "string" && typeof entry.value === "boolean") {
       seen.set(entry.name, entry.value);
     }
   }
+
   return [...seen].map(([name, value]) => ({ name, value }));
 }
 
 export function mergedFeatures(defaults: FeatureValue[], choices: FeatureValue[]) {
   const merged = new Map<string, boolean>(previewNames.map((name) => [name, false]));
+
   for (const item of [...defaults, ...choices]) {
     merged.set(item.name, item.value);
   }
+
   return [...merged].map(([name, value]) => ({ name, value }));
 }
 
@@ -63,6 +70,7 @@ export const privacyKeys = [
   "Livechat_Block_Unverified_Contacts",
   "Livechat_Require_Contact_Verification",
 ] as const;
+
 export type ConfigId =
   | (typeof setupKeys)[number]
   | "Show_Setup_Wizard"
@@ -71,32 +79,40 @@ export type ConfigId =
   | typeof previewDefaults
   | (typeof aiSettings)[number][0];
 export type SiteOption = { _id: ConfigId; value: boolean | number | string };
+
 export function validOption(setting: SiteOption) {
   if (setting._id === "Show_Setup_Wizard") {
     return setting.value === "completed";
   }
+
   if (setupKeys.some((k) => k === setting._id)) {
     return (
       typeof setting.value === "string" && !!setting.value.trim() && setting.value.length <= 200
     );
   }
+
   if (setting._id === privacyKeys[2]) {
     return ["never", "once", "always"].includes(String(setting.value));
   }
+
   if (privacyKeys.some((k) => k === setting._id)) {
     return typeof setting.value === "boolean";
   }
+
   if (setting._id === previewSwitch) {
     return typeof setting.value === "boolean";
   }
+
   if (setting._id === previewDefaults) {
     return (
       typeof setting.value === "string" &&
       JSON.stringify(parseFeatures(setting.value)) === setting.value
     );
   }
+
   const { value } = setting;
   const spec = aiSettings.find(([key]) => key === setting._id);
+
   switch (spec?.[2]) {
     case "percent":
       return Number.isInteger(value) && Number(value) >= 0 && Number(value) <= 100;
@@ -108,9 +124,11 @@ export function validOption(setting: SiteOption) {
       if (value === "") {
         return true;
       }
+
       if (typeof value !== "string" || !/^https?:\/\//i.test(value) || /[\s?#\\]/.test(value)) {
         return false;
       }
+
       try {
         const url = new URL(value);
         return !!url.hostname && !url.username && !url.password;
@@ -118,6 +136,7 @@ export function validOption(setting: SiteOption) {
         return false;
       }
     }
+
     default:
       return false;
   }

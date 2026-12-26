@@ -37,27 +37,34 @@ function createNativeMock() {
       if (customHandler) {
         return (await customHandler(cmd, params, abortSignal)) as T;
       }
+
       if (cmd === "rtc-create-offer" || cmd === "rtc-ice-restart") {
         return {
           sdp: "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\nm=audio 9 RTP/AVP 111\r\n",
           type: "offer",
         } as T;
       }
+
       if (cmd === "rtc-accept-offer") {
         return {
           sdp: "v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\nm=audio 9 RTP/AVP 111\r\n",
           type: "answer",
         } as T;
       }
+
       if (cmd === "screen-frame") {
         return { dataUrl: TINY_JPEG, sourceName: "IDE Window" } as T;
       }
+
       return { ok: true } as T;
     },
+
     onEvent(listener) {
       listeners.add(listener);
+
       return () => listeners.delete(listener);
     },
+
     close() {
       listeners.clear();
     },
@@ -75,6 +82,7 @@ function createNativeMock() {
     ) {
       customHandler = fn;
     },
+
     emit(ev: NativeEvent) {
       for (const listener of listeners) {
         listener(ev);
@@ -110,6 +118,7 @@ function fakeWorkspace(
     sendMediaSignal(payload: Record<string, unknown>) {
       sentSignals.push(payload);
     },
+
     notifyVideoConference(
       targetUid: string,
       action: string,
@@ -117,52 +126,68 @@ function fakeWorkspace(
     ) {
       sentConfNotifies.push({ targetUid, action, params });
     },
+
     client: {
       base,
       async videoConferenceProviders() {
         restCalls.push("providers");
         return [{ key: "livekit", label: "LiveKit" }];
       },
+
       async videoConferenceCapabilities() {
         restCalls.push("capabilities");
+
         return { providerName: "livekit", capabilities: { mic: true, cam: true, title: true } };
       },
+
       async videoConferenceJoinable() {
         restCalls.push("joinable");
         return [];
       },
+
       async startVideoConference(rid: string, title?: string) {
         restCalls.push("start:" + rid + ":" + (title ?? ""));
+
         return { type: "videoconference", callId: "call-1", rid, providerName: "livekit" };
       },
+
       async joinVideoConference(callId: string) {
         restCalls.push("join:" + callId);
+
         return { url: "", providerName: "livekit" };
       },
+
       async videoConferenceCallConfig(callId: string) {
         restCalls.push("callConfig:" + callId);
+
         return {
           providerName: "livekit",
           livekit: { serverUrl: "wss://lk.example.test", token: "jwt-token", roomName: callId },
         };
       },
+
       async heartbeatVideoConference(callId: string) {
         restCalls.push("heartbeat:" + callId);
       },
+
       async leaveVideoConference(callId: string) {
         restCalls.push("leave:" + callId);
       },
+
       async cancelVideoConference(callId: string) {
         restCalls.push("cancel:" + callId);
       },
+
       async declineVideoConference(callId: string) {
         restCalls.push("decline:" + callId);
       },
+
       async ringVideoConference(callId: string, userId: string) {
         restCalls.push("ring:" + callId + ":" + userId);
       },
     },
   };
+
   return {
     w: mock as unknown as Workspace,
     status,
@@ -176,6 +201,7 @@ function fakeWorkspace(
 test("L481: native screen capture returns source name without GJS and honors cancellation", async () => {
   const native = createNativeMock();
   setNativeBridgeTransport(native.transport);
+
   try {
     const src: DisplaySource = { kind: "window", id: "0x42", name: "Editor Window" };
     const frame = await capturePreviewDetails(src, new AbortController().signal);
@@ -209,6 +235,7 @@ test("WA-029, WR-017, SHARE-05 & E2E-23: conference lifecycle, reconnect, cross-
       mic: true,
       cam: true,
     });
+
     expect(callId).toBe("call-1");
     expect(conf.state()?.transport).toBe("livekit");
     expect(conf.state()?.phase).toBe("connected");
@@ -221,12 +248,14 @@ test("WA-029, WR-017, SHARE-05 & E2E-23: conference lifecycle, reconnect, cross-
       sessionId: sid,
       participants: [{ sid: "p1", identity: "bob", name: "Bob" }],
     });
+
     native.emit({
       event: "rtc-remote-frame",
       sessionId: sid,
       kind: "video",
       dataUrl: TINY_JPEG,
     });
+
     expect(conf.state()?.participants.length).toBe(1);
     expect(conf.state()?.remoteVideoFrame).toBe(TINY_JPEG);
 
@@ -260,9 +289,11 @@ test("WA-029, WR-017, SHARE-05 & E2E-23: conference lifecycle, reconnect, cross-
           release();
           wsBReleased = true;
         });
+
         return await new Promise<string>(() => {});
       },
     );
+
     await new Promise((r) => setTimeout(r, 10));
     expect(wsB.mediaUse.active()).toEqual(["screen"]);
     queue.cancel(ownerB);
@@ -303,6 +334,7 @@ test("E2E-20: continuous attention persists across two incoming calls until the 
     () => {
       attentionPulses++;
     },
+
     (list) => {
       currentCalls = list;
     },
@@ -316,12 +348,14 @@ test("E2E-20: continuous attention persists across two incoming calls until the 
       wsA.w.me.id,
       true,
     );
+
     ringing.update(
       wsB.w,
       { rid: "r2", callId: "c2", uid: "caller-2", action: "call" },
       wsB.w.me.id,
       true,
     );
+
     expect(currentCalls.length).toBe(2);
     expect(attentionPulses).toBe(1);
 
@@ -376,6 +410,7 @@ test("WA-030: internal voice & SIP calls, multi-device signedContractId, anti-in
       role: "callee",
       caller: { type: "user", id: "u-bob", displayName: "Bob", username: "bob" },
     };
+
     device1.handleSignal(incomingSignal);
     device2.handleSignal(incomingSignal);
     expect(device1.activeCall()?.state).toBe("ringing-in");
@@ -389,6 +424,7 @@ test("WA-030: internal voice & SIP calls, multi-device signedContractId, anti-in
       id: "+15551234567",
       displayName: "+15551234567",
     });
+
     expect(blockedUser).toEqual({ ok: false, reason: "pending-incoming-call" });
     expect(blockedSip).toEqual({ ok: false, reason: "pending-incoming-call" });
     expect(device1.activeCall()?.callId).toBe("inc-1");
@@ -402,6 +438,7 @@ test("WA-030: internal voice & SIP calls, multi-device signedContractId, anti-in
       signedContractId: device1.contractId,
       state: "accepted",
     });
+
     expect(device2.activeCall()).toBe(null);
 
     // 5. SDP offer/answer exchange & ICE connected -> active state.
@@ -416,12 +453,14 @@ test("WA-030: internal voice & SIP calls, multi-device signedContractId, anti-in
       negotiationId: "neg-1",
       sdp: { type: "answer", sdp: "v=0\r\nm=audio 9 RTP/AVP 111\r\n" },
     });
+
     native.emit({
       event: "rtc-state",
       sessionId: device1.activeCall()!.sessionId,
       iceState: "connected",
       connected: true,
     });
+
     expect(device1.activeCall()?.state).toBe("active");
     expect(ws.mediaUse.active()).toEqual(["microphone"]);
 
@@ -493,11 +532,13 @@ HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssocia
     status: "pass",
     handler: "RocketChatNSH.Phone",
   });
+
   expect(parseWindowsAssociation(winOther, "tel")).toEqual({
     scheme: "tel",
     status: "fail",
     handler: "TeamsURL",
   });
+
   expect(parseWindowsAssociation("", "callto")).toEqual({
     scheme: "callto",
     status: "unknown",
@@ -510,16 +551,19 @@ HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssocia
       { LSHandlerURLScheme: "callto", LSHandlerRoleAll: "com.apple.facetime" },
     ],
   });
+
   expect(parseMacOsLaunchServices(macJson, "tel")).toEqual({
     scheme: "tel",
     status: "pass",
     handler: "io.github.ywenhao.rocketchatnsh",
   });
+
   expect(parseMacOsLaunchServices(macJson, "callto")).toEqual({
     scheme: "callto",
     status: "fail",
     handler: "com.apple.facetime",
   });
+
   expect(parsePhoneLink("callto:+1 (555) 234-5678")?.number).toBe("+15552345678");
 
   // Windows REG_EXPAND_SZ and strict ProgId equality (reject prefix spoofing)
@@ -567,6 +611,7 @@ HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssocia
     status: "pass",
     handler: "io.github.ywenhao.rocketchatnsh",
   });
+
   expect(parseMacOsLaunchServices(macXml, "callto")).toEqual({
     scheme: "callto",
     status: "unknown",
@@ -581,6 +626,7 @@ test("Direct outgoing conference ring accepted joins without cancelling call on 
   const ws = fakeWorkspace("direct-ws", "https://direct.chat");
   ws.w.client.startVideoConference = async (rid: string) => {
     ws.restCalls.push("start-direct:" + rid);
+
     return {
       type: "direct",
       callId: "direct-1",
@@ -597,6 +643,7 @@ test("Direct outgoing conference ring accepted joins without cancelling call on 
       cam: false,
       allowRinging: true,
     });
+
     expect(callId).toBe("direct-1");
     expect(conf.state()?.phase).toBe("ringing-out");
 
@@ -606,6 +653,7 @@ test("Direct outgoing conference ring accepted joins without cancelling call on 
       uid: "u-peer",
       action: "accepted",
     });
+
     await new Promise((r) => setTimeout(r, 25));
 
     expect(conf.state()?.phase).toBe("connected");
@@ -625,6 +673,7 @@ test("Global incoming call predicate blocks cross-workspace internal user dial",
   const ws = fakeWorkspace("cross-ws", "https://cross.chat");
   const controller = new MediaCallController(ws.w);
   setGlobalIncomingPredicate(() => true);
+
   try {
     const blocked = controller.dial({ type: "user", id: "u-2", displayName: "User 2" });
     expect(blocked).toEqual({ ok: false, reason: "pending-incoming-call" });

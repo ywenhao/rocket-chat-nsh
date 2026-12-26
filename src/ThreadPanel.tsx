@@ -1,11 +1,9 @@
 import { AppComposer } from "./AppTools";
-import { localStamp, formatLocalTime } from "./language";
+import { localStamp } from "./language";
 import {
   cleanup,
-  Clipboard,
   computed,
   effect,
-  Image,
   Picker,
   Scroll,
   signal,
@@ -15,386 +13,22 @@ import {
   type ScrollRef,
   type InputRef,
 } from "nsh";
-import { Input, Popover, TextView } from "nsh/base";
+import { Input } from "nsh/base";
 import { t } from "nsh/i18n";
-import { EmojiPicker, EmojiPickerButton, emojiPopupStyle } from "./EmojiPicker";
-import { openMessageLink } from "./ExternalLinks";
+import { EmojiPickerButton } from "./EmojiPicker";
 import { panelWidth } from "./ExportPanel";
-import { FileAttachment, ImageAttachment, SealedAttachment } from "./ImageAttachment";
-import { imageURL } from "./images";
-import { MessageInline, RemovalNotice } from "./MessageInline";
+import { RemovalNotice } from "./MessageInline";
 import { colorTransition, panelMotion, TypingDots } from "./motion";
-import { copyableMessageText } from "./permissions";
-import { customEmojiUrl, reactionList } from "./reactions";
-import { displayMessage } from "./richText";
 import type { Message, Room } from "./protocol";
-import { linkStyle, palette as c } from "./theme";
-import { Action, authorName, Avatar, Icon, Tip, Tool, useMainPopup } from "./ui";
+import { palette as c } from "./theme";
+import { Action, authorName, Avatar, Icon, Tip, Tool } from "./ui";
 import type { Workspace } from "./workspace";
-
-function formatShortTime(ts?: number) {
-  if (!ts) {
-    return "";
-  }
-  return formatLocalTime(ts);
-}
-
-function ThreadBody(p: {
-  message: Message;
-  text: string;
-  mentions?: Message["mentions"];
-  w: Workspace;
-  openUser?: (username: string) => void;
-}) {
-  async function open(url: string) {
-    await openMessageLink(p.w, url);
-  }
-  return (
-    <TextView
-      document={displayMessage(p.text)}
-      contextMenu={[{ id: "copy" }, { id: "copyLink" }, { id: "openLink" }]}
-      onTaskPress={
-        p.w.canEdit(p.message)
-          ? (e) => void p.w.toggleTask(p.message, e.index, e.checked)
-          : undefined
-      }
-      links="report"
-      onLinkPress={(e) => void open(e.url)}
-      renderCustom={(node) => (
-        <MessageInline node={node} mentions={p.mentions} w={p.w} openUser={p.openUser} />
-      )}
-      selectable
-      styles={{
-        root: { fontSize: 13, lineHeight: 20, color: c().text },
-        paragraph: { marginVertical: 0, color: c().text, lineHeight: 20 },
-        strong: { fontWeight: 700 },
-        link: linkStyle(),
-        code: { color: c().codeText, backgroundColor: c().code, fontFamily: "monospace" },
-        codeBlock: {
-          backgroundColor: c().paper,
-          borderColor: c().border,
-          borderRadius: 2,
-          marginVertical: 3,
-        },
-        codeBlockCode: { color: c().codeText, fontFamily: "monospace" },
-      }}
-    />
-  );
-}
-
-function ThreadMessageAttachments(p: { w: Workspace; message: Message }) {
-  const images = computed(() => {
-    const base = p.w.client.base;
-    return p.message.images
-      ? p.message.images.filter((image) => imageURL(base, image.url))
-      : [];
-  });
-  const files = computed(() => {
-    const base = p.w.client.base;
-    return p.message.files ? p.message.files.filter((file) => imageURL(base, file.url)) : [];
-  });
-  return (
-    <>
-      <Each of={p.message.sealed ?? []} key={(file) => file.fileId}>
-        {(file) => <SealedAttachment w={p.w} rid={p.message.rid} file={file()} />}
-      </Each>
-      <Each of={images()} key={(img) => img.url}>
-        {(img) => <ImageAttachment w={p.w} image={img()} />}
-      </Each>
-      <Each of={files()} key={(file) => file.url}>
-        {(file) => <FileAttachment w={p.w} file={file()} />}
-      </Each>
-    </>
-  );
-}
-
-function ThreadReplyRow(p: {
-  w: Workspace;
-  room: Room;
-  reply: Message;
-  focused?: boolean;
-  layout: (message: Message, y: number, height: number) => void;
-  openUser?: (username: string) => void;
-  onEdit: (m: Message) => void;
-}) {
-  const hovered = signal(false);
-  const reacting = signal(false);
-  useMainPopup(reacting, () => reacting.set(false));
-  const confirmingDelete = signal(false);
-  const copied = signal(false);
-  let copyTimer: number | undefined;
-  let alive = true;
-  cleanup(() => {
-    alive = false;
-    clearTimeout(copyTimer);
-  });
-  const reactions = computed(() => reactionList(p.reply.reactions, p.w.me.profile.username));
-  const canReact = () => !p.room.encrypted && !p.reply.placeholder && !p.reply.systemType;
-  const author = () => authorName(p.reply, p.w.me);
-
-  async function copyReply() {
-    const text = copyableMessageText(p.reply, p.reply.text || p.reply.attachment || "");
-    if (!text) {
-      return;
-    }
-    await Clipboard.writeText(text).catch(() => {});
-    if (!alive) {
-      return;
-    }
-    copied.set(true);
-    clearTimeout(copyTimer);
-    copyTimer = setTimeout(() => {
-      if (alive) {
-        copied.set(false);
-      }
-    }, 1000);
-  }
-
-  return (
-    <View
-      testID={"thread-reply-" + p.reply.id}
-      onLayout={({ bounds }) => p.layout(p.reply, bounds.origin.y, bounds.size.height)}
-      ref={(ref) => {
-        if (p.focused) {
-          ref.reveal({ vertical: "nearest", animated: false });
-        }
-      }}
-      onMouseEnter={() => hovered.set(true)}
-      onMouseLeave={() => hovered.set(false)}
-      style={{
-        flexDirection: "row",
-        gap: 8,
-        alignItems: "flex-start",
-        paddingHorizontal: 6,
-        paddingVertical: 5,
-        borderRadius: 7,
-        backgroundColor: p.focused ? c().tint : undefined,
-      }}
-      hoverStyle={{ backgroundColor: c().panel }}
-    >
-      <View
-        role={p.reply.username ? "button" : undefined}
-        onPress={
-          p.reply.username && p.openUser ? () => p.openUser!(p.reply.username!) : undefined
-        }
-        style={{ cursor: p.reply.username && p.openUser ? "pointer" : "default" }}
-      >
-        <Avatar
-          name={author()}
-          src={p.reply.uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(p.reply.username)}
-          size={28}
-          square
-        />
-      </View>
-      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
-          <View
-            role={p.reply.username ? "button" : undefined}
-            onPress={
-              p.reply.username && p.openUser ? () => p.openUser!(p.reply.username!) : undefined
-            }
-            style={{ cursor: p.reply.username && p.openUser ? "pointer" : "default" }}
-          >
-            <Text style={{ fontSize: 13, fontWeight: 700, color: c().ink }}>{author()}</Text>
-          </View>
-          <If when={p.reply.time}>
-            <Text
-              style={{ fontSize: 11, color: c().muted }}
-              tooltip={<Tip text={localStamp(p.reply.time)} />}
-            >
-              {formatShortTime(p.reply.time) +
-                (p.reply.edited ? " · " + t("message.edited") : "")}
-            </Text>
-          </If>
-        </View>
-        <If
-          when={
-            p.reply.text ||
-            (!p.reply.images?.length && !p.reply.files?.length && !p.reply.sealed?.length)
-          }
-        >
-          <ThreadBody
-            message={p.reply}
-            text={p.reply.text || p.reply.attachment || t("message.system")}
-            mentions={p.reply.mentions}
-            w={p.w}
-            openUser={p.openUser}
-          />
-        </If>
-        <ThreadMessageAttachments w={p.w} message={p.reply} />
-        <If when={reactions().length > 0}>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4, paddingTop: 2 }}>
-            <Each of={reactions()} key={(r) => r.emoji}>
-              {(r) => {
-                const customUrl = () =>
-                  r().glyph === r().emoji
-                    ? customEmojiUrl(p.w.client.base, r().emoji, p.w.customEmojis())
-                    : undefined;
-                return (
-                  <View
-                    role="button"
-                    testID={"thread-reaction-" + p.reply.id + "-" + r().emoji}
-                    tooltip={<Tip text={r().emoji} />}
-                    onPress={() => void p.w.react(p.reply, r().emoji)}
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 3,
-                      height: 22,
-                      paddingHorizontal: 6,
-                      borderRadius: 6,
-                      borderWidth: 1,
-                      borderColor: r().reacted ? c().accent : c().border,
-                      backgroundColor: r().reacted ? c().tint : c().paper,
-                      cursor: "pointer",
-                    }}
-                  >
-                    <If
-                      when={customUrl()}
-                      else={<Text style={{ fontSize: 13, color: c().ink }}>{r().glyph}</Text>}
-                    >
-                      {(src) => <Image src={src()} style={{ width: 14, height: 14 }} />}
-                    </If>
-                    <Text style={{ fontSize: 11, color: r().reacted ? c().accent : c().text }}>
-                      {String(r().count)}
-                    </Text>
-                  </View>
-                );
-              }}
-            </Each>
-          </View>
-        </If>
-        <If when={confirmingDelete()}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingTop: 2 }}>
-            <Action label={t("message.cancel")} action={() => confirmingDelete.set(false)} />
-            <Action
-              id={"thread-confirm-del-" + p.reply.id}
-              primary
-              label={t("message.delete")}
-              action={() => {
-                confirmingDelete.set(false);
-                void p.w.remove(p.reply);
-              }}
-            />
-          </View>
-        </If>
-      </View>
-      <If when={hovered() || reacting() || copied()}>
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 2,
-            borderWidth: 1,
-            borderColor: c().border,
-            borderRadius: 6,
-            backgroundColor: c().paper,
-            padding: 1,
-          }}
-        >
-          <If when={copied()}>
-            <Text style={{ fontSize: 11, color: c().muted, paddingHorizontal: 4 }}>
-              {t("message.copied")}
-            </Text>
-          </If>
-          <If when={canReact()}>
-            <Popover
-              open={reacting()}
-              onOpenChange={({ open }) => reacting.set(open)}
-              placement="bottom"
-              align="end"
-              offset={4}
-              popupStyle={emojiPopupStyle()}
-              trigger={
-                <View
-                  role="button"
-                  testID={"thread-react-" + p.reply.id}
-                  tooltip={<Tip text={t("message.react")} />}
-                  style={{
-                    width: 24,
-                    height: 24,
-                    borderRadius: 5,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    cursor: "pointer",
-                  }}
-                  hoverStyle={{ backgroundColor: c().hover }}
-                >
-                  <Icon name="smilePlus" size={14} color={c().text} />
-                </View>
-              }
-            >
-              <EmojiPicker
-                w={p.w}
-                quick
-                searchId="thread-react-emoji-search"
-                close={() => reacting.set(false)}
-                onSelect={({ token }) => {
-                  reacting.set(false);
-                  void p.w.react(p.reply, token);
-                }}
-              />
-            </Popover>
-          </If>
-          <View
-            role="button"
-            tooltip={<Tip text={t("message.copy")} />}
-            onPress={() => void copyReply()}
-            style={{
-              width: 24,
-              height: 24,
-              borderRadius: 5,
-              alignItems: "center",
-              justifyContent: "center",
-              cursor: "pointer",
-            }}
-            hoverStyle={{ backgroundColor: c().hover }}
-          >
-            <Icon name="copy" size={14} color={c().text} />
-          </View>
-          <If when={p.w.canEdit(p.reply)}>
-            <View
-              role="button"
-              testID={"thread-edit-" + p.reply.id}
-              tooltip={<Tip text={t("message.edit")} />}
-              onPress={() => p.onEdit(p.reply)}
-              style={{
-                width: 24,
-                height: 24,
-                borderRadius: 5,
-                alignItems: "center",
-                justifyContent: "center",
-                cursor: "pointer",
-              }}
-              hoverStyle={{ backgroundColor: c().hover }}
-            >
-              <Icon name="edit" size={14} color={c().text} />
-            </View>
-          </If>
-          <If when={p.w.canDelete(p.reply)}>
-            <View
-              role="button"
-              testID={"thread-del-" + p.reply.id}
-              tooltip={<Tip text={t("message.delete")} />}
-              onPress={() => confirmingDelete.set(true)}
-              style={{
-                width: 24,
-                height: 24,
-                borderRadius: 5,
-                alignItems: "center",
-                justifyContent: "center",
-                cursor: "pointer",
-              }}
-              hoverStyle={{ backgroundColor: c().hover }}
-            >
-              <Icon name="trash" size={14} color={c().accent} />
-            </View>
-          </If>
-        </View>
-      </If>
-    </View>
-  );
-}
+import {
+  formatShortTime,
+  ThreadBody,
+  ThreadMessageAttachments,
+  ThreadReplyRow,
+} from "./ThreadReplyRow";
 
 export function ThreadPanel(p: {
   w: Workspace;
@@ -435,6 +69,7 @@ export function ThreadPanel(p: {
   effect(() => {
     rowsVersion();
     const root = p.w.activeThread();
+
     if (
       !root ||
       !p.canAutoRead ||
@@ -448,9 +83,11 @@ export function ThreadPanel(p: {
     ) {
       return;
     }
+
     const last = p.w.threadItems().at(-1);
     const metrics = last ? rows.get(last.id) : undefined;
     const bottom = metrics ? metrics.y + metrics.height : -1;
+
     if (
       !last ||
       last.tmid !== root.id ||
@@ -463,6 +100,7 @@ export function ThreadPanel(p: {
     ) {
       return;
     }
+
     reading.set(true);
     void p.w.markThreadRead(root.id).finally(() => {
       if (alive) {
@@ -470,22 +108,28 @@ export function ThreadPanel(p: {
       }
     });
   });
+
   function measureReply(reply: Message, y: number, height: number) {
     if (!currentThreadId || reply.tmid !== currentThreadId) {
       return;
     }
+
     const prev = rows.get(reply.id);
+
     if (!prev || prev.y !== y || prev.height !== height) {
       rows.set(reply.id, { y, height });
       rowsVersion.update((v) => v + 1);
     }
+
     if (!pendingPosition || p.focusedReply || p.w.threadLoading()) {
       return;
     }
+
     const anchor = pendingPosition;
     if (anchor.messageId !== reply.id) {
       return;
     }
+
     pendingPosition = undefined;
     threadScroll?.scrollTo({ y: Math.max(0, y + anchor.offset), animated: false });
   }
@@ -494,19 +138,23 @@ export function ThreadPanel(p: {
     if (!currentThreadId || pendingPosition || p.w.threadLoading()) {
       return;
     }
+
     const first = p.w.threadItems().find((m) => {
       const row = rows.get(m.id);
       return row && row.y + row.height > y && m.systemType !== "rm";
     });
+
     if (!first) {
       return;
     }
+
     p.w.rememberThreadPosition(currentThreadId, {
       messageId: first.id,
       time: first.time,
       offset: y - rows.get(first.id)!.y,
     });
   }
+
   const locked = () =>
     (!editingReply() && p.w.collisions().has("thread:" + p.w.activeThread()?.id)) ||
     !p.w.canPost() ||
@@ -522,12 +170,15 @@ export function ThreadPanel(p: {
       if (filter === "following" && !(item.replies ?? []).includes(p.w.me.id)) {
         return false;
       }
+
       if (filter === "unread" && !unread.has(item.id)) {
         return false;
       }
+
       if (!q) {
         return true;
       }
+
       return (
         item.text.toLowerCase().includes(q) ||
         authorName(item, p.w.me).toLowerCase().includes(q) ||
@@ -539,10 +190,12 @@ export function ThreadPanel(p: {
   effect(() => {
     const root = p.w.activeThread();
     const nextId = root?.id ?? "";
+
     if (nextId !== currentThreadId) {
       if (currentThreadId) {
         p.w.publishThreadTyping(currentThreadId, false);
       }
+
       currentThreadId = nextId;
       rows.clear();
       rowsVersion.update((v) => v + 1);
@@ -560,15 +213,18 @@ export function ThreadPanel(p: {
   effect(() => {
     const replies = p.w.threadItems();
     const editing = editingReply();
+
     if (editing) {
       const live = replies.find((m) => m.id === editing.id);
       if (!live || live.systemType === "rm" || !p.w.canEdit(live)) {
         editingReply.set(null);
       }
     }
+
     if (p.w.threadLoading()) {
       return;
     }
+
     if (pendingPosition && replies.length && !p.focusedReply) {
       const anchor = pendingPosition;
       const target =
@@ -580,6 +236,7 @@ export function ThreadPanel(p: {
         messageId: target.id,
         offset: target.id === anchor.messageId ? anchor.offset : 0,
       };
+
       const row = rows.get(target.id);
       if (row) {
         measureReply(target, row.y, row.height);
@@ -592,6 +249,7 @@ export function ThreadPanel(p: {
         }
       });
     }
+
     lastReplyCount = replies.length;
   });
 
@@ -607,9 +265,12 @@ export function ThreadPanel(p: {
     if (!root || locked() || !draft().trim()) {
       return;
     }
+
     const editing = editingReply();
+
     if (editing) {
       savingEdit.set(true);
+
       try {
         if (
           (await p.w.editThreadMessage(editing, draft())) &&
@@ -625,9 +286,12 @@ export function ThreadPanel(p: {
           savingEdit.set(false);
         }
       }
+
       return;
     }
+
     p.w.publishThreadTyping(root.id, false);
+
     if (
       (await p.w.sendThreadReply(root, draft(), alsoSend())) &&
       alive &&
@@ -643,6 +307,7 @@ export function ThreadPanel(p: {
     if (!root || locked() || !p.w.uploadsEnabled() || editingReply()) {
       return;
     }
+
     const picked = await Picker.pickFiles({
       multiple: false,
       maxSize: p.w.uploadLimit(),
@@ -651,7 +316,9 @@ export function ThreadPanel(p: {
     if (!file || !alive || p.w.activeThread()?.id !== root.id || locked() || editingReply()) {
       return;
     }
+
     const caption = draft().trim();
+
     if (
       (await p.w.uploadThreadFile(root, file, caption)) &&
       alive &&
@@ -667,6 +334,7 @@ export function ThreadPanel(p: {
       ? Math.min(Math.round(panelWidth() * 1.45), Math.max(360, windowSize().width - 120))
       : panelWidth();
   const enter = panelMotion();
+
   return (
     <View
       testID={p.w.activeThread() ? "thread-panel" : "threads-panel"}
@@ -704,6 +372,7 @@ export function ThreadPanel(p: {
             }}
           />
         </If>
+
         <Icon name="thread" size={16} color={c().ink} />
         <Text
           style={{
@@ -717,9 +386,11 @@ export function ThreadPanel(p: {
         >
           {t(p.w.activeThread() ? "thread.title" : "thread.list")}
         </Text>
+
         <If when={p.w.activeThread()}>
           {(root) => {
             const following = () => (root().replies ?? []).includes(p.w.me.id);
+
             return (
               <Action
                 id="thread-follow"
@@ -730,6 +401,7 @@ export function ThreadPanel(p: {
                   if (followBusy()) {
                     return;
                   }
+
                   followBusy.set(true);
                   void p.w.toggleFollowThread(root()).finally(() => {
                     if (alive) {
@@ -741,12 +413,14 @@ export function ThreadPanel(p: {
             );
           }}
         </If>
+
         <Tool
           id="thread-expand"
           label={t(expanded() ? "preview.collapse" : "preview.expand")}
           icon={expanded() ? "restore" : "maximize"}
           action={() => expanded.update((v) => !v)}
         />
+
         <Tool id="thread-close" label={t("message.cancel")} icon="close" action={p.close} />
       </View>
 
@@ -780,6 +454,7 @@ export function ThreadPanel(p: {
                   backgroundColor: c().panel,
                 }}
               />
+
               <View style={{ flexDirection: "row", gap: 6 }}>
                 <Each of={["all", "following", "unread"] as const}>
                   {(tab) => (
@@ -813,16 +488,20 @@ export function ThreadPanel(p: {
                 </Each>
               </View>
             </View>
+
             <Scroll style={{ flex: 1 }} contentStyle={{ padding: 12, gap: 10 }}>
               <If when={p.w.threadListLoading()}>
                 <Text style={{ color: c().muted, fontSize: 13 }}>{t("room.loading")}</Text>
               </If>
+
               <If when={!p.w.threadListLoading() && !filteredThreads().length}>
                 <Text style={{ color: c().muted, fontSize: 13 }}>{t("thread.empty")}</Text>
               </If>
+
               <Each of={filteredThreads()} key={(item) => item.id}>
                 {(item) => {
                   const following = () => (item().replies ?? []).includes(p.w.me.id);
+
                   return (
                     <View
                       role="button"
@@ -850,6 +529,7 @@ export function ThreadPanel(p: {
                           size={22}
                           square
                         />
+
                         <Text
                           style={{
                             flex: 1,
@@ -862,6 +542,7 @@ export function ThreadPanel(p: {
                         >
                           {authorName(item(), p.w.me)}
                         </Text>
+
                         <If when={item().tlm}>
                           {(tlm) => (
                             <Text style={{ fontSize: 11, color: c().muted }}>
@@ -869,9 +550,11 @@ export function ThreadPanel(p: {
                             </Text>
                           )}
                         </If>
+
                         <Text style={{ fontSize: 11, color: c().accent, fontWeight: 600 }}>
                           {t("export.replies", { count: item().tcount ?? 0 })}
                         </Text>
+
                         <View
                           role="button"
                           tooltip={
@@ -889,9 +572,11 @@ export function ThreadPanel(p: {
                           />
                         </View>
                       </View>
+
                       <Text style={{ fontSize: 13, color: c().text, numberOfLines: 2 }}>
                         {item().text || item().attachment || t("message.system")}
                       </Text>
+
                       <View style={{ flexDirection: "row", gap: 5, alignItems: "center" }}>
                         <Each of={(item().replies ?? []).slice(0, 4)} key={(id) => id}>
                           {(id) => (
@@ -912,12 +597,15 @@ export function ThreadPanel(p: {
                             </If>
                           )}
                         </Each>
+
                         <If when={(item().replies?.length ?? 0) > 4}>
                           <Text style={{ fontSize: 11, color: c().muted }}>
                             {t("thread.participants", { count: item().replies?.length ?? 0 })}
                           </Text>
                         </If>
+
                         <View style={{ flex: 1 }} />
+
                         <If when={p.room.unreadThreads?.includes(item().id)}>
                           <Tool
                             id={"thread-read-" + item().id}
@@ -931,6 +619,7 @@ export function ThreadPanel(p: {
                   );
                 }}
               </Each>
+
               <If when={p.w.threadListHasMore() && !p.w.threadListLoading()}>
                 <Action
                   id="threads-more"
@@ -993,6 +682,7 @@ export function ThreadPanel(p: {
                       square
                     />
                   </View>
+
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text
                       style={{
@@ -1004,6 +694,7 @@ export function ThreadPanel(p: {
                     >
                       {authorName(root(), p.w.me)}
                     </Text>
+
                     <If when={root().time}>
                       <Text
                         style={{ fontSize: 11, color: c().muted }}
@@ -1013,6 +704,7 @@ export function ThreadPanel(p: {
                       </Text>
                     </If>
                   </View>
+
                   <If when={p.onJumpRoot}>
                     {(jump) => (
                       <Action
@@ -1023,6 +715,7 @@ export function ThreadPanel(p: {
                     )}
                   </If>
                 </View>
+
                 <ThreadBody
                   message={root()}
                   text={root().text || root().attachment || t("message.system")}
@@ -1030,14 +723,18 @@ export function ThreadPanel(p: {
                   w={p.w}
                   openUser={p.openUser}
                 />
+
                 <ThreadMessageAttachments w={p.w} message={root()} />
               </View>
+
               <If when={p.w.threadLoading()}>
                 <Text style={{ color: c().muted, fontSize: 12 }}>{t("room.loading")}</Text>
               </If>
+
               <If when={!p.w.threadLoading() && !p.w.threadItems().length}>
                 <Text style={{ color: c().muted, fontSize: 12 }}>{t("thread.noReplies")}</Text>
               </If>
+
               <Each of={p.w.threadItems()} key={(reply) => reply.id}>
                 {(reply) => (
                   <If
@@ -1065,6 +762,7 @@ export function ThreadPanel(p: {
                         if (locked()) {
                           return;
                         }
+
                         editingReply.set(m);
                         draft.set(m.text);
                       }}
@@ -1072,6 +770,7 @@ export function ThreadPanel(p: {
                   </If>
                 )}
               </Each>
+
               <If when={p.w.threadHasMore() && !p.w.threadLoading()}>
                 <View style={{ alignItems: "center" }}>
                   <Action
@@ -1082,6 +781,7 @@ export function ThreadPanel(p: {
                 </View>
               </If>
             </Scroll>
+
             <View
               style={{
                 padding: 10,
@@ -1099,11 +799,13 @@ export function ThreadPanel(p: {
                         " · " +
                         (conflict().text || t("composeTools.empty"))}
                     </Text>
+
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
                       <Action
                         label={t("composeTools.mine")}
                         action={() => p.w.resolveDraft("thread:" + root().id, false)}
                       />
+
                       <Action
                         label={t("composeTools.other")}
                         action={() => {
@@ -1115,6 +817,7 @@ export function ThreadPanel(p: {
                   </View>
                 )}
               </If>
+
               <If when={editingReply()}>
                 <View
                   style={{
@@ -1126,6 +829,7 @@ export function ThreadPanel(p: {
                   <Text style={{ fontSize: 11, fontWeight: 600, color: c().accent }}>
                     {t("composer.editing")}
                   </Text>
+
                   <Action
                     label={t("message.cancel")}
                     disabled={savingEdit()}
@@ -1136,6 +840,7 @@ export function ThreadPanel(p: {
                   />
                 </View>
               </If>
+
               <If when={p.w.threadTyping().length > 0}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                   <TypingDots color={c().accent} />
@@ -1149,6 +854,7 @@ export function ThreadPanel(p: {
                   </Text>
                 </View>
               </If>
+
               <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                 <AppComposer
                   w={p.w}
@@ -1157,6 +863,7 @@ export function ThreadPanel(p: {
                   value={draft()}
                   disabled={locked() || !!editingReply()}
                 />
+
                 <EmojiPickerButton
                   id="thread-emoji"
                   w={p.w}
@@ -1166,12 +873,14 @@ export function ThreadPanel(p: {
                   insert={(text) => {
                     const next = draft() + text;
                     draft.set(next);
+
                     if (!editingReply()) {
                       p.w.setThreadDraft(root().id, next);
                       p.w.publishThreadTyping(root().id, true);
                     }
                   }}
                 />
+
                 <If when={p.w.uploadsEnabled()}>
                   <Tool
                     id="thread-attach"
@@ -1181,15 +890,18 @@ export function ThreadPanel(p: {
                     action={() => void attachFile()}
                   />
                 </If>
+
                 <If when={p.w.threadProgress()?.tmid === root().id}>
                   <Text testID="thread-upload-percent" style={{ fontSize: 12, color: c().ink }}>
                     {p.w.threadProgress()?.percent + "%"}
                   </Text>
                 </If>
+
                 <Input
                   testID="thread-composer"
                   ref={(ref) => {
                     input = ref;
+
                     if (restoreSelection?.id === root().id) {
                       queueMicrotask(() => {
                         if (
@@ -1199,6 +911,7 @@ export function ThreadPanel(p: {
                         ) {
                           return;
                         }
+
                         ref.focus();
                         ref.setSelection(restoreSelection.start, restoreSelection.end);
                       });
@@ -1206,6 +919,7 @@ export function ThreadPanel(p: {
                   }}
                   onFocus={() => {
                     const thread = currentThreadId;
+
                     if (workspace.threadSelection?.id !== thread) {
                       workspace.threadSelection = {
                         id: thread,
@@ -1213,6 +927,7 @@ export function ThreadPanel(p: {
                         end: draft().length,
                       };
                     }
+
                     p.focusTarget(() => {
                       if (alive && thread === currentThreadId && !locked()) {
                         input?.focus();
@@ -1233,6 +948,7 @@ export function ThreadPanel(p: {
                   value={draft()}
                   onChange={(e) => {
                     draft.set(e.value);
+
                     if (!editingReply()) {
                       p.w.setThreadDraft(root().id, e.value);
                       p.w.publishThreadTyping(root().id, Boolean(e.value.trim()));
@@ -1258,6 +974,7 @@ export function ThreadPanel(p: {
                   }}
                   focusStyle={{ borderColor: c().accent }}
                 />
+
                 <Tool
                   id="thread-send"
                   label={t("composer.send")}
@@ -1267,6 +984,7 @@ export function ThreadPanel(p: {
                   action={() => void send()}
                 />
               </View>
+
               <If when={!editingReply()}>
                 <View
                   role="checkbox"
@@ -1297,6 +1015,7 @@ export function ThreadPanel(p: {
                       <Icon name="check" size={12} color="#ffffff" />
                     </If>
                   </View>
+
                   <Text style={{ fontSize: 12, color: c().muted }}>{t("thread.alsoSend")}</Text>
                 </View>
               </If>

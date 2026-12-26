@@ -20,9 +20,11 @@ function modern(version: string, minor: number) {
 
 export function outlookAddress(version: string, user?: OutlookConfig, site?: OutlookConfig) {
   const options = modern(version, 8) ? user : site;
+
   if (options?.Enabled !== true) {
     return "";
   }
+
   return ewsEndpoint(options.Exchange_Url ?? "");
 }
 
@@ -30,26 +32,34 @@ export function calendarProblem(e: unknown): CalendarIssue {
   if (e instanceof CalendarFailure) {
     return e.issue;
   }
+
   const err = e as { status?: number; key?: string };
+
   if (err?.key === "error.managedCalendar") {
     return "managed";
   }
+
   if (err?.status === 401) {
     return "unauthorized";
   }
+
   if (err?.status === 403 || err?.status === 404) {
     return "unavailable";
   }
+
   if (err?.status === 0 || (err?.status && err.status >= 500)) {
     return "network";
   }
+
   return "incomplete";
 }
 
 type Request = Client["calendarRequest"];
+
 export async function calendarList(request: Request, date: Date, signal: AbortSignal) {
   const result = await request("list", { date: date.toISOString() }, signal);
   const data = result.data;
+
   if (
     !result.success ||
     !Array.isArray(data) ||
@@ -59,6 +69,7 @@ export async function calendarList(request: Request, date: Date, signal: AbortSi
   ) {
     throw new CalendarFailure("incomplete");
   }
+
   const ids = new Set<string>();
   return data
     .map((event): CalendarEvent => {
@@ -78,7 +89,9 @@ export async function calendarList(request: Request, date: Date, signal: AbortSi
       ) {
         throw new CalendarFailure("incomplete");
       }
+
       ids.add(event._id);
+
       return {
         id: event._id,
         subject: event.subject,
@@ -99,16 +112,20 @@ export async function calendarDayList(request: Request, date: Date, signal: Abor
   const start = new Date(day.start);
   const end = new Date(day.end);
   const first = await calendarList(request, start, signal);
+
   if (start.toISOString().slice(0, 10) === end.toISOString().slice(0, 10)) {
     return first;
   }
+
   const second = await calendarList(request, end, signal);
   const merged = new Map<string, CalendarEvent>();
+
   for (const e of [...first, ...second]) {
     if (!merged.has(e.id)) {
       merged.set(e.id, e);
     }
   }
+
   return [...merged.values()].sort((a, b) => a.startTime.localeCompare(b.startTime));
 }
 
@@ -124,6 +141,7 @@ export function calendarChanges(
   const writes: { action: "import" | "update" | "delete"; data: Record<string, unknown> }[] =
     [];
   const day = calendarDay(date);
+
   for (const e of events) {
     if (
       !e.externalId ||
@@ -132,6 +150,7 @@ export function calendarChanges(
     ) {
       continue;
     }
+
     if (existing.has(e.externalId)) {
       remove.add(e.id);
     } else {
@@ -148,13 +167,16 @@ export function calendarChanges(
       ...(modern(version, 5) ? { endTime: e.endTime, busy: e.busy } : {}),
     };
   }
+
   for (const e of remote) {
     if (e.isCanceled) {
       continue;
     }
+
     if (!e.id || seen.has(e.id)) {
       throw new CalendarFailure("incomplete");
     }
+
     seen.add(e.id);
     const before = existing.get(e.id);
     if (!before) {
@@ -162,14 +184,18 @@ export function calendarChanges(
     } else if (JSON.stringify(fields(e)) !== JSON.stringify(fields(before))) {
       writes.push({ action: "update", data: { eventId: before.id, ...fields(e) } });
     }
+
     existing.delete(e.id);
   }
+
   for (const event of existing.values()) {
     remove.add(event.id);
   }
+
   for (const eventId of remove) {
     writes.push({ action: "delete", data: { eventId } });
   }
+
   return writes;
 }
 
@@ -181,13 +207,16 @@ export async function syncCalendar(
   load: () => Promise<CalendarEvent[]>,
 ) {
   const remote = await load();
+
   if (signal.aborted) {
     throw new CalendarFailure("unavailable");
   }
+
   const local = await calendarDayList(request, date, signal);
   const changes = calendarChanges(local, remote, version, date);
   let failed = 0;
   let done = 0;
+
   for (const { action, data } of changes) {
     if (signal.aborted) {
       throw new CalendarFailure("unavailable");
@@ -197,14 +226,17 @@ export async function syncCalendar(
     if (action === "delete" && failed) {
       break;
     }
+
     try {
       const response = await request(action, data, signal);
       if (!response.success) {
         throw new CalendarFailure("incomplete");
       }
+
       done++;
     } catch (e) {
       const issue = calendarProblem(e);
+
       if (
         issue === "unauthorized" ||
         issue === "managed" ||
@@ -213,17 +245,21 @@ export async function syncCalendar(
       ) {
         throw e;
       }
+
       failed++;
     }
   }
+
   if (failed) {
     throw new CalendarFailure("partial");
   }
+
   return done;
 }
 
 export async function removeCalendarBinding(key: string) {
   const marker = exchangeBinding(key);
+
   if (await Storage.getItem(marker)) {
     await Storage.setItem(marker, "revoked");
     await vault.remove("exchange", key);
@@ -252,6 +288,7 @@ export class AccountCalendar {
   private disposed = false;
   private storageTask = Promise.resolve();
   private readonly load: typeof fetchExchange;
+
   constructor(client: Client, key: string, load = fetchExchange) {
     this.client = client;
     this.key = key;
@@ -287,9 +324,11 @@ export class AccountCalendar {
         if (!this.disposed) {
           this.issue.set("keyring");
         }
+
         return false;
       },
     );
+
     this.storageTask = result.then(() => {});
     return result;
   }
@@ -298,6 +337,7 @@ export class AccountCalendar {
     if (this.disposed) {
       return;
     }
+
     this.reset();
     this.endpoint.set("");
   }
@@ -309,10 +349,12 @@ export class AccountCalendar {
 
     // An unavailable settings response is not a confirmed revocation.
     const config = modern(version, 8) ? user : site;
+
     if (typeof config?.Enabled !== "boolean") {
       this.suspend();
       return;
     }
+
     this.version = version;
     let endpoint = "";
     try {
@@ -323,9 +365,11 @@ export class AccountCalendar {
       this.record(e);
       return;
     }
+
     if (this.endpoint() === endpoint && endpoint) {
       return;
     }
+
     this.reset();
     this.endpoint.set(endpoint);
     const { signal } = this.controller;
@@ -334,19 +378,24 @@ export class AccountCalendar {
       if (signal.aborted || !marker) {
         return;
       }
+
       if (marker !== endpoint) {
         await removeCalendarBinding(this.key);
         return;
       }
+
       const saved = JSON.parse(await vault.read("exchange", this.key)) as ExchangeLogin & {
         endpoint?: string;
       };
+
       if (signal.aborted) {
         return;
       }
+
       if (saved.endpoint !== endpoint || !saved.login?.trim() || !saved.password?.trim()) {
         throw new Error();
       }
+
       this.login = saved;
       this.ready.set(true);
       this.remembered.set(true);
@@ -358,10 +407,12 @@ export class AccountCalendar {
     if (this.disposed || minutes === this.interval) {
       return;
     }
+
     this.interval = minutes;
     if (!this.ready()) {
       return;
     }
+
     clearTimeout(this.timer);
     clearTimeout(this.policyTimer);
     this.policyTimer = setTimeout(() => void this.sync(), 10000);
@@ -371,10 +422,12 @@ export class AccountCalendar {
     if (this.disposed || !this.endpoint() || this.busy()) {
       return;
     }
+
     if (!login.login.trim() || !login.password.trim()) {
       this.issue.set("credentials");
       return;
     }
+
     this.reset();
     const endpoint = this.endpoint();
     const { signal } = this.controller;
@@ -384,10 +437,12 @@ export class AccountCalendar {
     if (signal.aborted || !this.ready()) {
       return;
     }
+
     await this.store(async () => {
       if (signal.aborted) {
         return;
       }
+
       if (remember) {
         await vault.write("exchange", this.key, JSON.stringify({ ...bound, endpoint }));
         try {
@@ -396,6 +451,7 @@ export class AccountCalendar {
           await vault.remove("exchange", this.key);
           throw e;
         }
+
         if (!signal.aborted) {
           this.remembered.set(true);
         }
@@ -414,10 +470,12 @@ export class AccountCalendar {
     if (this.disposed || !this.login || !this.endpoint()) {
       return Promise.resolve();
     }
+
     if (this.running) {
       this.queued = true;
       return this.running;
     }
+
     const credentials = this.login;
     const endpoint = this.endpoint();
     const { signal } = this.controller;
@@ -434,16 +492,19 @@ export class AccountCalendar {
           if (signal.aborted) {
             return;
           }
+
           const account = this.client.credentials();
           if (!account || account.base + "|" + account.uid !== this.key) {
             throw new CalendarFailure("unauthorized");
           }
+
           const today = new Date();
           const count = await syncCalendar(
             (action, data, abort) => {
               stage = "workspace " + action;
               return this.client.calendarRequest(action, data, abort);
             },
+
             today,
             this.version,
             signal,
@@ -452,9 +513,11 @@ export class AccountCalendar {
               return this.load(endpoint, credentials, today, signal);
             },
           );
+
           if (signal.aborted) {
             return;
           }
+
           this.updated.set(Date.now());
           this.changes.set(count);
           this.ready.set(true);
@@ -464,18 +527,23 @@ export class AccountCalendar {
             "Calendar sync completed, changes=" + count,
             this.client.base,
           );
+
           if (!this.queued) {
             break;
           }
+
           this.queued = false;
         }
+
         this.schedule(this.interval * 60000);
       })
       .catch((e) => {
         if (signal.aborted) {
           return;
         }
+
         this.record(e, stage);
+
         if (
           !this.ready() ||
           this.issue() === "authentication" ||
@@ -492,6 +560,7 @@ export class AccountCalendar {
         if (signal.aborted) {
           return;
         }
+
         this.busy.set(false);
         this.running = undefined;
         this.queued = false;

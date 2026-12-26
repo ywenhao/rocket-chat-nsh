@@ -6,4 +6,5 @@ const check = spawnSync("nsh", ["check", "--tsc", compiler], { stdio: "inherit" 
 if (check.error) {
   throw check.error;
 }
+
 process.exitCode = check.status ?? 1;

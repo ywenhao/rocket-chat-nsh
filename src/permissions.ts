@@ -18,6 +18,7 @@ function hasRoomRole(me: Identity, room: Room, allowed?: readonly string[]) {
   if (!allowed?.length) {
     return false;
   }
+
   const roles = new Set([...(me.roles ?? []), ...(room.roles ?? [])]);
   return allowed.some((role) => roles.has(role));
 }
@@ -44,9 +45,11 @@ export function canPostInRoom(
   if (!room || (room.encrypted && !e2eReady)) {
     return false;
   }
+
   if (!room.readonly) {
     return true;
   }
+
   return hasRoomRole(me, room, perms?.postReadonly);
 }
 
@@ -67,17 +70,23 @@ export function canEditMessage(
   ) {
     return false;
   }
+
   if (!canPostInRoom(me, room, perms)) {
     return false;
   }
+
   const mine = message.uid === me.id;
+
   if (room.federated && !mine) {
     return false;
   }
+
   if ((!mine || policy.Message_AllowEditing === false) && !hasRoomRole(me, room, perms?.edit)) {
     return false;
   }
+
   const minutes = policy.Message_AllowEditing_BlockEditInMinutes;
+
   return (
     !minutes ||
     minutes <= 0 ||
@@ -98,19 +107,25 @@ export function canDeleteMessage(
   if (!room || (room.encrypted && !e2eReady) || isSystemMessage(message)) {
     return false;
   }
+
   if (room.livechat || (room.federated && message.uid !== me.id)) {
     return false;
   }
+
   const force = hasRoomRole(me, room, perms?.forceDelete);
+
   if (force) {
     return true;
   }
+
   if (policy.Message_AllowDeleting === false) {
     return false;
   }
+
   if (!canPostInRoom(me, room, perms, e2eReady)) {
     return false;
   }
+
   const mine = message.uid === me.id;
   const canDeleteAny = hasRoomRole(me, room, perms?.delete);
   const canDeleteOwn =
@@ -118,6 +133,7 @@ export function canDeleteMessage(
   if (!canDeleteAny && !(mine && canDeleteOwn)) {
     return false;
   }
+
   if (!hasRoomRole(me, room, perms?.bypassTimeLimit)) {
     if (
       !withinTimeLimit(message.time, policy.Message_AllowDeleting_BlockDeleteInMinutes, now)
@@ -125,6 +141,7 @@ export function canDeleteMessage(
       return false;
     }
   }
+
   return true;
 }
 
@@ -144,9 +161,11 @@ export function canPinMessage(
   ) {
     return false;
   }
+
   if (policy.Message_AllowPinning === false) {
     return false;
   }
+
   return hasRoomRole(me, room, perms?.pin);
 }
 
@@ -164,6 +183,7 @@ export function canStarMessage(
   ) {
     return false;
   }
+
   return policy.Message_AllowStarring !== false;
 }
 
@@ -175,12 +195,15 @@ export function canPruneMessages(
   if (!room || room.encrypted) {
     return false;
   }
+
   if (perms?.cleanHistory) {
     return hasRoomRole(me, room, perms.cleanHistory);
   }
+
   if (room.section === "direct") {
     return !!me.roles?.includes("admin");
   }
+
   return !!(
     me.roles?.includes("admin") ||
     room.roles?.includes("owner") ||
@@ -192,27 +215,34 @@ export function copyableMessageText(message: Message, displayText: string): stri
   if (message.placeholder) {
     return "";
   }
+
   if (displayText.trim()) {
     return displayText;
   }
+
   if (message.text.trim()) {
     return message.text;
   }
+
   if (Array.isArray(message.attachments)) {
     for (const item of message.attachments) {
       if (typeof item?.description === "string" && item.description.trim()) {
         return item.description.trim();
       }
+
       if (typeof item?.title === "string" && item.title.trim()) {
         return item.title.trim();
       }
+
       if (typeof item?.text === "string" && item.text.trim()) {
         return item.text.trim();
       }
     }
   }
+
   if (message.attachment?.trim()) {
     return message.attachment.trim();
   }
+
   return "";
 }

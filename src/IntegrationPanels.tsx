@@ -67,6 +67,7 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
     triggerWords: csv(words()),
     targetRoom: target().trim(),
   });
+
   const needsToken = () =>
     !incoming &&
     (!current() || JSON.stringify(current()?.urls) !== JSON.stringify(form().urls));
@@ -74,6 +75,7 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
     managesHooks(p.w, kind, current()) &&
     validHook(kind, form()) &&
     (!needsToken() || !!token().trim());
+
   function edit(item?: HookView) {
     current.set(item ?? null);
     pending.set(false);
@@ -90,13 +92,16 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
     words.set(item?.triggerWords.join(",") ?? "");
     target.set(item?.targetRoom ?? "");
   }
+
   const rawOffset = signal(0);
+
   function load(more = false) {
     if (!more) {
       items.set([]);
       rawOffset.set(0);
       total.set(0);
     }
+
     const nextOffset = more ? rawOffset() : 0;
     void task.run(
       (cancel) => api.hooks(kind, nextOffset, cancel),
@@ -105,6 +110,7 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
           const seen = new Set(old.map((item) => item.id));
           return [...old, ...page.items.filter((item) => !seen.has(item.id))];
         });
+
         rawOffset.set(nextOffset + page.rawCount);
         total.set(page.rawCount ? page.total : nextOffset);
       },
@@ -115,6 +121,7 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
     if (!pending() || !valid() || task.busy()) {
       return;
     }
+
     pending.set(false);
     void task.run(
       (cancel) => api.saveHook(kind, current(), form(), token(), cancel),
@@ -123,18 +130,22 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
           stale.set(true);
           return;
         }
+
         edit();
         path.set(result.path);
         load();
       },
     );
   }
+
   load();
+
   return (
     <View style={{ gap: 8 }}>
       <If when={!!path()}>
         <View style={card()}>
           <Text style={note()}>{t("admin.newHook")}</Text>
+
           <If
             when={reveal()}
             else={
@@ -149,6 +160,7 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
               <Text style={body()}>{p.w.client.base + path()}</Text>
             </View>
           </If>
+
           <Action
             id="hook-dismiss"
             label={t("message.cancel")}
@@ -159,10 +171,12 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
           />
         </View>
       </If>
+
       <View style={card()}>
         <If when={incoming}>
           <Text style={note()}>{t("error.hookActor")}</Text>
         </If>
+
         <View style={row}>
           <Field
             id="integration-name"
@@ -170,12 +184,14 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
             value={name}
             disabled={locked()}
           />
+
           <Field
             id="integration-actor"
             label={t("admin.actor")}
             value={username}
             disabled={locked() || (incoming && !!current())}
           />
+
           <Action
             id="integration-enabled"
             primary={enabled()}
@@ -184,6 +200,7 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
             action={() => enabled.set(!enabled())}
           />
         </View>
+
         <If when={!incoming}>
           <View style={row}>
             <Each of={outgoingEvents}>
@@ -199,6 +216,7 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
             </Each>
           </View>
         </If>
+
         <View style={row}>
           <If when={incoming || usesChannel(event())}>
             <Field
@@ -208,6 +226,7 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
               disabled={locked()}
             />
           </If>
+
           <If when={!incoming && event() === "sendMessage"}>
             <Field
               id="integration-words"
@@ -216,6 +235,7 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
               disabled={locked()}
             />
           </If>
+
           <If when={!incoming && event() === "userCreated"}>
             <Field
               id="integration-target"
@@ -225,10 +245,12 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
             />
           </If>
         </View>
+
         <If when={!incoming}>
           <Text style={note()}>
             {t(needsToken() ? "admin.newHookToken" : "admin.retainToken")}
           </Text>
+
           <View style={row}>
             <Field
               masked
@@ -237,6 +259,7 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
               value={urls}
               disabled={locked()}
             />
+
             <Field
               masked
               id="integration-token"
@@ -245,6 +268,7 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
               disabled={locked()}
             />
           </View>
+
           <If when={valid()}>
             <Text style={note()}>
               {form()
@@ -253,6 +277,7 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
             </Text>
           </If>
         </If>
+
         <View style={row}>
           <Action
             id="integration-save"
@@ -261,6 +286,7 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
             disabled={locked() || stale() || !valid()}
             action={() => pending.set(true)}
           />
+
           <Action label={t("message.cancel")} disabled={task.busy()} action={() => edit()} />
           <Action
             label={t("nav.refresh")}
@@ -271,6 +297,7 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
             }}
           />
         </View>
+
         <If when={pending()}>
           <Text style={body()}>
             {[
@@ -283,9 +310,11 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
               .filter(Boolean)
               .join(" · ")}
           </Text>
+
           <If when={!incoming && enabled()}>
             <Text style={note()}>{t("admin.shareEvents")}</Text>
           </If>
+
           <View style={row}>
             <Action
               id="integration-confirm"
@@ -293,14 +322,18 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
               primary
               action={apply}
             />
+
             <Action label={t("message.cancel")} action={() => pending.set(false)} />
           </View>
         </If>
       </View>
+
       <If when={stale()}>
         <Text style={note()}>{t("admin.changedSettings")}</Text>
       </If>
+
       <Feedback task={task} empty={!items().length} />
+
       <Each of={items()} key={(item) => item.id}>
         {(item) => (
           <View style={card()}>
@@ -308,6 +341,7 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
               <Text style={{ ...body(), flex: 1 }}>
                 {item().name} · {t(item().enabled ? "admin.enabled" : "admin.disabled")}
               </Text>
+
               <If
                 when={!item().protected && managesHooks(p.w, kind, item())}
                 else={<Text style={note()}>{t("admin.hookReadonly")}</Text>}
@@ -320,10 +354,12 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
                 />
               </If>
             </View>
+
             <Text style={note()}>{[item().channel, "@" + item().username].join(" · ")}</Text>
           </View>
         )}
       </Each>
+
       <If when={rawOffset() < total()}>
         <Action disabled={locked()} label={t("room.loadMore")} action={() => load(true)} />
       </If>
@@ -337,6 +373,7 @@ function mailFields(port: number) {
   const password = signal("");
   const number = signal(String(port));
   const secure = signal(true);
+
   return {
     server,
     username,
@@ -350,6 +387,7 @@ function mailFields(port: number) {
       port: /^\d+$/.test(number()) ? Number(number()) : 0,
       secure: secure(),
     }),
+
     reset(item?: MailServer) {
       server.set(item?.server ?? "");
       username.set(item?.username ?? "");
@@ -376,6 +414,7 @@ export function InboxPanel(p: { w: Workspace }) {
   const pending = signal(false);
   const status = signal<"sent" | "changedSettings" | null>(null);
   const locked = () => task.busy() || pending();
+
   function data(): InboxData {
     return {
       name: name().trim(),
@@ -408,6 +447,7 @@ export function InboxPanel(p: { w: Workspace }) {
       items.set([]);
       total.set(0);
     }
+
     void task.run(
       (cancel) => api.inboxes(items().length, cancel),
       (page) => {
@@ -426,6 +466,7 @@ export function InboxPanel(p: { w: Workspace }) {
     ) {
       return;
     }
+
     pending.set(false);
     void task.run(
       (cancel) => api.saveInbox(current(), data(), cancel),
@@ -434,11 +475,14 @@ export function InboxPanel(p: { w: Workspace }) {
           edit();
           load();
         }
+
         status.set(ok ? "sent" : "changedSettings");
       },
     );
   }
+
   load();
+
   return (
     <View style={{ gap: 8 }}>
       <View style={card()}>
@@ -449,12 +493,14 @@ export function InboxPanel(p: { w: Workspace }) {
             label={t("admin.assetName")}
             disabled={locked()}
           />
+
           <Field
             id="inbox-email"
             value={email}
             label={t("admin.depEmail")}
             disabled={locked()}
           />
+
           <Action
             id="inbox-enabled"
             primary={active()}
@@ -463,6 +509,7 @@ export function InboxPanel(p: { w: Workspace }) {
             action={() => active.set(!active())}
           />
         </View>
+
         <View style={row}>
           <Field
             id="inbox-department"
@@ -470,12 +517,14 @@ export function InboxPanel(p: { w: Workspace }) {
             label={t("admin.department")}
             disabled={locked()}
           />
+
           <Field
             id="inbox-description"
             value={details}
             label={t("admin.ruleDescription")}
             disabled={locked()}
           />
+
           <Field
             id="inbox-sender"
             value={sender}
@@ -483,11 +532,14 @@ export function InboxPanel(p: { w: Workspace }) {
             disabled={locked()}
           />
         </View>
+
         <Text style={note()}>{t("admin.inboxSecret")}</Text>
+
         <Each of={["imap", "smtp"] as const}>
           {(key) => {
             const field = servers[key()];
             const prefix = "inbox-" + key() + "-";
+
             return (
               <View style={{ gap: 5 }}>
                 <View style={row}>
@@ -498,12 +550,14 @@ export function InboxPanel(p: { w: Workspace }) {
                     value={field.server}
                     disabled={locked()}
                   />
+
                   <Field
                     id={prefix + "port"}
                     label={t("admin.mailPort")}
                     value={field.number}
                     disabled={locked()}
                   />
+
                   <Action
                     id={prefix + "secure"}
                     label={t(field.secure() ? "admin.tlsOn" : "admin.tlsOff")}
@@ -512,6 +566,7 @@ export function InboxPanel(p: { w: Workspace }) {
                     action={() => field.secure.set(!field.secure())}
                   />
                 </View>
+
                 <View style={row}>
                   <Field
                     id={prefix + "user"}
@@ -519,6 +574,7 @@ export function InboxPanel(p: { w: Workspace }) {
                     value={field.username}
                     disabled={locked()}
                   />
+
                   <Field
                     masked
                     id={prefix + "pass"}
@@ -531,6 +587,7 @@ export function InboxPanel(p: { w: Workspace }) {
             );
           }}
         </Each>
+
         <View style={row}>
           <Action
             id="inbox-save"
@@ -539,6 +596,7 @@ export function InboxPanel(p: { w: Workspace }) {
             disabled={locked() || !validInbox(data(), current())}
             action={() => pending.set(true)}
           />
+
           <Action label={t("message.cancel")} disabled={task.busy()} action={() => edit()} />
           <Action
             label={t("nav.refresh")}
@@ -549,6 +607,7 @@ export function InboxPanel(p: { w: Workspace }) {
             }}
           />
         </View>
+
         <If when={pending()}>
           <Text style={body()}>
             {[
@@ -557,6 +616,7 @@ export function InboxPanel(p: { w: Workspace }) {
               t(active() ? "admin.enabled" : "admin.disabled"),
               ...["imap", "smtp"].map((k) => {
                 const cfg = servers[k as "imap" | "smtp"].value();
+
                 return (
                   cfg.server +
                   ":" +
@@ -569,14 +629,18 @@ export function InboxPanel(p: { w: Workspace }) {
               .filter(Boolean)
               .join(" · ")}
           </Text>
+
           <View style={row}>
             <Action id="inbox-confirm" primary label={t("security.confirm")} action={save} />
             <Action label={t("message.cancel")} action={() => pending.set(false)} />
           </View>
         </If>
+
         <If when={status()}>{(v) => <Text style={note()}>{t(`admin.${v()}`)}</Text>}</If>
       </View>
+
       <Feedback task={task} empty={!items().length} />
+
       <Each of={items()} key={(i) => i._id}>
         {(item) => (
           <View style={row}>
@@ -590,6 +654,7 @@ export function InboxPanel(p: { w: Workspace }) {
                 .filter(Boolean)
                 .join(" · ")}
             </Text>
+
             <Action
               id={"inbox-edit-" + item().name}
               label={t("admin.edit")}
@@ -599,6 +664,7 @@ export function InboxPanel(p: { w: Workspace }) {
           </View>
         )}
       </Each>
+
       <If when={items().length < total()}>
         <Action label={t("room.loadMore")} disabled={locked()} action={() => load(true)} />
       </If>

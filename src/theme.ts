@@ -3,6 +3,7 @@ import { colorScheme, setColorScheme, signal } from "nsh";
 import type { Presence } from "./protocol";
 
 export const modes = ["system", "light", "dark"] as const;
+
 type Appearance = (typeof modes)[number];
 
 const light = {
@@ -81,16 +82,19 @@ export const presenceColors = {
 
 export function linkStyle() {
   const color = palette().link;
+
   return { color, textDecorationLine: "underline" as const, textDecorationColor: color };
 }
 
 export function useAppearance() {
   const preference = signal<Appearance>("system");
   let selected = false;
+
   function apply(mode: Appearance) {
     preference.set(mode);
     setColorScheme(mode);
   }
+
   const ready = readPreference("appearance")
     .then((value) => {
       if (!selected && (value === "light" || value === "dark" || value === "system")) {
@@ -105,6 +109,7 @@ export function useAppearance() {
       if (managed("appearance")) {
         return;
       }
+
       selected = true;
       apply(mode);
       savePreference("appearance", mode);

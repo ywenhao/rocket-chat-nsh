@@ -4,13 +4,17 @@ import { signal, Storage } from "nsh";
 import { runPrivate } from "./nativeTools";
 
 export const supportsCapture = process.platform === "linux";
+
 export type Source = "microphone" | "camera" | "screen";
+
 export class MediaUse {
   private readonly owners = signal(
     new Map<symbol, { sources: readonly Source[]; meeting?: string }>(),
   );
+
   active() {
     const sources = new Set([...this.owners().values()].flatMap((item) => item.sources));
+
     return (["microphone", "camera", "screen"] as const).filter((k) => sources.has(k));
   }
 
@@ -21,6 +25,7 @@ export class MediaUse {
   begin(sources: readonly Source[], meeting?: string) {
     const key = Symbol();
     this.owners.update((old) => new Map(old).set(key, { sources, meeting }));
+
     return () =>
       this.owners.update((old) => {
         const next = new Map(old);
@@ -34,6 +39,7 @@ export type Devices = { microphone: string; speaker: string; camera: string };
 export const defaults: Devices = { microphone: "", speaker: "", camera: "" };
 export const selected = signal<Devices>({ ...defaults });
 const key = "capture-devices:v1";
+
 export function validDevice(kind: keyof Devices, id: unknown): id is string {
   return (
     typeof id === "string" &&
@@ -50,11 +56,13 @@ export async function restoreDevices() {
   try {
     const stored = JSON.parse((await Storage.getItem(key)) ?? "null");
     const next = { ...defaults };
+
     for (const kind of Object.keys(next) as (keyof Devices)[]) {
       if (validDevice(kind, stored?.[kind])) {
         next[kind] = stored[kind];
       }
     }
+
     selected.set(next);
   } catch {
     /* Device enumeration is optional. */
@@ -65,6 +73,7 @@ export async function chooseDevice(kind: keyof Devices, id: string) {
   if (!validDevice(kind, id)) {
     return;
   }
+
   const next = { ...selected(), [kind]: id };
   selected.set(next);
   await Storage.setItem(key, JSON.stringify(next));
@@ -75,14 +84,17 @@ export async function listDevices() {
     const result = await process.run("/usr/bin/pactl", ["list", "short", kind], {
       timeoutMs: 3000,
     });
+
     if (result.code !== 0) {
       return [];
     }
+
     return result.stdout
       .split("\n")
       .map((line) => line.split("\t")[1])
       .filter((id) => !!id && validDevice("microphone", id));
   };
+
   const video = process
     .run("/usr/bin/ffmpeg", ["-hide_banner", "-sources", "v4l2"], { timeoutMs: 3000 })
     .then((r) => [
@@ -96,16 +108,19 @@ export async function listDevices() {
     audio("sinks").catch(() => []),
     video,
   ]);
+
   return { microphone, speaker, camera: camera.filter((id) => validDevice("camera", id)) };
 }
 
 const directory = process.dataDir ? (process.cacheDir ?? process.dataDir) + "/capture" : "";
 const sessions = new Set<Recorder>();
 let clearing: Promise<void> | undefined;
+
 export function clearCaptures() {
   if (!directory) {
     return;
   }
+
   clearing ??= readdir(directory)
     .then(async (files) => {
       for (const f of files) {
@@ -123,6 +138,7 @@ export async function stopCaptures() {
 }
 
 export type CaptureKind = "audio" | "video";
+
 export function captureOptions(kind: CaptureKind, selection: Devices, path: string) {
   if (
     !validDevice("camera", selection.camera) ||
@@ -130,7 +146,9 @@ export function captureOptions(kind: CaptureKind, selection: Devices, path: stri
   ) {
     throw new Error("Device");
   }
+
   const args = ["-hide_banner", "-loglevel", "error", "-nostats", "-n"];
+
   if (kind === "video") {
     args.push(
       "-thread_queue_size",
@@ -141,6 +159,7 @@ export function captureOptions(kind: CaptureKind, selection: Devices, path: stri
       "/dev/" + (selection.camera || "video0"),
     );
   }
+
   args.push(
     "-thread_queue_size",
     "256",
@@ -149,6 +168,7 @@ export function captureOptions(kind: CaptureKind, selection: Devices, path: stri
     "-i",
     selection.microphone || "default",
   );
+
   if (kind === "video") {
     args.push(
       "-vf",
@@ -171,6 +191,7 @@ export function captureOptions(kind: CaptureKind, selection: Devices, path: stri
   } else {
     args.push("-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-t", "180");
   }
+
   args.push("-fs", "7864320", path);
   return args;
 }
@@ -182,6 +203,7 @@ export class Recorder {
   private stopTimer?: number;
   private closed = false;
   private task?: Promise<void>;
+
   constructor(readonly kind: CaptureKind) {
     this.path =
       directory + "/take-" + crypto.randomUUID() + (kind === "audio" ? ".wav" : ".webm");
@@ -192,6 +214,7 @@ export class Recorder {
     if (this.closed || this.task) {
       throw new Error("Recording stopped");
     }
+
     this.task = this.record(announce);
     return this.task;
   }
@@ -200,11 +223,13 @@ export class Recorder {
     if (!directory || !supportsCapture) {
       throw new Error("Recording unavailable");
     }
+
     await clearCaptures();
     await mkdir(directory, { recursive: true, mode: 0o700 });
     if (this.closed) {
       return;
     }
+
     const child = process.spawn(
       "/usr/bin/ffmpeg",
       captureOptions(this.kind, selected(), this.path),
@@ -213,16 +238,20 @@ export class Recorder {
         timeoutMs: this.kind === "audio" ? 190000 : 70000,
       },
     );
+
     this.child = child;
+
     try {
       const status = new Promise<boolean>((resolve) =>
         child.on("exit", (e) => resolve(e.code === 0 && !e.errorCode)),
       );
+
       announce();
       const ok = await status;
       if (this.closed) {
         return;
       }
+
       if (!ok || (await stat(this.path)).size < 100) {
         throw new Error("No recording");
       }
@@ -239,6 +268,7 @@ export class Recorder {
     if (!child) {
       return;
     }
+
     try {
       child.write("q\n");
       child.end();
@@ -257,12 +287,14 @@ export class Recorder {
     if (this.closed) {
       return Promise.reject(new Error("Recording stopped"));
     }
+
     const sink = selected().speaker;
     return new Promise<void>((resolve, reject) => {
       if (this.closed) {
         reject(new Error("Recording stopped"));
         return;
       }
+
       this.player?.kill();
       const proc = process.spawn(
         "/usr/bin/paplay",
@@ -271,11 +303,13 @@ export class Recorder {
           timeoutMs: 190000,
         },
       );
+
       this.player = proc;
       proc.on("exit", (result) => {
         if (this.player === proc) {
           this.player = undefined;
         }
+
         proc.dispose();
         if (result.code === 0 || this.closed) {
           resolve();
@@ -291,6 +325,7 @@ export class Recorder {
     if (this.closed || data.length < 100) {
       throw new Error("No recording");
     }
+
     return new File(
       [data],
       this.kind + "-" + Date.now() + (this.kind === "audio" ? ".wav" : ".webm"),
@@ -314,9 +349,11 @@ export class Recorder {
 
 export function coordinates(latitude: string, longitude: string): [number, number] | null {
   const parts = [longitude.trim(), latitude.trim()];
+
   if (parts.some((s) => !/^[-+]?\d{1,3}(\.\d{1,10})?$/.test(s))) {
     return null;
   }
+
   const [lon, lat] = parts.map(Number);
   return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? [lon, lat] : null;
 }
@@ -334,9 +371,11 @@ export type CertificateInfo = {
 // QuickJS does not consistently parse this format across platforms.
 function certificateDate(raw: string) {
   const match = /^([A-Z][a-z]{2})\s+(\d{1,2}) (\d\d:\d\d:\d\d) (\d{4}) GMT$/.exec(raw);
+
   if (!match) {
     return raw;
   }
+
   const month =
     "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ").indexOf(match[1]) + 1;
   return month
@@ -359,10 +398,13 @@ export async function certificateDetails(
   const pem = /-----BEGIN CERTIFICATE-----([a-zA-Z0-9+/=\s]+)-----END CERTIFICATE-----/.exec(
     output,
   );
+
   if (!pem || pem.index !== output.indexOf("-----BEGIN CERTIFICATE-----")) {
     throw new Error("Certificate unavailable");
   }
+
   const lines = output.slice(0, pem.index).split("\n");
+
   function field(key: string) {
     const value = lines
       .find((l) => l.toLowerCase().startsWith(key + ":"))
@@ -370,15 +412,21 @@ export async function certificateDetails(
       .trim();
     return value?.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 1024) || "—";
   }
+
   const clean = pem[1].replace(/\s/g, "");
+
   if (!clean || clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(clean)) {
     throw new Error("Empty certificate");
   }
+
   const bytes = Buffer.from(clean, "base64");
+
   if (!bytes.length) {
     throw new Error("Empty certificate");
   }
+
   const digest = await crypto.subtle.digest("SHA-256", bytes);
+
   return {
     host,
     subject: field("subject"),
@@ -391,9 +439,11 @@ export async function certificateDetails(
 
 export async function certificate(base: string, signal: AbortSignal) {
   const site = new URL(base);
+
   if (site.protocol !== "https:") {
     return;
   }
+
   if (site.username || site.password) {
     throw new Error("Invalid site");
   }
@@ -417,17 +467,22 @@ export async function certificate(base: string, signal: AbortSignal) {
       "--config",
       "-",
     ],
+
     "url = " + JSON.stringify(site.origin + "/") + "\n",
     signal,
   );
+
   if (response.code === 60 || response.code === 77 || response.code === 91) {
     throw new Error("Untrusted certificate");
   }
+
   if (response.code !== 0) {
     throw new Error("Connection failed");
   }
+
   if (!/^0\r?\n/.test(response.output)) {
     throw new Error("Unverified certificate");
   }
+
   return certificateDetails(site.host, response.output);
 }

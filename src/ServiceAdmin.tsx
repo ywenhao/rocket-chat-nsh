@@ -35,6 +35,7 @@ type Mode =
   | "report"
   | "hours"
   | "monitor";
+
 export function serviceAccess(w: Workspace, licensed = false) {
   return (
     (licensed && !!availableCatalogs(w).length) ||
@@ -56,27 +57,33 @@ export function ServiceAdmin(p: { w: Workspace; licensed: boolean }) {
     if (can("view-livechat-business-hours")) {
       items.push({ mode: "hours", label: t("admin.hours") });
     }
+
     if (departmentAccess(p.w)) {
       items.push({ mode: "departments", label: t("admin.departmentTitle") });
     }
+
     if (manager() && can("view-livechat-rooms")) {
       items.push(
         { mode: "monitor", label: t("admin.monitor") },
         { mode: "report", label: t("admin.serviceReport") },
       );
     }
+
     if (
       can("manage-livechat-agents") &&
       (can("transfer-livechat-guest") || can("edit-omnichannel-contact"))
     ) {
       items.push({ mode: "agents", label: t("admin.agents") });
     }
+
     if (can("manage-livechat-managers") && manager()) {
       items.push({ mode: "managers", label: t("admin.managers") });
     }
+
     if (manager() && can("view-l-room")) {
       items.push({ mode: "fields", label: t("admin.serviceFields") });
     }
+
     if (manager()) {
       items.push(
         { mode: "appearance", label: t("admin.serviceAppearance") },
@@ -84,13 +91,16 @@ export function ServiceAdmin(p: { w: Workspace; licensed: boolean }) {
         { mode: "hooks", label: t("admin.serviceHooks") },
       );
     }
+
     if (p.licensed) {
       for (const k of availableCatalogs(p.w)) {
         items.push({ mode: k, label: t(`admin.${catalogLabels[k]}`) });
       }
     }
+
     return items;
   };
+
   return (
     <View style={{ gap: 8 }}>
       <View style={row}>
@@ -105,6 +115,7 @@ export function ServiceAdmin(p: { w: Workspace; licensed: boolean }) {
           )}
         </Each>
       </View>
+
       <If when={view() && choices().some((item) => item.mode === view())}>
         <Each
           of={p.licensed ? availableCatalogs(p.w).filter((k) => k === view()) : []}
@@ -112,33 +123,43 @@ export function ServiceAdmin(p: { w: Workspace; licensed: boolean }) {
         >
           {(kind) => <ServicePolicies w={p.w} kind={kind()} />}
         </Each>
+
         <If when={view() === "departments"}>
           <Departments w={p.w} />
         </If>
+
         <If when={view() === "hours"}>
           <BusinessHours w={p.w} />
         </If>
+
         <If when={view() === "monitor"}>
           <Monitor w={p.w} />
         </If>
+
         <If when={view() === "report"}>
           <ReportPanel w={p.w} service />
         </If>
+
         <If when={view() === "agents"}>
           <Operators w={p.w} role="agent" />
         </If>
+
         <If when={view() === "managers"}>
           <Operators w={p.w} role="manager" />
         </If>
+
         <If when={view() === "fields"}>
           <Fields w={p.w} />
         </If>
+
         <If when={view() === "rules"}>
           <RulePanel w={p.w} />
         </If>
+
         <If when={view() === "appearance"}>
           <ServiceSettings w={p.w} />
         </If>
+
         <If when={view() === "hooks"}>
           <ServiceSettings w={p.w} webhook />
         </If>
@@ -150,6 +171,7 @@ export function ServiceAdmin(p: { w: Workspace; licensed: boolean }) {
 function Monitor(p: { w: Workspace }) {
   const task = useTask();
   const counts = signal<Awaited<ReturnType<ManagementApi["liveTotals"]>> | null>(null);
+
   function refresh() {
     if (
       task.busy() ||
@@ -158,14 +180,18 @@ function Monitor(p: { w: Workspace }) {
     ) {
       return;
     }
+
     void task.run(
       (signal) => p.w.client.management.liveTotals(signal),
       (c) => counts.set(c),
     );
   }
+
   refresh();
   const timer = setInterval(refresh, 15000);
+
   cleanup(() => clearInterval(timer));
+
   return (
     <View style={card()}>
       <If when={counts()}>
@@ -178,12 +204,14 @@ function Monitor(p: { w: Workspace }) {
                 closed: stats().closed,
               })}
             </Text>
+
             <Text style={note()}>
               {formatLocalTime(stats().time, true)} · {t("admin.monitorRefresh")}
             </Text>
           </>
         )}
       </If>
+
       <Feedback task={task} />
       <Action
         id="service-monitor-refresh"
@@ -213,13 +241,16 @@ export function ReportPanel(p: { w: Workspace; service?: boolean }) {
   const report = signal<Awaited<ReturnType<ManagementApi["serviceReports"]>> | null>(null);
   const samples = signal<SiteStatistics[] | null>(null);
   const valid = () => !!from() && !!to() && validDates(from(), to());
+
   function search() {
     if (task.busy() || !valid()) {
       return;
     }
+
     const api = p.w.client.management;
     report.set(null);
     samples.set(null);
+
     if (p.service) {
       void task.run(
         (cancel) => api.serviceReports(from(), to(), department().trim(), cancel),
@@ -232,8 +263,10 @@ export function ReportPanel(p: { w: Workspace; service?: boolean }) {
       );
     }
   }
+
   search();
   const amount = (n: number) => (Number.isFinite(n) ? localNumber(n) : "—");
+
   return (
     <View style={{ gap: 8 }}>
       <View style={row}>
@@ -246,6 +279,7 @@ export function ReportPanel(p: { w: Workspace; service?: boolean }) {
             disabled={task.busy()}
           />
         </View>
+
         <View style={{ flex: 1, minWidth: 190 }}>
           <DateField
             id="report-to"
@@ -256,6 +290,7 @@ export function ReportPanel(p: { w: Workspace; service?: boolean }) {
           />
         </View>
       </View>
+
       <View style={row}>
         <If when={p.service}>
           <Field
@@ -266,6 +301,7 @@ export function ReportPanel(p: { w: Workspace; service?: boolean }) {
             submit={search}
           />
         </If>
+
         <Action
           primary
           id="report-search"
@@ -274,7 +310,9 @@ export function ReportPanel(p: { w: Workspace; service?: boolean }) {
           action={search}
         />
       </View>
+
       <Feedback task={task} empty={samples()?.length === 0 || report()?.matched === 0} />
+
       <If when={report()}>
         {(item) => (
           <View style={card()}>
@@ -285,6 +323,7 @@ export function ReportPanel(p: { w: Workspace; service?: boolean }) {
                 department: item().department || t("admin.allUnits"),
               })}
             </Text>
+
             <Text style={body()}>
               {t("admin.reportTotals", {
                 total: amount(item().counts.Total_conversations),
@@ -294,12 +333,15 @@ export function ReportPanel(p: { w: Workspace; service?: boolean }) {
                 visitors: amount(item().counts.Total_visitors),
               })}
             </Text>
+
             <Text testID="report-sample" style={note()}>
               {t("admin.reportSample", { rows: item().items.length, count: item().matched })}
             </Text>
+
             <If when={item().matched !== item().counts.Total_conversations}>
               <Text style={note()}>{t("admin.checkTotal")}</Text>
             </If>
+
             <Each of={item().items} key={(r) => r.id}>
               {(r) => (
                 <Text style={body()}>
@@ -312,6 +354,7 @@ export function ReportPanel(p: { w: Workspace; service?: boolean }) {
           </View>
         )}
       </If>
+
       <Each of={samples() ?? []} key={(r) => r.createdAt}>
         {(r) => (
           <View style={card()}>
@@ -345,15 +388,18 @@ function Operators(p: { w: Workspace; role: "agent" | "manager" }) {
     p.w.sitePermission(agent ? "manage-livechat-agents" : "manage-livechat-managers");
   const api = p.w.client.management;
   let applied = "";
+
   function load(more = false) {
     if (!can()) {
       return;
     }
+
     if (!more) {
       applied = filter().trim();
       users.set([]);
       total.set(0);
     }
+
     void task.run(
       (cancel) => api.operators(p.role, applied, only(), users().length, cancel),
       (res) => {
@@ -368,6 +414,7 @@ function Operators(p: { w: Workspace; role: "agent" | "manager" }) {
     if (!change || !can() || task.busy()) {
       return;
     }
+
     void task.run(
       (cancel) =>
         api.assignOperator(
@@ -383,7 +430,9 @@ function Operators(p: { w: Workspace; role: "agent" | "manager" }) {
       },
     );
   }
+
   load();
+
   return (
     <View style={{ gap: 8 }}>
       <View style={row}>
@@ -398,6 +447,7 @@ function Operators(p: { w: Workspace; role: "agent" | "manager" }) {
             }
           }}
         />
+
         <If when={agent}>
           <Action
             id="operator-available"
@@ -410,6 +460,7 @@ function Operators(p: { w: Workspace; role: "agent" | "manager" }) {
             }}
           />
         </If>
+
         <Action
           id="operator-query"
           label={t("room.searchAction")}
@@ -417,6 +468,7 @@ function Operators(p: { w: Workspace; role: "agent" | "manager" }) {
           action={() => load()}
         />
       </View>
+
       <View style={row}>
         <Field
           id="operator-name"
@@ -424,6 +476,7 @@ function Operators(p: { w: Workspace; role: "agent" | "manager" }) {
           value={input}
           disabled={task.busy()}
         />
+
         <Action
           id="operator-assign"
           label={t("admin.assign")}
@@ -432,6 +485,7 @@ function Operators(p: { w: Workspace; role: "agent" | "manager" }) {
           action={() => pending.set({ username: input().trim() })}
         />
       </View>
+
       <If when={pending()}>
         {(change) => (
           <View style={card()}>
@@ -442,6 +496,7 @@ function Operators(p: { w: Workspace; role: "agent" | "manager" }) {
                 role: t(agent ? "admin.agents" : "admin.managers"),
               })}
             </Text>
+
             <View style={row}>
               <Action
                 id="operator-confirm"
@@ -450,6 +505,7 @@ function Operators(p: { w: Workspace; role: "agent" | "manager" }) {
                 label={t("security.confirm")}
                 action={submit}
               />
+
               <Action
                 disabled={task.busy()}
                 label={t("message.cancel")}
@@ -459,7 +515,9 @@ function Operators(p: { w: Workspace; role: "agent" | "manager" }) {
           </View>
         )}
       </If>
+
       <Feedback task={task} empty={!users().length} />
+
       <Each of={users()} key={(u) => u._id}>
         {(user) => (
           <View style={{ ...card(), ...row }}>
@@ -468,6 +526,7 @@ function Operators(p: { w: Workspace; role: "agent" | "manager" }) {
                 .filter(Boolean)
                 .join(" · ")}
             </Text>
+
             <Action
               id={"operator-remove-" + user().username}
               label={t("admin.unassign")}
@@ -477,6 +536,7 @@ function Operators(p: { w: Workspace; role: "agent" | "manager" }) {
           </View>
         )}
       </Each>
+
       <If when={total() > users().length}>
         <Action label={t("room.loadMore")} disabled={task.busy()} action={() => load(true)} />
       </If>
@@ -502,11 +562,13 @@ function Fields(p: { w: Workspace }) {
   const select = signal(false);
   const validId = () => /^[a-z0-9_-]+$/i.test(key().trim());
   const valid = () => validId() && !!label().trim() && (!select() || !!choices().trim());
+
   function load(more = false) {
     if (!more) {
       fields.set([]);
       total.set(0);
     }
+
     void task.run(
       (cancel) => api.serviceFields(fields().length, cancel),
       (r) => {
@@ -532,6 +594,7 @@ function Fields(p: { w: Workspace }) {
 
   function apply(remove = false) {
     const target = deleting();
+
     if (
       task.busy() ||
       !p.w.sitePermission("view-livechat-manager") ||
@@ -539,6 +602,7 @@ function Fields(p: { w: Workspace }) {
     ) {
       return;
     }
+
     const field: ServiceField = {
       ...editing(),
       _id: key().trim(),
@@ -551,6 +615,7 @@ function Fields(p: { w: Workspace }) {
       searchable: searchable(),
       public: shared(),
     };
+
     void task.run(
       (cancel) =>
         remove
@@ -562,7 +627,9 @@ function Fields(p: { w: Workspace }) {
       },
     );
   }
+
   load();
+
   return (
     <View style={{ gap: 8 }}>
       <View style={card()}>
@@ -573,6 +640,7 @@ function Fields(p: { w: Workspace }) {
             value={key}
             disabled={!!editing() || task.busy()}
           />
+
           <Field
             id="service-field-label"
             label={t("admin.fieldLabel")}
@@ -580,9 +648,11 @@ function Fields(p: { w: Workspace }) {
             disabled={task.busy()}
           />
         </View>
+
         <If when={key() && !validId()}>
           <Text style={note()}>{t("admin.invalidField")}</Text>
         </If>
+
         <View style={row}>
           <Action
             id="service-field-scope"
@@ -590,12 +660,14 @@ function Fields(p: { w: Workspace }) {
             disabled={task.busy()}
             action={() => room.set(!room())}
           />
+
           <Action
             id="service-field-type"
             label={t(select() ? "admin.fieldSelect" : "admin.fieldInput")}
             disabled={task.busy()}
             action={() => select.set(!select())}
           />
+
           <Action
             id="service-field-required"
             label={t("admin.fieldRequired")}
@@ -603,6 +675,7 @@ function Fields(p: { w: Workspace }) {
             disabled={task.busy()}
             action={() => required.set(!required())}
           />
+
           <Action
             id="service-field-visibility"
             label={t("admin.fieldVisible")}
@@ -610,12 +683,14 @@ function Fields(p: { w: Workspace }) {
             disabled={task.busy()}
             action={() => visible.set(!visible())}
           />
+
           <Action
             label={t("admin.fieldSearch")}
             primary={searchable()}
             disabled={task.busy()}
             action={() => searchable.set(!searchable())}
           />
+
           <Action
             label={t("admin.fieldPublic")}
             primary={shared()}
@@ -623,6 +698,7 @@ function Fields(p: { w: Workspace }) {
             action={() => shared.set(!shared())}
           />
         </View>
+
         <If when={select()}>
           <View style={row}>
             <Field
@@ -633,6 +709,7 @@ function Fields(p: { w: Workspace }) {
             />
           </View>
         </If>
+
         <View style={row}>
           <Action
             id="service-field-save"
@@ -641,10 +718,13 @@ function Fields(p: { w: Workspace }) {
             disabled={task.busy() || !valid()}
             action={() => apply()}
           />
+
           <Action label={t("message.cancel")} disabled={task.busy()} action={() => edit()} />
         </View>
       </View>
+
       <Feedback task={task} empty={!fields().length} />
+
       <Each of={fields()} key={(f) => f._id}>
         {(f) => (
           <View style={card()}>
@@ -658,6 +738,7 @@ function Fields(p: { w: Workspace }) {
                 .filter(Boolean)
                 .join(" · ")}
             </Text>
+
             <View style={row}>
               <Action
                 id={"field-edit-" + f()._id}
@@ -665,6 +746,7 @@ function Fields(p: { w: Workspace }) {
                 disabled={task.busy() || !["input", "select"].includes(f().type || "input")}
                 action={() => edit(f())}
               />
+
               <Action
                 id={"field-remove-" + f()._id}
                 label={t("admin.remove")}
@@ -672,8 +754,10 @@ function Fields(p: { w: Workspace }) {
                 action={() => deleting.set(f())}
               />
             </View>
+
             <If when={deleting()?._id === f()._id}>
               <Text style={note()}>{t("admin.assetDelete", { name: f().label })}</Text>
+
               <View style={row}>
                 <Action
                   id="service-field-remove"
@@ -682,6 +766,7 @@ function Fields(p: { w: Workspace }) {
                   disabled={task.busy()}
                   action={() => apply(true)}
                 />
+
                 <Action
                   label={t("message.cancel")}
                   disabled={task.busy()}
@@ -692,6 +777,7 @@ function Fields(p: { w: Workspace }) {
           </View>
         )}
       </Each>
+
       <If when={fields().length < total()}>
         <Action disabled={task.busy()} label={t("room.loadMore")} action={() => load(true)} />
       </If>
@@ -712,6 +798,7 @@ function BusinessHours(p: { w: Workspace }) {
     start: signal(""),
     finish: signal(""),
   }));
+
   const draft = (): Schedule => ({
     ...original()!,
     timezone: zone().trim(),
@@ -723,13 +810,16 @@ function BusinessHours(p: { w: Workspace }) {
       finish: d.finish().trim(),
     })),
   });
+
   const status = computed(() => (original() ? scheduleStatus(draft(), new Date(now())) : null));
   const changed = () => JSON.stringify(draft()) !== JSON.stringify(original());
   const canEdit = () =>
     p.w.sitePermission("view-livechat-business-hours") &&
     p.w.sitePermission("view-livechat-manager");
+
   function run(save = false) {
     const old = original();
+
     if (
       task.busy() ||
       !p.w.sitePermission("view-livechat-business-hours") ||
@@ -737,6 +827,7 @@ function BusinessHours(p: { w: Workspace }) {
     ) {
       return;
     }
+
     const api = p.w.client.management;
     saved.set(false);
     void task.run(
@@ -750,18 +841,23 @@ function BusinessHours(p: { w: Workspace }) {
           rows[i].start.set(day.start);
           rows[i].finish.set(day.finish);
         });
+
         original.set(data);
         saved.set(save);
       },
     );
   }
+
   const locked = () => task.busy() || !canEdit();
   run();
   const timer = setInterval(() => now.set(Date.now()), 15000);
+
   cleanup(() => clearInterval(timer));
+
   return (
     <View style={card()}>
       <Text style={note()}>{t("admin.hoursHint")}</Text>
+
       <If when={original()}>
         <View style={row}>
           <Action
@@ -771,6 +867,7 @@ function BusinessHours(p: { w: Workspace }) {
             disabled={locked()}
             action={() => active.set(!active())}
           />
+
           <Field
             id="hours-zone"
             label={t("admin.hoursZone")}
@@ -778,6 +875,7 @@ function BusinessHours(p: { w: Workspace }) {
             disabled={locked()}
           />
         </View>
+
         <Each of={rows} key={(d) => d.day}>
           {(d) => (
             <View style={row}>
@@ -792,12 +890,14 @@ function BusinessHours(p: { w: Workspace }) {
                 disabled={locked()}
                 action={() => d().open.set(!d().open())}
               />
+
               <Field
                 id={"start-" + d().day}
                 label={t("admin.hoursStart")}
                 value={d().start}
                 disabled={locked()}
               />
+
               <Text style={note()}>–</Text>
               <Field
                 id={"finish-" + d().day}
@@ -808,6 +908,7 @@ function BusinessHours(p: { w: Workspace }) {
             </View>
           )}
         </Each>
+
         <Text style={body()}>
           {t(
             status() === null
@@ -817,9 +918,11 @@ function BusinessHours(p: { w: Workspace }) {
                 : "admin.hoursAway",
           )}
         </Text>
+
         <If when={saved() && !changed()}>
           <Text style={note()}>{t("admin.hoursSaved")}</Text>
         </If>
+
         <If when={canEdit()}>
           <Action
             id="hours-save"
@@ -830,6 +933,7 @@ function BusinessHours(p: { w: Workspace }) {
           />
         </If>
       </If>
+
       <Feedback task={task} />
       <Action
         id="hours-refresh"

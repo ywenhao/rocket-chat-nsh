@@ -9,6 +9,7 @@ const directory = process.dataDir
   : "";
 let cleaning: Promise<void> | undefined;
 const active = new Set<Promise<unknown>>();
+
 export async function flushPreviews() {
   await Promise.allSettled(active);
 }
@@ -19,6 +20,7 @@ async function removePreview(path: string) {
     if (delay) {
       await new Promise<void>((done) => setTimeout(done, delay));
     }
+
     try {
       await unlink(path);
       return;
@@ -28,6 +30,7 @@ async function removePreview(path: string) {
       }
     }
   }
+
   logEvent("error", "files", "Could not remove temporary document preview");
 }
 
@@ -35,6 +38,7 @@ export function cleanPreviews() {
   if (!directory) {
     return;
   }
+
   cleaning ??= readdir(directory)
     .then(async (names) => {
       for (const name of names) {
@@ -49,8 +53,10 @@ export function cleanPreviews() {
 
 export function pdfLinks(raw: string) {
   const links = new Map<number, string[]>();
+
   for (const line of raw.split("\n")) {
     const result = /^\s*(\d+)\s+\S+\s+(https?:\/\/\S+)\s*$/i.exec(line);
+
     if (
       !result ||
       !webLink(result[2]) ||
@@ -59,13 +65,16 @@ export function pdfLinks(raw: string) {
     ) {
       continue;
     }
+
     const page = Number(result[1]);
     const list = links.get(page) ?? [];
     if (list.length < 12 && !list.includes(result[2])) {
       list.push(result[2]);
     }
+
     links.set(page, list);
   }
+
   return links;
 }
 
@@ -91,8 +100,10 @@ function command(name: "pdfinfo" | "pdftoppm", args: string[], signal: AbortSign
           ? new PdfToolError()
           : new Error("PDF"),
       );
+
       return;
     }
+
     const stop = () => proc.kill();
     signal.addEventListener("abort", stop);
     let text = "";
@@ -101,6 +112,7 @@ function command(name: "pdfinfo" | "pdftoppm", args: string[], signal: AbortSign
         text += chunk;
       }
     });
+
     proc.on("exit", (result) => {
       signal.removeEventListener("abort", stop);
       proc.dispose();
@@ -126,14 +138,17 @@ async function render(
   if (!directory) {
     throw new RequestError(0, "error.pdfTools");
   }
+
   if (new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") {
     throw new RequestError(0, "error.pdfInvalid");
   }
+
   await cleanPreviews();
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const prefix = directory + "/preview-" + crypto.randomUUID();
   const input = prefix + ".pdf";
   const output = prefix + ".png";
+
   try {
     signal.throwIfAborted();
     await writeFile(input, bytes);
@@ -148,18 +163,22 @@ async function render(
     ) {
       throw new Error();
     }
+
     const single = ["-f", String(page), "-l", String(page)];
     await command(
       "pdftoppm",
       [...single, "-scale-to", "1536", "-singlefile", "-png", input, prefix],
       signal,
     );
+
     const png = await readFile(output);
     if (png.length < 24 || png[0] !== 137 || png[1] !== 80 || png[2] !== 78 || png[3] !== 71) {
       throw new Error();
     }
+
     const urls = await command("pdfinfo", [...single, "-url", input], signal).catch(() => "");
     signal.throwIfAborted();
+
     return {
       page,
       pages,

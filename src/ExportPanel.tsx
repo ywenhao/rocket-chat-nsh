@@ -63,6 +63,7 @@ export function useExportSelection(w: Workspace) {
   const chosen = computed(() =>
     w.items().filter((m) => selectable(m, w.selected()) && ids().has(m.id)),
   );
+
   function reset(next: ExportMethod = "email") {
     method.set(next);
     ids.set(new Set());
@@ -72,12 +73,15 @@ export function useExportSelection(w: Workspace) {
     if (busy()) {
       return;
     }
+
     const next = new Set(ids());
     if (!next.delete(id)) {
       next.add(id);
     }
+
     ids.set(next);
   }
+
   return { method, ids, chosen, busy, reset, toggle };
 }
 
@@ -90,6 +94,7 @@ function Choice(p: {
   change: (value: string) => void;
 }) {
   const title = () => p.options.find((item) => item.value === p.value)?.title ?? "";
+
   return (
     <View style={{ gap: 6 }}>
       <Text style={label()}>{p.label}</Text>
@@ -116,6 +121,7 @@ function Choice(p: {
             <Text style={{ fontSize: 14, color: c().text, flex: 1, numberOfLines: 1 }}>
               {title()}
             </Text>
+
             <If when={p.options.length > 1}>
               <Icon name="down" size={15} />
             </If>
@@ -144,6 +150,7 @@ export function DateField(p: {
   return (
     <View style={{ gap: 6 }}>
       <Text style={label()}>{p.label}</Text>
+
       <View style={{ ...row, gap: 4 }}>
         <Input
           testID={p.id}
@@ -156,6 +163,7 @@ export function DateField(p: {
           style={{ ...field(), flex: 1, minWidth: 0 }}
           focusStyle={{ borderColor: c().accent }}
         />
+
         <If when={p.value()}>
           <Tool
             id={p.id + "-clear"}
@@ -165,6 +173,7 @@ export function DateField(p: {
             action={() => p.value.set("")}
           />
         </If>
+
         <DatePicker
           testID={p.id + "-calendar"}
           value={validDates(p.value(), "") && p.value() ? p.value() : null}
@@ -252,6 +261,7 @@ function Recipients(p: {
   const matches = signal<{ username: string; name?: string }[]>([]);
   const looking = signal(false);
   const error = signal<Notice | null>(null);
+
   effect(() => {
     const term = p.query().trim().replace(/^@/, "");
     const client = p.w.client;
@@ -261,6 +271,7 @@ function Recipients(p: {
     if (!term) {
       return;
     }
+
     let current = true;
     const timer = setTimeout(() => {
       void client
@@ -281,21 +292,26 @@ function Recipients(p: {
           }
         });
     }, 350);
+
     return () => {
       current = false;
       clearTimeout(timer);
     };
   });
+
   const suggestions = () => matches().filter((u) => !p.users().includes(u.username));
+
   return (
     <View style={{ gap: 6 }}>
       <Text style={label()}>{t("export.users")}</Text>
+
       <Each of={p.users()}>
         {(name) => (
           <View style={{ ...row, borderRadius: 6, paddingLeft: 9, backgroundColor: c().info }}>
             <Text style={{ flex: 1, fontSize: 13, color: c().infoText, numberOfLines: 1 }}>
               {"@" + name()}
             </Text>
+
             <Tool
               icon="close"
               disabled={p.disabled}
@@ -305,6 +321,7 @@ function Recipients(p: {
           </View>
         )}
       </Each>
+
       <Input
         testID="export-user"
         accessibilityLabel={t("export.users")}
@@ -317,6 +334,7 @@ function Recipients(p: {
         style={field()}
         focusStyle={{ borderColor: c().accent }}
       />
+
       <If when={p.query().trim()}>
         <View style={{ gap: 2, padding: 4, backgroundColor: c().panel, borderRadius: 6 }}>
           <If when={!suggestions().length}>
@@ -324,6 +342,7 @@ function Recipients(p: {
               {looking() ? t("export.searching") : noticeText(error()) || t("export.noUsers")}
             </Text>
           </If>
+
           <Each of={suggestions()} key={(u) => u.username}>
             {(user) => (
               <View
@@ -374,10 +393,12 @@ export function ExportPanel(p: {
   const copied = signal(false);
   const missing = signal<string[] | null>(null);
   const abort = new AbortController();
+
   cleanup(() => {
     abort.abort();
     busy.set(false);
   });
+
   const methods = () =>
     (["email", "file", "download"] as const).map((value) => ({
       value,
@@ -408,6 +429,7 @@ export function ExportPanel(p: {
     copied.set(false);
     missing.set(null);
   });
+
   function change(next: ExportMethod) {
     batch(() => {
       p.selection.reset(next);
@@ -432,6 +454,7 @@ export function ExportPanel(p: {
     if (busy() || !w.exportAccess().allowed || w.selected() !== activeRoom.id) {
       return;
     }
+
     const rid = activeRoom.id;
     const type = method();
     const selected = chosen();
@@ -440,23 +463,29 @@ export function ExportPanel(p: {
     if (type !== "file" && !selected.length) {
       return notice.set({ key: "error.exportSelection" });
     }
+
     if (type === "file" && !validDates(from(), to())) {
       return notice.set({ key: "error.exportDates" });
     }
+
     if (type === "email") {
       if (query().trim()) {
         return notice.set({ key: "error.exportChooseUser" });
       }
+
       if (!emailsList) {
         return notice.set({ key: "error.exportEmail" });
       }
+
       if (!users().length && !emailsList.length) {
         return notice.set({ key: "error.exportRecipient" });
       }
     }
+
     notice.set(null);
     busy.set(true);
     const { signal } = abort;
+
     try {
       if (type === "download") {
         const kind = target === "pdf" ? "pdf" : "json";
@@ -479,6 +508,7 @@ export function ExportPanel(p: {
                     (chosenIds.has(m.id) || !!(m.tmid && chosenIds.has(m.tmid))),
                 );
         parts.set([]);
+
         try {
           await writeExportParts(
             records,
@@ -499,6 +529,7 @@ export function ExportPanel(p: {
               return saveDownload(kind, data, signal, async () => {
                 await w.authorizeDownload(rid, kind === "pdf");
                 const latest = new Map(w.items().map((m) => [m.id, m]));
+
                 if (
                   part.some(
                     (m) => latest.get(m.id)?.updated !== m.updated || !latest.has(m.id),
@@ -509,6 +540,7 @@ export function ExportPanel(p: {
                 }
               });
             },
+
             (part) => parts.update((list) => [...list, part]),
             signal,
           );
@@ -517,17 +549,21 @@ export function ExportPanel(p: {
           if (!signal.aborted && from <= records.length) {
             parts.update((list) => [...list, { from, to: records.length, path: "" }]);
           }
+
           throw error;
         }
+
         if (!signal.aborted) {
           const done = parts().at(-1)?.to ?? 0;
           if (done > 0 && done < records.length) {
             parts.update((list) => [...list, { from: done + 1, to: records.length, path: "" }]);
           }
+
           const path = parts().find((part) => part.path)?.path;
           if (path && !parts().some((part) => !part.path)) {
             saved.set(path);
           }
+
           if (parts().some((part) => !part.path) && done === records.length) {
             notice.set({ key: "error.exportSize" });
           }
@@ -551,6 +587,7 @@ export function ExportPanel(p: {
                 messages: selected.map((m) => m.id),
               },
         );
+
         if (!signal.aborted) {
           missing.set(failed);
         }
@@ -559,6 +596,7 @@ export function ExportPanel(p: {
       if (signal.aborted) {
         return;
       }
+
       const error = reason(e);
       if (type === "download" && !(e instanceof RequestError)) {
         notice.set({ key: "error.exportSave" });
@@ -585,7 +623,9 @@ export function ExportPanel(p: {
       }
     });
   }
+
   const enter = panelMotion();
+
   return (
     <View
       testID="export-panel"
@@ -614,8 +654,10 @@ export function ExportPanel(p: {
         <Text style={{ fontWeight: 700, fontSize: 16, color: c().ink, flex: 1 }}>
           {t("export.title")}
         </Text>
+
         <Tool id="export-close" icon="close" label={t("message.cancel")} action={p.close} />
       </View>
+
       <Scroll
         testID="export-fields"
         smoothWheel
@@ -630,6 +672,7 @@ export function ExportPanel(p: {
           disabled={busy()}
           change={(value) => change(value as ExportMethod)}
         />
+
         <Choice
           id="export-format"
           label={t("export.format")}
@@ -638,10 +681,12 @@ export function ExportPanel(p: {
           disabled={busy()}
           change={(value) => format.set(value as ExportFormat)}
         />
+
         <If when={method() !== "file"}>
           <View style={{ gap: 7, padding: 11, borderRadius: 8, backgroundColor: c().panel }}>
             <Text style={label()}>{t("export.count", { count: chosen().length })}</Text>
             <Text style={hint()}>{t("export.hint")}</Text>
+
             <View style={{ ...row, flexWrap: "wrap", justifyContent: "space-between" }}>
               <View
                 testID="export-all"
@@ -655,6 +700,7 @@ export function ExportPanel(p: {
                   {t(p.searching ? "export.selectResults" : "export.selectAll")}
                 </Text>
               </View>
+
               <View
                 testID="export-clear"
                 role="button"
@@ -670,8 +716,10 @@ export function ExportPanel(p: {
             </View>
           </View>
         </If>
+
         <If when={method() === "email"}>
           <Recipients w={w} query={query} users={users} disabled={busy()} />
+
           <View style={{ gap: 6 }}>
             <Text style={label()}>{t("export.emails")}</Text>
             <Input
@@ -687,6 +735,7 @@ export function ExportPanel(p: {
               focusStyle={{ borderColor: c().accent }}
             />
           </View>
+
           <View style={{ gap: 6 }}>
             <Text style={label()}>{t("export.subject")}</Text>
             <Input
@@ -700,6 +749,7 @@ export function ExportPanel(p: {
             />
           </View>
         </If>
+
         <If when={method() === "file"}>
           <DateField
             id="export-from"
@@ -708,6 +758,7 @@ export function ExportPanel(p: {
             placeholder={t("export.start")}
             disabled={busy()}
           />
+
           <DateField
             id="export-to"
             label={t("export.to")}
@@ -715,13 +766,16 @@ export function ExportPanel(p: {
             placeholder={t("export.end")}
             disabled={busy()}
           />
+
           <Text style={hint()}>{t("export.dates")}</Text>
           <Text style={hint()}>{t("export.fileHint")}</Text>
         </If>
+
         <If when={method() === "download"}>
           <Text style={hint()}>
             {t("export.localHint")} {t("export.split")}
           </Text>
+
           <If when={parts().length > 1 || !!parts().some((part) => !part.path)}>
             <Each of={parts()} key={(part) => part.from}>
               {(part) => (
@@ -732,13 +786,16 @@ export function ExportPanel(p: {
                       to: part().to,
                     })}
                   </Text>
+
                   <If when={part().path}>
                     <Text style={hint()}>{part().path}</Text>
+
                     <View style={row}>
                       <Action
                         label={t("file.open")}
                         action={() => openSaved(part().path, false)}
                       />
+
                       <Action
                         label={t("file.reveal")}
                         action={() => openSaved(part().path, true)}
@@ -751,6 +808,7 @@ export function ExportPanel(p: {
           </If>
         </If>
       </Scroll>
+
       <View style={{ padding: 14, gap: 9, borderTopWidth: 1, borderTopColor: c().border }}>
         <If when={notice()}>
           <Text
@@ -761,6 +819,7 @@ export function ExportPanel(p: {
             {noticeText(notice())}
           </Text>
         </If>
+
         <If when={missing() !== null}>
           <Text
             testID="export-queued"
@@ -772,6 +831,7 @@ export function ExportPanel(p: {
               : t("export.queued")}
           </Text>
         </If>
+
         <If when={saved() && parts().length === 1 && !!parts()[0].path}>
           <View style={{ gap: 6, backgroundColor: c().info, padding: 8, borderRadius: 7 }}>
             <View style={row}>
@@ -779,6 +839,7 @@ export function ExportPanel(p: {
                 <Text style={{ fontSize: 13, fontWeight: 600, color: c().infoText }}>
                   {t(copied() ? "message.copied" : "export.saved")}
                 </Text>
+
                 <Text
                   testID="export-path"
                   style={{ fontSize: 12, color: c().infoText, numberOfLines: 4 }}
@@ -786,6 +847,7 @@ export function ExportPanel(p: {
                   {saved()}
                 </Text>
               </View>
+
               <Tool
                 id="export-copy"
                 label={t("export.copy")}
@@ -800,12 +862,14 @@ export function ExportPanel(p: {
                 }}
               />
             </View>
+
             <View style={{ ...row, flexWrap: "wrap" }}>
               <Action
                 id="export-open"
                 label={t("file.open")}
                 action={() => openSaved(saved(), false)}
               />
+
               <Action
                 id="export-reveal"
                 label={t("file.reveal")}
@@ -814,6 +878,7 @@ export function ExportPanel(p: {
             </View>
           </View>
         </If>
+
         <View style={{ ...row, justifyContent: "flex-end" }}>
           <Action
             id="export-reset"
@@ -821,6 +886,7 @@ export function ExportPanel(p: {
             action={reset}
             disabled={busy()}
           />
+
           <Action
             id="export-submit"
             primary

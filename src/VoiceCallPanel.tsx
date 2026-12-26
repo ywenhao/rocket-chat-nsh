@@ -15,6 +15,7 @@ export function VoiceCallBar(p: { w: Workspace; session: VoiceCallSession }) {
   const devices = signal<{ [K in keyof Devices]: string[] } | null>(null);
   const now = signal(Date.now());
   const timer = setInterval(() => now.set(Date.now()), 1000);
+
   cleanup(() => clearInterval(timer));
 
   const elapsed = () => {
@@ -22,6 +23,7 @@ export function VoiceCallBar(p: { w: Workspace; session: VoiceCallSession }) {
     if (!start) {
       return "";
     }
+
     const secs = Math.max(0, Math.floor((now() - start) / 1000));
     const mm = String(Math.floor(secs / 60)).padStart(2, "0");
     const ss = String(secs % 60).padStart(2, "0");
@@ -53,6 +55,7 @@ export function VoiceCallBar(p: { w: Workspace; session: VoiceCallSession }) {
             {p.w.displayName()} · {p.session.peer.displayName}
             {p.session.peer.type === "sip" ? " (SIP)" : ""}
           </Text>
+
           <Text testID="voice-call-state" style={note()}>
             {t(`voice.state_${p.session.state}`)}
             {elapsed() ? " · " + elapsed() : ""}
@@ -68,6 +71,7 @@ export function VoiceCallBar(p: { w: Workspace; session: VoiceCallSession }) {
             label={t("voice.accept")}
             action={() => void p.w.mediaCall.accept()}
           />
+
           <Action
             id="voice-reject"
             label={t("voice.reject")}
@@ -82,24 +86,28 @@ export function VoiceCallBar(p: { w: Workspace; session: VoiceCallSession }) {
             label={t(p.session.muted ? "call.unmute" : "call.mute")}
             action={() => void p.w.mediaCall.setMuted(!p.session.muted)}
           />
+
           <Action
             id="voice-hold"
             primary={p.session.held}
             label={t(p.session.held ? "voice.resume" : "voice.hold")}
             action={() => void p.w.mediaCall.setHeld(!p.session.held)}
           />
+
           <Action
             id="voice-keypad-toggle"
             primary={showKeypad()}
             label={t("voice.keypad")}
             action={() => showKeypad.set(!showKeypad())}
           />
+
           <Action
             id="voice-devices-toggle"
             primary={showDevices()}
             label={t("voice.audioDevices")}
             action={toggleDevices}
           />
+
           <Action
             id="voice-hangup"
             primary
@@ -132,6 +140,7 @@ export function VoiceCallBar(p: { w: Workspace; session: VoiceCallSession }) {
             {(kind) => (
               <View style={{ gap: 4 }}>
                 <Text style={note()}>{t(`capture.${kind()}`)}</Text>
+
                 <View style={row}>
                   <Each of={["", ...(devices()?.[kind()] ?? [])]}>
                     {(name) => (

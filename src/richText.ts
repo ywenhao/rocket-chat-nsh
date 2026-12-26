@@ -12,6 +12,7 @@ export function webLink(value: unknown): string | undefined {
   if (typeof value !== "string" || !/^https?:\/\/[^\s]+$/i.test(value)) {
     return;
   }
+
   try {
     const url = new URL(value);
     return url.hostname && !url.username && !url.password ? value : undefined;
@@ -29,14 +30,17 @@ export function appLink(raw: unknown) {
   ) {
     return;
   }
+
   try {
     if (/[\p{Cc}\p{Cf}]/u.test(decodeURIComponent(raw))) {
       return;
     }
+
     const url = new URL(raw);
     if (url.username || url.password || url.host || url.hash) {
       return;
     }
+
     if (
       url.protocol === "mailto:" &&
       (!/^[^@?]+@[^@?]+$/.test(url.pathname) ||
@@ -46,12 +50,15 @@ export function appLink(raw: unknown) {
     ) {
       return;
     }
+
     if (url.protocol === "geo:" && !/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(url.pathname)) {
       return;
     }
+
     if (url.protocol === "sms:" && !/^\+?[0-9-]+$/.test(url.pathname)) {
       return;
     }
+
     return raw;
   } catch {
     return;
@@ -85,8 +92,10 @@ function inline(nodes: Inlines[], marks: Mark[] = []): Node[] {
         if (!href && !bareMailto) {
           throw new Error("Unsupported link");
         }
+
         return inline(labels, href ? [...marks, { type: "link", attrs: { href } }] : marks);
       }
+
       case "MENTION_USER":
       case "MENTION_CHANNEL":
         return text((node.type === "MENTION_USER" ? "@" : "#") + node.value.value, marks);
@@ -138,6 +147,7 @@ function block(node: Root[number]): Node {
 // A single newline in chat is a soft line break, not a paragraph margin.
 function joinLines(blocks: Node[]): Node[] {
   const result: Node[] = [];
+
   for (const next of blocks) {
     const last = result.at(-1);
     if (last?.type === "paragraph" && next.type === "paragraph") {
@@ -146,6 +156,7 @@ function joinLines(blocks: Node[]): Node[] {
       result.push(next);
     }
   }
+
   return result;
 }
 
@@ -158,6 +169,7 @@ export function messageDocument(source: string): Node {
   } catch {
     // Malformed or unsupported server content should still be readable and editable.
   }
+
   return { type: "doc", content: source.split(/\r?\n/).map((line) => paragraph(text(line))) };
 }
 
@@ -169,8 +181,10 @@ function inlineSource(nodes: Node[]): string {
       if (node.type === "hardBreak") {
         return "\n";
       }
+
       let value = node.text ?? "";
       const marks = node.marks || [];
+
       if (!value.trim()) {
         const href = webLink(marks.find((m) => m.type === "link")?.attrs?.href);
         return href && value ? "[" + value + "](" + href + ")" : value;
@@ -179,16 +193,19 @@ function inlineSource(nodes: Node[]): string {
       const leading = value.slice(0, value.length - value.trimStart().length);
       const trailing = value.slice(value.trimEnd().length);
       value = value.trim();
+
       for (const mark of marks) {
         const marker = markers[mark.type];
         if (marker) {
           value = marker + value + marker;
         }
       }
+
       const href = webLink(marks.find((m) => m.type === "link")?.attrs?.href);
       if (href && value !== href) {
         value = "[" + value + "](" + href + ")";
       }
+
       return leading + value + trailing;
     })
     .join("");
@@ -203,14 +220,17 @@ export function codeLanguage(language: unknown) {
   if (language.toLowerCase() === "c++") {
     return "cpp";
   }
+
   if (language.toLowerCase() === "c#") {
     return "csharp";
   }
+
   return language;
 }
 
 function blockSource(node: Node): string {
   const children = node.content ?? [];
+
   switch (node.type) {
     case "blockquote":
       return children.map(blockSource).join("\n").replace(/^/gm, "> ");
@@ -255,6 +275,7 @@ function displayInline(node: Node): TextViewInline {
   if (node.type === "hardBreak") {
     return { type: "break" };
   }
+
   const value = node.text ?? "";
   const marks = node.marks ?? [];
   const hasCode = marks.some((m) => m.type === "code");
@@ -270,8 +291,10 @@ function displayInline(node: Node): TextViewInline {
         if (url) {
           span = { type: "link", url, content: [span] };
         }
+
         break;
       }
+
       case "bold":
       case "italic":
       case "strike":
@@ -286,11 +309,13 @@ function displayInline(node: Node): TextViewInline {
         };
     }
   }
+
   return span;
 }
 
 function displayBlock(node: Node): TextViewBlock {
   const children = node.content ?? [];
+
   switch (node.type) {
     case "codeBlock":
       return {
@@ -325,6 +350,7 @@ function wrapMarks(
   marks: readonly ("bold" | "italic" | "strike" | { link: string })[],
 ): TextViewInline {
   let out = span;
+
   for (let i = marks.length - 1; i >= 0; i--) {
     const mark = marks[i];
     if (typeof mark === "object") {
@@ -336,6 +362,7 @@ function wrapMarks(
       };
     }
   }
+
   return out;
 }
 
@@ -351,15 +378,19 @@ function linkifyDisplayText(value: string): TextViewInline[] {
     if (!url) {
       continue;
     }
+
     if (match.index > offset) {
       spans.push({ type: "text", text: shortnameToUnicode(value.slice(offset, match.index)) });
     }
+
     spans.push({ type: "link", url, content: [{ type: "text", text: url }] });
     offset = match.index + url.length;
   }
+
   if (offset < value.length) {
     spans.push({ type: "text", text: shortnameToUnicode(value.slice(offset)) });
   }
+
   return spans;
 }
 
@@ -369,6 +400,7 @@ function displayAstInlines(
   marks: readonly ("bold" | "italic" | "strike" | { link: string })[] = [],
 ): TextViewInline[] {
   const out: TextViewInline[] = [];
+
   for (const node of nodes) {
     switch (node.type) {
       case "PLAIN_TEXT":
@@ -381,6 +413,7 @@ function displayAstInlines(
         } else if (node.value) {
           out.push(wrapMarks({ type: "text", text: shortnameToUnicode(node.value) }, marks));
         }
+
         break;
       case "BOLD":
         out.push(...displayAstInlines(node.value, linkBareUrls, [...marks, "bold"]));
@@ -398,6 +431,7 @@ function displayAstInlines(
         const { src, label } = node.value;
         const href = webLink(src.value) ?? appLink(src.value);
         const children = Array.isArray(label) ? label : [label];
+
         if (
           linkBareUrls &&
           children.length === 1 &&
@@ -411,8 +445,10 @@ function displayAstInlines(
             ...displayAstInlines(children, false, href ? [...marks, { link: href }] : marks),
           );
         }
+
         break;
       }
+
       case "MENTION_USER": {
         const value = node.value.value;
         out.push(
@@ -423,11 +459,14 @@ function displayAstInlines(
               attributes: { kind: "user", value },
               text: "@" + value,
             },
+
             marks,
           ),
         );
+
         break;
       }
+
       case "MENTION_CHANNEL": {
         const value = node.value.value;
         out.push(
@@ -438,13 +477,17 @@ function displayAstInlines(
               attributes: { kind: "channel", value },
               text: "#" + value,
             },
+
             marks,
           ),
         );
+
         break;
       }
+
       case "EMOJI": {
         const glyph = node.value ? reactionGlyph(":" + node.shortCode + ":") : node.unicode;
+
         if (node.value && glyph === ":" + node.shortCode + ":") {
           out.push(
             wrapMarks(
@@ -454,23 +497,28 @@ function displayAstInlines(
                 text: glyph,
                 attributes: { value: node.shortCode },
               },
+
               marks,
             ),
           );
         } else if (glyph) {
           out.push(wrapMarks({ type: "text", text: glyph }, marks));
         }
+
         break;
       }
+
       default:
         throw new Error("Unsupported inline");
     }
   }
+
   return out;
 }
 
 function joinDisplayParagraphs(blocks: TextViewBlock[]): TextViewBlock[] {
   const result: TextViewBlock[] = [];
+
   for (const next of blocks) {
     const last = result.at(-1);
     if (last?.type === "paragraph" && next.type === "paragraph") {
@@ -479,6 +527,7 @@ function joinDisplayParagraphs(blocks: TextViewBlock[]): TextViewBlock[] {
       result.push(next);
     }
   }
+
   return result;
 }
 
@@ -528,6 +577,7 @@ function displayAstBlock(node: Root[number], linkBareUrls: boolean): TextViewBlo
         head: node.value.header.map((cell) => ({
           content: displayAstInlines(cell.value, linkBareUrls),
         })),
+
         rows: node.value.rows.map((row) =>
           row.value.map((cell) => ({ content: displayAstInlines(cell.value, linkBareUrls) })),
         ),
@@ -558,12 +608,14 @@ export function displayMessage(
     const blocks = parse(source, { colors: false, emoticons: false }).map((block) =>
       displayAstBlock(block, linkBareUrls),
     );
+
     if (blocks.length) {
       return { blocks: joinDisplayParagraphs(blocks) };
     }
   } catch {
     // Fall back to safe plain-text block conversion for malformed or unsupported AST nodes.
   }
+
   if (linkBareUrls) {
     return {
       blocks: source
@@ -571,6 +623,7 @@ export function displayMessage(
         .map((line) => ({ type: "paragraph", content: linkifyDisplayText(line) })),
     };
   }
+
   return { blocks: (messageDocument(source).content ?? []).map(displayBlock) };
 }
 
@@ -581,28 +634,35 @@ export function taskUpdate(source: string, index: number, checked: boolean) {
 
   function taskStates(input: string) {
     const states: boolean[] = [];
+
     function read(blocks: TextViewBlock[]) {
       for (const block of blocks) {
         if (block.type === "blockquote") {
           read(block.children);
         }
+
         if (block.type === "list") {
           for (const item of block.items) {
             if (typeof item.checked === "boolean") {
               states.push(item.checked);
             }
+
             read(item.children);
           }
         }
       }
     }
+
     read(displayMessage(input).blocks);
     return states;
   }
+
   const states = taskStates(source);
+
   if (states[index] === undefined || states[index] === checked) {
     return;
   }
+
   let inCode = false;
   let count = 0;
   const updated = source.replace(/^([^\r\n]*)/gm, (line) => {
@@ -610,22 +670,28 @@ export function taskUpdate(source: string, index: number, checked: boolean) {
       inCode = !inCode;
       return line;
     }
+
     if (inCode) {
       return line;
     }
+
     return line.replace(/^(\s*(?:>\s*)*-\s+\[)[ x](\])/, (full, left, right) =>
       count++ === index ? left + (checked ? "x" : " ") + right : full,
     );
   });
+
   if (count !== states.length || updated === source) {
     return;
   }
+
   const after = taskStates(updated);
+
   if (
     after.length !== states.length ||
     after.some((v, i) => v !== (i === index ? checked : states[i]))
   ) {
     return;
   }
+
   return updated;
 }

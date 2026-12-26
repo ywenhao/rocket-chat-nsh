@@ -41,6 +41,7 @@ export async function loadWorkspaceDrafts(workspaceKey: string): Promise<DraftBu
 // contexts only, so notify editors in this engine when queuing the write.
 type DraftObserver = (next: DraftBundle) => void;
 const editors = new Map<string, Set<DraftObserver>>();
+
 export function observeDrafts(key: string, receive: DraftObserver) {
   const peers = editors.get(key) ?? new Set<DraftObserver>();
   editors.set(key, peers);
@@ -50,6 +51,7 @@ export function observeDrafts(key: string, receive: DraftObserver) {
       receive(parseDrafts(e.value ?? null));
     }
   });
+
   return () => {
     stop();
     peers.delete(receive);
@@ -61,11 +63,13 @@ export function observeDrafts(key: string, receive: DraftObserver) {
 
 function queueDraft(key: string, value: string | null, writer?: DraftObserver) {
   const result = writeAccountData(keyFor(key), value);
+
   for (const peer of editors.get(key) ?? []) {
     if (peer !== writer) {
       peer(parseDrafts(value));
     }
   }
+
   return result;
 }
 
@@ -74,12 +78,15 @@ function parseDrafts(raw: string | null): DraftBundle {
     if (!raw) {
       return { rooms: {}, threads: {} };
     }
+
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object") {
       return { rooms: {}, threads: {} };
     }
+
     const p = parsed as Record<string, unknown>;
     const rooms: Record<string, RichNodeJSON> = {};
+
     if (p.rooms && typeof p.rooms === "object") {
       for (const [rid, doc] of Object.entries(p.rooms as Record<string, unknown>)) {
         if (doc && typeof doc === "object" && (doc as { type?: unknown }).type === "doc") {
@@ -87,13 +94,16 @@ function parseDrafts(raw: string | null): DraftBundle {
         }
       }
     }
+
     const threads: Record<string, StoredThreadDraft> = {};
+
     if (p.threads && typeof p.threads === "object") {
       for (const [tmid, entry] of Object.entries(p.threads as Record<string, unknown>)) {
         if (typeof entry === "string" && entry.trim()) {
           threads[tmid] = { rid: "", text: entry.slice(0, 8000) };
         } else if (entry && typeof entry === "object") {
           const obj = entry as { rid?: unknown; text?: unknown };
+
           if (typeof obj.text === "string" && obj.text.trim()) {
             threads[tmid] = {
               rid: typeof obj.rid === "string" ? obj.rid : "",
@@ -103,14 +113,18 @@ function parseDrafts(raw: string | null): DraftBundle {
         }
       }
     }
+
     const context: Record<string, DraftContext> = {};
+
     if (p.context && typeof p.context === "object") {
       for (const [rid, value] of Object.entries(p.context).slice(-maxRoomsPerWorkspace)) {
         if (!rid || !value || typeof value !== "object") {
           continue;
         }
+
         const { quotes, cursor } = value as DraftContext;
         const entry: DraftContext = {};
+
         if (
           cursor &&
           rooms[rid] &&
@@ -120,6 +134,7 @@ function parseDrafts(raw: string | null): DraftBundle {
         ) {
           entry.cursor = { anchor: cursor.anchor, head: cursor.head };
         }
+
         if (
           Array.isArray(quotes) &&
           quotes.length &&
@@ -127,11 +142,13 @@ function parseDrafts(raw: string | null): DraftBundle {
         ) {
           entry.quotes = [...new Set(quotes)];
         }
+
         if (entry.cursor || entry.quotes) {
           context[rid] = entry;
         }
       }
     }
+
     return { rooms, threads, context };
   } catch {
     return { rooms: {}, threads: {} };
@@ -148,29 +165,38 @@ export function saveWorkspaceDrafts(
   writer?: DraftObserver,
 ) {
   const roomEntries: [string, RichNodeJSON][] = [];
+
   for (const [rid, doc] of roomsMap) {
     if (encryptedRooms.has(rid)) {
       continue;
     }
+
     roomEntries.push([rid, doc]);
   }
+
   const threadEntries: [string, StoredThreadDraft][] = [];
+
   for (const [tmid, entry] of threadsMap) {
     if (!entry.text.trim()) {
       continue;
     }
+
     if (!entry.rid || encryptedRooms.has(entry.rid)) {
       continue;
     }
+
     threadEntries.push([tmid, { rid: entry.rid, text: entry.text.slice(0, 8000) }]);
   }
+
   const trimmedRooms = roomEntries.slice(-maxRoomsPerWorkspace);
   const trimmedThreads = threadEntries.slice(-maxRoomsPerWorkspace);
   const trimmedContext: [string, DraftContext][] = [];
+
   for (const rid of new Set([...cursors.keys(), ...quotes.keys()])) {
     if (encryptedRooms.has(rid)) {
       continue;
     }
+
     const cursor = roomsMap.has(rid) ? cursors.get(rid) : undefined;
     const ids = quotes
       .get(rid)
@@ -179,19 +205,23 @@ export function saveWorkspaceDrafts(
     if (cursor || ids?.length) {
       trimmedContext.push([rid, { cursor, quotes: ids }]);
     }
+
     if (trimmedContext.length > maxRoomsPerWorkspace) {
       trimmedContext.shift();
     }
   }
+
   while (trimmedRooms.length || trimmedThreads.length || trimmedContext.length) {
     const serialized = JSON.stringify({
       context: Object.fromEntries(trimmedContext),
       rooms: Object.fromEntries(trimmedRooms),
       threads: Object.fromEntries(trimmedThreads),
     });
+
     if (new TextEncoder().encode(serialized).byteLength <= maxPayloadBytes) {
       return queueDraft(workspaceKey, serialized, writer);
     }
+
     if (trimmedThreads.length) {
       trimmedThreads.shift();
     } else if (trimmedRooms.length) {
@@ -204,6 +234,7 @@ export function saveWorkspaceDrafts(
       trimmedContext.shift();
     }
   }
+
   return queueDraft(workspaceKey, null, writer);
 }
 

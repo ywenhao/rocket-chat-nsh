@@ -3,6 +3,7 @@ import { t } from "nsh/i18n";
 
 // Rocket.Chat 9.1 UserAction sends a complete snapshot per user and room.
 const priority = ["recording", "uploading", "typing", "playing"] as const;
+
 type Action = (typeof priority)[number];
 type Participant = { name: string; action: Action };
 const timeout = 15000;
@@ -12,7 +13,9 @@ export function decodeActivity(args: unknown, self: string) {
   if (!Array.isArray(args)) {
     return;
   }
+
   const [name, actions, extras] = args;
+
   if (
     typeof name !== "string" ||
     !name.trim() ||
@@ -23,19 +26,23 @@ export function decodeActivity(args: unknown, self: string) {
   ) {
     return;
   }
+
   return { name, action: priority.find((key) => actions.includes("user-" + key)) };
 }
 
 export function activityText(participants: readonly Participant[]) {
   const groups: string[] = [];
+
   for (const action of priority) {
     const users = participants.filter((p) => p.action === action).map((p) => p.name);
     if (!users.length) {
       continue;
     }
+
     if (users.length > 5) {
       users.splice(4, users.length - 4, t("activity.others", { count: users.length - 4 }));
     }
+
     const last = users.pop()!;
     const names = !users.length
       ? last
@@ -45,6 +52,7 @@ export function activityText(participants: readonly Participant[]) {
         });
     groups.push(t(users.length ? `activity.${action}Many` : `activity.${action}`, { names }));
   }
+
   return groups.join(t("activity.groupSeparator"));
 }
 
@@ -67,24 +75,30 @@ export class RoomActivity {
     if (!update) {
       return;
     }
+
     const { name, action } = update;
     clearTimeout(this.expires.get(name));
+
     if (!action) {
       this.remove(name);
       return;
     }
+
     this.expires.set(
       name,
       setTimeout(() => this.remove(name), timeout),
     );
+
     this.participants.update((list) => {
       const existing = list.find((p) => p.name === name);
       if (!existing) {
         return [...list, { name, action }];
       }
+
       if (existing.action === action) {
         return list;
       }
+
       return list.map((p) => (p === existing ? { name, action } : p));
     });
   }
@@ -99,12 +113,15 @@ export class RoomActivity {
     if (this.uploads.has(rid) || this.recording.has(rid)) {
       return;
     }
+
     if (this.typingRoom && this.typingRoom !== rid) {
       this.stopTyping();
     }
+
     this.typingRoom = rid;
     clearTimeout(this.idle);
     this.idle = setTimeout(() => this.stopTyping(), timeout);
+
     // Debounce the first change, then renew only while the user is editing.
     if (
       this.debounce !== undefined ||
@@ -112,6 +129,7 @@ export class RoomActivity {
     ) {
       return;
     }
+
     this.debounce = setTimeout(() => {
       this.debounce = undefined;
       this.lastTyping = Date.now();
@@ -125,6 +143,7 @@ export class RoomActivity {
     if (this.lastTyping) {
       this.publish(this.typingRoom, []);
     }
+
     this.typingRoom = "";
     this.debounce = undefined;
     this.lastTyping = 0;
@@ -141,13 +160,16 @@ export class RoomActivity {
     if (this.recording.has(rid)) {
       return;
     }
+
     if (this.typingRoom === rid) {
       this.stopTyping();
     }
+
     this.recording.set(
       rid,
       setInterval(() => this.ongoing(rid), renew),
     );
+
     this.ongoing(rid);
   }
 
@@ -163,13 +185,16 @@ export class RoomActivity {
     if (this.uploads.has(rid)) {
       return;
     }
+
     if (this.typingRoom === rid) {
       this.stopTyping();
     }
+
     this.uploads.set(
       rid,
       setInterval(() => this.ongoing(rid), renew),
     );
+
     this.ongoing(rid);
   }
 
@@ -185,6 +210,7 @@ export class RoomActivity {
     for (const timer of this.expires.values()) {
       clearTimeout(timer);
     }
+
     this.expires.clear();
     this.participants.set([]);
   }
@@ -194,6 +220,7 @@ export class RoomActivity {
     for (const rid of this.uploads.keys()) {
       this.finishUpload(rid);
     }
+
     for (const rid of this.recording.keys()) {
       this.finishRecording(rid);
     }

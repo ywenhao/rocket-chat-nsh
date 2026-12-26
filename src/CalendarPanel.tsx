@@ -18,18 +18,23 @@ function Credentials(p: { w: Workspace; close: () => void }) {
   const password = signal("");
   const remember = signal(false);
   const endpoint = calendar.endpoint();
+
   useMountDismiss(p.close, 30);
+
   cleanup(() => {
     login.set("");
     password.set("");
   });
+
   function connect() {
     if (!login().trim() || !password().trim() || endpoint !== calendar.endpoint()) {
       return;
     }
+
     void calendar.connect({ login: login(), password: password() }, remember());
     p.close();
   }
+
   return (
     <Dialog
       testID="calendar-credentials"
@@ -53,11 +58,13 @@ function Credentials(p: { w: Workspace; close: () => void }) {
         <Text style={{ color: c().ink, fontSize: 17, fontWeight: 600 }}>
           {t("calendar.connect")}
         </Text>
+
         <Text style={body()}>{p.w.me.name + " · " + p.w.client.base}</Text>
         <Text style={body()}>{endpoint}</Text>
         <If when={endpoint.startsWith("http:")}>
           <Text style={{ color: c().accent, fontSize: 13 }}>{t("calendar.http")}</Text>
         </If>
+
         <Text style={note()}>{t("calendar.consent")}</Text>
         <Field id="calendar-login" label={t("calendar.login")} value={login} />
         <Field
@@ -67,6 +74,7 @@ function Credentials(p: { w: Workspace; close: () => void }) {
           masked
           submit={connect}
         />
+
         <If
           when={hasSecretService()}
           else={<Text style={note()}>{t("calendar.session")}</Text>}
@@ -78,6 +86,7 @@ function Credentials(p: { w: Workspace; close: () => void }) {
             action={() => remember.set(!remember())}
           />
         </If>
+
         <View style={row}>
           <Action id="calendar-cancel" label={t("message.cancel")} action={p.close} />
           <Action
@@ -103,8 +112,10 @@ export function CalendarPanel(p: { w: Workspace; close: () => void }) {
   const loading = signal(false);
   const issue = signal<CalendarIssue | null>(null);
   let cancel: AbortController | undefined;
+
   cleanup(() => cancel?.abort());
   void w.loadServerMeta();
+
   async function refresh(day: Date) {
     cancel?.abort();
     const current = new AbortController();
@@ -113,12 +124,14 @@ export function CalendarPanel(p: { w: Workspace; close: () => void }) {
     issue.set(null);
     selected.set(null);
     events.set([]);
+
     try {
       const list = await calendarDayList(
         w.client.calendarRequest.bind(w.client),
         day,
         current.signal,
       );
+
       if (!current.signal.aborted) {
         events.set(list);
       }
@@ -132,14 +145,17 @@ export function CalendarPanel(p: { w: Workspace; close: () => void }) {
       }
     }
   }
+
   effect(() => {
     calendar.updated();
     void refresh(date());
   });
+
   function shift(n: number) {
     const d = date();
     date.set(n ? new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 12) : new Date());
   }
+
   return (
     <PanelShell
       title={t("calendar.title")}
@@ -155,6 +171,7 @@ export function CalendarPanel(p: { w: Workspace; close: () => void }) {
             icon="left"
             action={() => shift(-1)}
           />
+
           <Text style={{ ...body(), flex: 1, fontWeight: 600 }}>{formatLocalDate(date())}</Text>
           <Tool
             id="calendar-next"
@@ -162,6 +179,7 @@ export function CalendarPanel(p: { w: Workspace; close: () => void }) {
             icon="right"
             action={() => shift(1)}
           />
+
           <Action id="calendar-today" label={t("calendar.today")} action={() => shift(0)} />
           <Tool
             id="calendar-refresh"
@@ -170,9 +188,11 @@ export function CalendarPanel(p: { w: Workspace; close: () => void }) {
             action={() => void refresh(date())}
           />
         </View>
+
         <If when={calendar.endpoint()}>
           <View style={card()}>
             <Text style={note()}>{calendar.endpoint()}</Text>
+
             <View style={row}>
               <Action
                 id="calendar-sync"
@@ -193,6 +213,7 @@ export function CalendarPanel(p: { w: Workspace; close: () => void }) {
                   }
                 }}
               />
+
               <If
                 when={
                   calendar.ready() ||
@@ -208,6 +229,7 @@ export function CalendarPanel(p: { w: Workspace; close: () => void }) {
                 />
               </If>
             </View>
+
             <If when={calendar.updated()}>
               <Text testID="calendar-synced" style={note()}>
                 {t("calendar.last", {
@@ -218,6 +240,7 @@ export function CalendarPanel(p: { w: Workspace; close: () => void }) {
             </If>
           </View>
         </If>
+
         <If when={issue() || calendar.issue()}>
           {(problem) => (
             <Text testID="calendar-error" style={{ fontSize: 13, color: c().accent }}>
@@ -225,12 +248,15 @@ export function CalendarPanel(p: { w: Workspace; close: () => void }) {
             </Text>
           )}
         </If>
+
         <If when={loading()}>
           <Text style={note()}>…</Text>
         </If>
+
         <If when={!loading() && !issue() && !events().length}>
           <Text style={note()}>{t("calendar.empty")}</Text>
         </If>
+
         <If
           when={selected()}
           else={
@@ -248,6 +274,7 @@ export function CalendarPanel(p: { w: Workspace; close: () => void }) {
                     {formatLocalTime(event().startTime) +
                       (event().endTime ? " – " + formatLocalTime(event().endTime!) : "")}
                   </Text>
+
                   <Text style={{ ...body(), fontWeight: 600 }}>{event().subject}</Text>
                 </View>
               )}
@@ -261,12 +288,15 @@ export function CalendarPanel(p: { w: Workspace; close: () => void }) {
                 label={t("calendar.back")}
                 action={() => selected.set(null)}
               />
+
               <Text style={{ ...body(), fontWeight: 600 }}>{event().subject}</Text>
               <Text style={note()}>
                 {localStamp(event().startTime) +
                   (event().endTime ? " – " + localStamp(event().endTime!) : "")}
               </Text>
+
               <Text style={note()}>{t(event().busy ? "calendar.busy" : "calendar.free")}</Text>
+
               <View selectable>
                 <Text testID="calendar-description" style={body()}>
                   {event().description}
@@ -276,6 +306,7 @@ export function CalendarPanel(p: { w: Workspace; close: () => void }) {
           )}
         </If>
       </Scroll>
+
       <If when={dialog() && !!calendar.endpoint()}>
         <Credentials w={w} close={() => dialog.set(false)} />
       </If>

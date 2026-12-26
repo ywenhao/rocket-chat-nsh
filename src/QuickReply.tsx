@@ -20,16 +20,21 @@ export function QuickReply(p: {
   const busy = signal(false);
   let active = true;
   const id = crypto.randomUUID().replace(/-/g, "").slice(0, 17);
+
   cleanup(() => {
     active = false;
   });
+
   useMountDismiss(p.close, 42);
+
   async function send() {
     if (busy() || !message().trim()) {
       return;
     }
+
     busy.set(true);
     error.set("");
+
     try {
       await w.quickReply(target, id, message(), () => active && w.selected() === target.rid);
       if (active) {
@@ -45,6 +50,7 @@ export function QuickReply(p: {
       }
     }
   }
+
   return (
     <Dialog
       animation="none"
@@ -69,6 +75,7 @@ export function QuickReply(p: {
       <Text style={{ ...body(), fontWeight: 600 }}>
         {t("desk.replyTo", { name: w.room()?.name ?? "" })}
       </Text>
+
       <View style={row}>
         <Field
           id="reply-content"
@@ -78,9 +85,11 @@ export function QuickReply(p: {
           submit={send}
         />
       </View>
+
       <If when={error()}>
         <Text style={{ ...body(), color: c().accent }}>{error()}</Text>
       </If>
+
       <View style={row}>
         <Action label={t("message.cancel")} action={p.close} />
         <Action
