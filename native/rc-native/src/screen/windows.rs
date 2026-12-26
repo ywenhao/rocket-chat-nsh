@@ -1,5 +1,4 @@
 use super::*;
-use std::os::windows::process::CommandExt;
 use std::process::Stdio;
 use std::time::Duration;
 

@@ -11,9 +11,11 @@ use tokio::sync::mpsc;
 
 use crate::screen::{self, CaptureError, DisplaySource};
 
+#[cfg(target_os = "linux")]
+use super::stun_dtmf::valid_camera_node;
 use super::stun_dtmf::{
     discover_local_ipv4, ice_state_label, play_dtmf_tone_linux, send_channel_packet,
-    stun_reflexive_addr, synthesize_dtmf_pcm, valid_camera_node,
+    stun_reflexive_addr, synthesize_dtmf_pcm,
 };
 
 use super::{
