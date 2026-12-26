@@ -22,7 +22,9 @@ import {
   filterLogs,
   errorSummary,
   reportEndpoint,
+  runtimeLogPath,
   sendErrorSummary,
+  syncRuntimeLogFile,
   formatLogsText,
   logEntries,
   logEvent,
@@ -130,6 +132,10 @@ export function DiagnosticsDialog(p: {
     updateAbort?.abort();
   });
 
+  const runtimeLog = runtimeLogPath();
+
+  void syncRuntimeLogFile().catch(() => {});
+
   void loadUpdateChannel().then((saved) => {
     if (alive && !channelSelected && updates.kind === "direct") {
       channel.set(saved);
@@ -162,6 +168,7 @@ export function DiagnosticsDialog(p: {
   }
 
   async function copyLogs() {
+    await syncRuntimeLogFile().catch(() => 0);
     const text = formatLogsText(filtered());
     if (!text) {
       return;
@@ -191,6 +198,7 @@ export function DiagnosticsDialog(p: {
     exportedPath.set("");
 
     try {
+      await syncRuntimeLogFile().catch(() => 0);
       const text = formatLogsText(filtered());
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const bytes = new TextEncoder().encode(text || "No logs recorded.\n");
@@ -443,6 +451,13 @@ export function DiagnosticsDialog(p: {
                     action={() => {
                       reportResult.set(null);
                       report.set(errorSummary());
+                      void syncRuntimeLogFile()
+                        .then((added) => {
+                          if (added > 0 && alive && report()) {
+                            report.set(errorSummary());
+                          }
+                        })
+                        .catch(() => {});
                     }}
                   />
                 }
@@ -531,6 +546,18 @@ export function DiagnosticsDialog(p: {
               label={t("diagnostics.exportLogs")}
               action={() => void exportLogs()}
             />
+
+            <If when={runtimeLog}>
+              <Action
+                id="diag-reveal-runtime-log"
+                label={t("diagnostics.revealRuntimeLog")}
+                action={() => {
+                  if (runtimeLog) {
+                    void revealPath(runtimeLog).catch(() => {});
+                  }
+                }}
+              />
+            </If>
 
             <Action id="diag-clear-logs" label={t("downloads.clear")} action={clearLogs} />
           </View>

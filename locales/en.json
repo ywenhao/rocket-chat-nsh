@@ -958,6 +958,7 @@
     "searchLogs": "Filter logs…",
     "copyLogs": "Copy sanitized logs",
     "exportLogs": "Export logs",
+    "revealRuntimeLog": "Reveal runtime log",
     "noLogs": "No log entries recorded.",
     "noWorkspaces": "No active workspaces connected.",
     "serverVersion": "Server version: %{version} (%{status})",

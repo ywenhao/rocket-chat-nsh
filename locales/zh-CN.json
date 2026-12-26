@@ -958,6 +958,7 @@
     "searchLogs": "按关键词筛选日志…",
     "copyLogs": "复制脱敏日志",
     "exportLogs": "导出日志",
+    "revealRuntimeLog": "定位运行日志",
     "noLogs": "暂无日志记录。",
     "noWorkspaces": "当前未连接任何工作区。",
     "serverVersion": "服务端版本：%{version}（%{status}）",

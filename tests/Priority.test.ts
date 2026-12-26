@@ -1,3 +1,5 @@
+import { mkdir, rmdir, unlink, writeFile } from "fs/promises";
+import process from "process";
 import { test, expect } from "nsh/test";
 import { AccessApi, assignment, permitted, validAttribute } from "../src/access";
 import { RoomActivity } from "../src/activity";
@@ -13,11 +15,17 @@ import {
 import { IdleTracker, systemState } from "../src/idle";
 import { combineWorkspaceAddresses } from "../src/workspaceAddresses";
 import {
+  clearLogs,
   errorSummary,
+  filterNewRuntimeErrors,
+  logEntries,
   logEvent,
   listenForErrors,
+  parseRuntimeLogErrors,
   reportEndpoint,
+  rotatedLogPath,
   sanitizeLogText,
+  syncRuntimeLogFile,
 } from "../src/logger";
 import type { Request } from "../src/management";
 import { locationText, roomIndex, reason, type Presence } from "../src/protocol";
@@ -381,6 +389,129 @@ test("error reporting is opt-in and includes only counts, platform and version",
   stop();
   expect(handlers.size).toBe(0);
   listenForErrors({})();
+});
+
+test("runtime rolling log ingestion parses uncaught exceptions, rejections and panics with sanitization and deduplication", async () => {
+  expect(rotatedLogPath("/tmp/logs/app.log")).toBe("/tmp/logs/app.1.log");
+  expect(rotatedLogPath("C:\\app\\logs\\app.log")).toBe("C:\\app\\logs\\app.1.log");
+
+  const base = Date.now() + 2000;
+  const now = base + 30_000;
+  const iso = (offsetMs: number) => new Date(base + offsetMs).toISOString();
+
+  const parsed = parseRuntimeLogErrors(
+    [
+      `${iso(0)} INFO  js: signed in`,
+      `${iso(10)} WARN  nsh_engine: slow layout`,
+      `${iso(20)} ERROR rustls_platform_verifier: noise error`,
+      `${iso(30)} ERROR js: uncaught exception: TypeError: bad authToken=topsecret123`,
+      "          at loadRoom (src/workspace.ts:42:11)",
+      "          at onTimer (App.tsx:108:5)",
+      `${iso(30)} ERROR js: unhandled rejection: Error: https://alice:pw999@chat.example/api?token=xyz`,
+      "          at fetchProfile (src/protocol.ts:91:7)",
+      `${iso(40)} ERROR panic: thread 'main' panicked at crates/host/src/lib.rs:12:5`,
+      "          stack backtrace:",
+      "          0: host::run",
+      "          1: frame_1",
+      "          2: frame_2",
+      "          3: frame_3",
+      "          4: frame_4_clipped",
+      `${new Date(base - 8 * 24 * 60 * 60 * 1000).toISOString()} ERROR js: uncaught exception: too old`,
+    ].join("\n"),
+    now,
+  );
+
+  expect(parsed).toHaveLength(3);
+  expect(parsed[0].target).toBe("js");
+  expect(parsed[0].message).toContain("[runtime:js] uncaught exception:");
+  expect(parsed[0].message).toContain("at loadRoom (src/workspace.ts:42:11)");
+  expect(parsed[0].message).not.toContain("topsecret123");
+
+  expect(parsed[1].target).toBe("js");
+  expect(parsed[1].message).toContain("[runtime:js] unhandled rejection:");
+  expect(parsed[1].message).not.toContain("alice:pw999");
+  expect(parsed[1].message).not.toContain("xyz");
+
+  expect(parsed[2].target).toBe("panic");
+  expect(parsed[2].message).toContain("[runtime:panic] thread 'main' panicked");
+  expect(parsed[2].message).not.toContain("frame_4_clipped");
+
+  // Same-millisecond burst cursor filtering
+  const first = filterNewRuntimeErrors(parsed.slice(0, 1), { time: 0, count: 0 });
+  expect(first.fresh).toHaveLength(1);
+  expect(first.nextCursor).toEqual({ time: base + 30, count: 1 });
+
+  const second = filterNewRuntimeErrors(parsed, first.nextCursor);
+  expect(second.fresh).toHaveLength(2);
+  expect(second.fresh[0].message).toContain("unhandled rejection");
+  expect(second.nextCursor).toEqual({ time: base + 40, count: 1 });
+
+  // End-to-end file sync with rotated app.1.log + app.log
+  const dir = `${process.cacheDir ?? process.dataDir}/rc-runtime-log-test`;
+  const logFile = `${dir}/app.log`;
+  const rotated = `${dir}/app.1.log`;
+  await mkdir(dir, { recursive: true });
+
+  try {
+    clearLogs();
+    await writeFile(
+      rotated,
+      [
+        `${iso(100)} ERROR js: uncaught exception: rotated failure password=s1`,
+        "          at boot (App.tsx:10:2)",
+      ].join("\n"),
+    );
+    await writeFile(
+      logFile,
+      [
+        `${iso(200)} ERROR js: unhandled rejection: active failure cookie=c1`,
+        `${iso(200)} ERROR panic: active panic`,
+      ].join("\n"),
+    );
+
+    const beforeCount = errorSummary().counts.app ?? 0;
+    const imported1 = await syncRuntimeLogFile({ logFile, now });
+    expect(imported1).toBe(3);
+    expect(errorSummary().counts.app).toBe(beforeCount + 3);
+    expect(JSON.stringify(errorSummary())).not.toContain("rotated");
+    expect(JSON.stringify(errorSummary())).not.toContain("active");
+
+    const texts = logEntries()
+      .map((e) => e.message)
+      .join("\n");
+    expect(texts).toContain("rotated failure");
+    expect(texts).not.toContain("s1");
+    expect(texts).not.toContain("c1");
+
+    // Re-sync without file changes imports nothing
+    expect(await syncRuntimeLogFile({ logFile, now })).toBe(0);
+
+    // Appending a new error imports only the newly added line
+    await writeFile(
+      logFile,
+      [
+        `${iso(200)} ERROR js: unhandled rejection: active failure cookie=c1`,
+        `${iso(200)} ERROR panic: active panic`,
+        `${iso(300)} ERROR js: uncaught exception: appended crash`,
+      ].join("\n"),
+    );
+    expect(await syncRuntimeLogFile({ logFile, now })).toBe(1);
+    expect(errorSummary().counts.app).toBe(beforeCount + 4);
+
+    // Clearing logs advances watermark past older timestamps
+    clearLogs();
+    const pastNow = Date.now();
+    await writeFile(
+      logFile,
+      `${new Date(pastNow - 5000).toISOString()} ERROR js: uncaught exception: before clear\n`,
+    );
+    expect(await syncRuntimeLogFile({ logFile, now: pastNow })).toBe(0);
+  } finally {
+    await unlink(logFile).catch(() => {});
+    await unlink(rotated).catch(() => {});
+    await rmdir(dir).catch(() => {});
+    clearLogs();
+  }
 });
 
 test("certificate diagnostics use only the verified leaf, with normalized dates and a SHA-256 fingerprint", async () => {

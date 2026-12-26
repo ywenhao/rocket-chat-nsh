@@ -1,6 +1,8 @@
 import config from "../nsh.json";
 import policy from "./overridden-settings.json";
+import { readFile, stat } from "fs/promises";
 import { platform } from "os";
+import process from "process";
 import { cleanup, signal, Storage } from "nsh";
 
 export type LogLevel = "info" | "warn" | "error";
@@ -149,6 +151,17 @@ export function clearLogs() {
   hydrated = true;
   logDirty = true;
   entries.set([]);
+  runtimeFileStats.clear();
+  const now = Date.now();
+  runtimeCursor =
+    runtimeCursor && runtimeCursor.time >= now
+      ? { time: runtimeCursor.time + 1, count: 0 }
+      : { time: now, count: 0 };
+  runtimeCursorLoaded = true;
+  if (capturing) {
+    void persistRuntimeCursor(runtimeCursor);
+  }
+
   void flushLogHistory();
 }
 
@@ -199,12 +212,369 @@ export function formatLogsText(list: readonly LogEntry[]): string {
 }
 
 const logStorageKey = "diagnosticHistory:v1";
+const runtimeLogCursorKey = "runtimeLogCursor:v1";
 const maxAge = 7 * 24 * 60 * 60 * 1000;
+const maxRuntimeLogBytes = 6 * 1024 * 1024;
+const maxRuntimeContinuationLines = 4;
+const RUNTIME_LOG_HEADER_RE =
+  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s+(ERROR|WARN|INFO|DEBUG|TRACE)\s+([^:\s]+):\s*(.*)$/;
+const RUNTIME_JS_ERROR_RE = /^(?:uncaught exception|unhandled rejection)\b/i;
+
+export interface RuntimeLogCursor {
+  time: number;
+  count: number;
+}
+
+export interface ParsedRuntimeError {
+  time: number;
+  target: string;
+  message: string;
+}
+
 let capturing = false;
 let hydrated = false;
 let logGeneration = 0;
 let timer: number | undefined;
 let saved: Promise<void> = Promise.resolve();
+let runtimeCursor: RuntimeLogCursor | null = null;
+let runtimeCursorLoaded = false;
+let runtimeSyncInFlight: Promise<number> | null = null;
+const runtimeFileStats = new Map<string, { size: number; mtimeMs: number }>();
+
+export function runtimeLogPath(): string | null {
+  return typeof process.logFile === "string" && process.logFile.trim() ? process.logFile : null;
+}
+
+export function rotatedLogPath(logFile: string): string {
+  if (/\.log$/i.test(logFile)) {
+    return logFile.replace(/\.log$/i, ".1.log");
+  }
+
+  return `${logFile}.1`;
+}
+
+function parseRuntimeCursor(raw: string | null): RuntimeLogCursor {
+  if (!raw) {
+    return { time: 0, count: 0 };
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as Partial<RuntimeLogCursor> | null;
+    const time =
+      typeof parsed?.time === "number" && Number.isSafeInteger(parsed.time) && parsed.time >= 0
+        ? parsed.time
+        : 0;
+    const count =
+      typeof parsed?.count === "number" &&
+      Number.isSafeInteger(parsed.count) &&
+      parsed.count >= 0
+        ? parsed.count
+        : 0;
+    return { time, count };
+  } catch {
+    return { time: 0, count: 0 };
+  }
+}
+
+function persistRuntimeCursor(cursor: RuntimeLogCursor): Promise<void> {
+  return Storage.setItem(runtimeLogCursorKey, JSON.stringify(cursor)).catch(() => {});
+}
+
+export function parseRuntimeLogErrors(content: string, now = Date.now()): ParsedRuntimeError[] {
+  const results: ParsedRuntimeError[] = [];
+  let pending: { stamp: string; target: string; lines: string[] } | null = null;
+
+  const flush = () => {
+    if (!pending) {
+      return;
+    }
+
+    const current = pending;
+    pending = null;
+    const parsedTime = Date.parse(current.stamp);
+
+    if (
+      !Number.isSafeInteger(parsedTime) ||
+      parsedTime < now - maxAge ||
+      parsedTime > now + 60_000
+    ) {
+      return;
+    }
+
+    const time = Math.min(parsedTime, now);
+    const joined = current.lines.join(" | ");
+    results.push({
+      time,
+      target: current.target,
+      message: sanitizeLogText(`[runtime:${current.target}] ${joined}`),
+    });
+  };
+
+  for (const rawLine of content.split(/\r?\n/)) {
+    const match = RUNTIME_LOG_HEADER_RE.exec(rawLine);
+
+    if (match) {
+      flush();
+      const [, stamp, level, target, body] = match;
+      const normalizedTarget = target.toLowerCase();
+      const bodyText = body.trim();
+      const isRuntimeError =
+        level === "ERROR" &&
+        (normalizedTarget === "panic" ||
+          (normalizedTarget === "js" && RUNTIME_JS_ERROR_RE.test(bodyText)));
+
+      if (isRuntimeError && bodyText) {
+        pending = { stamp, target: normalizedTarget, lines: [bodyText] };
+      }
+
+      continue;
+    }
+
+    if (pending && pending.lines.length <= maxRuntimeContinuationLines) {
+      const trimmed = rawLine.trim();
+      if (trimmed) {
+        pending.lines.push(trimmed);
+      }
+    }
+  }
+
+  flush();
+  return results;
+}
+
+export function filterNewRuntimeErrors(
+  records: readonly ParsedRuntimeError[],
+  cursor: RuntimeLogCursor,
+): { fresh: ParsedRuntimeError[]; nextCursor: RuntimeLogCursor } {
+  const fresh: ParsedRuntimeError[] = [];
+  let nextTime = cursor.time;
+  let nextCount = cursor.count;
+  let seenAtCursorTime = 0;
+
+  for (const record of records) {
+    if (record.time < cursor.time) {
+      continue;
+    }
+
+    if (record.time === cursor.time) {
+      seenAtCursorTime++;
+      if (seenAtCursorTime <= cursor.count) {
+        continue;
+      }
+
+      fresh.push(record);
+      nextTime = record.time;
+      nextCount = seenAtCursorTime;
+      continue;
+    }
+
+    fresh.push(record);
+
+    if (record.time === nextTime) {
+      nextCount++;
+    } else if (record.time > nextTime) {
+      nextTime = record.time;
+      nextCount = 1;
+    }
+  }
+
+  return { fresh, nextCursor: { time: nextTime, count: nextCount } };
+}
+
+function appendRuntimeEntries(records: readonly ParsedRuntimeError[]) {
+  if (!records.length) {
+    return;
+  }
+
+  const list = entries().slice();
+
+  for (const record of records) {
+    const last = list[list.length - 1];
+
+    if (
+      last &&
+      last.level === "error" &&
+      last.category === "app" &&
+      last.workspace === undefined &&
+      last.message === record.message
+    ) {
+      list[list.length - 1] = {
+        ...last,
+        time: Math.max(last.time, record.time),
+        count: last.count + 1,
+      };
+      continue;
+    }
+
+    list.push({
+      id: nextId++,
+      time: record.time,
+      level: "error",
+      category: "app",
+      message: record.message,
+      count: 1,
+    });
+  }
+
+  const trimmed = list.length > maxEntries ? list.slice(list.length - maxEntries) : list;
+  logDirty = true;
+  entries.set(trimmed);
+  queueLogWrite();
+}
+
+async function runRuntimeLogSync(options?: {
+  logFile?: string | null;
+  now?: number;
+  cursor?: RuntimeLogCursor;
+}): Promise<number> {
+  const customFile = options?.logFile !== undefined;
+  const targetFile = customFile ? options.logFile : runtimeLogPath();
+
+  if (!targetFile) {
+    return 0;
+  }
+
+  const generation = logGeneration;
+  const now = options?.now ?? Date.now();
+  let cursor: RuntimeLogCursor;
+
+  if (options?.cursor) {
+    cursor = { ...options.cursor };
+  } else {
+    if (!runtimeCursorLoaded) {
+      const raw = await Storage.getItem(runtimeLogCursorKey).catch(() => null);
+      if (generation !== logGeneration) {
+        return 0;
+      }
+
+      runtimeCursor = parseRuntimeCursor(raw);
+      runtimeCursorLoaded = true;
+    }
+
+    cursor = runtimeCursor ?? { time: 0, count: 0 };
+  }
+
+  const rotated = rotatedLogPath(targetFile);
+  const skipUnchanged = !options?.cursor;
+
+  let currentStat: { size: number; mtimeMs: number } | null = null;
+  try {
+    const info = await stat(targetFile);
+    if (info.isFile() && info.size > 0 && info.size <= maxRuntimeLogBytes) {
+      currentStat = { size: info.size, mtimeMs: info.mtimeMs };
+    }
+  } catch {
+    currentStat = null;
+  }
+
+  let rotatedStat: { size: number; mtimeMs: number } | null = null;
+  if (rotated !== targetFile) {
+    try {
+      const info = await stat(rotated);
+      if (
+        info.isFile() &&
+        info.size > 0 &&
+        info.size <= maxRuntimeLogBytes &&
+        (cursor.time === 0 || info.mtimeMs >= cursor.time - 1000)
+      ) {
+        rotatedStat = { size: info.size, mtimeMs: info.mtimeMs };
+      }
+    } catch {
+      rotatedStat = null;
+    }
+  }
+
+  if (!currentStat && !rotatedStat) {
+    return 0;
+  }
+
+  const prevCurrent = runtimeFileStats.get(targetFile);
+  const prevRotated = runtimeFileStats.get(rotated);
+  const currentUnchanged =
+    !currentStat ||
+    (prevCurrent !== undefined &&
+      prevCurrent.size === currentStat.size &&
+      prevCurrent.mtimeMs === currentStat.mtimeMs);
+  const rotatedUnchanged =
+    !rotatedStat ||
+    (prevRotated !== undefined &&
+      prevRotated.size === rotatedStat.size &&
+      prevRotated.mtimeMs === rotatedStat.mtimeMs);
+
+  if (skipUnchanged && currentUnchanged && rotatedUnchanged) {
+    return 0;
+  }
+
+  const records: ParsedRuntimeError[] = [];
+
+  if (rotatedStat) {
+    try {
+      const content = await readFile(rotated, "utf8");
+      runtimeFileStats.set(rotated, rotatedStat);
+      records.push(...parseRuntimeLogErrors(content, now));
+    } catch {
+      /* Ignore unreadable rotated log. */
+    }
+  }
+
+  if (currentStat) {
+    try {
+      const content = await readFile(targetFile, "utf8");
+      runtimeFileStats.set(targetFile, currentStat);
+      records.push(...parseRuntimeLogErrors(content, now));
+    } catch {
+      /* Ignore unreadable active log. */
+    }
+  }
+
+  if (generation !== logGeneration) {
+    return 0;
+  }
+
+  const { fresh, nextCursor } = filterNewRuntimeErrors(records, cursor);
+
+  if (!options?.cursor) {
+    const advanced =
+      nextCursor.time > cursor.time ||
+      (nextCursor.time === cursor.time && nextCursor.count > cursor.count);
+
+    if (advanced) {
+      runtimeCursor = nextCursor;
+      runtimeCursorLoaded = true;
+      if (capturing || !customFile) {
+        await persistRuntimeCursor(nextCursor);
+      }
+    }
+  }
+
+  if (fresh.length) {
+    appendRuntimeEntries(fresh);
+  }
+
+  return fresh.length;
+}
+
+export function syncRuntimeLogFile(options?: {
+  logFile?: string | null;
+  now?: number;
+  cursor?: RuntimeLogCursor;
+}): Promise<number> {
+  if (options?.logFile !== undefined || options?.cursor !== undefined) {
+    return runRuntimeLogSync(options);
+  }
+
+  if (runtimeSyncInFlight) {
+    return runtimeSyncInFlight;
+  }
+
+  const task = runRuntimeLogSync(options).finally(() => {
+    if (runtimeSyncInFlight === task) {
+      runtimeSyncInFlight = null;
+    }
+  });
+  runtimeSyncInFlight = task;
+  return task;
+}
 
 export function parseLogHistory(raw: string | null, now = Date.now()): LogEntry[] {
   if (!raw) {
@@ -383,6 +753,10 @@ export function setupLogHistory() {
   const generation = ++logGeneration;
   hydrated = false;
   capturing = true;
+  runtimeCursor = null;
+  runtimeCursorLoaded = false;
+  runtimeSyncInFlight = null;
+  runtimeFileStats.clear();
   void Storage.getItem(logStorageKey)
     .then((raw) => {
       if (!capturing || generation !== logGeneration) {
@@ -397,6 +771,8 @@ export function setupLogHistory() {
         logDirty = true;
         queueLogWrite();
       }
+
+      void syncRuntimeLogFile();
     })
     .catch(() => {
       if (!capturing || generation !== logGeneration) {
@@ -408,6 +784,8 @@ export function setupLogHistory() {
         logDirty = true;
         queueLogWrite();
       }
+
+      void syncRuntimeLogFile();
     });
   cleanup(() => {
     ++logGeneration;
@@ -420,5 +798,9 @@ export function setupLogHistory() {
 
     capturing = false;
     hydrated = false;
+    runtimeCursor = null;
+    runtimeCursorLoaded = false;
+    runtimeSyncInFlight = null;
+    runtimeFileStats.clear();
   });
 }

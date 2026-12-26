@@ -20,12 +20,12 @@
 
 ### 2026-12-26 进度
 
-共 **447 条**，已勾选 **431 条**，剩余 **16 条**（均为依赖上游 NSH 稳定版发布、企业许可/缺失服务端接口、正式代码签名或 Windows/macOS/物理硬件实机的外部阻塞项）。已完成全部 14 项可交付的通话、视频会议、无 GJS 屏幕共享、企业网络 TLS/mTLS/代理、跨平台 `tel:`/`callto:` 与 `E2E-20/22/23` 功能并通过三轮代码审查与隔离验证；已向上游补充提交 [NSH #8110](https://github.com/longbridge/nsh/issues/8110)（全局未捕获异常回调）与 [NSH #8111](https://github.com/longbridge/nsh/issues/8111)（逐域 TLS/mTLS/代理能力）。见[企业网络、原生媒体通话与无 GJS 屏幕采集验证](#企业网络原生媒体通话与无-gjs-屏幕采集验证)。
+共 **447 条**，已勾选 **432 条**，剩余 **15 条**（均为依赖上游 NSH 稳定版发布、企业许可/缺失服务端接口、正式代码签名或 Windows/macOS/物理硬件实机的外部阻塞项）。已完成全部 14 项可交付的通话、视频会议、无 GJS 屏幕共享、企业网络 TLS/mTLS/代理、跨平台 `tel:`/`callto:` 与 `E2E-20/22/23` 功能并通过多轮代码审查与隔离验证；已按上游 [NSH #8110](https://github.com/longbridge/nsh/issues/8110#issuecomment-8085849936) 建议落地 `process.logFile` 运行时滚动日志脱敏采集（完成 `LOG-05`），并按 [NSH #8111](https://github.com/longbridge/nsh/issues/8111#issuecomment-8085850374) 维护者建议整理 [`nshm` 能力映射与演进计划](docs/nshm-plan.md)。见[企业网络、原生媒体通话与无 GJS 屏幕采集验证](#企业网络原生媒体通话与无-gjs-屏幕采集验证)。
 
 | 范围                             | 未勾选 | 后续重点                                                                                                                                      |
 | -------------------------------- | -----: | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | 账号、日常聊天、文件、偏好与通知 |      1 | Windows 通知操作（等待 NSH 稳定版 [#7798](https://github.com/longbridge/nsh/pull/7798)/[#7834](https://github.com/longbridge/nsh/pull/7834)） |
-| 窗口、链接、启动、存储与诊断     |      1 | 全局未捕获异常回调（已提上游 [NSH #8110](https://github.com/longbridge/nsh/issues/8110)）                                                     |
+| 窗口、链接、启动、存储与诊断     |      0 | 已全部完成（`LOG-05` 已按 [#8110](https://github.com/longbridge/nsh/issues/8110) 建议接入 `process.logFile` 运行时错误采集）                  |
 | 应用、管理与客服                 |      2 | 客服排班例外日期（9.1 缺接口）、许可站点的访客隐私验收                                                                                        |
 | 会议、电话、屏幕共享与日历       |      0 | 已全部完成并纳入自动化与隔离环境验收                                                                                                          |
 | 更新、构建与分发                 |      6 | Windows/macOS 实机安装、Snap/Flatpak 安装与正式签名公证                                                                                       |
@@ -34,8 +34,8 @@
 **后续顺序**
 
 1. 跟进 [NSH 稳定版升级](#nsh-稳定版升级)，升级包含 `#7798`/`#7834`/`#7808`/`#8005`/`#8041` 的首个稳定版并复测 Wayland 托盘恢复、中文输入内存占用及原生通知。
-2. 跟进上游 [#8110](https://github.com/longbridge/nsh/issues/8110)（`LOG-05`）和 [#8111](https://github.com/longbridge/nsh/issues/8111)（原生每源 TLS/mTLS/代理）。
-3. 在 Windows、macOS、Touch Bar、物理多屏/休眠及具备企业许可的站点上补齐剩余 16 项实机与正式签名验收。
+2. 升级 NSH 稳定版后，按 [`nshm` 能力映射与演进计划](docs/nshm-plan.md) 开展 `ext/` 进程内 `nshm` PoC（响应 [#8111](https://github.com/longbridge/nsh/issues/8111) 与 [#8110](https://github.com/longbridge/nsh/issues/8110) 方案 2）。
+3. 在 Windows、macOS、Touch Bar、物理多屏/休眠及具备企业许可的站点上补齐剩余 15 项实机与正式签名验收。
 
 ### NSH 稳定版升级
 
@@ -436,7 +436,7 @@
 
 ### 企业网络
 
-**设备与连接测试**通过独立纯 Rust 原生伴随进程 [`rc-native`](native/rc-native) 与 [certificates.ts](src/certificates.ts) 提供逐站点 HTTPS/WSS 证书检查、证书固定与撤销、客户端证书（mTLS PEM/PKCS#12）及按工作区隔离的 HTTP/HTTPS 代理认证，同时仍已向上游提交 [NSH #8111](https://github.com/longbridge/nsh/issues/8111) 跟进运行时原生每源 TLS/代理接口。
+**设备与连接测试**通过独立纯 Rust 原生伴随进程 [`rc-native`](native/rc-native) 与 [certificates.ts](src/certificates.ts) 提供逐站点 HTTPS/WSS 证书检查、证书固定与撤销、客户端证书（mTLS PEM/PKCS#12）及按工作区隔离的 HTTP/HTTPS 代理认证。上游 [NSH #8111](https://github.com/longbridge/nsh/issues/8111#issuecomment-8085850374) 已明确核心 `fetch`/`websocket` 不纳入逐站 TLS/mTLS/代理选项并推荐使用 Rust `nshm`，后续演进路线见 [`docs/nshm-plan.md`](docs/nshm-plan.md)。
 
 - [x] `LINK-07` 使用系统根证书和按站点限定的信任配置，支持证书更换、过期与撤销后的重新验证。
 - [x] `LINK-08` 展示证书主体、指纹和有效期，可按主机筛选并确认移除信任。
@@ -610,7 +610,7 @@
 - [x] `LOG-02` 自动合并连续重复日志并保留重复次数（`×N`），限制条目上限防止内存膨胀。
 - [x] `LOG-03` 脱敏日志按批次写入应用私有存储，最多保留 7 天、300 条或 96 KiB，清空操作同时清理历史。
 - [x] `LOG-04` 日志写入、展示、复制与导出前自动脱敏 `X-Auth-Token`、`Authorization`、`Cookie`、`rc_token`、`password`、`private_key`、查询令牌与 URL 凭据。
-- [ ] `LOG-05` 全局未捕获异常与可选错误上报通道。已接入渲染异常、可用时的全局错误和 Promise 拒绝事件、手动确认发送匿名错误计数。NSH 0.11 桌面运行器不公开全局事件，已向上游提交 [NSH #8110](https://github.com/longbridge/nsh/issues/8110) 跟进原生异常回调。
+- [x] `LOG-05` 全局未捕获异常与可选错误上报通道。已接入 `<ErrorBoundary>` 渲染异常、可用时的全局错误和 Promise 拒绝事件、手动确认发送匿名错误计数；并按 [NSH #8110](https://github.com/longbridge/nsh/issues/8110#issuecomment-8085849936) 维护者建议接入桌面打包应用滚动日志 `process.logFile`（含 `app.1.log` 轮转），自动解析脱敏 `ERROR js: uncaught exception` / `unhandled rejection` 与 `ERROR panic:` 条目并计入诊断与匿名计数，在诊断中心提供「定位运行日志」入口。后续迁入 `ext/` `nshm` 时可叠加 `log::set_logger` 实时拦截（见 [`docs/nshm-plan.md`](docs/nshm-plan.md)）。
 - [x] `VIEW-01` & `VIEW-03` & `VIEW-06` & `VIEW-07` 诊断中心日志页支持按级别、分类和关键字筛选，支持一键复制或通过系统保存窗口导出脱敏 `.log` 文件，并展示保存路径。
 
 ## 更新与分发
@@ -709,7 +709,7 @@
 - **Rust 伴随进程（`cargo test` 5/5 通过，零编译警告）**：验证真实双 `str0m` DTLS/SRTP/ICE WebRTC 对端经本机 UDP 互通（SDP 协商、Opus 音频、DTMF、屏幕帧传输与 ICE 重建）、LiveKit protobuf 编解码、按站点作用域 TLS 固定/过期/撤销/mTLS/代理认证（含中间 CA 撤销与 `407 PROXY_AUTH_REQUIRED`）以及合成帧 JPEG 缩放编码。
 - **零 GJS 隔离 Xwayland 实测**：在独立 `kwin_wayland --virtual --xwayland` 与 `PATH=/nonexistent-no-gjs` 环境下启动发行包内 `nsh/assets/rc-native --daemon`，创建真实 X11 测试窗口，纯 Rust `x11rb` 成功列举显示器与窗口、采出有效 JPEG（2,379 字节，`ffd8ffe0`，保留窗口名），销毁窗口后立即返回 `source-gone`。
 - **NSH 自动化测试与构建**：全量 333 项测试全部通过（覆盖 `LINK-07..09`、`WA-029`/`VIDEO-01`、`WR-017`/`VIDEO-02..09`、`L481`、`SHARE-05`、`WA-030`、`TEL-01`、`E2E-20/22/23`、直呼接受不误取消、跨工作区来电防打断及 macOS XML plist / Windows 注册表解析），`pnpm run check` 与 `pnpm package:linux` 通过，产物内包含可执行 `nsh/assets/rc-native`（ELF x86_64）。
-- **上游 Issue 跟踪**：已向 `longbridge/nsh` 提交 [#8110](https://github.com/longbridge/nsh/issues/8110)（`LOG-05` 全局未捕获异常）和 [#8111](https://github.com/longbridge/nsh/issues/8111)（每源 TLS/mTLS/代理）。
+- **上游 Issue 跟踪与 `nshm` 演进**：已跟进 `longbridge/nsh` [#8110](https://github.com/longbridge/nsh/issues/8110#issuecomment-8085849936)（落地 `process.logFile` 运行时滚动日志脱敏采集，完成 `LOG-05`）和 [#8111](https://github.com/longbridge/nsh/issues/8111#issuecomment-8085850374)（核心不做每源 TLS/mTLS/代理，推荐 Rust `nshm`），完整能力映射与分阶段迁移计划见 [`docs/nshm-plan.md`](docs/nshm-plan.md)。
 
 ### Linux Wayland 托盘恢复分析与上游缺陷
 
