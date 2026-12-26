@@ -36,6 +36,7 @@ const light = {
   mentionAllText: "#92400e",
   roleBg: "#e4e7ea",
 };
+
 const dark: typeof light = {
   paper: "#191e28",
   title: "#10141c",
@@ -67,6 +68,7 @@ const dark: typeof light = {
   mentionAllText: "#f6c967",
   roleBg: "#2e3545",
 };
+
 export const palette = () => (colorScheme() === "dark" ? dark : light);
 
 // Use the direct-message sidebar palette on every surface, in both themes.
@@ -91,18 +93,23 @@ export function useAppearance() {
   }
   const ready = readPreference("appearance")
     .then((value) => {
-      if (!selected && (value === "light" || value === "dark" || value === "system")) apply(value);
+      if (!selected && (value === "light" || value === "dark" || value === "system")) {
+        apply(value);
+      }
     })
     .catch(() => {});
   return {
     preference,
     ready,
     select(mode: Appearance) {
-      if (managed("appearance")) return;
+      if (managed("appearance")) {
+        return;
+      }
       selected = true;
       apply(mode);
       savePreference("appearance", mode);
     },
   };
 }
+
 export type Theme = ReturnType<typeof useAppearance>;

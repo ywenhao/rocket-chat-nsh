@@ -90,7 +90,9 @@ export function DownloadsDialog(p: { account: string; close: () => void }) {
     "interrupted",
   ];
   const formatDownloadError = (raw?: string) => {
-    if (!raw) return "";
+    if (!raw) {
+      return "";
+    }
     return raw.startsWith("error.") ? noticeText({ key: raw as ErrorKey }) : raw;
   };
   const statusLabel = (st: DownloadStatus | "all") =>
@@ -107,10 +109,14 @@ export function DownloadsDialog(p: { account: string; close: () => void }) {
               : t("downloads.statusInterrupted");
 
   function runPath(path: string | undefined, reveal: boolean) {
-    if (!path) return;
+    if (!path) {
+      return;
+    }
     error.set(null);
     void (reveal ? revealPath(path) : openPath(path)).catch((e: unknown) => {
-      if (alive) error.set(reason(e));
+      if (alive) {
+        error.set(reason(e));
+      }
     });
   }
 
@@ -123,7 +129,9 @@ export function DownloadsDialog(p: { account: string; close: () => void }) {
       animation="none"
       accessibilityLabel={t("downloads.title")}
       onOpenChange={({ open }) => {
-        if (!open) p.close();
+        if (!open) {
+          p.close();
+        }
       }}
       backdropStyle={backdrop}
       style={{
@@ -146,7 +154,9 @@ export function DownloadsDialog(p: { account: string; close: () => void }) {
         }}
       >
         <Icon name="download" color={c().ink} />
-        <Text style={{ flex: 1, fontSize: 16, fontWeight: 700, color: c().ink }}>{t("downloads.title")}</Text>
+        <Text style={{ flex: 1, fontSize: 16, fontWeight: 700, color: c().ink }}>
+          {t("downloads.title")}
+        </Text>
         <If
           when={confirmClear()}
           else={
@@ -173,7 +183,9 @@ export function DownloadsDialog(p: { account: string; close: () => void }) {
         </If>
         <Tool id="downloads-close" icon="close" label={t("message.cancel")} action={p.close} />
       </View>
-      <View style={{ padding: 12, gap: 8, borderBottomWidth: 1, borderBottomColor: c().border }}>
+      <View
+        style={{ padding: 12, gap: 8, borderBottomWidth: 1, borderBottomColor: c().border }}
+      >
         <Input
           testID="downloads-search"
           accessibilityLabel={t("downloads.search")}
@@ -226,18 +238,34 @@ export function DownloadsDialog(p: { account: string; close: () => void }) {
               }}
             >
               <View style={row}>
-                <Text style={{ flex: 1, fontSize: 13, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
+                <Text
+                  style={{
+                    flex: 1,
+                    fontSize: 13,
+                    fontWeight: 600,
+                    color: c().ink,
+                    numberOfLines: 1,
+                  }}
+                >
                   {item().name}
                 </Text>
                 <If when={item().status === "downloading"}>
                   <Spinner size={13} color={c().accent} trackColor={c().border} />
                 </If>
-                <Text style={{ fontSize: 12, color: item().status === "failed" ? c().accent : c().muted }}>
+                <Text
+                  style={{
+                    fontSize: 12,
+                    color: item().status === "failed" ? c().accent : c().muted,
+                  }}
+                >
                   {statusLabel(item().status)}
                   {item().status === "downloading"
                     ? " · " +
                       (item().size
-                        ? Math.min(100, Math.floor(((item().received ?? 0) * 100) / item().size!)) + "%"
+                        ? Math.min(
+                            100,
+                            Math.floor(((item().received ?? 0) * 100) / item().size!),
+                          ) + "%"
                         : formatBytes(item().received) || "…")
                     : ""}
                 </Text>
@@ -248,11 +276,16 @@ export function DownloadsDialog(p: { account: string; close: () => void }) {
                   .join(" · ")}
               </Text>
               <If when={item().error}>
-                <Text style={{ fontSize: 12, color: c().accent }}>{formatDownloadError(item().error)}</Text>
+                <Text style={{ fontSize: 12, color: c().accent }}>
+                  {formatDownloadError(item().error)}
+                </Text>
               </If>
               <View style={{ ...row, flexWrap: "wrap" }}>
                 <If when={item().status === "downloading"}>
-                  <Action label={t("message.cancel")} action={() => cancelDownload(item().id)} />
+                  <Action
+                    label={t("message.cancel")}
+                    action={() => cancelDownload(item().id)}
+                  />
                 </If>
                 <If when={item().status === "completed" && item().path}>
                   <Action label={t("file.open")} action={() => runPath(item().path, false)} />
@@ -290,21 +323,27 @@ export function DiagnosticsDialog(p: {
   const category = signal<LogCategory | "all">("all");
   const endpoint = reportEndpoint();
   const report = signal<ReturnType<typeof errorSummary> | null>(null);
-  const sendingReport = signal(false),
-    reportResult = signal<"ok" | "failed" | null>(null);
+  const sendingReport = signal(false);
+  const reportResult = signal<"ok" | "failed" | null>(null);
   let reporting: AbortController | undefined;
   cleanup(() => reporting?.abort());
   async function confirmReport() {
     const snapshot = report();
-    if (!endpoint || !snapshot || sendingReport()) return;
+    if (!endpoint || !snapshot || sendingReport()) {
+      return;
+    }
     const controller = new AbortController();
     reporting = controller;
     sendingReport.set(true);
     try {
       await sendErrorSummary(snapshot, controller.signal);
-      if (!controller.signal.aborted) reportResult.set("ok");
+      if (!controller.signal.aborted) {
+        reportResult.set("ok");
+      }
     } catch {
-      if (!controller.signal.aborted) reportResult.set("failed");
+      if (!controller.signal.aborted) {
+        reportResult.set("failed");
+      }
     } finally {
       if (!controller.signal.aborted) {
         report.set(null);
@@ -332,7 +371,9 @@ export function DiagnosticsDialog(p: {
   let exportAbort: AbortController | undefined;
   let updateAbort: AbortController | undefined;
   useMountDismiss(() => {
-    if (phase() !== "installing") p.close();
+    if (phase() !== "installing") {
+      p.close();
+    }
   }, 25);
   cleanup(() => {
     alive = false;
@@ -341,9 +382,13 @@ export function DiagnosticsDialog(p: {
     updateAbort?.abort();
   });
   void loadUpdateChannel().then((saved) => {
-    if (alive && !channelSelected && updates.kind === "direct") channel.set(saved);
+    if (alive && !channelSelected && updates.kind === "direct") {
+      channel.set(saved);
+    }
   });
-  for (const w of p.workspaces) void w.loadServerMeta();
+  for (const w of p.workspaces) {
+    void w.loadServerMeta();
+  }
   const checking = signal(false);
   const update = signal<UpdateResult | null>(null);
   const updateError = signal("");
@@ -360,23 +405,31 @@ export function DiagnosticsDialog(p: {
 
   function openSafeUrl(url: string) {
     const safe = webLink(url);
-    if (safe) void openUrl(safe).catch(() => {});
+    if (safe) {
+      void openUrl(safe).catch(() => {});
+    }
   }
 
   async function copyLogs() {
     const text = formatLogsText(filtered());
-    if (!text) return;
+    if (!text) {
+      return;
+    }
     if ((await Clipboard.writeText(text)) !== "failed" && alive) {
       copied.set(true);
       clearTimeout(copyTimer);
       copyTimer = setTimeout(() => {
-        if (alive) copied.set(false);
+        if (alive) {
+          copied.set(false);
+        }
       }, 1500);
     }
   }
 
   async function exportLogs() {
-    if (exporting()) return;
+    if (exporting()) {
+      return;
+    }
     exportAbort?.abort();
     const controller = new AbortController();
     exportAbort = controller;
@@ -392,16 +445,24 @@ export function DiagnosticsDialog(p: {
         async () => bytes,
         controller.signal,
       );
-      if (saved && alive && !controller.signal.aborted) exportedPath.set(saved.path);
+      if (saved && alive && !controller.signal.aborted) {
+        exportedPath.set(saved.path);
+      }
     } catch (e) {
-      if (alive && !controller.signal.aborted) notice.set(reason(e));
+      if (alive && !controller.signal.aborted) {
+        notice.set(reason(e));
+      }
     } finally {
-      if (alive && exportAbort === controller) exporting.set(false);
+      if (alive && exportAbort === controller) {
+        exporting.set(false);
+      }
     }
   }
 
   async function checkUpdates() {
-    if (busyUpdate()) return;
+    if (busyUpdate()) {
+      return;
+    }
     channelSelected = true;
     checking.set(true);
     update.set(null);
@@ -409,9 +470,11 @@ export function DiagnosticsDialog(p: {
     updateError.set("");
     try {
       const res = await checkAppUpdate(config.version, channel());
-      if (alive) update.set(res);
+      if (alive) {
+        update.set(res);
+      }
     } catch (e) {
-      if (alive)
+      if (alive) {
         updateError.set(
           updates.kind === "enterprise"
             ? t("update.managedError")
@@ -419,13 +482,18 @@ export function DiagnosticsDialog(p: {
               ? e.message
               : String(e),
         );
+      }
     } finally {
-      if (alive) checking.set(false);
+      if (alive) {
+        checking.set(false);
+      }
     }
   }
 
   function selectUpdateChannel(next: UpdateChannel) {
-    if (channelsLocked || busyUpdate() || next === channel()) return;
+    if (channelsLocked || busyUpdate() || next === channel()) {
+      return;
+    }
     channelSelected = true;
     channel.set(next);
     update.set(null);
@@ -435,8 +503,14 @@ export function DiagnosticsDialog(p: {
   }
 
   async function downloadAvailableUpdate() {
-    if (busyUpdate() || phase() !== "idle" || update()?.status !== "available" || !update()?.canInstall)
+    if (
+      busyUpdate() ||
+      phase() !== "idle" ||
+      update()?.status !== "available" ||
+      !update()?.canInstall
+    ) {
       return;
+    }
     const controller = new AbortController();
     updateAbort = controller;
     phase.set("downloading");
@@ -445,24 +519,34 @@ export function DiagnosticsDialog(p: {
     try {
       await downloadUpdate(
         (value) => {
-          if (alive && !controller.signal.aborted) progress.set(value);
+          if (alive && !controller.signal.aborted) {
+            progress.set(value);
+          }
         },
         { signal: controller.signal },
       );
-      if (alive && !controller.signal.aborted) phase.set("ready");
+      if (alive && !controller.signal.aborted) {
+        phase.set("ready");
+      }
     } catch (error) {
       if (alive && !controller.signal.aborted) {
         logEvent("warn", "app", `Update download failed: ${String(error)}`);
         updateError.set(t("update.downloadFailed"));
       }
     } finally {
-      if (updateAbort === controller) updateAbort = undefined;
-      if (alive && phase() === "downloading") phase.set("idle");
+      if (updateAbort === controller) {
+        updateAbort = undefined;
+      }
+      if (alive && phase() === "downloading") {
+        phase.set("idle");
+      }
     }
   }
 
   async function restartWithUpdate() {
-    if (phase() !== "ready") return;
+    if (phase() !== "ready") {
+      return;
+    }
     phase.set("installing");
     updateError.set("");
     try {
@@ -478,7 +562,15 @@ export function DiagnosticsDialog(p: {
   }
 
   const levels: (LogLevel | "all")[] = ["all", "info", "warn", "error"];
-  const categories: (LogCategory | "all")[] = ["all", "app", "network", "ddp", "files", "e2e", "deeplink"];
+  const categories: (LogCategory | "all")[] = [
+    "all",
+    "app",
+    "network",
+    "ddp",
+    "files",
+    "e2e",
+    "deeplink",
+  ];
   const dlg = dialogMotion();
   const backdrop = dialogBackdrop("#0b122090");
 
@@ -490,7 +582,9 @@ export function DiagnosticsDialog(p: {
       closeOnEscape={phase() !== "installing"}
       closeOnBackdropPress={phase() !== "installing"}
       onOpenChange={({ open }) => {
-        if (!open) p.close();
+        if (!open) {
+          p.close();
+        }
       }}
       backdropStyle={backdrop}
       style={{
@@ -514,7 +608,14 @@ export function DiagnosticsDialog(p: {
       >
         <Icon name="info" color={c().ink} />
         <Text
-          style={{ flex: 1, minWidth: 0, fontSize: 16, fontWeight: 700, color: c().ink, numberOfLines: 1 }}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            fontSize: 16,
+            fontWeight: 700,
+            color: c().ink,
+            numberOfLines: 1,
+          }}
         >
           {t("diagnostics.title")}
         </Text>
@@ -558,7 +659,9 @@ export function DiagnosticsDialog(p: {
       </View>
 
       <If when={tab() === "logs"}>
-        <View style={{ padding: 12, gap: 8, borderBottomWidth: 1, borderBottomColor: c().border }}>
+        <View
+          style={{ padding: 12, gap: 8, borderBottomWidth: 1, borderBottomColor: c().border }}
+        >
           <If when={endpoint}>
             <View style={row}>
               <If
@@ -577,7 +680,9 @@ export function DiagnosticsDialog(p: {
                 {(snapshot) => (
                   <>
                     <Text style={{ color: c().ink, fontSize: 12 }}>
-                      {t("extra.reportConfirm", { url: endpoint ?? "" }) + "\n" + JSON.stringify(snapshot())}
+                      {t("extra.reportConfirm", { url: endpoint ?? "" }) +
+                        "\n" +
+                        JSON.stringify(snapshot())}
                     </Text>
                     <Action
                       id="diag-report-confirm"
@@ -663,7 +768,11 @@ export function DiagnosticsDialog(p: {
             </Each>
             <Each of={categories}>
               {(cat) => (
-                <Action primary={category() === cat()} label={cat()} action={() => category.set(cat())} />
+                <Action
+                  primary={category() === cat()}
+                  label={cat()}
+                  action={() => category.set(cat())}
+                />
               )}
             </Each>
           </View>
@@ -697,8 +806,14 @@ export function DiagnosticsDialog(p: {
                   gap: 2,
                 }}
               >
-                <Text style={{ fontSize: 11, color: entry().level === "error" ? c().accent : c().muted }}>
-                  {formatLocalTime(entry().time, true)} · {entry().level.toUpperCase()} · {entry().category}
+                <Text
+                  style={{
+                    fontSize: 11,
+                    color: entry().level === "error" ? c().accent : c().muted,
+                  }}
+                >
+                  {formatLocalTime(entry().time, true)} · {entry().level.toUpperCase()} ·{" "}
+                  {entry().category}
                   {entry().workspace ? ` · ${entry().workspace}` : ""}
                   {entry().count > 1 ? ` (×${entry().count})` : ""}
                 </Text>
@@ -712,7 +827,9 @@ export function DiagnosticsDialog(p: {
       <If when={tab() === "server"}>
         <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 12 }}>
           <If when={!p.workspaces.length}>
-            <Text style={{ fontSize: 13, color: c().muted }}>{t("diagnostics.noWorkspaces")}</Text>
+            <Text style={{ fontSize: 13, color: c().muted }}>
+              {t("diagnostics.noWorkspaces")}
+            </Text>
           </If>
           <Each of={p.workspaces} key={(w) => w.key}>
             {(w) => {
@@ -747,13 +864,15 @@ export function DiagnosticsDialog(p: {
                     })}
                   </Text>
                   <Text style={{ fontSize: 12, color: c().muted }}>
-                    {t("diagnostics.connectionState", { state: t(`status.${w().status()}`) })} · E2EE:{" "}
-                    {w().e2e.state()}
+                    {t("diagnostics.connectionState", { state: t(`status.${w().status()}`) })} ·
+                    E2EE: {w().e2e.state()}
                   </Text>
                   <Text style={{ color: c().muted, fontSize: 12 }}>
                     {!cycle()
                       ? t("supportCycle.unavailable")
-                      : (cycle()?.cached ? t("supportCycle.cached") : t("supportCycle.verified")) +
+                      : (cycle()?.cached
+                          ? t("supportCycle.cached")
+                          : t("supportCycle.verified")) +
                         (cycle()?.expires ? " · " + localStamp(cycle()!.expires!) : "")}
                   </Text>
                   <Action
@@ -764,7 +883,9 @@ export function DiagnosticsDialog(p: {
                   />
                   <If
                     when={
-                      w().cachedOffline() || w().status() === "expired" ? null : w().supportPolicy.cloudSite()
+                      w().cachedOffline() || w().status() === "expired"
+                        ? null
+                        : w().supportPolicy.cloudSite()
                     }
                   >
                     {(site) => (
@@ -793,7 +914,9 @@ export function DiagnosticsDialog(p: {
                             action={() => {
                               const chosen = confirmSite();
                               confirmSite.set(null);
-                              if (chosen) void w().supportPolicy.checkOfficial(chosen);
+                              if (chosen) {
+                                void w().supportPolicy.checkOfficial(chosen);
+                              }
                             }}
                           />
                           <Action
@@ -803,7 +926,9 @@ export function DiagnosticsDialog(p: {
                           />
                         </If>
                         <If when={w().supportPolicy.cloudFailed()}>
-                          <Text style={{ fontSize: 12, color: c().accent }}>{t("supportCycle.failed")}</Text>
+                          <Text style={{ fontSize: 12, color: c().accent }}>
+                            {t("supportCycle.failed")}
+                          </Text>
                         </If>
                       </View>
                     )}
@@ -811,12 +936,18 @@ export function DiagnosticsDialog(p: {
                   <If when={w().disconnectCause()}>
                     <Text style={{ color: c().accent, fontSize: 12 }}>
                       {t(
-                        w().disconnectCause() === "server" ? "error.serverRejected" : "error.reconnectFailed",
+                        w().disconnectCause() === "server"
+                          ? "error.serverRejected"
+                          : "error.reconnectFailed",
                       )}
                     </Text>
                   </If>
                   <View style={{ ...row, flexWrap: "wrap" }}>
-                    <Action id="diag-retry" label={t("login.retryRestore")} action={() => w().reconnect()} />
+                    <Action
+                      id="diag-retry"
+                      label={t("login.retryRestore")}
+                      action={() => w().reconnect()}
+                    />
                     <Action
                       id="diag-copy-state"
                       label={t("extra.copyDiag")}
@@ -877,15 +1008,23 @@ export function DiagnosticsDialog(p: {
                 primary
                 label={t("update.visitStore")}
                 action={() => {
-                  if (updates.kind === "store") openSafeUrl(updates.url);
+                  if (updates.kind === "store") {
+                    openSafeUrl(updates.url);
+                  }
                 }}
               />
             </If>
             <If when={updates.kind === "enterprise" || updates.kind === "direct"}>
               <View style={row}>
-                <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>{t("update.channel")}</Text>
+                <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>
+                  {t("update.channel")}
+                </Text>
                 <Text style={{ fontSize: 11, color: c().muted }}>
-                  {t(updates.kind === "enterprise" ? "update.enterprise" : preferenceSource("updateChannel"))}
+                  {t(
+                    updates.kind === "enterprise"
+                      ? "update.enterprise"
+                      : preferenceSource("updateChannel"),
+                  )}
                 </Text>
               </View>
               <View style={{ ...row, flexWrap: "wrap" }}>
@@ -925,7 +1064,10 @@ export function DiagnosticsDialog(p: {
             <If when={update()}>
               {(u) => (
                 <View style={{ gap: 6, paddingTop: 4 }}>
-                  <Text testID="update-status" style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>
+                  <Text
+                    testID="update-status"
+                    style={{ fontSize: 13, fontWeight: 600, color: c().ink }}
+                  >
                     {u().status === "latest"
                       ? t("update.upToDate", { version: u().currentVersion })
                       : u().status === "skipped"
@@ -949,7 +1091,11 @@ export function DiagnosticsDialog(p: {
                         indeterminate={percent() === undefined}
                         indicatorClass={percent() === undefined ? "w-1/3" : undefined}
                         trackStyle={{ height: 6, backgroundColor: c().border, borderRadius: 3 }}
-                        indicatorStyle={{ height: 6, backgroundColor: c().accent, borderRadius: 3 }}
+                        indicatorStyle={{
+                          height: 6,
+                          backgroundColor: c().accent,
+                          borderRadius: 3,
+                        }}
                         accessibilityLabel={t("update.downloading")}
                       >
                         <Text style={{ fontSize: 12, color: c().muted }}>
@@ -960,7 +1106,9 @@ export function DiagnosticsDialog(p: {
                       </Progress>
                     </If>
                     <If when={phase() === "ready" || phase() === "installing"}>
-                      <Text style={{ fontSize: 12, color: c().muted }}>{t("update.ready")}</Text>
+                      <Text style={{ fontSize: 12, color: c().muted }}>
+                        {t("update.ready")}
+                      </Text>
                     </If>
                     <View style={{ ...row, flexWrap: "wrap" }}>
                       <If when={u().canInstall && phase() === "idle"}>
@@ -983,7 +1131,9 @@ export function DiagnosticsDialog(p: {
                           id="update-install"
                           primary
                           disabled={phase() === "installing"}
-                          label={t(phase() === "installing" ? "update.installing" : "update.install")}
+                          label={t(
+                            phase() === "installing" ? "update.installing" : "update.install",
+                          )}
                           action={() => void restartWithUpdate()}
                         />
                       </If>
@@ -1026,6 +1176,7 @@ interface DocumentRequest {
   sealed?: SealedFile;
   id: number;
 }
+
 const documentRequest = signal<DocumentRequest | null>(null);
 let nextDocument = 0;
 
@@ -1050,6 +1201,7 @@ export function openDocument(workspace: Workspace, file: AttachmentFile | Sealed
     viewer.focus();
   }
 }
+
 export function closeDocument() {
   documentRequest.set(null);
 }
@@ -1062,8 +1214,9 @@ export function DocumentWindow(p: { workspaces: Workspace[] }) {
       (!p.workspaces.includes(request.workspace) ||
         request.workspace.status() === "expired" ||
         !documentAccess(request))
-    )
+    ) {
       closeDocument();
+    }
   });
   cleanup(closeDocument);
   return (
@@ -1078,7 +1231,9 @@ export function DocumentWindow(p: { workspaces: Workspace[] }) {
       closeOnPress
       closeOnEscape
       onOpenChange={({ open }) => {
-        if (!open) closeDocument();
+        if (!open) {
+          closeDocument();
+        }
       }}
     >
       <Each of={documentRequest() ? [documentRequest()!] : []} key={(item) => String(item.id)}>
@@ -1104,35 +1259,47 @@ function DocumentContent(p: { request: DocumentRequest }) {
   const win = currentWindow();
   const active = () => !controller.signal.aborted && documentRequest()?.id === p.request.id;
   let pdfBytes: Uint8Array | undefined;
-  const page = signal<PdfPage | null>(null),
-    rendering = signal(false);
+  const page = signal<PdfPage | null>(null);
+  const rendering = signal(false);
   const room = p.request.room;
   const sealed = p.request.sealed;
   const allowed = () => documentAccess(p.request);
   const maximum = documentLimit() * 1024 * 1024;
   cleanup(() => {
     controller.abort();
-    if (sealed) pdfBytes?.fill(0);
+    if (sealed) {
+      pdfBytes?.fill(0);
+    }
     pdfBytes = undefined;
     page.set(null);
     content.set(null);
   });
   async function turn(number: number) {
-    if (!pdfBytes || rendering() || !active() || !allowed()) return;
+    if (!pdfBytes || rendering() || !active() || !allowed()) {
+      return;
+    }
     rendering.set(true);
     error.set(null);
     try {
       const next = await renderPdf(pdfBytes, number, controller.signal, page()?.pages);
-      if (active() && allowed()) page.set(next);
+      if (active() && allowed()) {
+        page.set(next);
+      }
     } catch (e) {
-      if (active()) error.set(reason(e));
+      if (active()) {
+        error.set(reason(e));
+      }
     } finally {
-      if (active()) rendering.set(false);
+      if (active()) {
+        rendering.set(false);
+      }
     }
   }
-  if (!allowed()) error.set({ key: "error.forbidden" });
-  else if ((file.size ?? 0) > maximum) error.set({ key: "error.previewLimit" });
-  else {
+  if (!allowed()) {
+    error.set({ key: "error.forbidden" });
+  } else if ((file.size ?? 0) > maximum) {
+    error.set({ key: "error.previewLimit" });
+  } else {
     fetching.set(true);
     void (
       sealed
@@ -1141,7 +1308,9 @@ function DocumentContent(p: { request: DocumentRequest }) {
     )
       .then((bytes) => {
         if (!active() || !allowed()) {
-          if (sealed) bytes.fill(0);
+          if (sealed) {
+            bytes.fill(0);
+          }
           return;
         }
         if (pdf) {
@@ -1151,20 +1320,30 @@ function DocumentContent(p: { request: DocumentRequest }) {
           // Keep the native text layout bounded independently of the download limit.
           const limit = 512 * 1024;
           clipped.set(bytes.length > limit);
-          content.set(new TextDecoder().decode(bytes.subarray(0, limit), { stream: clipped() }));
-          if (sealed) bytes.fill(0);
+          content.set(
+            new TextDecoder().decode(bytes.subarray(0, limit), { stream: clipped() }),
+          );
+          if (sealed) {
+            bytes.fill(0);
+          }
         }
       })
       .catch((e) => {
-        if (active()) error.set(reason(e));
+        if (active()) {
+          error.set(reason(e));
+        }
       })
       .finally(() => {
-        if (active()) fetching.set(false);
+        if (active()) {
+          fetching.set(false);
+        }
       });
   }
 
   async function saveFile() {
-    if (saving() || !active() || !allowed()) return;
+    if (saving() || !active() || !allowed()) {
+      return;
+    }
     saving.set(true);
     let plaintext: Uint8Array | undefined;
     try {
@@ -1172,8 +1351,16 @@ function DocumentContent(p: { request: DocumentRequest }) {
         title,
         (path) =>
           sealed
-            ? workspace.downloadSealed(room, sealed, controller.signal).then((bytes) => (plaintext = bytes))
-            : workspace.client.saveFile(file.url, path, controller.signal, undefined, file.size),
+            ? workspace
+                .downloadSealed(room, sealed, controller.signal)
+                .then((bytes) => (plaintext = bytes))
+            : workspace.client.saveFile(
+                file.url,
+                path,
+                controller.signal,
+                undefined,
+                file.size,
+              ),
         controller.signal,
       );
       if (active() && result) {
@@ -1181,15 +1368,23 @@ function DocumentContent(p: { request: DocumentRequest }) {
         error.set(null);
       }
     } catch (e) {
-      if (active()) error.set(reason(e));
+      if (active()) {
+        error.set(reason(e));
+      }
     } finally {
       plaintext?.fill(0);
-      if (active()) saving.set(false);
+      if (active()) {
+        saving.set(false);
+      }
     }
   }
 
   return (
-    <View testID="document-viewer" onWheel={dismissTip} style={{ flex: 1, backgroundColor: c().paper }}>
+    <View
+      testID="document-viewer"
+      onWheel={dismissTip}
+      style={{ flex: 1, backgroundColor: c().paper }}
+    >
       <View
         desktop={{ windowDrag: true }}
         style={{
@@ -1200,7 +1395,9 @@ function DocumentContent(p: { request: DocumentRequest }) {
           borderBottomColor: c().border,
         }}
       >
-        <Text style={{ flex: 1, fontSize: 15, fontWeight: 700, color: c().ink, numberOfLines: 1 }}>
+        <Text
+          style={{ flex: 1, fontSize: 15, fontWeight: 700, color: c().ink, numberOfLines: 1 }}
+        >
           {title + " · " + workspace.name}
         </Text>
         <View desktop={{ windowDrag: false }} style={row}>
@@ -1228,9 +1425,16 @@ function DocumentContent(p: { request: DocumentRequest }) {
             id="doc-maximize"
             icon={win.state()?.mode === "maximized" ? "restore" : "maximize"}
             label={t(win.state()?.mode === "maximized" ? "window.restore" : "window.maximize")}
-            action={() => win.setMode(win.state()?.mode === "maximized" ? "normal" : "maximized")}
+            action={() =>
+              win.setMode(win.state()?.mode === "maximized" ? "normal" : "maximized")
+            }
           />
-          <Tool id="doc-close" icon="windowClose" label={t("window.close")} action={closeDocument} />
+          <Tool
+            id="doc-close"
+            icon="windowClose"
+            label={t("window.close")}
+            action={closeDocument}
+          />
         </View>
       </View>
       <If when={page()}>
@@ -1272,7 +1476,9 @@ function DocumentContent(p: { request: DocumentRequest }) {
               <Each of={current().links}>
                 {(url) => (
                   <View role="link" onPress={() => void openUrl(url()).catch(() => {})}>
-                    <Text style={{ fontSize: 13, color: c().accent, numberOfLines: 1 }}>{url()}</Text>
+                    <Text style={{ fontSize: 13, color: c().accent, numberOfLines: 1 }}>
+                      {url()}
+                    </Text>
                   </View>
                 )}
               </Each>
@@ -1283,14 +1489,19 @@ function DocumentContent(p: { request: DocumentRequest }) {
           <Spinner color={c().accent} trackColor={c().border} />
         </If>
         <If when={clipped()}>
-          <Text style={{ fontSize: 13, color: c().muted, marginBottom: 8 }}>{t("doc.clipped")}</Text>
+          <Text style={{ fontSize: 13, color: c().muted, marginBottom: 8 }}>
+            {t("doc.clipped")}
+          </Text>
         </If>
         <If when={content() !== null}>
           <If
             when={!source() && markdown}
             else={
               <View selectable>
-                <Text testID="doc-raw" style={{ fontSize: 13, lineHeight: 20, color: c().text }}>
+                <Text
+                  testID="doc-raw"
+                  style={{ fontSize: 13, lineHeight: 20, color: c().text }}
+                >
                   {content() ?? ""}
                 </Text>
               </View>
@@ -1303,7 +1514,9 @@ function DocumentContent(p: { request: DocumentRequest }) {
               styles={{ root: { fontSize: 14, lineHeight: 22, color: c().text } }}
               onLinkPress={({ url }) => {
                 const safe = webLink(url);
-                if (safe) void openUrl(safe).catch(() => {});
+                if (safe) {
+                  void openUrl(safe).catch(() => {});
+                }
               }}
             />
           </If>
@@ -1320,12 +1533,25 @@ function DocumentContent(p: { request: DocumentRequest }) {
             backgroundColor: c().panel,
           }}
         >
-          <Text style={{ flex: 1, fontSize: 12, color: error() ? c().accent : c().text, numberOfLines: 1 }}>
+          <Text
+            style={{
+              flex: 1,
+              fontSize: 12,
+              color: error() ? c().accent : c().text,
+              numberOfLines: 1,
+            }}
+          >
             {error() ? noticeText(error()) : t("file.saved", { path: saved() })}
           </Text>
           <If when={saved()}>
-            <Action label={t("file.open")} action={() => void openPath(saved()).catch(() => {})} />
-            <Action label={t("file.reveal")} action={() => void revealPath(saved()).catch(() => {})} />
+            <Action
+              label={t("file.open")}
+              action={() => void openPath(saved()).catch(() => {})}
+            />
+            <Action
+              label={t("file.reveal")}
+              action={() => void revealPath(saved()).catch(() => {})}
+            />
           </If>
         </View>
       </If>
@@ -1347,7 +1573,9 @@ export function DeepLinkConfirmDialog(p: {
       animation="none"
       accessibilityLabel={t("deeplink.title")}
       onOpenChange={({ open }) => {
-        if (!open) p.cancel();
+        if (!open) {
+          p.cancel();
+        }
       }}
       backdropStyle={backdrop}
       style={{
@@ -1360,7 +1588,9 @@ export function DeepLinkConfirmDialog(p: {
         ...dlg.style,
       }}
     >
-      <Text style={{ fontSize: 16, fontWeight: 700, color: c().ink }}>{t("deeplink.title")}</Text>
+      <Text style={{ fontSize: 16, fontWeight: 700, color: c().ink }}>
+        {t("deeplink.title")}
+      </Text>
       <Text style={{ fontSize: 13, lineHeight: 20, color: c().text }}>
         {t("deeplink.prompt", { host: p.target.base })}
       </Text>

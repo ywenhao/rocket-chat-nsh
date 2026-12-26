@@ -19,22 +19,24 @@ export function EnterpriseLogin(p: {
   connected: (w: Workspace) => void;
   setup: (s: AccountSetupRequired) => void;
 }) {
-  const base = p.base,
-    service = p.service;
+  const base = p.base;
+  const service = p.service;
   const client = new Client(base);
-  const error = signal<Notice | null>(null),
-    busy = signal(false),
-    email = signal(""),
-    code = signal("");
-  const challenge = signal<"email" | "totp" | null>(null),
-    identity = signal<Identity | null>(null);
+  const error = signal<Notice | null>(null);
+  const busy = signal(false);
+  const email = signal("");
+  const code = signal("");
+  const challenge = signal<"email" | "totp" | null>(null);
+  const identity = signal<Identity | null>(null);
   const credential = signal<ExternalLogin | null>(null);
   let samlRequest: string | undefined;
-  let alive = true,
-    handedOff = false,
-    redeeming = false;
+  let alive = true;
+  let handedOff = false;
+  let redeeming = false;
   const timer = setTimeout(() => {
-    if (alive) p.close();
+    if (alive) {
+      p.close();
+    }
   }, 5 * 60_000);
   useMountDismiss(p.close, 31);
   cleanup(() => {
@@ -50,7 +52,9 @@ export function EnterpriseLogin(p: {
   });
   async function verify() {
     const login = credential();
-    if (!login || busy() || identity() || (challenge() && !code().trim())) return;
+    if (!login || busy() || identity() || (challenge() && !code().trim())) {
+      return;
+    }
     busy.set(true);
     error.set(null);
     try {
@@ -63,22 +67,32 @@ export function EnterpriseLogin(p: {
       challenge.set(null);
       identity.set(me);
     } catch (e) {
-      if (!alive) return;
+      if (!alive) {
+        return;
+      }
       if (e instanceof RequestError && (e.challenge === "totp" || e.challenge === "email")) {
-        if (challenge()) error.set(reason(e));
+        if (challenge()) {
+          error.set(reason(e));
+        }
         challenge.set(e.challenge);
       } else {
         error.set(reason(e));
-        if (login.kind !== "cas") credential.set(null);
+        if (login.kind !== "cas") {
+          credential.set(null);
+        }
       }
     } finally {
       code.set("");
-      if (alive) busy.set(false);
+      if (alive) {
+        busy.set(false);
+      }
     }
   }
   cleanup(
     listenForLogin((raw) => {
-      if (!alive || identity() || busy() || credential() || redeeming) return;
+      if (!alive || identity() || busy() || credential() || redeeming) {
+        return;
+      }
       const login = parseAuthReturn(raw, base, service?.name);
       if (!login || (login.kind === "saml" && samlRequest && login.token !== samlRequest)) {
         error.set({ key: "error.invalidLoginLink" });
@@ -87,7 +101,9 @@ export function EnterpriseLogin(p: {
       redeeming = true;
       void reserveLoginLink(base, login.token)
         .then((fresh) => {
-          if (!alive) return;
+          if (!alive) {
+            return;
+          }
           if (!fresh) {
             error.set({ key: "error.invalidLoginLink" });
             return;
@@ -96,7 +112,9 @@ export function EnterpriseLogin(p: {
           return verify();
         })
         .catch(() => {
-          if (alive) error.set({ key: "error.generic" });
+          if (alive) {
+            error.set({ key: "error.generic" });
+          }
         })
         .finally(() => {
           redeeming = false;
@@ -107,18 +125,29 @@ export function EnterpriseLogin(p: {
     try {
       const target = loginPage(base, service);
       samlRequest = target.saml;
-      if (target.cas) credential.set({ kind: "cas", token: target.cas });
-      if (!(await openWeb(target.url, true)).opened && alive) error.set({ key: "error.openLink" });
+      if (target.cas) {
+        credential.set({ kind: "cas", token: target.cas });
+      }
+      if (!(await openWeb(target.url, true)).opened && alive) {
+        error.set({ key: "error.openLink" });
+      }
     } catch {
-      if (alive) error.set({ key: "error.openLink" });
+      if (alive) {
+        error.set({ key: "error.openLink" });
+      }
     }
   }
+
   async function finish() {
     const me = identity();
-    if (!me || busy()) return;
+    if (!me || busy()) {
+      return;
+    }
     busy.set(true);
     try {
-      if (!me.profile.username || me.requirePasswordChange) throw new AccountSetupRequired(client, me);
+      if (!me.profile.username || me.requirePasswordChange) {
+        throw new AccountSetupRequired(client, me);
+      }
       const w = await Workspace.finishSetup(client);
       if (!alive) {
         w.close();
@@ -128,26 +157,41 @@ export function EnterpriseLogin(p: {
       handedOff = true;
       p.connected(w);
     } catch (e) {
-      if (!alive) return;
+      if (!alive) {
+        return;
+      }
       if (e instanceof AccountSetupRequired) {
         handedOff = true;
         p.setup(e);
         p.close();
-      } else error.set(reason(e));
+      } else {
+        error.set(reason(e));
+      }
     } finally {
-      if (alive) busy.set(false);
+      if (alive) {
+        busy.set(false);
+      }
     }
   }
+
   async function resend() {
-    if (busy() || !email().trim()) return;
+    if (busy() || !email().trim()) {
+      return;
+    }
     busy.set(true);
     try {
       await client.sendLoginEmailCode(email());
-      if (alive) error.set(null);
+      if (alive) {
+        error.set(null);
+      }
     } catch (e) {
-      if (alive) error.set(reason(e));
+      if (alive) {
+        error.set(reason(e));
+      }
     } finally {
-      if (alive) busy.set(false);
+      if (alive) {
+        busy.set(false);
+      }
     }
   }
   void start();
@@ -157,7 +201,9 @@ export function EnterpriseLogin(p: {
       testID="sso-dialog"
       accessibilityLabel={t("sso.title")}
       onOpenChange={({ open }) => {
-        if (!open) p.close();
+        if (!open) {
+          p.close();
+        }
       }}
       backdropStyle={{ backgroundColor: "#0b122080" }}
       style={{
@@ -169,7 +215,9 @@ export function EnterpriseLogin(p: {
       }}
     >
       <Scroll contentStyle={{ gap: 12, padding: 20 }}>
-        <Text style={{ ...body(), fontWeight: 600, fontSize: 17 }}>{service?.label || t("sso.title")}</Text>
+        <Text style={{ ...body(), fontWeight: 600, fontSize: 17 }}>
+          {service?.label || t("sso.title")}
+        </Text>
         <Text style={note()}>{base}</Text>
         <If when={!credential() && !identity() && !error()}>
           <Text style={body()}>{t("sso.wait")}</Text>
@@ -204,7 +252,13 @@ export function EnterpriseLogin(p: {
               <Text testID="sso-account" style={body()}>
                 {me().name + " · @" + (me().profile.username || me().id)}
               </Text>
-              <Action id="sso-continue" label={t("login.signIn")} disabled={busy()} primary action={finish} />
+              <Action
+                id="sso-continue"
+                label={t("login.signIn")}
+                disabled={busy()}
+                primary
+                action={finish}
+              />
             </View>
           )}
         </If>

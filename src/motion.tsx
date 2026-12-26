@@ -16,7 +16,9 @@ import {
 const easeSnappy: [number, number, number, number] = [0.2, 0, 0, 1];
 
 export function colorTransition(ms = 130): ViewStyle {
-  if (reduceMotion()) return {};
+  if (reduceMotion()) {
+    return {};
+  }
   return {
     transitionProperty: "background-color, border-color, color",
     transitionDuration: ms,
@@ -25,7 +27,9 @@ export function colorTransition(ms = 130): ViewStyle {
 }
 
 export function pressTransition(): ViewStyle {
-  if (reduceMotion()) return {};
+  if (reduceMotion()) {
+    return {};
+  }
   return {
     transitionProperty: "background-color, border-color, transform, opacity",
     transitionDuration: 120,
@@ -34,7 +38,9 @@ export function pressTransition(): ViewStyle {
 }
 
 export function transformTransition(ms = 170): ViewStyle {
-  if (reduceMotion()) return {};
+  if (reduceMotion()) {
+    return {};
+  }
   return {
     transitionProperty: "transform, opacity",
     transitionDuration: ms,
@@ -43,7 +49,9 @@ export function transformTransition(ms = 170): ViewStyle {
 }
 
 export function springTransform(): ViewStyle {
-  if (reduceMotion()) return {};
+  if (reduceMotion()) {
+    return {};
+  }
   return {
     transitionProperty: "transform",
     transitionTimingFunction: "spring(440, 34)",
@@ -163,7 +171,9 @@ export function playPop(motion: Motion) {
 }
 
 export function animateLayout(target?: ViewRef | null) {
-  if (reduceMotion()) return;
+  if (reduceMotion()) {
+    return;
+  }
   if (target) {
     target.animateLayout({ type: "bezier", bezier: easeSnappy, duration: 180 });
     return;
@@ -179,7 +189,9 @@ export function animateLayout(target?: ViewRef | null) {
 export function TypingDots(p: { color: string }) {
   const dots = [0, 1, 2].map(() => createAnimatedValue(0));
   effect(() => {
-    if (reduceMotion()) return;
+    if (reduceMotion()) {
+      return;
+    }
     const loop = Animated.stagger(
       140,
       dots.map((d) =>
@@ -206,7 +218,9 @@ export function TypingDots(p: { color: string }) {
     return () => loop.stop();
   });
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 3, height: 14, flexShrink: 0 }}>
+    <View
+      style={{ flexDirection: "row", alignItems: "center", gap: 3, height: 14, flexShrink: 0 }}
+    >
       {dots.map((d) => (
         <View
           style={{
@@ -214,8 +228,12 @@ export function TypingDots(p: { color: string }) {
             height: 4,
             borderRadius: 2,
             backgroundColor: p.color,
-            opacity: reduceMotion() ? 0.7 : d.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1] }),
-            translate: reduceMotion() ? 0 : [0, d.interpolate({ inputRange: [0, 1], outputRange: [0, -3] })],
+            opacity: reduceMotion()
+              ? 0.7
+              : d.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1] }),
+            translate: reduceMotion()
+              ? 0
+              : [0, d.interpolate({ inputRange: [0, 1], outputRange: [0, -3] })],
           }}
         />
       ))}

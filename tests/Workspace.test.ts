@@ -13,7 +13,11 @@ import {
   type Room,
 } from "../src/protocol";
 import { messageDocument } from "../src/richText";
-import { buildWorkspaceCache, parseWorkspaceCache, serializeWorkspaceCache } from "../src/cache";
+import {
+  buildWorkspaceCache,
+  parseWorkspaceCache,
+  serializeWorkspaceCache,
+} from "../src/cache";
 import { Workspace } from "../src/workspace";
 import { observeDrafts, saveWorkspaceDrafts, type DraftBundle } from "../src/drafts";
 import { decodeRing, Ringing } from "../src/desktopAlerts";
@@ -41,6 +45,7 @@ const room: Room = {
   favorite: false,
   unread: 0,
 };
+
 const root: Message = {
   id: "root",
   rid: room.id,
@@ -85,7 +90,9 @@ test("bounds names from reactions, evicts old signatures and drops late results 
       reactions: { ":smile:": { usernames: ["member-" + id], names: ["Member " + id] } },
     };
   };
-  for (let i = 0; i < 2100; i++) await w.loadReactionNames(message(String(i)));
+  for (let i = 0; i < 2100; i++) {
+    await w.loadReactionNames(message(String(i)));
+  }
   expect(w.displayNameOf("member-0")).toBe(undefined);
   expect(w.displayNameOf("member-2099")).toBe("Member 2099");
   await w.loadReactionNames(message("2099"));
@@ -118,7 +125,10 @@ test("live presence wins over a late snapshot and an omitted offline peer", asyn
     return [];
   };
   await w.refreshRooms(true);
-  expect(w.peerPresenceByUsername("bob")).toEqual({ status: "online", statusText: "Available" });
+  expect(w.peerPresenceByUsername("bob")).toEqual({
+    status: "online",
+    statusText: "Available",
+  });
   w.close();
 });
 
@@ -127,11 +137,14 @@ test("manual presence coalesces intermediate choices and skips them on sign-out"
   const sent: string[] = [];
   let finish!: () => void;
   w.client.setStatus = async (change) => {
-    if ("status" in change) sent.push(change.status);
-    if (sent.length === 1)
+    if ("status" in change) {
+      sent.push(change.status);
+    }
+    if (sent.length === 1) {
       await new Promise<void>((done) => {
         finish = done;
       });
+    }
   };
   const first = w.changeStatus({ status: "away" });
   const second = w.changeStatus({ status: "offline" });
@@ -180,7 +193,9 @@ test("subscription refresh reconciles timeline and thread reminders independentl
     saveTargets() {},
     close: (id) => dismissed.push(id),
   });
-  w.attachHooks({ onDismissNotifications: (ws, rid, ids, keep) => routes.clearRoom(ws.key, rid, ids, keep) });
+  w.attachHooks({
+    onDismissNotifications: (ws, rid, ids, keep) => routes.clearRoom(ws.key, rid, ids, keep),
+  });
   for (const id of ["main", "one", "two"]) {
     routes.remember({
       workspaceKey: w.key,
@@ -214,7 +229,11 @@ test("subscription refresh reconciles timeline and thread reminders independentl
 
 test("failed context and date jumps leave the initial history load intact", async () => {
   const w = workspace();
-  w.client.history = async () => ({ messages: [root], previous: "older", checkpoint: root.updated });
+  w.client.history = async () => ({
+    messages: [root],
+    previous: "older",
+    checkpoint: root.updated,
+  });
   w.client.getMessage = async () => null;
   w.client.historyAtDate = async () => [];
   await Promise.all([w.load(), w.loadMessageContext("missing"), w.jumpToDate("2025-12-01")]);
@@ -253,7 +272,13 @@ test("queued replies retain their quote without quoting the next message", async
 
 test("a queued retry respects room membership and current posting rights", async () => {
   const w = workspace();
-  const item = { id: "queued", rid: room.id, text: "retry", status: "failed" as const, createdAt: 500 };
+  const item = {
+    id: "queued",
+    rid: room.id,
+    text: "retry",
+    status: "failed" as const,
+    createdAt: 500,
+  };
   w.outbox.set([item]);
   let sends = 0;
   w.client.send = async () => {
@@ -314,9 +339,16 @@ test("bulk deletion respects the interval, exclusions and attachment-only update
   expect(w.items()[2].attachment).toBe("old.txt");
   w.quote(file);
   w.applyDeletion(decodeDeletion(room.id, range)!);
-  expect(w.items().map((message) => message.id)).toEqual(["root", "pinned", "discussion", "other"]);
+  expect(w.items().map((message) => message.id)).toEqual([
+    "root",
+    "pinned",
+    "discussion",
+    "other",
+  ]);
   expect(w.quoting()).toBe(null);
-  w.applyDeletion(decodeDeletion(room.id, { ids: ["pinned"], ts: { $lt: 0 }, showDeletedStatus: true })!);
+  w.applyDeletion(
+    decodeDeletion(room.id, { ids: ["pinned"], ts: { $lt: 0 }, showDeletedStatus: true })!,
+  );
   expect(w.items()[1]).toMatchObject({ systemType: "rm", text: "", username: "alice" });
   expect(w.items()[1].removedBy).toBe(undefined);
   expect(w.items()[1].editedBy).toBe(undefined);
@@ -371,7 +403,11 @@ test("removal notices survive cache restore and cannot be replaced by a late rea
     username: "bob",
     removedBy: { uid: "me", username: "alice", author: "Alice" },
   });
-  const cache = buildWorkspaceCache([room], null, { id: room.id, encrypted: false, messages: w.items() });
+  const cache = buildWorkspaceCache([room], null, {
+    id: room.id,
+    encrypted: false,
+    messages: w.items(),
+  });
   const serialized = serializeWorkspaceCache(cache);
   expect(serialized).not.toContain("old.txt");
   expect(serialized).not.toContain("Original");
@@ -465,7 +501,9 @@ test("retrying a partially uploaded batch sends the composer text only once", as
   const uploads: string[][] = [];
   w.client.upload = async (rid, file, caption) => {
     uploads.push([file.name, caption]);
-    if (uploads.length === 2) throw new RequestError(0, "error.network");
+    if (uploads.length === 2) {
+      throw new RequestError(0, "error.network");
+    }
     return { ...root, id: file.name, rid, text: caption };
   };
   w.stageFile(new File(["A"], "a.txt"));
@@ -537,7 +575,11 @@ test("locking an encrypted room clears decrypted quotes, threads and pending his
   const secret = { ...root, decrypted: true, text: "private" };
   w.e2e.hasRoomKey = () => w.roomKeyReady();
   w.roomKeyReady.set(true);
-  w.client.history = async () => ({ messages: [secret], previous: "", checkpoint: secret.updated });
+  w.client.history = async () => ({
+    messages: [secret],
+    previous: "",
+    checkpoint: secret.updated,
+  });
   w.items.set([secret]);
   w.quote(secret);
   w.activeThread.set(secret);
@@ -557,13 +599,22 @@ test("locking an encrypted room clears decrypted quotes, threads and pending his
 
 test("reconciliation applies the latest eligible unread notice and ignores stale, muted and deleted changes", () => {
   const w = workspace();
-  const a = { ...root, time: 150, uid: "other", id: "a" },
-    b = { ...a, id: "b", time: 160, mentions: [{ username: "alice", name: "Alice" }] };
+  const a = { ...root, time: 150, uid: "other", id: "a" };
+  const b = { ...a, id: "b", time: 160, mentions: [{ username: "alice", name: "Alice" }] };
   const settings = { ...room, unread: 4, lastSeen: 124, desktopNotifications: "mentions" };
-  const changes = [a, b, { ...b, id: "e", time: 170, edited: true }, { ...b, id: "deleted", time: 180 }];
+  const changes = [
+    a,
+    b,
+    { ...b, id: "e", time: 170, edited: true },
+    { ...b, id: "deleted", time: 180 },
+  ];
   expect(catchupNotification(settings, w.me, changes, 100, new Set(["deleted"]))?.id).toBe("b");
-  expect(catchupNotification({ ...settings, muted: true }, w.me, [b], 100, new Set())).toBe(undefined);
-  expect(catchupNotification({ ...settings, lastSeen: 160 }, w.me, [b], 100, new Set())).toBe(undefined);
+  expect(catchupNotification({ ...settings, muted: true }, w.me, [b], 100, new Set())).toBe(
+    undefined,
+  );
+  expect(catchupNotification({ ...settings, lastSeen: 160 }, w.me, [b], 100, new Set())).toBe(
+    undefined,
+  );
   expect(
     catchupNotification(
       { ...settings, encrypted: true, unreadThreads: ["thread"] },
@@ -575,6 +626,7 @@ test("reconciliation applies the latest eligible unread notice and ignores stale
   ).toMatchObject({ id: "a", encrypted: true, body: "", tmid: "thread" });
   w.close();
 });
+
 test("member name changes update the timeline, peer, threads and profile cache by user ID", async () => {
   const w = workspace({ ...room, peerId: "peer", section: "direct", username: "bob" });
   const item = { ...root, uid: "peer", username: "bob", author: "Old" };
@@ -600,6 +652,7 @@ test("member name changes update the timeline, peer, threads and profile cache b
   expect((await w.getUserProfile("bob")).name).toBe("New");
   w.close();
 });
+
 test("ownership cannot be relinquished until a new owner has been verified", async () => {
   const w = workspace({ ...room, roles: ["owner"] });
   const operations: string[] = [];
@@ -617,6 +670,7 @@ test("ownership cannot be relinquished until a new owner has been verified", asy
   expect(operations).toEqual(["bob-true"]);
   w.close();
 });
+
 test("removed membership purges pending messages and history even when a history response is late", async () => {
   const w = workspace();
   w.items.set([root]);
@@ -679,13 +733,19 @@ test("batch forwarding rechecks access and never exposes protected sources or re
 
 test("an incomplete role refresh keeps stale grants blocked and a current refresh restores the controls", async () => {
   const w = workspace({ ...room, roles: ["owner"] });
-  w.permissions.set({ mail: [], pdf: [], grants: new Map([["manage-user-status", ["owner"]]]) });
+  w.permissions.set({
+    mail: [],
+    pdf: [],
+    grants: new Map([["manage-user-status", ["owner"]]]),
+  });
   w.client.me = async () => w.me;
   w.client.rooms = async () => [{ ...room, roles: ["moderator"] }];
   let attempts = 0;
   w.client.workspacePermissions = async () => {
     attempts++;
-    if (attempts === 1) throw new RequestError(0, "error.network");
+    if (attempts === 1) {
+      throw new RequestError(0, "error.network");
+    }
     return { mail: [], pdf: [], grants: new Map([["manage-user-status", ["moderator"]]]) };
   };
   expect(w.allowed("manage-user-status", w.room())).toBe(true);
@@ -704,7 +764,12 @@ test("an incomplete role refresh keeps stale grants blocked and a current refres
 test("thread deletion chooses the next anchor and unfollow preserves a concurrent parent update", async () => {
   const w = workspace();
   const parent = { ...root, tcount: 3, replies: ["me", "another"] };
-  const replies = [1, 2, 3].map((i) => ({ ...root, id: "r" + i, time: 100 + i, tmid: parent.id }));
+  const replies = [1, 2, 3].map((i) => ({
+    ...root,
+    id: "r" + i,
+    time: 100 + i,
+    tmid: parent.id,
+  }));
   w.items.set([parent]);
   w.activeThread.set(parent);
   w.threadItems.set(replies);
@@ -714,7 +779,12 @@ test("thread deletion chooses the next anchor and unfollow preserves a concurren
   expect(w.activeThread()?.tcount).toBe(2);
   w.client.unfollowMessage = async () => ({ success: true });
   const change = w.toggleFollowThread(w.activeThread()!);
-  w.activeThread.set({ ...parent, tcount: 50, text: "latest", replies: ["me", "another", "third"] });
+  w.activeThread.set({
+    ...parent,
+    tcount: 50,
+    text: "latest",
+    replies: ["me", "another", "third"],
+  });
   await change;
   expect(w.activeThread()?.tcount).toBe(50);
   expect(w.activeThread()?.text).toBe("latest");
@@ -724,8 +794,8 @@ test("thread deletion chooses the next anchor and unfollow preserves a concurren
 
 test("cold notification clicks wait for the right login, suppress duplicates and drop inaccessible rooms", () => {
   const w = workspace({ ...room, unread: 3 });
-  const viewed: string[] = [],
-    closed: string[] = [];
+  const viewed: string[] = [];
+  const closed: string[] = [];
   let sessions: Workspace[] = [];
   let writes = 0;
   const router = notificationRoutes({
@@ -847,8 +917,8 @@ test("desktop actions keep both draft variants until the editor decides, indepen
 });
 
 test("desktop actions consume dismissal and reply ids exactly once without touching other rooms", () => {
-  const w = workspace(),
-    opened: string[] = [];
+  const w = workspace();
+  const opened: string[] = [];
   const targets = notificationRoutes({
     spaces: () => [w],
     openTarget: (t) => opened.push(t.id),
@@ -856,7 +926,13 @@ test("desktop actions consume dismissal and reply ids exactly once without touch
     close: () => {},
   });
   targets.finishRestore();
-  const a = { id: "rc-first", rid: room.id, messageId: root.id, tmid: "t", workspaceKey: w.key };
+  const a = {
+    id: "rc-first",
+    rid: room.id,
+    messageId: root.id,
+    tmid: "t",
+    workspaceKey: w.key,
+  };
   const b = { ...a, id: "rc-other", rid: "other" };
   targets.remember(a);
   targets.remember(b);
@@ -874,8 +950,8 @@ test("desktop actions recheck reply ownership, message thread and grants before 
   const target = { rid: room.id, messageId: root.id, workspaceKey: w.key, tmid: "thread" };
   const sent: string[] = [];
   w.draft.set(messageDocument("unrelated"));
-  let allowed = true,
-    tmid = "elsewhere";
+  let allowed = true;
+  let tmid = "elsewhere";
   w.refreshRooms = async () => true;
   w.refreshAccess = async () => allowed;
   w.client.getMessage = async () => ({ ...root, tmid });
@@ -907,8 +983,8 @@ test("desktop actions recheck reply ownership, message thread and grants before 
 });
 
 test("desktop actions ignore duplicate votes across windows and discard a late app callback", async () => {
-  const w = workspace(),
-    second = workspace();
+  const w = workspace();
+  const second = workspace();
   const calls: { triggerId: string; type: string }[] = [];
   const button = { type: "button", actionId: "up", text: "Vote", value: "1" };
   const block = { type: "actions", blockId: "poll", elements: [button] };
@@ -917,7 +993,10 @@ test("desktop actions ignore duplicate votes across windows and discard a late a
     calls.push(data as (typeof calls)[number]);
     return {};
   };
-  await Promise.all([w.apps.block(source, block, button), second.apps.block(source, block, button)]);
+  await Promise.all([
+    w.apps.block(source, block, button),
+    second.apps.block(source, block, button),
+  ]);
   expect(calls.length).toBe(1);
   expect(calls[0].type).toBe("blockAction");
   expect(w.apps.busy()).toBe(false);
@@ -942,16 +1021,29 @@ test("desktop actions ignore duplicate votes across windows and discard a late a
 
 test("desktop actions submit server validation errors and recover on a second attempt", async () => {
   const w = workspace();
-  const action = { appId: "forms", context: "roomAction" as const, actionId: "review", labelI18n: "Review" };
+  const action = {
+    appId: "forms",
+    context: "roomAction" as const,
+    actionId: "review",
+    labelI18n: "Review",
+  };
   w.apps.actions.set([action]);
   const view = { appId: "forms", id: "red", blocks: [] };
   let n = 0;
   w.client.interact = async (appId, data) => {
     const common = { appId, triggerId: (data as { triggerId: string }).triggerId };
     n++;
-    if (n === 1) return { ...common, type: "modal.open", view };
-    if (n === 2)
-      return { ...common, type: "errors", viewId: view.id, errors: [{ field: "Please try again" }] };
+    if (n === 1) {
+      return { ...common, type: "modal.open", view };
+    }
+    if (n === 2) {
+      return {
+        ...common,
+        type: "errors",
+        viewId: view.id,
+        errors: [{ field: "Please try again" }],
+      };
+    }
     return { ...common, type: "modal.close", viewId: view.id };
   };
   await w.apps.start(action, room.id);
@@ -994,7 +1086,9 @@ test("desktop actions share a draft between native windows without echoing or cr
     expect(received.length).toBe(1);
     expect(received[0].rooms).toEqual({ one: doc });
   } finally {
-    for (const dispose of stop) dispose();
+    for (const dispose of stop) {
+      dispose();
+    }
   }
 });
 
@@ -1005,7 +1099,12 @@ test("default schedule uses the selected zone and excludes the exact closing min
     departments: "",
     active: true,
     timezone: "Asia/Shanghai",
-    days: weekdays.map((day) => ({ day, open: day === "Monday", start: "08:00", finish: "17:00" })),
+    days: weekdays.map((day) => ({
+      day,
+      open: day === "Monday",
+      start: "08:00",
+      finish: "17:00",
+    })),
   };
   const at = (time: string) => scheduleStatus(s, new Date(time));
   expect(at("2025-01-05T23:59:59Z")).toBe(false);
@@ -1017,14 +1116,16 @@ test("default schedule uses the selected zone and excludes the exact closing min
   // The same UTC time falls before opening in January and at opening in July.
   expect(scheduleStatus(newYork, new Date("2025-01-06T12:00:00Z"))).toBe(false);
   expect(scheduleStatus(newYork, new Date("2025-07-07T12:00:00Z"))).toBe(true);
-  expect(scheduleStatus({ ...s, timezone: "Africa/Abidjan" }, new Date("2025-01-06T08:00:00Z"))).toBe(true);
+  expect(
+    scheduleStatus({ ...s, timezone: "Africa/Abidjan" }, new Date("2025-01-06T08:00:00Z")),
+  ).toBe(true);
   expect(scheduleStatus({ ...s, timezone: "wrong/place" })).toBe(null);
 });
 
 test("encrypted uploads survive rotation, verify the original file and drop access on lock", async () => {
   const w = workspace({ ...room, encrypted: true });
-  const rid = room.id,
-    base = w.client.base;
+  const rid = room.id;
+  const base = w.client.base;
   const alice = await w.e2e.initializeNewKeys("me", "phrase");
   const initial = (await w.e2e.createRoomKey(rid))!;
   w.roomKeyReady.set(true);
@@ -1095,7 +1196,9 @@ test("encrypted uploads survive rotation, verify the original file and drop acce
   expect((await bob.openFile(rid, received, bytes))?.length).toBe(file.size);
   const rotated = await generateRoomSessionKey();
   const next = await wrapRoomKeyForPublicKey(alice.publicKey, rotated.keyId, rotated.jwkString);
-  expect(await w.e2e.importRoomKey(rid, next, [{ E2EKey: initial.myWrappedKey }], rotated.keyId)).toBe(true);
+  expect(
+    await w.e2e.importRoomKey(rid, next, [{ E2EKey: initial.myWrappedKey }], rotated.keyId),
+  ).toBe(true);
   expect(w.e2e.hasRoomKey(rid, initial.keyId)).toBe(false);
   expect(await upload.confirm("second", "/file-upload/second/x", "")).toBe(null);
   expect((await w.e2e.openMessage(rid, sent.content, base))?.text).toBe("test caption");
@@ -1112,7 +1215,9 @@ test("encrypted uploads survive rotation, verify the original file and drop acce
   expect(w.canOpenSealed(rid, asset)).toBe(false);
   await w.e2e.unlockWithKeys("me", alice.publicKey, alice.privateKey, "phrase");
   await w.e2e.importRoomKey(rid, next, [{ E2EKey: initial.myWrappedKey }]);
-  expect((await w.e2e.openMessage(rid, sent.content, base))?.sealed?.[0].title).toBe("private.pdf");
+  expect((await w.e2e.openMessage(rid, sent.content, base))?.sealed?.[0].title).toBe(
+    "private.pdf",
+  );
   expect(w.e2e.canOpenFile(rid, asset)).toBe(false);
   w.close();
   bob.lock();
@@ -1127,14 +1232,18 @@ test("concurrent calls, downloads and notifications isolate identical IDs by pat
   ].map((base, i) => {
     const w = workspace({ ...room, unread: 2 });
     const id = i === 3 ? "second" : "me";
-    const current = new Workspace("chat.example", { ...w.me, id }, Client.fromSession(base, id, "test-only"));
+    const current = new Workspace(
+      "chat.example",
+      { ...w.me, id },
+      Client.fromSession(base, id, "test-only"),
+    );
     w.close();
     current.rooms.set([{ ...room, unread: 2 }]);
     current.selected.set(room.id);
     return current;
   });
-  const opened: string[] = [],
-    cancelled: string[] = [];
+  const opened: string[] = [];
+  const cancelled: string[] = [];
   const router = notificationRoutes({
     spaces: () => spaces,
     openTarget: (t) => opened.push(t.workspaceKey),
@@ -1149,12 +1258,15 @@ test("concurrent calls, downloads and notifications isolate identical IDs by pat
       calls = entries.map((e) => e.w.key);
     },
   );
-  const event = decodeRing({ action: "ring", params: { callId: "same", rid: room.id, uid: "peer" } })!;
+  const event = decodeRing({
+    action: "ring",
+    params: { callId: "same", rid: room.id, uid: "peer" },
+  })!;
   const ids = spaces.map((w, i) => {
     ring.update(w, event, w.me.id, true);
-    expect(router.remember({ id: "rc-" + i, workspaceKey: w.key, rid: room.id, messageId: "same" })).toBe(
-      true,
-    );
+    expect(
+      router.remember({ id: "rc-" + i, workspaceKey: w.key, rid: room.id, messageId: "same" }),
+    ).toBe(true);
     return beginDownload({
       name: "same.pdf",
       workspace: w.client.base,
@@ -1171,16 +1283,25 @@ test("concurrent calls, downloads and notifications isolate identical IDs by pat
     expect(cancelled).toEqual([keys[0]]);
     expect(downloadItems(keys[0])).toHaveLength(0);
     expect(calls).toEqual(keys.slice(1));
-    for (let i = 0; i < spaces.length; i++) router.openNotification("rc-" + i);
+    for (let i = 0; i < spaces.length; i++) {
+      router.openNotification("rc-" + i);
+    }
     expect(opened).toEqual(keys.slice(1));
-    for (const i of [1, 2, 3]) expect(downloadItems(keys[i]).map((d) => d.id)).toEqual([ids[i]]);
+    for (const i of [1, 2, 3]) {
+      expect(downloadItems(keys[i]).map((d) => d.id)).toEqual([ids[i]]);
+    }
     cancelDownload(ids[2]);
     expect(cancelled).toEqual([keys[0], keys[2]]);
     finishDownload(ids[1], "/tmp/site1");
     finishDownload(ids[3], "/tmp/site3");
     clearDownloadHistory(keys[1]);
     expect(downloadItems(keys[3])[0].path).toBe("/tmp/site3");
-    ring.update(spaces[3], { ...event, uid: spaces[3].me.id, action: "accepted" }, spaces[3].me.id, true);
+    ring.update(
+      spaces[3],
+      { ...event, uid: spaces[3].me.id, action: "accepted" },
+      spaces[3].me.id,
+      true,
+    );
     expect(calls).toEqual(keys.slice(1, 3));
   } finally {
     ring.clear();
@@ -1253,7 +1374,8 @@ test("revoked pending key suggestions cannot unlock a room or share unconfirmed 
   const suggested = await wrapRoomKeyForPublicKey(pair.publicKey, next.keyId, next.jwkString);
   const target = { ...room, encrypted: true, e2eKeyId: next.keyId, suggestedE2EKey: suggested };
   w.rooms.set([target]);
-  let accepting!: () => void, finish!: () => void;
+  let accepting!: () => void;
+  let finish!: () => void;
   const waiting = new Promise<void>((resolve) => (accepting = resolve));
   const receipt = new Promise<void>((resolve) => (finish = resolve));
   w.client.acceptSuggestedGroupKey = async () => {
@@ -1310,9 +1432,12 @@ test("quick reply is an administrator-only override with packaged policy precede
   expect(quickReplyPolicy({}, null)).toBe(true);
   expect(quickReplyPolicy([], "invalid")).toBe(true);
   expect(quickReplyPolicy({}, { unrelated: false })).toBe(true);
-  for (const value of [true, "true", "TRUE", "TrUe"]) expect(quickReplyPolicy({}, policy(value))).toBe(true);
-  for (const value of [false, "FALSE", null, "yes", "1", 1, ["true"], {}])
+  for (const value of [true, "true", "TRUE", "TrUe"]) {
+    expect(quickReplyPolicy({}, policy(value))).toBe(true);
+  }
+  for (const value of [false, "FALSE", null, "yes", "1", 1, ["true"], {}]) {
     expect(quickReplyPolicy({}, policy(value))).toBe(false);
+  }
   expect(quickReplyPolicy(policy(false), policy(true))).toBe(false);
   expect(quickReplyPolicy(policy(true), policy(false))).toBe(true);
   expect(parsePreferences(policy(true))).toEqual({});
@@ -1356,7 +1481,9 @@ test("saved notification actions stay bound to the original account and the offe
   const saved = parseSessions(JSON.stringify({ sessions })).sessions;
   const restored = makeRouter();
   restored.openNotification("rc-0", "reply");
-  for (const [index, w] of spaces.entries()) restored.restore(w, saved[index].notifications!);
+  for (const [index, w] of spaces.entries()) {
+    restored.restore(w, saved[index].notifications!);
+  }
   restored.finishRestore();
   expect(events).toEqual([]);
   restored.openNotification("rc-0");
@@ -1367,7 +1494,10 @@ test("saved notification actions stay bound to the original account and the offe
     const legacy = parseSessions(
       JSON.stringify({
         sessions: [
-          { ...sessions[0], notifications: [{ id: "rc-old", rid: room.id, messageId: "old", canReply }] },
+          {
+            ...sessions[0],
+            notifications: [{ id: "rc-old", rid: room.id, messageId: "old", canReply }],
+          },
         ],
       }),
     );
@@ -1376,12 +1506,17 @@ test("saved notification actions stay bound to the original account and the offe
   const withoutMessage = parseSessions(
     JSON.stringify({
       sessions: [
-        { ...sessions[0], notifications: [{ id: "rc-empty", rid: room.id, messageId: "", canReply: true }] },
+        {
+          ...sessions[0],
+          notifications: [{ id: "rc-empty", rid: room.id, messageId: "", canReply: true }],
+        },
       ],
     }),
   );
   expect(withoutMessage.sessions[0].notifications?.[0].canReply).toBe(false);
-  for (const w of spaces) w.close();
+  for (const w of spaces) {
+    w.close();
+  }
 });
 
 test("a cold reply preserves the first action, rechecks the room and never falls through to a normal click", () => {
@@ -1404,7 +1539,13 @@ test("a cold reply preserves the first action, rechecks the room and never falls
   router.openNotification("rc-read-no-reply", "reply");
   router.restore(w, [
     target,
-    { id: "rc-read-no-reply", rid: room.id, tmid: "already-read", messageId: "old", canReply: false },
+    {
+      id: "rc-read-no-reply",
+      rid: room.id,
+      tmid: "already-read",
+      messageId: "old",
+      canReply: false,
+    },
   ]);
   expect(closed).toContain("rc-read-no-reply");
   expect(router.has("rc-read-no-reply")).toBe(false);

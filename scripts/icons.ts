@@ -30,7 +30,9 @@ for (const [path, artwork] of icons) {
   const target = new URL(path, root);
   const png = render(artwork);
   if (check) {
-    if (!readFileSync(target).equals(png)) throw new Error(path + " is out of date. Run pnpm icons.");
+    if (!readFileSync(target).equals(png)) {
+      throw new Error(path + " is out of date. Run pnpm icons.");
+    }
   } else {
     writeFileSync(target, png);
   }

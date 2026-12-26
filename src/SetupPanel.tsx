@@ -14,25 +14,35 @@ export function setupData(fields: Fields, values: Record<string, string>) {
   const edits: SiteOption[] = [];
   for (const key of setupKeys) {
     const field = fields.find((f) => f._id === key);
-    if (!field) continue;
+    if (!field) {
+      continue;
+    }
     const value = values[key]?.trim();
-    if (!value || value.length > 200 || (field.values?.length && !field.values.some((o) => o.key === value)))
+    if (
+      !value ||
+      value.length > 200 ||
+      (field.values?.length && !field.values.some((o) => o.key === value))
+    ) {
       return;
-    if (value !== field.value) edits.push({ _id: key, value });
+    }
+    if (value !== field.value) {
+      edits.push({ _id: key, value });
+    }
   }
   return fields.some((f) => f._id === "Site_Name") ? edits : undefined;
 }
 
 export function SetupPanel(p: { w: Workspace }) {
-  const task = useTask(),
-    client = p.w.client,
-    fields = signal<Fields>([]),
-    values = signal<Record<string, string>>({});
-  const review = signal(false),
-    saved = signal(false),
-    proof = signal(""),
-    method = signal<VerificationMethod | undefined>(undefined);
-  const canEdit = () => p.w.isAdmin() && p.w.sitePermission("edit-privileged-setting") && p.w.setupPending();
+  const task = useTask();
+  const client = p.w.client;
+  const fields = signal<Fields>([]);
+  const values = signal<Record<string, string>>({});
+  const review = signal(false);
+  const saved = signal(false);
+  const proof = signal("");
+  const method = signal<VerificationMethod | undefined>(undefined);
+  const canEdit = () =>
+    p.w.isAdmin() && p.w.sitePermission("edit-privileged-setting") && p.w.setupPending();
   const changes = () => setupData(fields(), values());
   function load() {
     review.set(false);
@@ -44,17 +54,24 @@ export function SetupPanel(p: { w: Workspace }) {
         fields.set(list);
         values.set(
           Object.fromEntries(
-            list.filter((x) => typeof x.value === "string").map((x) => [x._id, String(x.value)]),
+            list
+              .filter((x) => typeof x.value === "string")
+              .map((x) => [x._id, String(x.value)]),
           ),
         );
       },
     );
   }
+
   function save(complete: boolean) {
-    if (!canEdit() || task.busy()) return;
-    const edits = changes(),
-      kind = method();
-    if (!edits || (kind && !proof())) return;
+    if (!canEdit() || task.busy()) {
+      return;
+    }
+    const edits = changes();
+    const kind = method();
+    if (!edits || (kind && !proof())) {
+      return;
+    }
     const check = kind ? { method: kind, code: proof() } : undefined;
     proof.set("");
     void task.run(
@@ -64,25 +81,42 @@ export function SetupPanel(p: { w: Workspace }) {
         if (
           !setupData(current, values()) ||
           setupKeys.some(
-            (key) => fields().find((f) => f._id === key)?.value !== current.find((f) => f._id === key)?.value,
+            (key) =>
+              fields().find((f) => f._id === key)?.value !==
+              current.find((f) => f._id === key)?.value,
           )
-        )
+        ) {
           throw new RequestError(400, "error.staleSetup");
-        if (!canEdit() || signal.aborted) throw new RequestError(403, "error.forbidden");
+        }
+        if (!canEdit() || signal.aborted) {
+          throw new RequestError(403, "error.forbidden");
+        }
         try {
-          await client.saveDeployment(edits, values().Site_Name.trim(), complete, signal, check);
+          await client.saveDeployment(
+            edits,
+            values().Site_Name.trim(),
+            complete,
+            signal,
+            check,
+          );
         } catch (e) {
-          if (!signal.aborted && e instanceof RequestError && e.challenge) method.set(e.challenge);
+          if (!signal.aborted && e instanceof RequestError && e.challenge) {
+            method.set(e.challenge);
+          }
           throw e;
         }
-        if (complete && (await client.publicSettings()).setupWizard)
+        if (complete && (await client.publicSettings()).setupWizard) {
           throw new RequestError(400, "error.staleSetup");
+        }
       },
       () => {
         p.w.siteName.set(values().Site_Name.trim());
         saved.set(true);
-        if (complete) p.w.setupPending.set(false);
-        else load();
+        if (complete) {
+          p.w.setupPending.set(false);
+        } else {
+          load();
+        }
       },
     );
   }
@@ -122,7 +156,11 @@ export function SetupPanel(p: { w: Workspace }) {
                     else={<SetupText name={key()} value={value()} change={edit} />}
                   >
                     <View style={row}>
-                      <Field id={"setup-" + key()} label={t("directory.search")} value={input} />
+                      <Field
+                        id={"setup-" + key()}
+                        label={t("directory.search")}
+                        value={input}
+                      />
                     </View>
                     <View style={row}>
                       <Each of={options()}>
@@ -198,6 +236,7 @@ export function SetupPanel(p: { w: Workspace }) {
     </View>
   );
 }
+
 function SetupText(p: { name: string; value: string; change: (value: string) => void }) {
   return (
     <Input

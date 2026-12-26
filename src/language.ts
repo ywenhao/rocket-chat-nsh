@@ -16,11 +16,15 @@ export function useLanguage() {
   let selected = false;
   const ready = readPreference("language")
     .then((saved) => {
-      if (!selected && (saved === "zh-CN" || saved === "en")) setLocale(saved);
+      if (!selected && (saved === "zh-CN" || saved === "en")) {
+        setLocale(saved);
+      }
     })
     .catch(() => {});
   const choose = (language: Language) => {
-    if (managed("language")) return;
+    if (managed("language")) {
+      return;
+    }
     selected = true;
     setLocale(language);
     savePreference("language", language);
@@ -36,8 +40,13 @@ export interface Notice {
 }
 
 export function noticeText(notice: Notice | null) {
-  if (!notice) return "";
-  const text = notice.key === "error.http" ? t("error.http", { status: notice.status ?? 0 }) : t(notice.key);
+  if (!notice) {
+    return "";
+  }
+  const text =
+    notice.key === "error.http"
+      ? t("error.http", { status: notice.status ?? 0 })
+      : t(notice.key);
   return notice.room ? notice.room + " · " + text : text;
 }
 
@@ -48,18 +57,24 @@ function formatLocale() {
   );
   return system || active;
 }
+
 export function formatLocalDate(time: number | string | Date, long = false) {
   const date = time instanceof Date ? time : new Date(time);
-  if (!Number.isFinite(date.getTime())) return "";
+  if (!Number.isFinite(date.getTime())) {
+    return "";
+  }
   return date.toLocaleDateString(formatLocale(), {
     year: "numeric",
     month: long ? "long" : "numeric",
     day: "numeric",
   });
 }
+
 export function formatLocalTime(time: number | string | Date, seconds = false) {
   const date = time instanceof Date ? time : new Date(time);
-  if (!Number.isFinite(date.getTime())) return "";
+  if (!Number.isFinite(date.getTime())) {
+    return "";
+  }
   return date.toLocaleTimeString(formatLocale(), {
     hour: "2-digit",
     minute: "2-digit",
@@ -67,11 +82,15 @@ export function formatLocalTime(time: number | string | Date, seconds = false) {
     hourCycle: localeSettings().hourCycle,
   });
 }
+
 export function localStamp(time: number | string | Date) {
   return [formatLocalDate(time), formatLocalTime(time, true)].filter(Boolean).join(" ");
 }
+
 export function localNumber(value: number, decimals = 0) {
-  if (!Number.isFinite(value)) return "—";
+  if (!Number.isFinite(value)) {
+    return "—";
+  }
   return value.toLocaleString(formatLocale(), {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,

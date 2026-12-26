@@ -79,7 +79,9 @@ const legacyEmojione: Record<string, string> = {
 
 function codesOf(map: ShortcodeMap, hexcode: string): string[] {
   const entry = map[hexcode];
-  if (!entry) return [];
+  if (!entry) {
+    return [];
+  }
   return Array.isArray(entry) ? entry : [entry];
 }
 
@@ -89,7 +91,9 @@ function primaryCodes(hexcode: string): string[] {
 }
 
 function isRegionalIndicator(hexcode: string): boolean {
-  if (hexcode.includes("-")) return false;
+  if (hexcode.includes("-")) {
+    return false;
+  }
   const cp = Number.parseInt(hexcode, 16);
   return cp >= 0x1f1e6 && cp <= 0x1f1ff;
 }
@@ -107,18 +111,26 @@ const picker: [code: string, glyph: string, category: Category, keywords: string
 
 function register(code: string, emoji: string) {
   const key = code.toLowerCase();
-  if (key && !shortcodes.has(key)) shortcodes.set(key, emoji);
+  if (key && !shortcodes.has(key)) {
+    shortcodes.set(key, emoji);
+  }
 }
 
 for (const item of data) {
-  if (item.group === 2) continue;
+  if (item.group === 2) {
+    continue;
+  }
   const isRegional = isRegionalIndicator(item.hexcode);
   const codes = primaryCodes(item.hexcode);
-  if (!codes.length) continue;
+  if (!codes.length) {
+    continue;
+  }
 
   const glyph = normalizeEmoji(item.emoji, item.type);
   const primary = codes[0];
-  for (const code of codes) register(code, glyph);
+  for (const code of codes) {
+    register(code, glyph);
+  }
 
   const category = categories[item.group as keyof typeof categories];
   if (!item.tone && !isRegional && category) {
@@ -136,11 +148,15 @@ for (const item of data) {
 
   if (item.skins?.length) {
     for (const skin of item.skins) {
-      if (!skin.tone) continue;
+      if (!skin.tone) {
+        continue;
+      }
       const tones = Array.isArray(skin.tone) ? skin.tone : [skin.tone];
       const skinGlyph = normalizeEmoji(skin.emoji, item.type);
       const skinCodes = primaryCodes(skin.hexcode);
-      for (const code of skinCodes) register(code, skinGlyph);
+      for (const code of skinCodes) {
+        register(code, skinGlyph);
+      }
       register(`${primary}_tone${tones.join("-")}`, skinGlyph);
       if (tones.length > 1 && tones.every((tone) => tone === tones[0])) {
         register(`${primary}_tone${tones[0]}`, skinGlyph);
@@ -186,7 +202,9 @@ export function emojiShortcodeMap(): Record<string, string> {
     const map: Record<string, string> = Object.create(null) as Record<string, string>;
     for (const line of SHORTCODE_DATA.split("\\n")) {
       const tab = line.indexOf("\\t");
-      if (tab > 0) map[line.slice(0, tab)] = line.slice(tab + 1);
+      if (tab > 0) {
+        map[line.slice(0, tab)] = line.slice(tab + 1);
+      }
     }
     shortcodeCache = map;
   }
@@ -210,7 +228,9 @@ if (process.argv.includes("--check")) {
     console.error("src/emojiData.ts is out of date. Run `pnpm emojis`.");
     process.exit(1);
   }
-  console.log(`Verified src/emojiData.ts (${shortcodes.size} shortcodes, ${picker.length} picker emojis)`);
+  console.log(
+    `Verified src/emojiData.ts (${shortcodes.size} shortcodes, ${picker.length} picker emojis)`,
+  );
 } else {
   writeFileSync(outPath, content);
   console.log(

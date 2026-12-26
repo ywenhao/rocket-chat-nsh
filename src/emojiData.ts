@@ -31,7 +31,9 @@ export function emojiShortcodeMap(): Record<string, string> {
     const map: Record<string, string> = Object.create(null) as Record<string, string>;
     for (const line of SHORTCODE_DATA.split("\n")) {
       const tab = line.indexOf("\t");
-      if (tab > 0) map[line.slice(0, tab)] = line.slice(tab + 1);
+      if (tab > 0) {
+        map[line.slice(0, tab)] = line.slice(tab + 1);
+      }
     }
     shortcodeCache = map;
   }

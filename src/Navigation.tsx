@@ -109,25 +109,43 @@ export function roomIcon(room: Room): Glyph {
         : "hash";
 }
 
-const workspaceKeys = ["Home", "End", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"] as const;
+const workspaceKeys = [
+  "Home",
+  "End",
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+] as const;
 
 function workspaceFocus(spaces: () => Workspace[], activate: (w: Workspace) => void) {
   const refs = new Map<Workspace, ViewRef>();
   function bind(w: Workspace, view: ViewRef) {
     refs.set(w, view);
     cleanup(() => {
-      if (refs.get(w) === view) refs.delete(w);
+      if (refs.get(w) === view) {
+        refs.delete(w);
+      }
     });
   }
+
   function move(w: Workspace, key: string) {
     const list = spaces();
     const index = list.indexOf(w);
-    if (index < 0 || !workspaceKeys.some((name) => name === key)) return;
+    if (index < 0 || !workspaceKeys.some((name) => name === key)) {
+      return;
+    }
     const step = key === "ArrowLeft" || key === "ArrowUp" ? -1 : 1;
     const next =
-      key === "Home" ? 0 : key === "End" ? list.length - 1 : (index + step + list.length) % list.length;
+      key === "Home"
+        ? 0
+        : key === "End"
+          ? list.length - 1
+          : (index + step + list.length) % list.length;
     const target = list[next];
-    if (!target || target === w) return;
+    if (!target || target === w) {
+      return;
+    }
     activate(target);
     queueMicrotask(() => {
       const view = refs.get(target);
@@ -135,8 +153,11 @@ function workspaceFocus(spaces: () => Workspace[], activate: (w: Workspace) => v
       view?.reveal({ horizontal: "nearest", vertical: "nearest", animated: false });
     });
   }
+
   function select(w: Workspace) {
-    if (!w.threadSelection && w.focusedComposerRoom !== w.selected()) refs.get(w)?.focus();
+    if (!w.threadSelection && w.focusedComposerRoom !== w.selected()) {
+      refs.get(w)?.focus();
+    }
     activate(w);
   }
   return { bind, move, select };
@@ -166,18 +187,26 @@ export function TabStrip(p: {
     [
       transfers().percent === null
         ? ""
-        : t("downloads.summary", { active: transfers().active, percent: transfers().percent ?? 0 }),
+        : t("downloads.summary", {
+            active: transfers().active,
+            percent: transfers().percent ?? 0,
+          }),
       transfers().unknown ? t("downloads.unknown", { count: transfers().unknown }) : "",
     ]
       .filter(Boolean)
       .join(" · ");
   const overflow = () =>
-    p.spaces.length * (tabWidth() + 5) > windowSize().width - 288 - (downloads().length ? 96 : 0);
+    p.spaces.length * (tabWidth() + 5) >
+    windowSize().width - 288 - (downloads().length ? 96 : 0);
   let strip: ScrollRef | undefined;
   effect(() => {
     const index = p.current ? p.spaces.indexOf(p.current) : -1;
-    if (index < 0) return;
-    const x = overflow() ? Math.max(0, (index + 0.5) * (tabWidth() + 5) - (windowSize().width - 288) / 2) : 0;
+    if (index < 0) {
+      return;
+    }
+    const x = overflow()
+      ? Math.max(0, (index + 0.5) * (tabWidth() + 5) - (windowSize().width - 288) / 2)
+      : 0;
     queueMicrotask(() => strip?.scrollTo({ x, animated: false }));
   });
   function listWorkspaces() {
@@ -186,7 +215,9 @@ export function TabStrip(p: {
         label: workspaceLabel(w),
         checked: p.current === w,
         onSelect: () => {
-          if (p.spaces.includes(w)) p.activate(w);
+          if (p.spaces.includes(w)) {
+            p.activate(w);
+          }
         },
       })),
     ).catch(() => {});
@@ -213,7 +244,12 @@ export function TabStrip(p: {
         horizontal
         scrollbar={false}
         style={{ flexShrink: 1, minWidth: 0 }}
-        contentStyle={{ flexDirection: "row", gap: 5, alignItems: "center", paddingHorizontal: 5 }}
+        contentStyle={{
+          flexDirection: "row",
+          gap: 5,
+          alignItems: "center",
+          paddingHorizontal: 5,
+        }}
       >
         <Each of={tabs() ? p.spaces : []} key={(workspace) => workspace.key}>
           {(w) => (
@@ -223,17 +259,26 @@ export function TabStrip(p: {
               ref={(ref) => keyboard.bind(w(), ref)}
               captureKeys={workspaceKeys}
               onKeyDown={(e) => {
-                if (!e.isComposing) keyboard.move(w(), e.key);
+                if (!e.isComposing) {
+                  keyboard.move(w(), e.key);
+                }
               }}
               focusStyle={{ borderWidth: 2, borderColor: c().accent }}
               dragValue={{ workspace: w().key }}
               canDrop={(value) =>
-                !!value && typeof value === "object" && "workspace" in value && value.workspace !== w().key
+                !!value &&
+                typeof value === "object" &&
+                "workspace" in value &&
+                value.workspace !== w().key
               }
               onDrop={({ value }) => {
-                if (!value || typeof value !== "object" || !("workspace" in value)) return;
+                if (!value || typeof value !== "object" || !("workspace" in value)) {
+                  return;
+                }
                 const index = p.spaces.findIndex((space) => space.key === value.workspace);
-                if (index >= 0) p.move?.(p.spaces[index], p.spaces.indexOf(w()) - index);
+                if (index >= 0) {
+                  p.move?.(p.spaces[index], p.spaces.indexOf(w()) - index);
+                }
               }}
               onPress={() => keyboard.select(w())}
               onContextMenu={(e) => {
@@ -250,11 +295,16 @@ export function TabStrip(p: {
                       label: t("idle.clearCache"),
                       onSelect: () =>
                         void target.clearOfflineCache().then((ok) => {
-                          if (!ok) target.error.set({ key: "error.saveLocal" });
+                          if (!ok) {
+                            target.error.set({ key: "error.saveLocal" });
+                          }
                         }),
                     },
                     p.move &&
-                      idx > 0 && { label: t("workspace.moveLeft"), onSelect: () => p.move!(target, -1) },
+                      idx > 0 && {
+                        label: t("workspace.moveLeft"),
+                        onSelect: () => p.move!(target, -1),
+                      },
                     p.move &&
                       idx < p.spaces.length - 1 && {
                         label: t("workspace.moveRight"),
@@ -293,7 +343,9 @@ export function TabStrip(p: {
                 else={
                   <Icon
                     name="chat"
-                    color={w().policy().brandColor || (w() === p.current ? c().accent : c().muted)}
+                    color={
+                      w().policy().brandColor || (w() === p.current ? c().accent : c().muted)
+                    }
                     size={17}
                   />
                 }
@@ -305,13 +357,25 @@ export function TabStrip(p: {
                   onError={() => w().brandIcon.set("")}
                 />
               </If>
-              <Text style={{ flex: 1, color: c().ink, fontWeight: 500, fontSize: 13, numberOfLines: 1 }}>
+              <Text
+                style={{
+                  flex: 1,
+                  color: c().ink,
+                  fontWeight: 500,
+                  fontSize: 13,
+                  numberOfLines: 1,
+                }}
+              >
                 {(() => {
                   const title = w().displayName();
                   const sameTitle = p.spaces.filter((other) => other.displayName() === title);
-                  if (sameTitle.length <= 1) return title;
+                  if (sameTitle.length <= 1) {
+                    return title;
+                  }
                   const sameHost = sameTitle.filter((other) => other.name === w().name);
-                  if (sameHost.length > 1) return w().me.name + " · " + title;
+                  if (sameHost.length > 1) {
+                    return w().me.name + " · " + title;
+                  }
                   return title + " · " + w().name;
                 })()}
               </Text>
@@ -324,7 +388,12 @@ export function TabStrip(p: {
         </Each>
       </Scroll>
       <If when={p.spaces.length > 0 && (!tabs() || overflow())}>
-        <Tool id="workspace-list" label={t("workspace.list")} icon="down" action={listWorkspaces} />
+        <Tool
+          id="workspace-list"
+          label={t("workspace.list")}
+          icon="down"
+          action={listWorkspaces}
+        />
       </If>
       <If when={p.spaces.length > 0}>
         <Tool
@@ -443,6 +512,7 @@ function workspaceLabel(w: Workspace) {
     .filter(Boolean)
     .join(" · ");
 }
+
 function MediaIndicator(p: { w: Workspace }) {
   return (
     <If when={p.w.mediaUse.active().length}>
@@ -454,7 +524,13 @@ function MediaIndicator(p: { w: Workspace }) {
         <Each of={p.w.mediaUse.active()}>
           {(device) => (
             <Icon
-              name={device() === "camera" ? "video" : device() === "screen" ? "monitor" : "microphone"}
+              name={
+                device() === "camera"
+                  ? "video"
+                  : device() === "screen"
+                    ? "monitor"
+                    : "microphone"
+              }
               color={c().accent}
               size={13}
             />
@@ -464,6 +540,7 @@ function MediaIndicator(p: { w: Workspace }) {
     </If>
   );
 }
+
 export function WorkspaceRail(p: {
   spaces: Workspace[];
   current: Workspace;
@@ -474,7 +551,13 @@ export function WorkspaceRail(p: {
   return (
     <View
       testID="workspace-rail"
-      style={{ width: 50, backgroundColor: c().bar, gap: 6, alignItems: "center", paddingVertical: 8 }}
+      style={{
+        width: 50,
+        backgroundColor: c().bar,
+        gap: 6,
+        alignItems: "center",
+        paddingVertical: 8,
+      }}
     >
       <Scroll style={{ flex: 1, width: 50 }} contentStyle={{ gap: 6, alignItems: "center" }}>
         <Each of={p.spaces} key={(w) => w.key}>
@@ -486,7 +569,9 @@ export function WorkspaceRail(p: {
               ref={(ref) => keyboard.bind(w(), ref)}
               captureKeys={workspaceKeys}
               onKeyDown={(e) => {
-                if (!e.isComposing) keyboard.move(w(), e.key);
+                if (!e.isComposing) {
+                  keyboard.move(w(), e.key);
+                }
               }}
               focusStyle={{ borderWidth: 2, borderColor: c().accent }}
               accessibilityState={{ selected: w() === p.current }}
@@ -496,7 +581,8 @@ export function WorkspaceRail(p: {
               style={{
                 width: 38,
                 height: 38,
-                backgroundColor: p.current === w() ? w().policy().brandColor || c().solid : c().railHover,
+                backgroundColor:
+                  p.current === w() ? w().policy().brandColor || c().solid : c().railHover,
                 borderRadius: 10,
                 justifyContent: "center",
                 alignItems: "center",
@@ -534,7 +620,11 @@ export function WorkspaceRail(p: {
 
 function Badge(p: { count: number | "dot"; tone?: "danger" | "warning" | "muted" }) {
   const bg = () =>
-    p.tone === "warning" ? "#f38c39" : p.tone === "muted" ? "rgba(255,255,255,0.22)" : "#d52958";
+    p.tone === "warning"
+      ? "#f38c39"
+      : p.tone === "muted"
+        ? "rgba(255,255,255,0.22)"
+        : "#d52958";
   return (
     <View
       accessibilityLabel={unreadLabel(p.count)}
@@ -647,7 +737,9 @@ function SidebarMenuRow(p: {
         >
           <If when={p.checked}>
             <If when={p.radio} else={<Icon name="check" size={11} color="#ffffff" />}>
-              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: "#ffffff" }} />
+              <View
+                style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: "#ffffff" }}
+              />
             </If>
           </If>
         </View>
@@ -750,7 +842,9 @@ export function Toolbar(p: {
           open={displayOpen()}
           onOpenChange={({ open }) => {
             displayOpen.set(open);
-            if (open) createOpen.set(false);
+            if (open) {
+              createOpen.set(false);
+            }
           }}
           placement="bottom"
           align="start"
@@ -845,14 +939,21 @@ export function Toolbar(p: {
           open={createOpen()}
           onOpenChange={({ open }) => {
             createOpen.set(open);
-            if (open) displayOpen.set(false);
+            if (open) {
+              displayOpen.set(false);
+            }
           }}
           placement="bottom"
           align="start"
           offset={4}
           popupStyle={popupStyle()}
           trigger={
-            <RailPopupButton id="new-room" label={t("nav.createNew")} icon="plus" active={createOpen()} />
+            <RailPopupButton
+              id="new-room"
+              label={t("nav.createNew")}
+              icon="plus"
+              active={createOpen()}
+            />
           }
         >
           <View testID="create-new-menu" style={{ minWidth: 186, paddingVertical: 2 }}>
@@ -946,7 +1047,13 @@ export function Toolbar(p: {
           placeholder={`${t("nav.search")}  (${platform.os === "macos" ? "⌘K" : "Ctrl+K"})`}
           accessibilityLabel={t("nav.search")}
           onSubmit={p.open}
-          style={{ color: "#fcfcfe", fontSize: 13, height: 29, flex: 1, placeholderColor: c().railMuted }}
+          style={{
+            color: "#fcfcfe",
+            fontSize: 13,
+            height: 29,
+            flex: 1,
+            placeholderColor: c().railMuted,
+          }}
         />
         <If when={p.query}>
           <Tool
@@ -959,22 +1066,43 @@ export function Toolbar(p: {
         </If>
       </View>
       <If when={windowSize().width > 780}>
-        <Tool rail label={t("nav.previous")} icon="left" tooltipPlacement="bottom" action={() => p.go(-1)} />
-        <Tool rail label={t("nav.next")} icon="right" tooltipPlacement="bottom" action={() => p.go(1)} />
+        <Tool
+          rail
+          label={t("nav.previous")}
+          icon="left"
+          tooltipPlacement="bottom"
+          action={() => p.go(-1)}
+        />
+        <Tool
+          rail
+          label={t("nav.next")}
+          icon="right"
+          tooltipPlacement="bottom"
+          action={() => p.go(1)}
+        />
       </If>
-      <View style={{ width: windowSize().width > 900 ? 200 : 42, alignItems: "flex-end" }}>{p.children}</View>
+      <View style={{ width: windowSize().width > 900 ? 200 : 42, alignItems: "flex-end" }}>
+        {p.children}
+      </View>
     </View>
   );
 }
 
 const typedSections = ["teams", "channels", "direct"] as const;
-type SidebarSection = "unread" | "favorites" | "teams" | "channels" | "direct" | "conversations";
+type SidebarSection =
+  | "unread"
+  | "favorites"
+  | "teams"
+  | "channels"
+  | "direct"
+  | "conversations";
 
 interface SidebarBlock {
   section: SidebarSection | `custom/${string}`;
   rooms: Room[];
   group?: SidebarGroup;
 }
+
 export function groupSidebarRooms(
   rooms: Room[],
   custom: SidebarGroup[] = [],
@@ -991,28 +1119,38 @@ export function groupSidebarRooms(
   for (const group of custom) {
     const ids = new Set(group.roomIds);
     const matching = list.filter((room) => !claimed.has(room.id) && ids.has(room.id));
-    if (!searching || matching.length) out.push({ section: `custom/${group.id}`, rooms: matching, group });
-    for (const room of matching) claimed.add(room.id);
+    if (!searching || matching.length) {
+      out.push({ section: `custom/${group.id}`, rooms: matching, group });
+    }
+    for (const room of matching) {
+      claimed.add(room.id);
+    }
   }
   if (sidebarGroupUnread()) {
     const unread = list.filter((r) => !claimed.has(r.id) && isSidebarRoomUnread(r));
     if (unread.length) {
       out.push({ section: "unread", rooms: unread });
-      for (const r of unread) claimed.add(r.id);
+      for (const r of unread) {
+        claimed.add(r.id);
+      }
     }
   }
   if (sidebarGroupFavorites()) {
     const favs = list.filter((r) => !claimed.has(r.id) && r.favorite);
     if (favs.length) {
       out.push({ section: "favorites", rooms: favs });
-      for (const r of favs) claimed.add(r.id);
+      for (const r of favs) {
+        claimed.add(r.id);
+      }
     }
   }
   const remaining = list.filter((r) => !claimed.has(r.id));
   if (sidebarGroupTypes()) {
     for (const section of typedSections) {
       const subset = remaining.filter((r) => r.section === section);
-      if (subset.length) out.push({ section, rooms: subset });
+      if (subset.length) {
+        out.push({ section, rooms: subset });
+      }
     }
   } else if (remaining.length) {
     out.push({ section: "conversations", rooms: remaining });
@@ -1020,7 +1158,10 @@ export function groupSidebarRooms(
   return out;
 }
 
-function peerPresenceLabel(status: "online" | "away" | "busy" | "offline", statusText?: string) {
+function peerPresenceLabel(
+  status: "online" | "away" | "busy" | "offline",
+  statusText?: string,
+) {
   const base = t(`presence.${status}`);
   return statusText?.trim() ? `${base} · ${statusText.trim()}` : base;
 }
@@ -1032,7 +1173,10 @@ function RoomTypeGlyph(p: { workspace: Workspace; room: Room; size?: number; col
       when={p.room.section === "direct" && !!p.room.username}
       else={<Icon name={roomIcon(p.room)} color={p.color} size={p.size ?? 15} />}
     >
-      <PresenceDot status={info().status} label={peerPresenceLabel(info().status, info().statusText)} />
+      <PresenceDot
+        status={info().status}
+        label={peerPresenceLabel(info().status, info().statusText)}
+      />
     </If>
   );
 }
@@ -1047,7 +1191,9 @@ export function HomeView(p: {
 }) {
   const unreadRooms = computed(() => p.rooms.filter(isSidebarRoomUnread));
   const recentRooms = computed(() =>
-    [...p.rooms].sort((a, b) => (b.lastMessageTime ?? 0) - (a.lastMessageTime ?? 0)).slice(0, 8),
+    [...p.rooms]
+      .sort((a, b) => (b.lastMessageTime ?? 0) - (a.lastMessageTime ?? 0))
+      .slice(0, 8),
   );
   return (
     <Scroll
@@ -1095,21 +1241,38 @@ export function HomeView(p: {
           </View>
         </View>
         <View style={{ gap: 10 }}>
-          <Text style={{ fontSize: 14, fontWeight: 700, color: c().ink }}>{t("home.quickActions")}</Text>
+          <Text style={{ fontSize: 14, fontWeight: 700, color: c().ink }}>
+            {t("home.quickActions")}
+          </Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            <Action id="home-directory" primary label={t("directory.title")} action={p.openDirectory} />
-            <Action id="home-new-dm" label={t("createNew.direct")} action={() => p.createRoom("dm")} />
+            <Action
+              id="home-directory"
+              primary
+              label={t("directory.title")}
+              action={p.openDirectory}
+            />
+            <Action
+              id="home-new-dm"
+              label={t("createNew.direct")}
+              action={() => p.createRoom("dm")}
+            />
             <Action
               id="home-new-channel"
               label={t("createNew.channel")}
               action={() => p.createRoom("create")}
             />
-            <Action id="home-new-team" label={t("createNew.team")} action={() => p.createRoom("team")} />
+            <Action
+              id="home-new-team"
+              label={t("createNew.team")}
+              action={() => p.createRoom("team")}
+            />
           </View>
         </View>
         <If when={recentRooms().length > 0}>
           <View style={{ gap: 8 }}>
-            <Text style={{ fontSize: 14, fontWeight: 700, color: c().ink }}>{t("home.recentRooms")}</Text>
+            <Text style={{ fontSize: 14, fontWeight: 700, color: c().ink }}>
+              {t("home.recentRooms")}
+            </Text>
             <View style={{ gap: 6 }}>
               <Each of={recentRooms()} key={(r) => r.id}>
                 {(room) => (
@@ -1132,10 +1295,27 @@ export function HomeView(p: {
                     }}
                     hoverStyle={{ backgroundColor: c().hover }}
                   >
-                    <Avatar name={room().name} src={p.workspace.roomAvatarOf(room())} size={30} square />
-                    <RoomTypeGlyph workspace={p.workspace} room={room()} size={15} color={c().muted} />
+                    <Avatar
+                      name={room().name}
+                      src={p.workspace.roomAvatarOf(room())}
+                      size={30}
+                      square
+                    />
+                    <RoomTypeGlyph
+                      workspace={p.workspace}
+                      room={room()}
+                      size={15}
+                      color={c().muted}
+                    />
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <Text style={{ fontSize: 14, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
+                      <Text
+                        style={{
+                          fontSize: 14,
+                          fontWeight: 600,
+                          color: c().ink,
+                          numberOfLines: 1,
+                        }}
+                      >
                         {room().name}
                       </Text>
                       <If when={room().lastMessageText || room().topic}>
@@ -1171,7 +1351,9 @@ export interface SidebarOffscreenUnreads {
 }
 
 export function hasSidebarRoomMention(room: Room): boolean {
-  if (room.hideMentionStatus || room.hideUnreadStatus || room.muted) return false;
+  if (room.hideMentionStatus || room.hideUnreadStatus || room.muted) {
+    return false;
+  }
   return !!(room.userMentions || room.groupMentions || room.mentionedThreads?.length);
 }
 
@@ -1184,7 +1366,9 @@ export function findSidebarOffscreenUnreads(
   scrollY: number,
   viewportHeight: number,
 ): SidebarOffscreenUnreads {
-  if (viewportHeight <= 0 || !items.length) return { previous: null, next: null };
+  if (viewportHeight <= 0 || !items.length) {
+    return { previous: null, next: null };
+  }
   const viewTop = Math.max(0, scrollY);
   const viewBottom = viewTop + viewportHeight;
   let prevMention: SidebarUnreadTarget | null = null;
@@ -1195,17 +1379,43 @@ export function findSidebarOffscreenUnreads(
   for (const item of items) {
     const mention = hasSidebarRoomMention(item.room);
     const unread = isSidebarRoomUnread(item.room);
-    if (!unread && !mention) continue;
+    if (!unread && !mention) {
+      continue;
+    }
     const bottom = item.top + item.height;
     if (bottom <= viewTop + 2) {
-      if (mention) prevMention = { roomId: item.room.id, top: item.top, height: item.height, mention: true };
-      if (unread) prevUnread = { roomId: item.room.id, top: item.top, height: item.height, mention: false };
+      if (mention) {
+        prevMention = {
+          roomId: item.room.id,
+          top: item.top,
+          height: item.height,
+          mention: true,
+        };
+      }
+      if (unread) {
+        prevUnread = {
+          roomId: item.room.id,
+          top: item.top,
+          height: item.height,
+          mention: false,
+        };
+      }
     } else if (item.top >= viewBottom - 2) {
       if (mention && !nextMention) {
-        nextMention = { roomId: item.room.id, top: item.top, height: item.height, mention: true };
+        nextMention = {
+          roomId: item.room.id,
+          top: item.top,
+          height: item.height,
+          mention: true,
+        };
       }
       if (unread && !nextUnread) {
-        nextUnread = { roomId: item.room.id, top: item.top, height: item.height, mention: false };
+        nextUnread = {
+          roomId: item.room.id,
+          top: item.top,
+          height: item.height,
+          mention: false,
+        };
       }
     }
   }
@@ -1216,7 +1426,11 @@ export function findSidebarOffscreenUnreads(
   };
 }
 
-function MoreUnreadsBubble(p: { direction: "up" | "down"; mention: boolean; onPress: () => void }) {
+function MoreUnreadsBubble(p: {
+  direction: "up" | "down";
+  mention: boolean;
+  onPress: () => void;
+}) {
   const isUp = () => p.direction === "up";
   const label = () => (p.mention ? t("nav.unreadMentions") : t("nav.moreUnreads"));
   const a11y = () =>
@@ -1279,7 +1493,9 @@ export function Sidebar(p: {
   account: () => void;
 }) {
   const folded = signal<string[]>([]);
-  const groups = computed(() => groupSidebarRooms(p.rooms, p.workspace.groups(), !!p.query.trim()));
+  const groups = computed(() =>
+    groupSidebarRooms(p.rooms, p.workspace.groups(), !!p.query.trim()),
+  );
   let listRef: ScrollRef | undefined;
   const scrollY = signal(0);
   const viewportHeight = signal(0);
@@ -1300,7 +1516,9 @@ export function Sidebar(p: {
       lastResetKey = resetKey;
     }
     const key = `${resetKey}\0${sidebarViewMode()}`;
-    if (key === lastLayoutKey) return;
+    if (key === lastLayoutKey) {
+      return;
+    }
     lastLayoutKey = key;
     groupOffsets.clear();
     roomFrames.clear();
@@ -1308,8 +1526,11 @@ export function Sidebar(p: {
   });
 
   const laidOutRooms = computed(() => {
-    if (layoutTick() < 0) return { items: [], totalHeight: 0 };
-    const rowHeight = sidebarViewMode() === "extended" ? 52 : sidebarViewMode() === "condensed" ? 30 : 39;
+    if (layoutTick() < 0) {
+      return { items: [], totalHeight: 0 };
+    }
+    const rowHeight =
+      sidebarViewMode() === "extended" ? 52 : sidebarViewMode() === "condensed" ? 30 : 39;
     const headerHeight = 31;
     let cursor = 6;
     const items: { room: Room; top: number; height: number }[] = [];
@@ -1341,13 +1562,16 @@ export function Sidebar(p: {
 
   function scrollToUnread(target: SidebarUnreadTarget) {
     const vh = viewportHeight();
-    if (!listRef || vh <= 0) return;
+    if (!listRef || vh <= 0) {
+      return;
+    }
     const desired = Math.max(0, Math.round(target.top - Math.max(0, (vh - target.height) / 2)));
     const total = Math.max(contentHeight(), laidOutRooms().totalHeight);
     const maxY = Math.max(0, Math.round(total - vh));
     const nextY = maxY > 0 ? Math.min(desired, maxY) : desired;
     listRef.scrollTo({ y: nextY, animated: true });
   }
+
   function openRoomMenu(r: Room, position?: { x: number; y: number }) {
     const roomUrl = quoteLink(p.workspace.client.base, r, "").replace(/\?msg=$/, "");
     const hasUnread = hasRoomUnread(r);
@@ -1359,7 +1583,10 @@ export function Sidebar(p: {
         },
         hasUnread
           ? { label: t("room.markRead"), onSelect: () => void p.workspace.markRoomRead(r) }
-          : { label: t("message.markUnread"), onSelect: () => void p.workspace.markRoomUnread(r) },
+          : {
+              label: t("message.markUnread"),
+              onSelect: () => void p.workspace.markRoomUnread(r),
+            },
         {
           label: r.muted ? t("room.unmute") : t("room.mute"),
           onSelect: () => void p.workspace.toggleRoomMute(r),
@@ -1390,7 +1617,8 @@ export function Sidebar(p: {
   }
   const spotlightUsers = () => p.spotlight?.users ?? [];
   const spotlightRooms = () => p.spotlight?.rooms ?? [];
-  const hasSpotlight = () => !!p.query.trim() && (spotlightUsers().length > 0 || spotlightRooms().length > 0);
+  const hasSpotlight = () =>
+    !!p.query.trim() && (spotlightUsers().length > 0 || spotlightRooms().length > 0);
   return (
     <View
       testID="sidebar"
@@ -1404,7 +1632,10 @@ export function Sidebar(p: {
           style={{ flex: 1 }}
           contentStyle={{ paddingTop: 6, paddingBottom: 12 }}
           onLayout={(e) => {
-            if (e.bounds.size.height > 0 && Math.abs(viewportHeight() - e.bounds.size.height) > 0.5) {
+            if (
+              e.bounds.size.height > 0 &&
+              Math.abs(viewportHeight() - e.bounds.size.height) > 0.5
+            ) {
               viewportHeight.set(e.bounds.size.height);
             }
           }}
@@ -1413,7 +1644,10 @@ export function Sidebar(p: {
             if (e.size.height > 0 && Math.abs(viewportHeight() - e.size.height) > 0.5) {
               viewportHeight.set(e.size.height);
             }
-            if (e.contentSize.height > 0 && Math.abs(contentHeight() - e.contentSize.height) > 0.5) {
+            if (
+              e.contentSize.height > 0 &&
+              Math.abs(contentHeight() - e.contentSize.height) > 0.5
+            ) {
               contentHeight.set(e.contentSize.height);
             }
           }}
@@ -1422,7 +1656,8 @@ export function Sidebar(p: {
             {(group) => {
               const closed = () => !p.query && folded().includes(group().section);
               const collapsedUnread = () => combineBadges(group().rooms.map(roomBadge));
-              const collapsedMention = () => group().rooms.some((r) => hasSidebarRoomMention(r));
+              const collapsedMention = () =>
+                group().rooms.some((r) => hasSidebarRoomMention(r));
               let groupRef: ViewRef | undefined;
               function toggle() {
                 const name = group().section;
@@ -1461,12 +1696,15 @@ export function Sidebar(p: {
                         typeof value !== "object" ||
                         !("workspaceKey" in value) ||
                         value.workspaceKey !== p.workspace.key
-                      )
+                      ) {
                         return;
-                      if ("roomId" in value && typeof value.roomId === "string")
+                      }
+                      if ("roomId" in value && typeof value.roomId === "string") {
                         p.workspace.assignGroup(value.roomId, group().group!.id);
-                      if ("groupId" in value && typeof value.groupId === "string")
+                      }
+                      if ("groupId" in value && typeof value.groupId === "string") {
                         p.workspace.moveGroup(value.groupId, group().group!.id);
+                      }
                     }}
                     dragValue={
                       group().group
@@ -1500,7 +1738,10 @@ export function Sidebar(p: {
                     </View>
                     <View style={{ flex: 1 }} />
                     <If when={closed() && !!collapsedUnread()}>
-                      <Badge count={collapsedUnread()} tone={collapsedMention() ? "danger" : "muted"} />
+                      <Badge
+                        count={collapsedUnread()}
+                        tone={collapsedMention() ? "danger" : "muted"}
+                      />
                     </If>
                   </View>
                   <If when={!closed()}>
@@ -1529,7 +1770,10 @@ export function Sidebar(p: {
                                 Math.abs(prev.y - e.bounds.origin.y) > 0.5 ||
                                 Math.abs(prev.h - e.bounds.size.height) > 0.5
                               ) {
-                                roomFrames.set(id, { y: e.bounds.origin.y, h: e.bounds.size.height });
+                                roomFrames.set(id, {
+                                  y: e.bounds.origin.y,
+                                  h: e.bounds.size.height,
+                                });
                                 layoutTick.update((n) => n + 1);
                               }
                             }}
@@ -1570,7 +1814,9 @@ export function Sidebar(p: {
                               cursor: "pointer",
                               ...colorTransition(120),
                             }}
-                            hoverStyle={{ backgroundColor: active() ? c().railActive : c().railHover }}
+                            hoverStyle={{
+                              backgroundColor: active() ? c().railActive : c().railHover,
+                            }}
                           >
                             <If when={!sidebarHideAvatars()}>
                               <Avatar
@@ -1603,7 +1849,8 @@ export function Sidebar(p: {
                                       : room().muted
                                         ? c().railMuted
                                         : c().railText,
-                                  fontWeight: active() || isSidebarRoomUnread(room()) ? 600 : 400,
+                                  fontWeight:
+                                    active() || isSidebarRoomUnread(room()) ? 600 : 400,
                                 }}
                               >
                                 {room().name}
@@ -1614,10 +1861,18 @@ export function Sidebar(p: {
                                   (room().lastMessageText || room().lastMessageTime)
                                 }
                               >
-                                <Text style={{ fontSize: 11, color: c().railMuted, numberOfLines: 1 }}>
+                                <Text
+                                  style={{
+                                    fontSize: 11,
+                                    color: c().railMuted,
+                                    numberOfLines: 1,
+                                  }}
+                                >
                                   {[
                                     room().lastMessageText,
-                                    room().lastMessageTime ? formatLocalTime(room().lastMessageTime!) : "",
+                                    room().lastMessageTime
+                                      ? formatLocalTime(room().lastMessageTime!)
+                                      : "",
                                   ]
                                     .filter(Boolean)
                                     .join(" · ")}
@@ -1653,7 +1908,9 @@ export function Sidebar(p: {
                                   justifyContent: "center",
                                 }}
                               >
-                                <Text style={{ fontSize: 10, fontWeight: 700, color: "#fff" }}>@</Text>
+                                <Text style={{ fontSize: 10, fontWeight: 700, color: "#fff" }}>
+                                  @
+                                </Text>
                               </View>
                             </If>
                             <If when={isSidebarRoomUnread(room()) && !hovered()}>
@@ -1756,13 +2013,19 @@ export function Sidebar(p: {
                       }}
                       hoverStyle={{ backgroundColor: c().railHover }}
                     >
-                      <Icon name={r().private ? "hashLock" : "hash"} size={14} color={c().railMuted} />
+                      <Icon
+                        name={r().private ? "hashLock" : "hash"}
+                        size={14}
+                        color={c().railMuted}
+                      />
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={{ fontSize: 13, color: c().railText, numberOfLines: 1 }}>
                           {r().name}
                         </Text>
                         <If when={r().topic}>
-                          <Text style={{ fontSize: 11, color: c().railMuted, numberOfLines: 1 }}>
+                          <Text
+                            style={{ fontSize: 11, color: c().railMuted, numberOfLines: 1 }}
+                          >
                             {r().topic}
                           </Text>
                         </If>
@@ -1801,7 +2064,13 @@ export function Sidebar(p: {
       <View
         role="button"
         onPress={p.account}
-        style={{ padding: 16, gap: 8, borderTopWidth: 1, borderTopColor: c().divider, cursor: "pointer" }}
+        style={{
+          padding: 16,
+          gap: 8,
+          borderTopWidth: 1,
+          borderTopColor: c().divider,
+          cursor: "pointer",
+        }}
       >
         <View style={{ flexDirection: "row", gap: 7, alignItems: "center" }}>
           <Icon name="chat" size={25} color="#ff5576" />
@@ -1812,7 +2081,9 @@ export function Sidebar(p: {
           <PulseDot
             size={8}
             color={p.workspace.status() === "connected" ? "#3cd5a1" : "#ffb961"}
-            active={p.workspace.status() === "connecting" || p.workspace.status() === "reconnecting"}
+            active={
+              p.workspace.status() === "connecting" || p.workspace.status() === "reconnecting"
+            }
           />
           <Text style={{ color: c().railText, fontSize: 12, numberOfLines: 1, flex: 1 }}>
             {p.workspace.me.name +
@@ -1840,8 +2111,8 @@ export function SignIn(p: {
   cancel?: () => void;
 }) {
   const address = signal(p.initial);
-  const usingLink = signal(false),
-    oneTime = signal("");
+  const usingLink = signal(false);
+  const oneTime = signal("");
   const user = signal(p.initialUsername ?? "");
   const password = signal("");
   const twoFactor = signal<"totp" | "email" | null>(null);
@@ -1855,35 +2126,41 @@ export function SignIn(p: {
   const authMode = signal<"login" | "register" | "forgot">("login");
   const regName = signal("");
   const regEmail = signal("");
-  const invite = signal(""),
-    regReason = signal("");
+  const invite = signal("");
+  const regReason = signal("");
   const custom = signal<Record<string, string>>({});
   const destination = signal("");
-  const addresses = signal<WorkspaceAddress[]>([]),
-    preview = signal<WorkspaceAddress[]>([]);
+  const addresses = signal<WorkspaceAddress[]>([]);
+  const preview = signal<WorkspaceAddress[]>([]);
   let metadataClient: Client | undefined;
-  const setup = signal<AccountSetupRequired | null>(null),
-    setupName = signal(""),
-    newPassword = signal(""),
-    confirmPassword = signal("");
-  const proof = signal(""),
-    method = signal<VerificationMethod | null>(null);
+  const setup = signal<AccountSetupRequired | null>(null);
+  const setupName = signal("");
+  const newPassword = signal("");
+  const confirmPassword = signal("");
+  const proof = signal("");
+  const method = signal<VerificationMethod | null>(null);
   const authInfo = signal("");
   const publicMeta = signal<PublicWorkspaceMeta | null>(null);
   const legalModal = signal<{ title: string; body: string } | null>(null);
-  const pendingAction = signal<"login" | "addresses" | "setup" | "link" | "register" | "forgot" | null>(null);
+  const pendingAction = signal<
+    "login" | "addresses" | "setup" | "link" | "register" | "forgot" | null
+  >(null);
   const busy = () => pendingAction() !== null;
   const signingIn = () => pendingAction() === "login";
   const error = signal<Notice | null>(null);
   const cardMotion = cardEnterMotion();
   effect(() => {
-    if (error()) playShake(cardMotion);
+    if (error()) {
+      playShake(cardMotion);
+    }
   });
   let username: InputRef | undefined;
   let secret: InputRef | undefined;
   let cancelled = false;
   void workspaceAddresses().then((entries) => {
-    if (!cancelled) addresses.set(entries);
+    if (!cancelled) {
+      addresses.set(entries);
+    }
   });
   function clearSetup() {
     const pending = setup();
@@ -1893,8 +2170,11 @@ export function SignIn(p: {
     setupName.set("");
     proof.set("");
     method.set(null);
-    if (pending) void pending.client.logout().catch(() => {});
+    if (pending) {
+      void pending.client.logout().catch(() => {});
+    }
   }
+
   function changeAddress(value: string) {
     metadataClient?.dispose();
     metadataClient = undefined;
@@ -1917,6 +2197,7 @@ export function SignIn(p: {
     code.set("");
     twoFactor.set(null);
   }
+
   /* Workspace import is temporarily hidden on the sign-in page.
   async function importAddresses() {
     if (busy()) return;
@@ -1940,7 +2221,9 @@ export function SignIn(p: {
   }
   */
   async function saveAddresses(entries: WorkspaceAddress[]) {
-    if (busy()) return;
+    if (busy()) {
+      return;
+    }
     pendingAction.set("addresses");
     try {
       const clean = combineWorkspaceAddresses(
@@ -1952,20 +2235,32 @@ export function SignIn(p: {
         preview.set([]);
       }
     } catch {
-      if (!cancelled) error.set({ key: "error.saveLocal" });
+      if (!cancelled) {
+        error.set({ key: "error.saveLocal" });
+      }
     } finally {
-      if (!cancelled) pendingAction.set(null);
+      if (!cancelled) {
+        pendingAction.set(null);
+      }
     }
   }
+
   async function completeSetup() {
     const pending = setup();
-    if (!pending || busy()) return;
+    if (!pending || busy()) {
+      return;
+    }
     const changePassword = pending.identity.requirePasswordChange;
-    if (changePassword && (!newPassword() || newPassword() !== confirmPassword()))
+    if (changePassword && (!newPassword() || newPassword() !== confirmPassword())) {
       return error.set({ key: "error.passwordMismatch" });
-    if (!changePassword && !setupName().trim()) return;
+    }
+    if (!changePassword && !setupName().trim()) {
+      return;
+    }
     const verification = method();
-    if (verification && !proof()) return;
+    if (verification && !proof()) {
+      return;
+    }
     pendingAction.set("setup");
     error.set(null);
     try {
@@ -1973,7 +2268,9 @@ export function SignIn(p: {
         changePassword ? { newPassword: newPassword() } : { username: setupName().trim() },
         verification ? { method: verification, code: proof() } : undefined,
       );
-      if (cancelled) return;
+      if (cancelled) {
+        return;
+      }
       const workspace = await Workspace.finishSetup(pending.client);
       if (cancelled) {
         workspace.close();
@@ -1983,7 +2280,9 @@ export function SignIn(p: {
       clearSetup();
       p.connected(workspace);
     } catch (e) {
-      if (cancelled) return;
+      if (cancelled) {
+        return;
+      }
       if (e instanceof AccountSetupRequired) {
         setup.set(e);
         method.set(null);
@@ -1991,14 +2290,20 @@ export function SignIn(p: {
         confirmPassword.set("");
       } else if (e instanceof RequestError && e.challenge) {
         method.set(e.challenge);
-        if (verification) error.set(reason(e));
+        if (verification) {
+          error.set(reason(e));
+        }
       } else {
-        if (e instanceof RequestError && e.status === 401) clearSetup();
+        if (e instanceof RequestError && e.status === 401) {
+          clearSetup();
+        }
         error.set(reason(e));
       }
       proof.set("");
     } finally {
-      if (!cancelled) pendingAction.set(null);
+      if (!cancelled) {
+        pendingAction.set(null);
+      }
     }
   }
   useDismiss(
@@ -2027,7 +2332,9 @@ export function SignIn(p: {
       destination.set("");
       error.set(null);
       authInfo.set("");
-      if (next !== "forgot" && !publicMeta()) loadSignInOptions();
+      if (next !== "forgot" && !publicMeta()) {
+        loadSignInOptions();
+      }
     });
   }
   const disabled = () =>
@@ -2069,7 +2376,9 @@ export function SignIn(p: {
   }
 
   async function submitLink() {
-    if (busy() || !usingLink() || !address().trim()) return;
+    if (busy() || !usingLink() || !address().trim()) {
+      return;
+    }
     const link = parseLoginLink(oneTime(), address());
     if (!link) {
       error.set({ key: "error.invalidLoginLink" });
@@ -2098,7 +2407,11 @@ export function SignIn(p: {
         if (e instanceof AccountSetupRequired) {
           usingLink.set(false);
           setup.set(e);
-        } else error.set(e instanceof WorkspaceDestination ? { key: "error.invalidLoginLink" } : reason(e));
+        } else {
+          error.set(
+            e instanceof WorkspaceDestination ? { key: "error.invalidLoginLink" } : reason(e),
+          );
+        }
       }
     } finally {
       pendingAction.set(null);
@@ -2106,7 +2419,9 @@ export function SignIn(p: {
   }
 
   async function login() {
-    if (disabled() || usingLink()) return;
+    if (disabled() || usingLink()) {
+      return;
+    }
     pendingAction.set("login");
     error.set(null);
     let keepSecretFor2FA = false;
@@ -2139,9 +2454,14 @@ export function SignIn(p: {
             .finally(() => e.client.dispose());
         }
       } else {
-        if (e instanceof WorkspaceDestination) destination.set(e.base);
-        else if (e instanceof AccountSetupRequired) setup.set(e);
-        else if (e instanceof RequestError && (e.challenge === "totp" || e.challenge === "email")) {
+        if (e instanceof WorkspaceDestination) {
+          destination.set(e.base);
+        } else if (e instanceof AccountSetupRequired) {
+          setup.set(e);
+        } else if (
+          e instanceof RequestError &&
+          (e.challenge === "totp" || e.challenge === "email")
+        ) {
           keepSecretFor2FA = true;
           const alreadyPrompted = twoFactor() !== null;
           batch(() => {
@@ -2166,29 +2486,41 @@ export function SignIn(p: {
   }
 
   async function resendEmailCode() {
-    if (resending() || !address().trim() || !user().trim()) return;
+    if (resending() || !address().trim() || !user().trim()) {
+      return;
+    }
     resending.set(true);
     error.set(null);
     codeSent.set(false);
     try {
       const client = new Client(workspaceURL(address()));
       await client.sendLoginEmailCode(user());
-      if (!cancelled) codeSent.set(true);
+      if (!cancelled) {
+        codeSent.set(true);
+      }
     } catch (e) {
-      if (!cancelled) error.set(reason(e));
+      if (!cancelled) {
+        error.set(reason(e));
+      }
     } finally {
-      if (!cancelled) resending.set(false);
+      if (!cancelled) {
+        resending.set(false);
+      }
     }
   }
 
   // Fetch only after the user confirms an address, never for partially typed hosts.
   function loadSignInOptions() {
-    if (cancelled || metadataClient || !address().trim() || authMode() === "forgot") return;
+    if (cancelled || metadataClient || !address().trim() || authMode() === "forgot") {
+      return;
+    }
     let base: string;
     try {
       base = workspaceURL(address());
     } catch (e) {
-      if (authMode() === "register") error.set(reason(e));
+      if (authMode() === "register") {
+        error.set(reason(e));
+      }
       return;
     }
     const client = new Client(base);
@@ -2197,31 +2529,44 @@ export function SignIn(p: {
     settingsLoading.set(true);
     // A slow or unavailable provider list must not hold up password login or registration.
     const providers = client.oauthProviders().then((list) => {
-      if (current()) ssoProviders.set(list.filter(({ name }) => name !== "ldap" && name !== "crowd"));
+      if (current()) {
+        ssoProviders.set(list.filter(({ name }) => name !== "ldap" && name !== "crowd"));
+      }
     });
     const settings = client
       .publicSettings()
       .then((meta) => {
-        if (current()) publicMeta.set(meta);
+        if (current()) {
+          publicMeta.set(meta);
+        }
       })
       .finally(() => {
-        if (current()) settingsLoading.set(false);
+        if (current()) {
+          settingsLoading.set(false);
+        }
       });
     void Promise.allSettled([providers, settings]).then((results) => {
-      if (current() && results.some((result) => result.status === "rejected")) metadataClient = undefined;
+      if (current() && results.some((result) => result.status === "rejected")) {
+        metadataClient = undefined;
+      }
     });
   }
+
   function selectAddress(value: string) {
     changeAddress(value);
     loadSignInOptions();
   }
   effect(() => {
     const initial = p.initial;
-    if (initial) untracked(() => selectAddress(initial));
+    if (initial) {
+      untracked(() => selectAddress(initial));
+    }
   });
 
   async function submitRegister() {
-    if (registerDisabled()) return;
+    if (registerDisabled()) {
+      return;
+    }
     pendingAction.set("register");
     error.set(null);
     authInfo.set("");
@@ -2230,7 +2575,9 @@ export function SignIn(p: {
       const meta = publicMeta();
       if (registeringAdmin) {
         const status = await client.publicSettings();
-        if (cancelled) return;
+        if (cancelled) {
+          return;
+        }
         if (status.setupWizard !== "pending") {
           publicMeta.set(status);
           switchAuthMode("login");
@@ -2253,12 +2600,16 @@ export function SignIn(p: {
           : {}),
       });
       if (!cancelled) {
-        if (meta?.setupWizard === "pending") publicMeta.set({ ...meta, setupWizard: "in_progress" });
+        if (meta?.setupWizard === "pending") {
+          publicMeta.set({ ...meta, setupWizard: "in_progress" });
+        }
         const approve = result.user?.active === false || meta?.approval;
-        const verify = meta?.verification && !result.user?.emails?.some((mail) => mail.verified);
+        const verify =
+          meta?.verification && !result.user?.emails?.some((mail) => mail.verified);
         authInfo.set(
-          [approve ? t("login.approve") : "", verify ? t("login.verify") : ""].filter(Boolean).join(" ") ||
-            t("login.registered"),
+          [approve ? t("login.approve") : "", verify ? t("login.verify") : ""]
+            .filter(Boolean)
+            .join(" ") || t("login.registered"),
         );
         invite.set("");
         password.set("");
@@ -2269,14 +2620,20 @@ export function SignIn(p: {
         authMode.set("login");
       }
     } catch (e) {
-      if (!cancelled) error.set(reason(e));
+      if (!cancelled) {
+        error.set(reason(e));
+      }
     } finally {
-      if (!cancelled) pendingAction.set(null);
+      if (!cancelled) {
+        pendingAction.set(null);
+      }
     }
   }
 
   async function submitForgot() {
-    if (busy() || !address().trim() || !regEmail().trim()) return;
+    if (busy() || !address().trim() || !regEmail().trim()) {
+      return;
+    }
     pendingAction.set("forgot");
     error.set(null);
     authInfo.set("");
@@ -2287,12 +2644,18 @@ export function SignIn(p: {
         authInfo.set(t("login.resetSent"));
         regEmail.set("");
         authMode.set("login");
-        if (!publicMeta()) loadSignInOptions();
+        if (!publicMeta()) {
+          loadSignInOptions();
+        }
       }
     } catch (e) {
-      if (!cancelled) error.set(reason(e));
+      if (!cancelled) {
+        error.set(reason(e));
+      }
     } finally {
-      if (!cancelled) pendingAction.set(null);
+      if (!cancelled) {
+        pendingAction.set(null);
+      }
     }
   }
 
@@ -2343,7 +2706,8 @@ export function SignIn(p: {
         style={{ flex: 1 }}
         contentStyle={{
           alignItems: "center",
-          paddingVertical: windowSize().height > (authMode() === "register" ? 820 : 650) ? 64 : 14,
+          paddingVertical:
+            windowSize().height > (authMode() === "register" ? 820 : 650) ? 64 : 14,
         }}
       >
         <View
@@ -2359,7 +2723,9 @@ export function SignIn(p: {
           }}
         >
           <Icon name="chat" size={32} color={c().accent} />
-          <Text style={{ fontWeight: 700, fontSize: 22, color: c().ink }}>{t("login.connect")}</Text>
+          <Text style={{ fontWeight: 700, fontSize: 22, color: c().ink }}>
+            {t("login.connect")}
+          </Text>
           <Text style={{ fontSize: 13, color: c().muted }}>{t("login.description")}</Text>
           <If when={network().kind === "none"}>
             {() => {
@@ -2374,12 +2740,16 @@ export function SignIn(p: {
                     ...m.style,
                   }}
                 >
-                  <Text style={{ fontSize: 12, color: c().accent }}>{t("extra.offlineNotice")}</Text>
+                  <Text style={{ fontSize: 12, color: c().accent }}>
+                    {t("extra.offlineNotice")}
+                  </Text>
                 </View>
               );
             }}
           </If>
-          <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("login.address")}</Text>
+          <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>
+            {t("login.address")}
+          </Text>
           <Input
             value={address()}
             onChange={(e) => changeAddress(e.value)}
@@ -2392,8 +2762,9 @@ export function SignIn(p: {
             autoCorrect={false}
             onBlur={loadSignInOptions}
             onSubmit={() => {
-              if (authMode() === "forgot") void submitForgot();
-              else {
+              if (authMode() === "forgot") {
+                void submitForgot();
+              } else {
                 loadSignInOptions();
                 username?.focus();
               }
@@ -2403,14 +2774,19 @@ export function SignIn(p: {
           />
           <If when={!usingLink() && !setup() && twoFactor() === null && authMode() === "login"}>
             <If when={ssoProviders().length > 0}>
-              <View testID="sso-providers" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              <View
+                testID="sso-providers"
+                style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}
+              >
                 <Each of={ssoProviders()} key={(item) => item.name}>
                   {(item) => (
                     <Action
                       id={"sso-" + item().name}
                       label={item().label}
                       disabled={busy()}
-                      action={() => enterprise.set({ base: workspaceURL(address()), service: item() })}
+                      action={() =>
+                        enterprise.set({ base: workspaceURL(address()), service: item() })
+                      }
                     />
                   )}
                 </Each>
@@ -2448,7 +2824,11 @@ export function SignIn(p: {
                   disabled={busy()}
                   action={() => void saveAddresses([...addresses(), ...preview()])}
                 />
-                <Action label={t("message.cancel")} disabled={busy()} action={() => preview.set([])} />
+                <Action
+                  label={t("message.cancel")}
+                  disabled={busy()}
+                  action={() => preview.set([])}
+                />
               </View>
             </If>
             <Each of={addresses()} key={(entry) => entry.url}>
@@ -2458,12 +2838,27 @@ export function SignIn(p: {
                     role="button"
                     testID={"address-select-" + index()}
                     onPress={() => {
-                      if (!busy()) selectAddress(entry().url);
+                      if (!busy()) {
+                        selectAddress(entry().url);
+                      }
                     }}
-                    style={{ flex: 1, minWidth: 0, cursor: "pointer", padding: 6, borderRadius: 6 }}
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      cursor: "pointer",
+                      padding: 6,
+                      borderRadius: 6,
+                    }}
                     hoverStyle={{ backgroundColor: c().hover }}
                   >
-                    <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
+                    <Text
+                      style={{
+                        fontSize: 13,
+                        fontWeight: 600,
+                        color: c().ink,
+                        numberOfLines: 1,
+                      }}
+                    >
                       {entry().title}
                     </Text>
                     <Text style={{ fontSize: 12, color: c().muted }}>{entry().url}</Text>
@@ -2476,7 +2871,9 @@ export function SignIn(p: {
                         label={t("login.forgetSite")}
                         disabled={busy()}
                         action={() =>
-                          void saveAddresses(addresses().filter((site) => site.url !== entry().url))
+                          void saveAddresses(
+                            addresses().filter((site) => site.url !== entry().url),
+                          )
                         }
                       />
                     }
@@ -2501,7 +2898,10 @@ export function SignIn(p: {
           </If>
           <If when={destination()}>
             <Text style={{ fontSize: 13, color: c().ink }}>{t("login.siteChanged")}</Text>
-            <Text testID="destination-url" style={{ fontSize: 14, fontWeight: 600, color: c().ink }}>
+            <Text
+              testID="destination-url"
+              style={{ fontSize: 14, fontWeight: 600, color: c().ink }}
+            >
               {destination()}
             </Text>
             <View style={{ flexDirection: "row", gap: 8 }}>
@@ -2518,7 +2918,11 @@ export function SignIn(p: {
             {(pending) => (
               <View style={{ gap: 8 }}>
                 <Text style={{ fontSize: 14, color: c().ink }}>
-                  {t(pending().identity.requirePasswordChange ? "login.changeRequired" : "login.userSetup")}
+                  {t(
+                    pending().identity.requirePasswordChange
+                      ? "login.changeRequired"
+                      : "login.userSetup",
+                  )}
                 </Text>
                 <If
                   when={pending().identity.requirePasswordChange}
@@ -2560,10 +2964,14 @@ export function SignIn(p: {
                 <If when={method()}>
                   <Input
                     testID="setup-proof"
-                    accessibilityLabel={t(method() === "password" ? "login.password" : "login.twoFactorCode")}
+                    accessibilityLabel={t(
+                      method() === "password" ? "login.password" : "login.twoFactorCode",
+                    )}
                     masked
                     autoComplete="off"
-                    placeholder={t(method() === "password" ? "login.password" : "login.twoFactorCode")}
+                    placeholder={t(
+                      method() === "password" ? "login.password" : "login.twoFactorCode",
+                    )}
                     value={proof()}
                     onChange={({ value }) => proof.set(value)}
                     readonly={busy()}
@@ -2593,9 +3001,16 @@ export function SignIn(p: {
           </If>
           <If when={twoFactor() === null && authMode() === "register"}>
             <If when={publicMeta()?.registrationForm === "Disabled"}>
-              <Text style={{ color: c().muted, fontSize: 13 }}>{t("login.registrationDisabled")}</Text>
+              <Text style={{ color: c().muted, fontSize: 13 }}>
+                {t("login.registrationDisabled")}
+              </Text>
             </If>
-            <If when={publicMeta()?.registrationForm === "Secret URL" || !publicMeta()?.registrationForm}>
+            <If
+              when={
+                publicMeta()?.registrationForm === "Secret URL" ||
+                !publicMeta()?.registrationForm
+              }
+            >
               <Input
                 testID="register-invite"
                 accessibilityLabel={t("login.secret")}
@@ -2656,7 +3071,9 @@ export function SignIn(p: {
                 </View>
               )}
             </Each>
-            <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("account.name")}</Text>
+            <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>
+              {t("account.name")}
+            </Text>
             <Input
               testID="register-name"
               accessibilityLabel={t("account.name")}
@@ -2665,7 +3082,9 @@ export function SignIn(p: {
               readonly={busy()}
               style={field()}
             />
-            <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("account.email")}</Text>
+            <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>
+              {t("account.email")}
+            </Text>
             <Input
               testID="register-email"
               accessibilityLabel={t("account.email")}
@@ -2678,7 +3097,9 @@ export function SignIn(p: {
             />
           </If>
           <If when={twoFactor() === null && authMode() === "forgot"}>
-            <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("account.email")}</Text>
+            <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>
+              {t("account.email")}
+            </Text>
             <Input
               testID="forgot-email"
               accessibilityLabel={t("account.email")}
@@ -2704,7 +3125,9 @@ export function SignIn(p: {
               accessibilityLabel={t("login.loginLink")}
               style={field()}
             />
-            <Text style={{ fontSize: 13, color: c().text }}>{t("login.linkSite", { site: address() })}</Text>
+            <Text style={{ fontSize: 13, color: c().text }}>
+              {t("login.linkSite", { site: address() })}
+            </Text>
             <View style={{ flexDirection: "row", gap: 6 }}>
               <Action
                 id="login-link-confirm"
@@ -2721,8 +3144,12 @@ export function SignIn(p: {
               />
             </View>
           </If>
-          <If when={!usingLink() && !setup() && twoFactor() === null && authMode() !== "forgot"}>
-            <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("login.user")}</Text>
+          <If
+            when={!usingLink() && !setup() && twoFactor() === null && authMode() !== "forgot"}
+          >
+            <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>
+              {t("login.user")}
+            </Text>
             <Input
               ref={(node) => {
                 username = node;
@@ -2738,7 +3165,9 @@ export function SignIn(p: {
               style={field()}
               focusStyle={{ borderColor: c().accent }}
             />
-            <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("login.password")}</Text>
+            <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>
+              {t("login.password")}
+            </Text>
             <Input
               ref={(node) => {
                 secret = node;
@@ -2766,21 +3195,27 @@ export function SignIn(p: {
                 <Action
                   id="legal-terms"
                   label={t("login.terms")}
-                  action={() => legalModal.set({ title: t("login.terms"), body: publicMeta()!.terms })}
+                  action={() =>
+                    legalModal.set({ title: t("login.terms"), body: publicMeta()!.terms })
+                  }
                 />
               </If>
               <If when={publicMeta()?.privacy}>
                 <Action
                   id="legal-privacy"
                   label={t("login.privacy")}
-                  action={() => legalModal.set({ title: t("login.privacy"), body: publicMeta()!.privacy })}
+                  action={() =>
+                    legalModal.set({ title: t("login.privacy"), body: publicMeta()!.privacy })
+                  }
                 />
               </If>
               <If when={publicMeta()?.legal}>
                 <Action
                   id="legal-notice"
                   label={t("login.legal")}
-                  action={() => legalModal.set({ title: t("login.legal"), body: publicMeta()!.legal })}
+                  action={() =>
+                    legalModal.set({ title: t("login.legal"), body: publicMeta()!.legal })
+                  }
                 />
               </If>
             </View>
@@ -2828,7 +3263,12 @@ export function SignIn(p: {
                   gap: 8,
                 }}
               >
-                <Action id="cancel-2fa" label={t("login.back")} disabled={busy()} action={cancelTwoFactor} />
+                <Action
+                  id="cancel-2fa"
+                  label={t("login.back")}
+                  disabled={busy()}
+                  action={cancelTwoFactor}
+                />
                 <If when={twoFactor() === "email"}>
                   <Action
                     id="resend-2fa"
@@ -2855,13 +3295,19 @@ export function SignIn(p: {
               when={authMode() === "login"}
               else={
                 <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
-                  <Action label={t("login.back")} disabled={busy()} action={() => switchAuthMode("login")} />
+                  <Action
+                    label={t("login.back")}
+                    disabled={busy()}
+                    action={() => switchAuthMode("login")}
+                  />
                   <Action
                     id={authMode() === "register" ? "register-submit" : "forgot-submit"}
                     primary
                     disabled={authMode() === "register" ? registerDisabled() : forgotDisabled()}
                     label={t(authMode() === "register" ? "login.register" : "login.sendReset")}
-                    action={() => void (authMode() === "register" ? submitRegister() : submitForgot())}
+                    action={() =>
+                      void (authMode() === "register" ? submitRegister() : submitForgot())
+                    }
                   />
                 </View>
               }
@@ -2884,7 +3330,11 @@ export function SignIn(p: {
           </If>
           <If
             when={
-              !usingLink() && !setup() && twoFactor() === null && authMode() === "login" && address().trim()
+              !usingLink() &&
+              !setup() &&
+              twoFactor() === null &&
+              authMode() === "login" &&
+              address().trim()
             }
           >
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingTop: 4 }}>
@@ -2942,7 +3392,9 @@ export function SignIn(p: {
               animation="none"
               accessibilityLabel={doc().title}
               onOpenChange={({ open }) => {
-                if (!open) legalModal.set(null);
+                if (!open) {
+                  legalModal.set(null);
+                }
               }}
               backdropStyle={backdrop}
               style={{
@@ -2965,7 +3417,9 @@ export function SignIn(p: {
                   borderBottomColor: c().border,
                 }}
               >
-                <Text style={{ flex: 1, fontSize: 15, fontWeight: 700, color: c().ink }}>{doc().title}</Text>
+                <Text style={{ flex: 1, fontSize: 15, fontWeight: 700, color: c().ink }}>
+                  {doc().title}
+                </Text>
                 <Tool
                   id="legal-close"
                   icon="close"
@@ -2975,7 +3429,9 @@ export function SignIn(p: {
               </View>
               <Scroll smoothWheel style={{ flex: 1 }} contentStyle={{ padding: 16 }}>
                 <View selectable>
-                  <Text style={{ fontSize: 13, lineHeight: 20, color: c().text }}>{doc().body}</Text>
+                  <Text style={{ fontSize: 13, lineHeight: 20, color: c().text }}>
+                    {doc().body}
+                  </Text>
                 </View>
               </Scroll>
             </Dialog>

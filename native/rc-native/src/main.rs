@@ -1,0 +1,778 @@
+mod livekit;
+mod media;
+mod screen;
+mod tls;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use serde::Deserialize;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio_tungstenite::tungstenite::Message as WsMessage;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const MAX_RPC_LINE_BYTES: usize = 64 * 1024 * 1024;
+const GRACEFUL_CLOSE_TIMEOUT: Duration = Duration::from_millis(500);
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RpcRequest {
+    id: Option<String>,
+    cmd: String,
+    #[serde(default)]
+    params: serde_json::Value,
+}
+
+struct DaemonState {
+    in_flight: Mutex<HashMap<String, (u64, tokio::task::AbortHandle)>>,
+    websockets: Mutex<HashMap<String, tls::WsHandle>>,
+    peers: Mutex<HashMap<String, media::PeerHandle>>,
+    livekits: Mutex<HashMap<String, livekit::LiveKitHandle>>,
+    next_gen: AtomicU64,
+}
+
+async fn close_ws_gracefully(ws: tls::WsHandle) {
+    let tls::WsHandle { tx, mut task } = ws;
+    let _ = tx.send(WsMessage::Close(None));
+    drop(tx);
+    if tokio::time::timeout(GRACEFUL_CLOSE_TIMEOUT, &mut task)
+        .await
+        .is_err()
+    {
+        task.abort();
+    }
+}
+
+async fn close_peer_gracefully(peer: media::PeerHandle) {
+    let media::PeerHandle { cmd_tx, mut task } = peer;
+    let _ = cmd_tx.send(media::PeerCommand::Close);
+    drop(cmd_tx);
+    if tokio::time::timeout(GRACEFUL_CLOSE_TIMEOUT, &mut task)
+        .await
+        .is_err()
+    {
+        task.abort();
+    }
+}
+
+async fn close_livekit_gracefully(lk: livekit::LiveKitHandle) {
+    let livekit::LiveKitHandle { cmd_tx, mut task } = lk;
+    let _ = cmd_tx.send(livekit::LiveKitCommand::Leave);
+    drop(cmd_tx);
+    if tokio::time::timeout(GRACEFUL_CLOSE_TIMEOUT, &mut task)
+        .await
+        .is_err()
+    {
+        task.abort();
+    }
+}
+
+impl DaemonState {
+    fn new() -> Self {
+        Self {
+            in_flight: Mutex::new(HashMap::new()),
+            websockets: Mutex::new(HashMap::new()),
+            peers: Mutex::new(HashMap::new()),
+            livekits: Mutex::new(HashMap::new()),
+            next_gen: AtomicU64::new(1),
+        }
+    }
+
+    async fn shutdown_all(&self) {
+        for (_, (_, handle)) in self.in_flight.lock().await.drain() {
+            handle.abort();
+        }
+        let ws_list: Vec<_> = self
+            .websockets
+            .lock()
+            .await
+            .drain()
+            .map(|(_, v)| v)
+            .collect();
+        let peer_list: Vec<_> = self.peers.lock().await.drain().map(|(_, v)| v).collect();
+        let lk_list: Vec<_> = self.livekits.lock().await.drain().map(|(_, v)| v).collect();
+
+        for ws in ws_list {
+            close_ws_gracefully(ws).await;
+        }
+        for peer in peer_list {
+            close_peer_gracefully(peer).await;
+        }
+        for lk in lk_list {
+            close_livekit_gracefully(lk).await;
+        }
+    }
+
+    async fn prune_finished(&self) {
+        self.websockets
+            .lock()
+            .await
+            .retain(|_, v| !v.task.is_finished());
+        self.peers.lock().await.retain(|_, v| !v.task.is_finished());
+        self.livekits
+            .lock()
+            .await
+            .retain(|_, v| !v.task.is_finished());
+    }
+}
+
+fn ok_response(id: Option<String>, result: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "id": id,
+        "ok": true,
+        "result": result,
+    })
+}
+
+fn err_response(id: Option<String>, error: impl Into<String>) -> serde_json::Value {
+    serde_json::json!({
+        "id": id,
+        "ok": false,
+        "error": error.into(),
+    })
+}
+
+fn parse_optional_source(
+    params: &serde_json::Value,
+) -> Result<Option<screen::DisplaySource>, String> {
+    match params.get("source") {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(v) => serde_json::from_value(v.clone())
+            .map(Some)
+            .map_err(|e| format!("Invalid display source: {e}")),
+    }
+}
+
+fn parse_optional_tls(params: &serde_json::Value) -> Result<tls::SiteTlsConfig, String> {
+    match params.get("tls") {
+        None | Some(serde_json::Value::Null) => Ok(tls::SiteTlsConfig::default()),
+        Some(v) => {
+            serde_json::from_value(v.clone()).map_err(|e| format!("Invalid tls config: {e}"))
+        }
+    }
+}
+
+async fn handle_command(
+    req: RpcRequest,
+    state: Arc<DaemonState>,
+    out_tx: mpsc::UnboundedSender<serde_json::Value>,
+) {
+    let id = req.id.clone();
+    state.prune_finished().await;
+    match req.cmd.as_str() {
+        "ping" => {
+            let _ = out_tx.send(ok_response(
+                id,
+                serde_json::json!({ "version": VERSION, "platform": std::env::consts::OS }),
+            ));
+        }
+        "cancel" => {
+            let target_id = req.params["id"].as_str().unwrap_or("").to_string();
+            if let Some((_, handle)) = state.in_flight.lock().await.remove(&target_id) {
+                handle.abort();
+            }
+            let _ = out_tx.send(ok_response(id, serde_json::json!({ "cancelled": true })));
+        }
+        "screen-list" => {
+            let kind = req.params["kind"].as_str().unwrap_or("screen").to_string();
+            let res = tokio::task::spawn_blocking(move || screen::list_sources(&kind)).await;
+            match res {
+                Ok(Ok(items)) => {
+                    let _ = out_tx.send(ok_response(
+                        id,
+                        serde_json::to_value(items).unwrap_or_default(),
+                    ));
+                }
+                Ok(Err(e)) => {
+                    let _ = out_tx.send(err_response(id, e.to_string()));
+                }
+                Err(e) => {
+                    let _ = out_tx.send(err_response(id, e.to_string()));
+                }
+            }
+        }
+        "screen-frame" => {
+            let source = match parse_optional_source(&req.params) {
+                Ok(s) => s,
+                Err(e) => {
+                    let _ = out_tx.send(err_response(id, e));
+                    return;
+                }
+            };
+            let max_width = req.params["maxWidth"].as_u64().unwrap_or(480) as u32;
+            let quality = req.params["quality"].as_u64().unwrap_or(78) as u8;
+            match screen::capture_frame(source.as_ref(), max_width, quality).await {
+                Ok(frame) => {
+                    let _ = out_tx.send(ok_response(
+                        id,
+                        serde_json::to_value(frame).unwrap_or_default(),
+                    ));
+                }
+                Err(screen::CaptureError::Cancelled) => {
+                    let _ = out_tx.send(ok_response(id, serde_json::json!({ "cancelled": true })));
+                }
+                Err(e) => {
+                    let _ = out_tx.send(err_response(id, e.to_string()));
+                }
+            }
+        }
+        "tls-inspect" => {
+            let url = req.params["url"].as_str().unwrap_or("").to_string();
+            let tls_cfg = match parse_optional_tls(&req.params) {
+                Ok(cfg) => cfg,
+                Err(e) => {
+                    let _ = out_tx.send(err_response(id, e));
+                    return;
+                }
+            };
+            match tls::inspect_certificate(&url, &tls_cfg).await {
+                Ok(info) => {
+                    let _ = out_tx.send(ok_response(
+                        id,
+                        serde_json::to_value(info).unwrap_or_default(),
+                    ));
+                }
+                Err(e) => {
+                    let _ = out_tx.send(err_response(id, e));
+                }
+            }
+        }
+        "http-request" => match serde_json::from_value::<tls::HttpRequestParams>(req.params) {
+            Ok(params) => match tls::http_request(params).await {
+                Ok(resp) => {
+                    let _ = out_tx.send(ok_response(
+                        id,
+                        serde_json::to_value(resp).unwrap_or_default(),
+                    ));
+                }
+                Err(e) => {
+                    let _ = out_tx.send(err_response(id, e));
+                }
+            },
+            Err(e) => {
+                let _ = out_tx.send(err_response(
+                    id,
+                    format!("Invalid http-request params: {e}"),
+                ));
+            }
+        },
+        "ws-open" => match serde_json::from_value::<tls::WsOpenParams>(req.params) {
+            Ok(params) => {
+                let ws_id = params.id.clone();
+                match tls::open_websocket(params, out_tx.clone()).await {
+                    Ok(handle) => {
+                        let old = state.websockets.lock().await.insert(ws_id, handle);
+                        if let Some(old) = old {
+                            close_ws_gracefully(old).await;
+                        }
+                        let _ = out_tx.send(ok_response(id, serde_json::json!({ "opened": true })));
+                    }
+                    Err(e) => {
+                        let _ = out_tx.send(err_response(id, e));
+                    }
+                }
+            }
+            Err(e) => {
+                let _ = out_tx.send(err_response(id, format!("Invalid ws-open params: {e}")));
+            }
+        },
+        "ws-send" => {
+            let ws_id = req.params["id"].as_str().unwrap_or("");
+            let text = req.params["text"].as_str().unwrap_or("").to_string();
+            let sent = if let Some(ws) = state.websockets.lock().await.get(ws_id) {
+                ws.tx.send(WsMessage::Text(text.into())).is_ok()
+            } else {
+                false
+            };
+            if sent {
+                let _ = out_tx.send(ok_response(id, serde_json::json!({ "sent": true })));
+            } else {
+                let _ = out_tx.send(err_response(id, "WebSocket not open"));
+            }
+        }
+        "ws-close" => {
+            let ws_id = req.params["id"].as_str().unwrap_or("");
+            let old = state.websockets.lock().await.remove(ws_id);
+            if let Some(ws) = old {
+                close_ws_gracefully(ws).await;
+            }
+            let _ = out_tx.send(ok_response(id, serde_json::json!({ "closed": true })));
+        }
+        "rtc-create" => match serde_json::from_value::<media::RtcCreateParams>(req.params) {
+            Ok(params) => {
+                let sid = params.session_id.clone();
+                match media::spawn_peer(params, out_tx.clone()).await {
+                    Ok(handle) => {
+                        let old = state.peers.lock().await.insert(sid, handle);
+                        if let Some(old) = old {
+                            close_peer_gracefully(old).await;
+                        }
+                        let _ =
+                            out_tx.send(ok_response(id, serde_json::json!({ "created": true })));
+                    }
+                    Err(e) => {
+                        let _ = out_tx.send(err_response(id, e));
+                    }
+                }
+            }
+            Err(e) => {
+                let _ = out_tx.send(err_response(id, format!("Invalid rtc-create params: {e}")));
+            }
+        },
+        "rtc-create-offer" => {
+            let sid = req.params["sessionId"].as_str().unwrap_or("").to_string();
+            let audio = req.params["audio"].as_bool().unwrap_or(true);
+            let video = req.params["video"].as_bool().unwrap_or(false);
+            let screen = req.params["screen"].as_bool().unwrap_or(false);
+            let tx = state.peers.lock().await.get(&sid).map(|p| p.cmd_tx.clone());
+            match tx {
+                Some(cmd_tx) => {
+                    let (rtx, rrx) = oneshot::channel();
+                    let _ = cmd_tx.send(media::PeerCommand::CreateOffer {
+                        audio,
+                        video,
+                        screen,
+                        reply: rtx,
+                    });
+                    match rrx.await {
+                        Ok(Ok(res)) => {
+                            let _ = out_tx.send(ok_response(
+                                id,
+                                serde_json::to_value(res).unwrap_or_default(),
+                            ));
+                        }
+                        Ok(Err(e)) => {
+                            let _ = out_tx.send(err_response(id, e));
+                        }
+                        Err(_) => {
+                            let _ = out_tx.send(err_response(id, "RTC session closed"));
+                        }
+                    }
+                }
+                None => {
+                    let _ = out_tx.send(err_response(id, "Unknown RTC session"));
+                }
+            }
+        }
+        "rtc-accept-offer" => {
+            let sid = req.params["sessionId"].as_str().unwrap_or("").to_string();
+            let sdp = req.params["sdp"].as_str().unwrap_or("").to_string();
+            let tx = state.peers.lock().await.get(&sid).map(|p| p.cmd_tx.clone());
+            match tx {
+                Some(cmd_tx) => {
+                    let (rtx, rrx) = oneshot::channel();
+                    let _ = cmd_tx.send(media::PeerCommand::AcceptOffer { sdp, reply: rtx });
+                    match rrx.await {
+                        Ok(Ok(res)) => {
+                            let _ = out_tx.send(ok_response(
+                                id,
+                                serde_json::to_value(res).unwrap_or_default(),
+                            ));
+                        }
+                        Ok(Err(e)) => {
+                            let _ = out_tx.send(err_response(id, e));
+                        }
+                        Err(_) => {
+                            let _ = out_tx.send(err_response(id, "RTC session closed"));
+                        }
+                    }
+                }
+                None => {
+                    let _ = out_tx.send(err_response(id, "Unknown RTC session"));
+                }
+            }
+        }
+        "rtc-accept-answer" => {
+            let sid = req.params["sessionId"].as_str().unwrap_or("").to_string();
+            let sdp = req.params["sdp"].as_str().unwrap_or("").to_string();
+            let tx = state.peers.lock().await.get(&sid).map(|p| p.cmd_tx.clone());
+            match tx {
+                Some(cmd_tx) => {
+                    let (rtx, rrx) = oneshot::channel();
+                    let _ = cmd_tx.send(media::PeerCommand::AcceptAnswer { sdp, reply: rtx });
+                    match rrx.await {
+                        Ok(Ok(())) => {
+                            let _ = out_tx.send(ok_response(id, serde_json::json!({ "ok": true })));
+                        }
+                        Ok(Err(e)) => {
+                            let _ = out_tx.send(err_response(id, e));
+                        }
+                        Err(_) => {
+                            let _ = out_tx.send(err_response(id, "RTC session closed"));
+                        }
+                    }
+                }
+                None => {
+                    let _ = out_tx.send(err_response(id, "Unknown RTC session"));
+                }
+            }
+        }
+        "rtc-add-candidate" => {
+            let sid = req.params["sessionId"].as_str().unwrap_or("").to_string();
+            let candidate = req.params["candidate"].as_str().unwrap_or("").to_string();
+            let tx = state.peers.lock().await.get(&sid).map(|p| p.cmd_tx.clone());
+            if let Some(cmd_tx) = tx {
+                let (rtx, rrx) = oneshot::channel();
+                let _ = cmd_tx.send(media::PeerCommand::AddCandidate {
+                    candidate,
+                    reply: rtx,
+                });
+                match rrx.await {
+                    Ok(Ok(())) => {
+                        let _ = out_tx.send(ok_response(id, serde_json::json!({ "ok": true })));
+                    }
+                    Ok(Err(e)) => {
+                        let _ = out_tx.send(err_response(id, e));
+                    }
+                    Err(_) => {
+                        let _ = out_tx.send(err_response(id, "RTC session closed"));
+                    }
+                }
+            } else {
+                let _ = out_tx.send(err_response(id, "Unknown RTC session"));
+            }
+        }
+        "rtc-ice-restart" => {
+            let sid = req.params["sessionId"].as_str().unwrap_or("").to_string();
+            let tx = state.peers.lock().await.get(&sid).map(|p| p.cmd_tx.clone());
+            if let Some(cmd_tx) = tx {
+                let (rtx, rrx) = oneshot::channel();
+                let _ = cmd_tx.send(media::PeerCommand::IceRestart { reply: rtx });
+                match rrx.await {
+                    Ok(Ok(res)) => {
+                        let _ = out_tx.send(ok_response(
+                            id,
+                            serde_json::to_value(res).unwrap_or_default(),
+                        ));
+                    }
+                    Ok(Err(e)) => {
+                        let _ = out_tx.send(err_response(id, e));
+                    }
+                    Err(_) => {
+                        let _ = out_tx.send(err_response(id, "RTC session closed"));
+                    }
+                }
+            } else {
+                let _ = out_tx.send(err_response(id, "Unknown RTC session"));
+            }
+        }
+        "rtc-set-mute" => {
+            let sid = req.params["sessionId"].as_str().unwrap_or("");
+            let muted = req.params["muted"].as_bool().unwrap_or(false);
+            let held = req.params["held"].as_bool();
+            if let Some(p) = state.peers.lock().await.get(sid) {
+                let _ = p.cmd_tx.send(media::PeerCommand::SetMute { muted, held });
+            }
+            if let Some(lk) = state.livekits.lock().await.get(sid) {
+                let _ = lk.cmd_tx.send(livekit::LiveKitCommand::SetMute { muted });
+            }
+            let _ = out_tx.send(ok_response(id, serde_json::json!({ "muted": muted })));
+        }
+        "rtc-set-camera" => {
+            let sid = req.params["sessionId"].as_str().unwrap_or("");
+            let enabled = req.params["enabled"].as_bool().unwrap_or(false);
+            let device = req.params["device"].as_str().map(|s| s.to_string());
+            if let Some(p) = state.peers.lock().await.get(sid) {
+                let _ = p.cmd_tx.send(media::PeerCommand::SetCamera {
+                    enabled,
+                    device: device.clone(),
+                });
+            }
+            if let Some(lk) = state.livekits.lock().await.get(sid) {
+                let _ = lk
+                    .cmd_tx
+                    .send(livekit::LiveKitCommand::SetCamera { enabled, device });
+            }
+            let _ = out_tx.send(ok_response(id, serde_json::json!({ "enabled": enabled })));
+        }
+        "rtc-set-screen" => {
+            let sid = req.params["sessionId"].as_str().unwrap_or("");
+            let source = match parse_optional_source(&req.params) {
+                Ok(s) => s,
+                Err(e) => {
+                    let _ = out_tx.send(err_response(id, e));
+                    return;
+                }
+            };
+            let fps = req.params["fps"].as_u64().unwrap_or(2) as u32;
+            if let Some(p) = state.peers.lock().await.get(sid) {
+                let _ = p.cmd_tx.send(media::PeerCommand::SetScreen {
+                    source: source.clone(),
+                    fps,
+                });
+            }
+            if let Some(lk) = state.livekits.lock().await.get(sid) {
+                let _ = lk
+                    .cmd_tx
+                    .send(livekit::LiveKitCommand::SetScreen { source, fps });
+            }
+            let _ = out_tx.send(ok_response(id, serde_json::json!({ "ok": true })));
+        }
+        "rtc-set-devices" => {
+            let sid = req.params["sessionId"].as_str().unwrap_or("");
+            let mic = req.params["micDevice"].as_str().map(|s| s.to_string());
+            let speaker = req.params["speakerDevice"].as_str().map(|s| s.to_string());
+            let camera = req.params["cameraDevice"].as_str().map(|s| s.to_string());
+            if let Some(p) = state.peers.lock().await.get(sid) {
+                let _ = p.cmd_tx.send(media::PeerCommand::SetDevices {
+                    mic_device: mic.clone(),
+                    speaker_device: speaker.clone(),
+                    camera_device: camera.clone(),
+                });
+            }
+            if let Some(lk) = state.livekits.lock().await.get(sid) {
+                let _ = lk.cmd_tx.send(livekit::LiveKitCommand::SetDevices {
+                    mic,
+                    speaker,
+                    camera,
+                });
+            }
+            let _ = out_tx.send(ok_response(id, serde_json::json!({ "ok": true })));
+        }
+        "rtc-send-dtmf" => {
+            let sid = req.params["sessionId"].as_str().unwrap_or("").to_string();
+            let digit = req.params["digit"].as_str().unwrap_or("").to_string();
+            let duration_ms = req.params["durationMs"].as_u64().unwrap_or(140) as u32;
+            let tx = state.peers.lock().await.get(&sid).map(|p| p.cmd_tx.clone());
+            if let Some(cmd_tx) = tx {
+                let (rtx, rrx) = oneshot::channel();
+                let _ = cmd_tx.send(media::PeerCommand::SendDtmf {
+                    digit,
+                    duration_ms,
+                    reply: rtx,
+                });
+                match rrx.await {
+                    Ok(Ok(())) => {
+                        let _ = out_tx.send(ok_response(id, serde_json::json!({ "sent": true })));
+                    }
+                    Ok(Err(e)) => {
+                        let _ = out_tx.send(err_response(id, e));
+                    }
+                    Err(_) => {
+                        let _ = out_tx.send(err_response(id, "RTC session closed"));
+                    }
+                }
+            } else {
+                let _ = out_tx.send(err_response(id, "Unknown RTC session"));
+            }
+        }
+        "rtc-close" => {
+            let sid = req.params["sessionId"].as_str().unwrap_or("");
+            let old_peer = state.peers.lock().await.remove(sid);
+            if let Some(peer) = old_peer {
+                close_peer_gracefully(peer).await;
+            }
+            let old_lk = state.livekits.lock().await.remove(sid);
+            if let Some(lk) = old_lk {
+                close_livekit_gracefully(lk).await;
+            }
+            let _ = out_tx.send(ok_response(id, serde_json::json!({ "closed": true })));
+        }
+        "livekit-join" => match serde_json::from_value::<livekit::LiveKitJoinParams>(req.params) {
+            Ok(params) => {
+                let sid = params.session_id.clone();
+                match livekit::join_livekit(params, out_tx.clone()).await {
+                    Ok(handle) => {
+                        let old = state.livekits.lock().await.insert(sid, handle);
+                        if let Some(old) = old {
+                            close_livekit_gracefully(old).await;
+                        }
+                        let _ = out_tx.send(ok_response(id, serde_json::json!({ "joined": true })));
+                    }
+                    Err(e) => {
+                        let _ = out_tx.send(err_response(id, e));
+                    }
+                }
+            }
+            Err(e) => {
+                let _ = out_tx.send(err_response(
+                    id,
+                    format!("Invalid livekit-join params: {e}"),
+                ));
+            }
+        },
+        "shutdown" => {
+            state.shutdown_all().await;
+            let _ = out_tx.send(ok_response(id, serde_json::json!({ "bye": true })));
+        }
+        other => {
+            let _ = out_tx.send(err_response(id, format!("Unknown command: {other}")));
+        }
+    }
+}
+
+async fn read_rpc_line<R: AsyncBufReadExt + Unpin>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+) -> Result<Option<Result<String, String>>, std::io::Error> {
+    buf.clear();
+    let mut oversized = false;
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            if buf.is_empty() && !oversized {
+                return Ok(None);
+            }
+            break;
+        }
+        if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+            let take = pos + 1;
+            if !oversized {
+                if buf.len().saturating_add(take) > MAX_RPC_LINE_BYTES {
+                    oversized = true;
+                    buf.clear();
+                } else {
+                    buf.extend_from_slice(&available[..take]);
+                }
+            }
+            reader.consume(take);
+            break;
+        }
+        let len = available.len();
+        if !oversized {
+            if buf.len().saturating_add(len) > MAX_RPC_LINE_BYTES {
+                oversized = true;
+                buf.clear();
+            } else {
+                buf.extend_from_slice(available);
+            }
+        }
+        reader.consume(len);
+    }
+    if oversized {
+        return Ok(Some(Err("RPC line exceeded 64 MiB limit".to_string())));
+    }
+    match String::from_utf8(std::mem::take(buf)) {
+        Ok(line) => Ok(Some(Ok(line))),
+        Err(_) => Ok(Some(Err("RPC line is not valid UTF-8".to_string()))),
+    }
+}
+
+async fn run_daemon() {
+    let state = Arc::new(DaemonState::new());
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<serde_json::Value>();
+    let (writer_done_tx, mut writer_done_rx) = oneshot::channel::<()>();
+
+    let writer = tokio::spawn(async move {
+        let mut stdout = tokio::io::stdout();
+        while let Some(value) = out_rx.recv().await {
+            if let Ok(mut line) = serde_json::to_string(&value) {
+                line.push('\n');
+                if stdout.write_all(line.as_bytes()).await.is_err() {
+                    break;
+                }
+                let _ = stdout.flush().await;
+            }
+        }
+        let _ = writer_done_tx.send(());
+    });
+
+    let stdin = tokio::io::stdin();
+    let mut reader = BufReader::new(stdin);
+    let mut line_buf = Vec::new();
+    loop {
+        let next = tokio::select! {
+            _ = &mut writer_done_rx => break,
+            res = read_rpc_line(&mut reader, &mut line_buf) => res,
+        };
+        let line_result = match next {
+            Ok(Some(res)) => res,
+            Ok(None) | Err(_) => break,
+        };
+        let line = match line_result {
+            Ok(s) => s,
+            Err(err) => {
+                let _ = out_tx.send(err_response(None, err));
+                continue;
+            }
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<RpcRequest>(trimmed) {
+            Ok(req) => {
+                if req.cmd == "shutdown" {
+                    handle_command(req, state.clone(), out_tx.clone()).await;
+                    break;
+                }
+                if req.cmd == "cancel" {
+                    handle_command(req, state.clone(), out_tx.clone()).await;
+                    continue;
+                }
+                let req_id = req.id.clone();
+                let gen_id = state.next_gen.fetch_add(1, Ordering::Relaxed);
+                let st = state.clone();
+                let tx = out_tx.clone();
+                let mut in_flight = state.in_flight.lock().await;
+                let task = tokio::spawn(async move {
+                    let cleanup_id = req.id.clone();
+                    handle_command(req, st.clone(), tx).await;
+                    if let Some(tid) = cleanup_id {
+                        let mut guard = st.in_flight.lock().await;
+                        if guard.get(&tid).is_some_and(|(g, _)| *g == gen_id) {
+                            guard.remove(&tid);
+                        }
+                    }
+                });
+                if let Some(tid) = req_id {
+                    in_flight.insert(tid, (gen_id, task.abort_handle()));
+                }
+            }
+            Err(e) => {
+                let _ = out_tx.send(err_response(None, format!("Malformed JSON request: {e}")));
+            }
+        }
+    }
+
+    state.shutdown_all().await;
+    drop(out_tx);
+    let _ = writer.await;
+}
+
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(|s| s.as_str()) {
+        Some("--version") => {
+            println!("rc-native {VERSION}");
+        }
+        Some("--daemon") | None => {
+            run_daemon().await;
+        }
+        Some("screen-list") => {
+            let kind = args.get(1).map(|s| s.as_str()).unwrap_or("screen");
+            match screen::list_sources(kind) {
+                Ok(items) => {
+                    println!(
+                        "{}",
+                        serde_json::to_string(&items).unwrap_or_else(|_| "[]".into())
+                    );
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some("tls-inspect") => {
+            let url = args.get(1).map(|s| s.as_str()).unwrap_or("");
+            match tls::inspect_certificate(url, &tls::SiteTlsConfig::default()).await {
+                Ok(info) => {
+                    println!("{}", serde_json::to_string(&info).unwrap_or_default());
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(other) => {
+            eprintln!("Unknown argument: {other}");
+            std::process::exit(2);
+        }
+    }
+}

@@ -16,7 +16,9 @@ export interface IdleWorkspace {
 }
 
 export function parseAutoAwayMinutes(raw: string | null): AutoAwayMinutes {
-  if (raw === null || !raw.trim()) return 5;
+  if (raw === null || !raw.trim()) {
+    return 5;
+  }
   const value = Number(raw);
   return autoAwayOptions.includes(value as AutoAwayMinutes) ? (value as AutoAwayMinutes) : 5;
 }
@@ -74,27 +76,44 @@ export class IdleTracker {
       await this.restoreAll();
     }
   }
+
   private due() {
     return (
-      this.minutes > 0 && (this.locks.size > 0 || this.now() - this.lastActivity >= this.minutes * 60000)
+      this.minutes > 0 &&
+      (this.locks.size > 0 || this.now() - this.lastActivity >= this.minutes * 60000)
     );
   }
+
   touch() {
-    if (this.locks.size) return;
+    if (this.locks.size) {
+      return;
+    }
     this.lastActivity = this.now();
-    if (this.autoAway.size > 0) void this.restoreAll();
+    if (this.autoAway.size > 0) {
+      void this.restoreAll();
+    }
   }
 
   async check() {
-    if (this.checking) return;
-    if (!this.due()) return;
+    if (this.checking) {
+      return;
+    }
+    if (!this.due()) {
+      return;
+    }
     this.checking = true;
     try {
       for (const w of this.spaces()) {
-        if (!this.due()) break;
-        if (this.autoAway.has(w.key)) continue;
+        if (!this.due()) {
+          break;
+        }
+        if (this.autoAway.has(w.key)) {
+          continue;
+        }
         // Only transition workspaces currently "online". Preserve manual away, busy, offline.
-        if (w.presence() !== "online" || !w.canSetStatus("away")) continue;
+        if (w.presence() !== "online" || !w.canSetStatus("away")) {
+          continue;
+        }
         this.autoAway.add(w.key);
         this.sending.add(w.key);
         const ok = await w.changeStatus({ status: "away" }, true).catch(() => false);
@@ -122,7 +141,9 @@ export class IdleTracker {
         wait.push(existing);
         continue;
       }
-      if (this.sending.has(key)) continue;
+      if (this.sending.has(key)) {
+        continue;
+      }
       const w = this.spaces().find((item) => item.key === key);
       if (!w || w.presence() !== "away" || !w.canSetStatus("online")) {
         this.autoAway.delete(key);
@@ -135,12 +156,16 @@ export class IdleTracker {
         .then((ok) => {
           this.sending.delete(key);
           this.restoring.delete(key);
-          if (ok) this.autoAway.delete(key);
+          if (ok) {
+            this.autoAway.delete(key);
+          }
         });
       this.restoring.set(key, task);
       wait.push(task);
     }
-    if (wait.length) await Promise.all(wait);
+    if (wait.length) {
+      await Promise.all(wait);
+    }
   }
 }
 
@@ -148,6 +173,7 @@ export function systemState(line: string, member: "ActiveChanged" | "PrepareForS
   const result = /\.(ActiveChanged|PrepareForSleep) \((true|false),?\)/.exec(line);
   return result && result[1] === member ? result[2] === "true" : undefined;
 }
+
 function watchSystem(tracker: IdleTracker) {
   const monitors: ChildProcess[] = [];
   if (process.platform === "linux" && process.dataDir && process.env.DBUS_SESSION_BUS_ADDRESS) {
@@ -171,7 +197,9 @@ function watchSystem(tracker: IdleTracker) {
         monitors.push(child);
         child.on("stdout", (line) => {
           const active = systemState(line, member);
-          if (active !== undefined) void tracker.systemEvent(service, active);
+          if (active !== undefined) {
+            void tracker.systemEvent(service, active);
+          }
         });
       } catch {
         /* Desktop without a D-Bus session. Idle and wake detection still work. */
@@ -192,8 +220,9 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
   const tracker = new IdleTracker(() => spaces(), 5);
   let stopWatching: (() => void) | undefined;
   function watch(value: AutoAwayMinutes) {
-    if (value) stopWatching ??= watchSystem(tracker);
-    else {
+    if (value) {
+      stopWatching ??= watchSystem(tracker);
+    } else {
       stopWatching?.();
       stopWatching = undefined;
     }
@@ -203,18 +232,24 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
 
   void readPreference(STORAGE_KEY)
     .then((raw) => {
-      if (!alive || picked || raw === null) return;
+      if (!alive || picked || raw === null) {
+        return;
+      }
       const saved = parseAutoAwayMinutes(raw);
       minutes.set(saved);
       tracker.setMinutes(saved);
     })
     .catch(() => {})
     .finally(() => {
-      if (alive) watch(minutes());
+      if (alive) {
+        watch(minutes());
+      }
     });
 
   const timer = setInterval(() => {
-    if (alive) void tracker.check();
+    if (alive) {
+      void tracker.check();
+    }
   }, 15_000);
 
   function stop() {
@@ -226,7 +261,9 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
   cleanup(stop);
 
   function setMinutes(next: AutoAwayMinutes) {
-    if (managed(STORAGE_KEY)) return;
+    if (managed(STORAGE_KEY)) {
+      return;
+    }
     picked = true;
     minutes.set(next);
     tracker.setMinutes(next);

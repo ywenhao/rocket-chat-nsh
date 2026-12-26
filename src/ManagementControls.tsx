@@ -25,7 +25,9 @@ function Field(p: {
       value={p.value()}
       onChange={({ value }) => p.value.set(value)}
       onSubmit={() => {
-        if (!p.disabled) p.submit?.();
+        if (!p.disabled) {
+          p.submit?.();
+        }
       }}
       masked={p.masked}
       readonly={p.disabled}
@@ -58,22 +60,32 @@ function useTask() {
     error.set(null);
   }
   cleanup(() => pending?.abort());
-  async function run<T>(action: (cancel: AbortSignal) => Promise<T>, apply: (value: T) => void) {
+  async function run<T>(
+    action: (cancel: AbortSignal) => Promise<T>,
+    apply: (value: T) => void,
+  ) {
     clear();
     const token = new AbortController();
     pending = token;
     busy.set(true);
     try {
       const result = await action(token.signal);
-      if (!token.signal.aborted) apply(result);
+      if (!token.signal.aborted) {
+        apply(result);
+      }
     } catch (e) {
-      if (!token.signal.aborted) error.set(reason(e));
+      if (!token.signal.aborted) {
+        error.set(reason(e));
+      }
     } finally {
-      if (token === pending) busy.set(false);
+      if (token === pending) {
+        busy.set(false);
+      }
     }
   }
   return { busy, error, clear, run };
 }
+
 function Feedback(p: { task: ReturnType<typeof useTask>; empty?: boolean }) {
   return (
     <View>
@@ -89,4 +101,5 @@ function Feedback(p: { task: ReturnType<typeof useTask>; empty?: boolean }) {
     </View>
   );
 }
+
 export { row, body, note, card, Field, Feedback, useTask };

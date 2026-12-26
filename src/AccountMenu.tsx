@@ -21,7 +21,13 @@ const row = () =>
     ...colorTransition(110),
   }) as const;
 
-function Entry(p: { id: string; label: string; icon: Glyph; action: () => void; disabled?: boolean }) {
+function Entry(p: {
+  id: string;
+  label: string;
+  icon: Glyph;
+  action: () => void;
+  disabled?: boolean;
+}) {
   return (
     <View
       role="button"
@@ -55,7 +61,11 @@ function Section(p: { title: string }) {
 }
 
 function Rule() {
-  return <View style={{ height: 1, backgroundColor: c().border, marginVertical: compact() ? 3 : 5 }} />;
+  return (
+    <View
+      style={{ height: 1, backgroundColor: c().border, marginVertical: compact() ? 3 : 5 }}
+    />
+  );
 }
 
 export function AccountMenu(p: {
@@ -70,7 +80,8 @@ export function AccountMenu(p: {
     () => p.toggle(false),
   );
   const menuMotion = computed(() => (p.open ? popoverMotion() : null));
-  const statusLabel = () => [t(`presence.${p.w.presence()}`), p.w.statusText()].filter(Boolean).join(" · ");
+  const statusLabel = () =>
+    [t(`presence.${p.w.presence()}`), p.w.statusText()].filter(Boolean).join(" · ");
   return (
     <Popover
       open={p.open}
@@ -112,14 +123,23 @@ export function AccountMenu(p: {
         style={{ width: 238, maxHeight: windowSize().height - 96, ...menuMotion()?.style }}
         contentStyle={{ paddingVertical: 6 }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 9, padding: compact() ? 7 : 12 }}>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 9,
+            padding: compact() ? 7 : 12,
+          }}
+        >
           <Avatar name={p.w.me.name} src={p.w.avatar()} size={36} square />
           <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
             <Text style={{ color: c().ink, fontSize: 15, fontWeight: 600, numberOfLines: 1 }}>
               {p.w.me.name}
             </Text>
             <If when={p.w.statusText()}>
-              <Text style={{ color: c().muted, fontSize: 12, numberOfLines: 1 }}>{p.w.statusText()}</Text>
+              <Text style={{ color: c().muted, fontSize: 12, numberOfLines: 1 }}>
+                {p.w.statusText()}
+              </Text>
             </If>
           </View>
         </View>
@@ -154,7 +174,9 @@ export function AccountMenu(p: {
                   }}
                 >
                   <PresenceDot status={value()} />
-                  <Text style={{ flex: 1, fontSize: 14, color: c().text }}>{t(`presence.${value()}`)}</Text>
+                  <Text style={{ flex: 1, fontSize: 14, color: c().text }}>
+                    {t(`presence.${value()}`)}
+                  </Text>
                   <View
                     style={{
                       height: 18,
@@ -172,7 +194,12 @@ export function AccountMenu(p: {
         </RadioGroup>
         <Rule />
         <Section title={t("account.section")} />
-        <Entry id="profile" label={t("account.profile")} icon="user" action={() => p.navigate("profile")} />
+        <Entry
+          id="profile"
+          label={t("account.profile")}
+          icon="user"
+          action={() => p.navigate("profile")}
+        />
         <Entry
           id="preferences"
           label={t("account.preferences")}

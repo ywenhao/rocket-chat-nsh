@@ -7,25 +7,28 @@ import { Action } from "./ui";
 import type { Workspace } from "./workspace";
 
 export function OAuthPanel(p: { w: Workspace }) {
-  const api = p.w.client.management,
-    task = useTask(),
-    apps = signal<OAuthApp[]>([]);
-  const name = signal(""),
-    id = signal(""),
-    callbacks = signal(""),
-    active = signal(false);
-  const action = signal<"save" | "delete" | null>(null),
-    pending = signal<OAuthApp | null>(null);
-  const created = signal<{ clientId: string; secret: string } | undefined>(undefined),
-    reveal = signal(false);
+  const api = p.w.client.management;
+  const task = useTask();
+  const apps = signal<OAuthApp[]>([]);
+  const name = signal("");
+  const id = signal("");
+  const callbacks = signal("");
+  const active = signal(false);
+  const action = signal<"save" | "delete" | null>(null);
+  const pending = signal<OAuthApp | null>(null);
+  const created = signal<{ clientId: string; secret: string } | undefined>(undefined);
+  const reveal = signal(false);
   const can = () => p.w.sitePermission("manage-oauth-apps");
   function refresh() {
-    if (!can()) return;
+    if (!can()) {
+      return;
+    }
     void task.run(
       (token) => api.oauthApps(token),
       (list) => apps.set(list),
     );
   }
+
   function edit(app?: OAuthApp) {
     name.set(app?.name ?? "");
     id.set(app?.id ?? "");
@@ -36,9 +39,12 @@ export function OAuthPanel(p: { w: Workspace }) {
     reveal.set(false);
     created.set(undefined);
   }
+
   function save() {
     const app = pending();
-    if (!app || !can() || task.busy() || !action()) return;
+    if (!app || !can() || task.busy() || !action()) {
+      return;
+    }
     const deleting = action() === "delete";
     void task.run(
       async (signal) => {
@@ -68,7 +74,11 @@ export function OAuthPanel(p: { w: Workspace }) {
             <If
               when={reveal()}
               else={
-                <Action id="oauth-reveal" label={t("admin.showSecret")} action={() => reveal.set(true)} />
+                <Action
+                  id="oauth-reveal"
+                  label={t("admin.showSecret")}
+                  action={() => reveal.set(true)}
+                />
               }
             >
               <View selectable>
@@ -91,7 +101,12 @@ export function OAuthPanel(p: { w: Workspace }) {
         else={
           <View style={card()}>
             <View style={row}>
-              <Field id="oauth-name" value={name} label={t("admin.assetName")} disabled={task.busy()} />
+              <Field
+                id="oauth-name"
+                value={name}
+                label={t("admin.assetName")}
+                disabled={task.busy()}
+              />
               <Action
                 id="oauth-active"
                 primary={active()}
@@ -138,7 +153,9 @@ export function OAuthPanel(p: { w: Workspace }) {
         {(app) => (
           <View style={card()}>
             <Text style={body()}>
-              {action() === "delete" ? t("admin.assetDelete", { name: app().name }) : t("admin.applyApp")}
+              {action() === "delete"
+                ? t("admin.assetDelete", { name: app().name })
+                : t("admin.applyApp")}
             </Text>
             <Text style={body()}>
               {app().name} · {t(app().active ? "admin.activeApp" : "admin.inactiveApp")}
@@ -152,7 +169,11 @@ export function OAuthPanel(p: { w: Workspace }) {
                 disabled={task.busy()}
                 action={save}
               />
-              <Action label={t("message.cancel")} disabled={task.busy()} action={() => pending.set(null)} />
+              <Action
+                label={t("message.cancel")}
+                disabled={task.busy()}
+                action={() => pending.set(null)}
+              />
             </View>
           </View>
         )}
@@ -194,12 +215,12 @@ export function OAuthPanel(p: { w: Workspace }) {
 }
 
 export function TranscriptPanel(p: { w: Workspace; chat: Consultation; licensed: boolean }) {
-  const task = useTask(),
-    open = signal(false),
-    email = signal(""),
-    subject = signal(""),
-    requested = signal(!!p.chat.requested),
-    done = signal(false);
+  const task = useTask();
+  const open = signal(false);
+  const email = signal("");
+  const subject = signal("");
+  const requested = signal(!!p.chat.requested);
+  const done = signal(false);
   const pdf = () => !!p.chat.closed;
   const can = () =>
     pdf()
@@ -210,12 +231,22 @@ export function TranscriptPanel(p: { w: Workspace; chat: Consultation; licensed:
     action() !== "email" ||
     (emailAddresses(email())?.length === 1 && !!subject().trim() && !/[\r\n]/.test(subject()));
   const label = () =>
-    t(pdf() ? "admin.transcriptPDF" : requested() ? "admin.transcriptCancel" : "admin.transcript");
+    t(
+      pdf()
+        ? "admin.transcriptPDF"
+        : requested()
+          ? "admin.transcriptCancel"
+          : "admin.transcript",
+    );
   function submit() {
-    if (!open() || !can() || !valid() || task.busy()) return;
+    if (!open() || !can() || !valid() || task.busy()) {
+      return;
+    }
     const kind = action();
     const targetEmail = kind === "email" ? (emailAddresses(email())?.[0] ?? "") : "";
-    if (kind === "email" && !targetEmail) return;
+    if (kind === "email" && !targetEmail) {
+      return;
+    }
     void task.run(
       (signal) =>
         p.w.client.management.transcript(p.chat.id, kind, signal, {

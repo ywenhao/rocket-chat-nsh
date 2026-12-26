@@ -1,5 +1,10 @@
 import type { SiteVersion } from "./lifecycle";
 import { decodeRing, type RingEvent } from "./desktopAlerts";
+import {
+  nativeHttpFetch,
+  NativeEnterpriseWebSocket,
+  workspaceUsesNativeNetwork,
+} from "./certificates";
 import type { AppButton, ComponentLink, Control } from "./appActions";
 import type { Attribute } from "./access";
 import { uploadStream, largeDownload, fileValidator, type Progress } from "./transfers";
@@ -81,6 +86,7 @@ export interface Room {
   agent?: string;
   department?: string;
 }
+
 export interface RoomFileItem {
   id: string;
   name: string;
@@ -92,6 +98,7 @@ export interface RoomFileItem {
   username?: string;
   description?: string;
 }
+
 export interface DiscussionItem {
   id: string;
   name: string;
@@ -99,11 +106,13 @@ export interface DiscussionItem {
   msgs: number;
   lastMessageTime: number;
 }
+
 export interface SlashCommandItem {
   command: string;
   params?: string;
   description?: string;
 }
+
 export interface CustomEmojiItem {
   id?: string;
   version?: string;
@@ -111,11 +120,13 @@ export interface CustomEmojiItem {
   aliases: string[];
   extension: string;
 }
+
 export interface CustomStatusItem {
   id: string;
   name: string;
   statusType: Presence;
 }
+
 export interface SessionDevice {
   id: string;
   deviceName: string;
@@ -124,12 +135,14 @@ export interface SessionDevice {
   loginAt: number;
   current: boolean;
 }
+
 export interface PersonalAccessToken {
   name: string;
   lastTokenPart: string;
   createdAt: number;
   bypassTwoFactor: boolean;
 }
+
 export interface ReadReceiptItem {
   id: string;
   userId: string;
@@ -137,13 +150,53 @@ export interface ReadReceiptItem {
   name: string;
   ts: number;
 }
+
 export interface VideoConferenceItem {
   id: string;
   rid: string;
+  title?: string;
+  type?: "direct" | "videoconference" | "livechat" | "voip";
   status: number;
   providerName: string;
   createdAt: number;
+  usersCount?: number;
 }
+
+export interface VideoConferenceProvider {
+  key: string;
+  label: string;
+}
+
+export interface VideoConferenceCapabilities {
+  mic?: boolean;
+  cam?: boolean;
+  title?: boolean;
+}
+
+export interface VideoConferenceCallConfig {
+  providerName: string;
+  livekit?: {
+    serverUrl: string;
+    token: string;
+    roomName: string;
+  };
+}
+
+export interface VideoConferenceStartResult {
+  type: "direct" | "videoconference" | "livechat";
+  callId: string;
+  rid?: string;
+  calleeId?: string;
+  providerName: string;
+}
+
+export interface VideoConferenceJoinResult {
+  url: string;
+  providerName: string;
+  callId?: string;
+  rid?: string;
+}
+
 export interface DirectoryItem {
   id: string;
   name: string;
@@ -153,6 +206,7 @@ export interface DirectoryItem {
   private?: boolean;
   type: "users" | "channels" | "teams";
 }
+
 export interface RegistrationField {
   key: string;
   label: string;
@@ -161,11 +215,16 @@ export interface RegistrationField {
   min: number;
   max: number;
 }
+
 export function registrationFields(raw: unknown): RegistrationField[] {
-  if (typeof raw !== "string" || !raw.trim()) return [];
+  if (typeof raw !== "string" || !raw.trim()) {
+    return [];
+  }
   try {
     const fields: unknown = JSON.parse(raw);
-    if (!fields || typeof fields !== "object" || Array.isArray(fields)) return [];
+    if (!fields || typeof fields !== "object" || Array.isArray(fields)) {
+      return [];
+    }
     const result: RegistrationField[] = [];
     for (const [key, metadata] of Object.entries(fields)) {
       if (
@@ -173,8 +232,9 @@ export function registrationFields(raw: unknown): RegistrationField[] {
         ["__proto__", "constructor", "prototype"].includes(key) ||
         !metadata ||
         typeof metadata !== "object"
-      )
+      ) {
         continue;
+      }
       const spec = metadata as Record<string, unknown>;
       const options =
         spec.type === "select" && Array.isArray(spec.options)
@@ -194,10 +254,12 @@ export function registrationFields(raw: unknown): RegistrationField[] {
     return [];
   }
 }
+
 export interface OutlookConfig {
   Enabled?: boolean;
   Exchange_Url?: string;
 }
+
 export interface PublicWorkspaceMeta {
   abac?: boolean;
   supportTool?: string;
@@ -220,6 +282,7 @@ export interface PublicWorkspaceMeta {
   livechatEnabled: boolean;
   autoTranslateEnabled: boolean;
 }
+
 export interface InviteItem {
   id: string;
   rid: string;
@@ -229,6 +292,7 @@ export interface InviteItem {
   days: number;
   expires: number;
 }
+
 export interface ModerationReportItem {
   userId: string;
   username: string;
@@ -244,6 +308,7 @@ import {
   type SiteOption,
   type FeatureValue,
 } from "./features";
+
 export interface ServerUserPreferences {
   featuresPreview?: FeatureValue[];
   autoImageLoad: boolean;
@@ -253,6 +318,7 @@ export interface ServerUserPreferences {
   enableAutoAway: boolean;
   idleTimeLimit: number;
 }
+
 export interface CannedResponseItem {
   id: string;
   shortcut: string;
@@ -261,6 +327,7 @@ export interface CannedResponseItem {
   departmentId?: string;
   tags?: string[];
 }
+
 export interface LivechatInquiry {
   slaId?: string;
   priorityId?: string;
@@ -271,6 +338,7 @@ export interface LivechatInquiry {
   message: string;
   ts: number;
 }
+
 export interface AdminStatsSummary {
   version: string;
   totalUsers: number;
@@ -278,6 +346,7 @@ export interface AdminStatsSummary {
   totalRooms: number;
   totalMessages: number;
 }
+
 export interface AdminUserItem {
   id: string;
   username: string;
@@ -285,6 +354,7 @@ export interface AdminUserItem {
   active: boolean;
   roles: string[];
 }
+
 export interface AdminRoomItem {
   id: string;
   name: string;
@@ -293,11 +363,13 @@ export interface AdminRoomItem {
   msgs: number;
   archived: boolean;
 }
+
 export interface AdminSettingItem {
   id: string;
   type: string;
   value: string;
 }
+
 export interface RoomMember {
   id: string;
   username: string;
@@ -305,6 +377,7 @@ export interface RoomMember {
   status: Presence;
   statusText: string;
 }
+
 export interface UserProfileInfo {
   id: string;
   username: string;
@@ -317,10 +390,12 @@ export interface UserProfileInfo {
   utcOffset?: number;
   email?: string;
 }
+
 export interface SpotlightResult {
   users: { id: string; username: string; name: string; status: Presence; statusText: string }[];
   rooms: { id: string; name: string; slug: string; private: boolean; topic: string }[];
 }
+
 export interface MessageUrlPreview {
   url: string;
   host: string;
@@ -328,6 +403,7 @@ export interface MessageUrlPreview {
   description?: string;
   image?: string;
 }
+
 export type MessageAction = { label: string } & (
   | { kind: "link"; url: string }
   | { kind: "send" | "reply"; message: string }
@@ -342,6 +418,7 @@ export interface MessageRichAttachment {
   text?: string;
   fields?: { title: string; value: string; short?: boolean }[];
 }
+
 export interface CallRecord {
   _id: string;
   uid: string;
@@ -356,6 +433,7 @@ export interface CallRecord {
   externalContactName?: string;
   contactExtension?: string;
 }
+
 export type CallFilter = "all" | "inbound" | "outbound" | "missed";
 export interface OAuthProvider {
   provider?: string;
@@ -364,6 +442,7 @@ export interface OAuthProvider {
   name: string;
   label: string;
 }
+
 export interface DirectoryRoom {
   id: string;
   name: string;
@@ -371,6 +450,7 @@ export interface DirectoryRoom {
   usersCount: number;
   private: boolean;
 }
+
 export interface IncomingNotification {
   id: string;
   rid: string;
@@ -381,12 +461,14 @@ export interface IncomingNotification {
   senderName?: string;
   encrypted?: boolean;
 }
+
 export interface RoomRoleEntry {
   uid: string;
   username?: string;
   name?: string;
   roles: string[];
 }
+
 export interface Message {
   id: string;
   rid: string;
@@ -427,6 +509,7 @@ export interface Message {
   systemType?: string;
   translations?: Record<string, string>;
 }
+
 interface MessageQuote {
   id: string;
   author: string;
@@ -445,10 +528,14 @@ export function quoteLink(
 }
 
 export function messageQuotes(message: Pick<Message, "attachments">): MessageQuote[] {
-  if (!Array.isArray(message.attachments)) return [];
+  if (!Array.isArray(message.attachments)) {
+    return [];
+  }
   const quotes: MessageQuote[] = [];
   for (const item of message.attachments) {
-    if (typeof item?.message_link !== "string" || !item.message_link) continue;
+    if (typeof item?.message_link !== "string" || !item.message_link) {
+      continue;
+    }
     let id = "";
     try {
       const parsed = new URL(item.message_link, "https://local.invalid");
@@ -469,13 +556,16 @@ export function messageQuotes(message: Pick<Message, "attachments">): MessageQuo
 export function stripLeadingQuote(text: string) {
   return text.replace(/^(?:\[\s*\]\([^)]+\?msg=[^)]+\)\s*)+/u, "");
 }
+
 export const presences = ["online", "away", "busy", "offline"] as const;
 export type Presence = (typeof presences)[number];
 const presenceCodes: readonly Presence[] = ["offline", "online", "away", "busy"];
 
 // The per-user DDP stream carries [username, numeric status, status text, ...].
 export function decodePresence(value: unknown) {
-  if (!Array.isArray(value)) return;
+  if (!Array.isArray(value)) {
+    return;
+  }
   const [, code, message] = value;
   const status = Number.isInteger(code) ? presenceCodes[code] : undefined;
   const text = typeof message === "string" ? message : message === null ? "" : undefined;
@@ -484,11 +574,15 @@ export function decodePresence(value: unknown) {
 
 // stream-notify-logged "user-status" carries [uid, username, numeric/string status, statusText, ...].
 export function decodeLoggedUserStatus(value: unknown) {
-  if (!Array.isArray(value)) return;
+  if (!Array.isArray(value)) {
+    return;
+  }
   const [rawId, rawUsername, code, message] = value;
   const id = typeof rawId === "string" && rawId ? rawId : undefined;
   const username = typeof rawUsername === "string" && rawUsername ? rawUsername : undefined;
-  if (!id && !username) return;
+  if (!id && !username) {
+    return;
+  }
   const status = Number.isInteger(code)
     ? presenceCodes[code as number]
     : typeof code === "string"
@@ -509,8 +603,14 @@ export function catchupNotification(
     room.desktopNotifications && room.desktopNotifications !== "default"
       ? room.desktopNotifications
       : me.preferences?.desktopNotifications;
-  if (!since || room.muted || mode === "nothing" || (!hasRoomUnread(room) && !room.unreadThreads?.length))
+  if (
+    !since ||
+    room.muted ||
+    mode === "nothing" ||
+    (!hasRoomUnread(room) && !room.unreadThreads?.length)
+  ) {
     return;
+  }
   let newest: Message | undefined;
   for (const m of changes) {
     if (
@@ -521,17 +621,33 @@ export function catchupNotification(
       m.edited ||
       (m.systemType && m.systemType !== "e2e") ||
       m.time <= Math.max(since, newest?.time ?? 0)
-    )
+    ) {
       continue;
+    }
     const mention = m.mentions?.some(
-      (u) => u.username === me.profile.username || u.username === "here" || u.username === "all",
+      (u) =>
+        u.username === me.profile.username || u.username === "here" || u.username === "all",
     );
     const thread = m.tmid && room.unreadThreads?.includes(m.tmid);
-    if (!thread && (m.time <= (room.lastSeen ?? 0) || !hasRoomUnread(room) || (m.tmid && !m.tshow))) continue;
-    if (!mention && !thread && mode !== "all" && (mode === "mentions" || room.section !== "direct")) continue;
+    if (
+      !thread &&
+      (m.time <= (room.lastSeen ?? 0) || !hasRoomUnread(room) || (m.tmid && !m.tshow))
+    ) {
+      continue;
+    }
+    if (
+      !mention &&
+      !thread &&
+      mode !== "all" &&
+      (mode === "mentions" || room.section !== "direct")
+    ) {
+      continue;
+    }
     newest = m;
   }
-  if (!newest) return;
+  if (!newest) {
+    return;
+  }
   return {
     id: newest.id,
     rid: room.id,
@@ -543,8 +659,11 @@ export function catchupNotification(
     encrypted: room.encrypted,
   };
 }
+
 export function decodeNotification(value: unknown): IncomingNotification | undefined {
-  if (!value || typeof value !== "object") return;
+  if (!value || typeof value !== "object") {
+    return;
+  }
   const item = value as {
     title?: unknown;
     text?: unknown;
@@ -558,7 +677,9 @@ export function decodeNotification(value: unknown): IncomingNotification | undef
   };
   const payload = item.payload;
   const rid = typeof payload?.rid === "string" ? payload.rid : "";
-  if (!rid) return;
+  if (!rid) {
+    return;
+  }
   const encrypted = payload?.message?.t === "e2e";
   const sender = payload?.sender;
   const senderId = typeof sender?._id === "string" ? sender._id : undefined;
@@ -584,6 +705,7 @@ export function decodeNotification(value: unknown): IncomingNotification | undef
     encrypted,
   };
 }
+
 export interface Profile {
   name: string;
   username: string;
@@ -591,6 +713,7 @@ export interface Profile {
   email: string;
   bio: string;
 }
+
 export interface Identity {
   outlook?: OutlookConfig;
   id: string;
@@ -610,6 +733,7 @@ export interface Identity {
     desktopNotifications?: string;
   };
 }
+
 const accountSettings = [
   "AllowFeaturePreview",
   "AllowUserAvatarChange",
@@ -646,10 +770,15 @@ const messageNumberSettings = [
   "Message_AllowEditing_BlockEditInMinutes",
   "Message_AllowDeleting_BlockDeleteInMinutes",
 ] as const;
-const mediaSettings = ["FileUpload_MediaTypeBlackList", "FileUpload_MediaTypeWhiteList"] as const;
+const mediaSettings = [
+  "FileUpload_MediaTypeBlackList",
+  "FileUpload_MediaTypeWhiteList",
+] as const;
 export type AccountPolicy = Partial<
   Record<
-    (typeof accountSettings)[number] | keyof typeof displaySettings | (typeof messageBoolSettings)[number],
+    | (typeof accountSettings)[number]
+    | keyof typeof displaySettings
+    | (typeof messageBoolSettings)[number],
     boolean
   > &
     Record<(typeof mediaSettings)[number], string> &
@@ -658,6 +787,8 @@ export type AccountPolicy = Partial<
       featureDefaults: FeatureValue[];
       brandIcon: string;
       brandColor: string;
+      VoIP_TeamCollab_Ice_Servers: string;
+      VideoConf_Conference_Window_Enabled: boolean;
     }
 >;
 export type VerificationMethod = "password" | "totp" | "email";
@@ -665,13 +796,17 @@ interface Verification {
   method: VerificationMethod;
   code: string;
 }
+
 export const maxAvatarSize = 8 * 1024 * 1024;
 
 export async function avatarData(image: Blob) {
   const type = image.type.toLowerCase().split(";")[0];
-  if (!/^image\/(png|jpeg|gif|webp)$/.test(type) || !image.size || image.size > maxAvatarSize)
+  if (!/^image\/(png|jpeg|gif|webp)$/.test(type) || !image.size || image.size > maxAvatarSize) {
     throw new RequestError(0, "error.avatarFile");
-  return "data:" + type + ";base64," + Buffer.from(await image.arrayBuffer()).toString("base64");
+  }
+  return (
+    "data:" + type + ";base64," + Buffer.from(await image.arrayBuffer()).toString("base64")
+  );
 }
 
 interface ServerRoom {
@@ -702,6 +837,7 @@ interface ServerRoom {
   departmentId?: string;
   muted?: string[];
 }
+
 interface Subscription extends Partial<ServerRoom> {
   rid: string;
   status?: string;
@@ -742,15 +878,21 @@ export function hasRoomUnread(room: Room) {
 
 // Mentions may already be counted as unread. Thread receipts are independent.
 export function roomBadge(room: Room): Badge {
-  if (room.hideUnreadStatus || room.muted) return 0;
-  const mentions = room.hideMentionStatus ? 0 : (room.userMentions ?? 0) + (room.groupMentions ?? 0);
+  if (room.hideUnreadStatus || room.muted) {
+    return 0;
+  }
+  const mentions = room.hideMentionStatus
+    ? 0
+    : (room.userMentions ?? 0) + (room.groupMentions ?? 0);
   return room.unread || mentions || (room.alert || room.unreadThreads?.length ? "dot" : 0);
 }
 
 function threadIds(...groups: (string[] | undefined)[]) {
   return [
     ...new Set(
-      groups.flatMap((ids) => (Array.isArray(ids) ? ids.filter((id) => typeof id === "string" && id) : [])),
+      groups.flatMap((ids) =>
+        Array.isArray(ids) ? ids.filter((id) => typeof id === "string" && id) : [],
+      ),
     ),
   ];
 }
@@ -759,26 +901,43 @@ export function combineBadges(badges: readonly Badge[]): Badge {
   let total = 0;
   let dot = false;
   for (const value of badges) {
-    if (value === "dot") dot = true;
-    else total += value;
+    if (value === "dot") {
+      dot = true;
+    } else {
+      total += value;
+    }
   }
   return total || (dot ? "dot" : 0);
 }
 
 export type JoinState = "pending" | "rejected";
 export function joinState(status: unknown): JoinState | undefined {
-  if (typeof status !== "string") return;
-  if (/^(?:PENDING|REQUESTED|PENDING_APPROVAL|WAITING)$/i.test(status)) return "pending";
-  if (/^(?:REJECTED|DENIED|BANNED|DECLINED)$/i.test(status)) return "rejected";
+  if (typeof status !== "string") {
+    return;
+  }
+  if (/^(?:PENDING|REQUESTED|PENDING_APPROVAL|WAITING)$/i.test(status)) {
+    return "pending";
+  }
+  if (/^(?:REJECTED|DENIED|BANNED|DECLINED)$/i.test(status)) {
+    return "rejected";
+  }
   return;
 }
+
 export function roomIndex(rooms: ServerRoom[], subs: Subscription[], myUid?: string): Room[] {
   const index = new Map(rooms.map((room) => [room._id, room]));
   const visible: Room[] = [];
   for (const sub of subs) {
     const room = index.get(sub.rid);
-    if (!room || sub.open === false || room.archived || joinState(sub.status) || sub.status === "INVITED")
+    if (
+      !room ||
+      sub.open === false ||
+      room.archived ||
+      joinState(sub.status) ||
+      sub.status === "INVITED"
+    ) {
       continue;
+    }
     const dm = room.t === "d";
     const peer = dm && sub.name && !sub.name.includes(",") ? sub.name : undefined;
     const uids = Array.isArray(room.uids)
@@ -789,11 +948,13 @@ export function roomIndex(rooms: ServerRoom[], subs: Subscription[], myUid?: str
         ? ((myUid ? uids.find((id) => id !== myUid) : undefined) ?? uids[0])
         : undefined;
     if (!peerId && dm && peer && myUid) {
-      if (sub.rid === myUid + myUid) peerId = myUid;
-      else if (sub.rid.startsWith(myUid) && sub.rid.length > myUid.length)
+      if (sub.rid === myUid + myUid) {
+        peerId = myUid;
+      } else if (sub.rid.startsWith(myUid) && sub.rid.length > myUid.length) {
         peerId = sub.rid.slice(myUid.length);
-      else if (sub.rid.endsWith(myUid) && sub.rid.length > myUid.length)
+      } else if (sub.rid.endsWith(myUid) && sub.rid.length > myUid.length) {
         peerId = sub.rid.slice(0, -myUid.length);
+      }
     }
     visible.push({
       id: sub.rid,
@@ -841,7 +1002,8 @@ export function roomIndex(rooms: ServerRoom[], subs: Subscription[], myUid?: str
       mobilePushNotifications: sub.mobilePushNotifications || "default",
       emailNotifications: sub.emailNotifications || "default",
       lastSeen: sub.ls ? timestamp(sub.ls) : undefined,
-      lastMessageText: room.lastMessage?.t === "e2e" ? undefined : room.lastMessage?.msg || undefined,
+      lastMessageText:
+        room.lastMessage?.t === "e2e" ? undefined : room.lastMessage?.msg || undefined,
       lastMessageTime: room.lm
         ? timestamp(room.lm)
         : room.lastMessage?.ts
@@ -852,7 +1014,8 @@ export function roomIndex(rooms: ServerRoom[], subs: Subscription[], myUid?: str
       teamId: room.teamId || sub.teamId,
       teamMain: !!(room.teamMain || sub.teamMain),
       prid: room.prid || sub.prid,
-      avatarETag: typeof room.avatarETag === "string" && room.avatarETag ? room.avatarETag : undefined,
+      avatarETag:
+        typeof room.avatarETag === "string" && room.avatarETag ? room.avatarETag : undefined,
       e2eKeyId: room.e2eKeyId,
       e2eKey: typeof sub.E2EKey === "string" ? sub.E2EKey : undefined,
       suggestedE2EKey:
@@ -924,12 +1087,20 @@ interface WireMessage {
   dcount?: number;
   translations?: Record<string, unknown>;
 }
+
 function safeHttpUrl(raw: unknown): string | undefined {
-  if (typeof raw !== "string" || !raw.trim()) return undefined;
+  if (typeof raw !== "string" || !raw.trim()) {
+    return undefined;
+  }
   try {
     const parsed = new URL(raw.trim());
-    if (!parsed.username && !parsed.password && (parsed.protocol === "http:" || parsed.protocol === "https:"))
+    if (
+      !parsed.username &&
+      !parsed.password &&
+      (parsed.protocol === "http:" || parsed.protocol === "https:")
+    ) {
       return parsed.toString();
+    }
   } catch {
     return undefined;
   }
@@ -937,15 +1108,23 @@ function safeHttpUrl(raw: unknown): string | undefined {
 }
 
 function decodeUrlPreviews(urls: WireMessage["urls"]): MessageUrlPreview[] | undefined {
-  if (!Array.isArray(urls)) return undefined;
+  if (!Array.isArray(urls)) {
+    return undefined;
+  }
   const out: MessageUrlPreview[] = [];
   for (const item of urls) {
-    if (!item || item.ignoreParse) continue;
+    if (!item || item.ignoreParse) {
+      continue;
+    }
     const url = safeHttpUrl(item.url);
-    if (!url) continue;
+    if (!url) {
+      continue;
+    }
     const title = (item.meta?.ogTitle || item.meta?.pageTitle || "").trim();
     const description = (item.meta?.ogDescription || item.meta?.description || "").trim();
-    if (!title && !description) continue;
+    if (!title && !description) {
+      continue;
+    }
     let host = typeof item.parsedUrl?.host === "string" ? item.parsedUrl.host.trim() : "";
     if (!host) {
       try {
@@ -968,11 +1147,17 @@ function decodeUrlPreviews(urls: WireMessage["urls"]): MessageUrlPreview[] | und
 function decodeRichAttachments(
   attachments: WireAttachment[] | undefined,
 ): MessageRichAttachment[] | undefined {
-  if (!Array.isArray(attachments)) return undefined;
+  if (!Array.isArray(attachments)) {
+    return undefined;
+  }
   const out: MessageRichAttachment[] = [];
   for (const item of attachments) {
-    if (!item || typeof item !== "object") continue;
-    if (item.message_link || item.image_url || item.title_link_download) continue;
+    if (!item || typeof item !== "object") {
+      continue;
+    }
+    if (item.message_link || item.image_url || item.title_link_download) {
+      continue;
+    }
     const title = typeof item.title === "string" ? item.title.trim() : "";
     const text = typeof item.text === "string" ? item.text.trim() : "";
     const authorName = typeof item.author_name === "string" ? item.author_name.trim() : "";
@@ -985,16 +1170,26 @@ function decodeRichAttachments(
           .map((f) => ({ title: f.title, value: f.value, short: !!f.short }))
       : [];
     const actions: MessageAction[] = [];
-    if (Array.isArray(item.actions))
+    if (Array.isArray(item.actions)) {
       for (const action of item.actions) {
-        if (action?.type !== "button" || typeof action.text !== "string" || !action.text.trim()) continue;
+        if (
+          action?.type !== "button" ||
+          typeof action.text !== "string" ||
+          !action.text.trim()
+        ) {
+          continue;
+        }
         const label = action.text.trim();
         if (action.url) {
           const url = safeHttpUrl(action.url);
-          if (url) actions.push({ label, kind: "link", url });
+          if (url) {
+            actions.push({ label, kind: "link", url });
+          }
           continue;
         }
-        if (!action.msg_in_chat_window) continue;
+        if (!action.msg_in_chat_window) {
+          continue;
+        }
         if (
           action.msg_processing_type === "respondWithQuotedMessage" &&
           typeof action.msgId === "string" &&
@@ -1002,13 +1197,20 @@ function decodeRichAttachments(
         ) {
           actions.push({ label, kind: "quote", id: action.msgId });
         } else if (typeof action.msg === "string" && action.msg.trim()) {
-          if (action.msg_processing_type === "respondWithMessage")
+          if (action.msg_processing_type === "respondWithMessage") {
             actions.push({ label, kind: "reply", message: action.msg.trim() });
-          else if (!action.msg_processing_type || action.msg_processing_type === "sendMessage")
+          } else if (
+            !action.msg_processing_type ||
+            action.msg_processing_type === "sendMessage"
+          ) {
             actions.push({ label, kind: "send", message: action.msg.trim() });
+          }
         }
       }
-    if (!title && !text && !fields.length && !actions.length) continue;
+    }
+    if (!title && !text && !fields.length && !actions.length) {
+      continue;
+    }
     const color =
       typeof item.color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(item.color.trim())
         ? item.color.trim()
@@ -1027,7 +1229,9 @@ function decodeRichAttachments(
 }
 
 export function decodeUserMentions(raw: unknown): Message["mentions"] {
-  if (!Array.isArray(raw)) return undefined;
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
   const mentions: NonNullable<Message["mentions"]> = [];
   for (const item of raw) {
     if (item?.type === "team" || item?.teamId) {
@@ -1037,8 +1241,9 @@ export function decodeUserMentions(raw: unknown): Message["mentions"] {
         teamId &&
         typeof item.name === "string" &&
         /^[\p{L}\p{M}\p{N}_.-]+$/u.test(item.name)
-      )
+      ) {
         mentions.push({ username: item.name, name: item.name, teamId });
+      }
       continue;
     }
     if (typeof item?.username !== "string") {
@@ -1046,7 +1251,9 @@ export function decodeUserMentions(raw: unknown): Message["mentions"] {
     }
     const username = item.username.trim();
     const name = typeof item.name === "string" ? item.name.trim() : "";
-    if (!username) continue;
+    if (!username) {
+      continue;
+    }
     mentions.push(name && name !== username ? { username, name } : { username });
   }
   return mentions.length ? mentions : undefined;
@@ -1062,11 +1269,21 @@ export function locationText(point: WireMessage["location"]) {
     ? "📍 geo:" + lat + "," + lon
     : "";
 }
+
 // A removal keeps the original sender and position, never the body or attachments.
 export function removedMessage(
   m: Pick<
     Message,
-    "id" | "rid" | "author" | "uid" | "username" | "time" | "updated" | "tmid" | "tcount" | "tlm"
+    | "id"
+    | "rid"
+    | "author"
+    | "uid"
+    | "username"
+    | "time"
+    | "updated"
+    | "tmid"
+    | "tcount"
+    | "tlm"
   >,
   actor?: Message["removedBy"],
 ): Message {
@@ -1128,7 +1345,10 @@ export function decodeMessage(m: WireMessage): Message {
   const translations: Record<string, string> | undefined =
     m.t !== "e2e" && m.translations && typeof m.translations === "object"
       ? Object.fromEntries(
-          Object.entries(m.translations).filter(([, v]) => typeof v === "string") as [string, string][],
+          Object.entries(m.translations).filter(([, v]) => typeof v === "string") as [
+            string,
+            string,
+          ][],
         )
       : undefined;
   const encryptedRaw =
@@ -1182,7 +1402,9 @@ export function decodeMessage(m: WireMessage): Message {
     edited: !!m.editedAt,
     editedAt: m.editedAt ? timestamp(m.editedAt) || undefined : undefined,
     editedBy:
-      typeof m.editedBy?.username === "string" && m.editedBy.username ? m.editedBy.username : undefined,
+      typeof m.editedBy?.username === "string" && m.editedBy.username
+        ? m.editedBy.username
+        : undefined,
   };
 }
 
@@ -1190,17 +1412,30 @@ export function decodeMessage(m: WireMessage): Message {
 export function mergeMessages(current: Message[], incoming: Message[], rid: string) {
   const byID = new Map(current.map((m) => [m.id, m]));
   for (const m of incoming) {
-    if (m.rid !== rid || !m.id) continue;
+    if (m.rid !== rid || !m.id) {
+      continue;
+    }
     const prior = byID.get(m.id);
     if (!prior) {
       byID.set(m.id, m);
       continue;
     }
+
     // A cached removal is final even if an old page or send acknowledgement arrives later.
-    if (prior.systemType === "rm" && (m.systemType !== "rm" || (prior.removedBy && !m.removedBy))) continue;
+    if (
+      prior.systemType === "rm" &&
+      (m.systemType !== "rm" || (prior.removedBy && !m.removedBy))
+    ) {
+      continue;
+    }
     const incomingEncryptedStub = m.placeholder === "message.encrypted" && !m.decrypted;
-    if (prior.decrypted && incomingEncryptedStub && m.updated <= prior.updated) continue;
-    if (m.updated > prior.updated || (m.updated === prior.updated && (m.decrypted || !prior.decrypted))) {
+    if (prior.decrypted && incomingEncryptedStub && m.updated <= prior.updated) {
+      continue;
+    }
+    if (
+      m.updated > prior.updated ||
+      (m.updated === prior.updated && (m.decrypted || !prior.decrypted))
+    ) {
       byID.set(m.id, m);
     }
   }
@@ -1209,7 +1444,9 @@ export function mergeMessages(current: Message[], incoming: Message[], rid: stri
 
 export function workspaceURL(input: string) {
   const value = input.trim();
-  if (!value) throw new RequestError(0, "error.missingAddress");
+  if (!value) {
+    throw new RequestError(0, "error.missingAddress");
+  }
   let url: URL;
   try {
     url = new URL(value.includes("://") ? value : "https://" + value);
@@ -1219,7 +1456,14 @@ export function workspaceURL(input: string) {
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     throw new RequestError(0, "error.https");
   }
-  if (!url.hostname || url.username || url.password || url.search || url.hash || /[?#]/.test(value)) {
+  if (
+    !url.hostname ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    /[?#]/.test(value)
+  ) {
     throw new RequestError(0, "error.unsafeAddress");
   }
   return (url.origin + url.pathname).replace(/\/+$/, "");
@@ -1228,9 +1472,11 @@ export function workspaceURL(input: string) {
 export function inviteLink(raw: string) {
   try {
     const url = new URL(raw);
-    if (url.username || url.password || url.hash) return null;
-    let base = "",
-      token = "";
+    if (url.username || url.password || url.hash) {
+      return null;
+    }
+    let base = "";
+    let token = "";
     const isGoInvite =
       url.protocol === "https:" &&
       url.hostname.toLowerCase() === "go.rocket.chat" &&
@@ -1250,8 +1496,9 @@ export function inviteLink(raw: string) {
         !host ||
         url.searchParams.getAll("host").length !== 1 ||
         url.searchParams.getAll("path").length !== 1
-      )
+      ) {
         return null;
+      }
       const prefix = parts[1];
       if (
         prefix &&
@@ -1260,23 +1507,33 @@ export function inviteLink(raw: string) {
             .replace(/^\/+|\/+$/g, "")
             .split("/")
             .some((seg) => !seg || seg === "." || seg === ".."))
-      )
+      ) {
         return null;
+      }
       const site = workspaceURL(
-        !host.includes("://") && url.searchParams.get("secure") === "no" ? "http://" + host : host,
+        !host.includes("://") && url.searchParams.get("secure") === "no"
+          ? "http://" + host
+          : host,
       );
       const siteUrl = new URL(site);
       const sitePath = siteUrl.pathname.replace(/\/+$/, "");
       const cleanPrefix = prefix ? "/" + prefix.replace(/^\/+|\/+$/g, "") : "";
-      if (!cleanPrefix || cleanPrefix === sitePath) base = site;
-      else if (sitePath && cleanPrefix.startsWith(sitePath + "/"))
+      if (!cleanPrefix || cleanPrefix === sitePath) {
+        base = site;
+      } else if (sitePath && cleanPrefix.startsWith(sitePath + "/")) {
         base = workspaceURL(siteUrl.origin + cleanPrefix);
-      else base = workspaceURL(site + cleanPrefix);
+      } else {
+        base = workspaceURL(site + cleanPrefix);
+      }
       token = parts[2];
     } else {
-      if (url.hostname.toLowerCase() === "go.rocket.chat") return null;
+      if (url.hostname.toLowerCase() === "go.rocket.chat") {
+        return null;
+      }
       const match = /^(.*)\/invite\/([a-zA-Z0-9_-]{1,256})$/.exec(url.pathname);
-      if (!match || url.search || !["http:", "https:"].includes(url.protocol)) return null;
+      if (!match || url.search || !["http:", "https:"].includes(url.protocol)) {
+        return null;
+      }
       base = workspaceURL(url.origin + match[1]);
       token = match[2];
     }
@@ -1285,16 +1542,21 @@ export function inviteLink(raw: string) {
     return null;
   }
 }
+
 export class WorkspaceDestination extends Error {
   constructor(readonly base: string) {
     super("Confirm workspace destination");
   }
 }
+
 export function shortNameTarget(input: string) {
   const match = /^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(\/[^?#]*)?$/i.exec(input.trim());
-  if (!match || /^(localhost|[0-9]+)$/i.test(match[1])) return null;
+  if (!match || /^(localhost|[0-9]+)$/i.test(match[1])) {
+    return null;
+  }
   return workspaceURL("https://" + match[1] + ".rocket.chat" + (match[2] || ""));
 }
+
 export class RequestError extends Error {
   constructor(
     public status: number,
@@ -1313,52 +1575,104 @@ export function reason(error: unknown, room?: string): Notice {
 }
 
 function errorKey(status: number, code?: string): ErrorKey {
-  if (code === "error-user-registration-secret" || code === "error-user-registration-custom-field")
+  if (
+    code === "error-user-registration-secret" ||
+    code === "error-user-registration-custom-field"
+  ) {
     return "error.registration";
-  if (code === "error-user-lacks-message-impersonate-permission") return "error.hookActor";
-  if (code === "error-action-not-allowed") return "error.forbidden";
-  if (code === "error-invalid-dates") return "error.exportDates";
-  if (code === "error-invalid-recipient") return "error.exportRecipient";
-  if (code === "restricted-workspace") return "error.restricted";
-  if (code === "error-room-is-read-only" || code === "You can't send messages because the room is readonly.")
+  }
+  if (code === "error-user-lacks-message-impersonate-permission") {
+    return "error.hookActor";
+  }
+  if (code === "error-action-not-allowed") {
+    return "error.forbidden";
+  }
+  if (code === "error-invalid-dates") {
+    return "error.exportDates";
+  }
+  if (code === "error-invalid-recipient") {
+    return "error.exportRecipient";
+  }
+  if (code === "restricted-workspace") {
+    return "error.restricted";
+  }
+  if (
+    code === "error-room-is-read-only" ||
+    code === "You can't send messages because the room is readonly."
+  ) {
     return "error.roomReadOnly";
-  if (code === "totp-required") return "error.twoFactor";
-  if (code === "totp-invalid" || code === "invalid-totp" || code === "error-invalid-password")
+  }
+  if (code === "totp-required") {
+    return "error.twoFactor";
+  }
+  if (code === "totp-invalid" || code === "invalid-totp" || code === "error-invalid-password") {
     return "error.verification";
-  if (code === "totp-max-attempts") return "error.rateLimit";
+  }
+  if (code === "totp-max-attempts") {
+    return "error.rateLimit";
+  }
   if (
     code === "error-not-allowed" ||
     code === "error-status-not-allowed" ||
     code === "error-presence-disabled"
-  )
+  ) {
     return "error.forbidden";
-  if (code?.startsWith("error-password-") || code?.startsWith("error-invalid-new-password"))
+  }
+  if (code?.startsWith("error-password-") || code?.startsWith("error-invalid-new-password")) {
     return "error.passwordPolicy";
-  if (code === "error-invalid-username" || code === "error-field-unavailable-username")
+  }
+  if (code === "error-invalid-username" || code === "error-field-unavailable-username") {
     return "error.username";
-  if (code === "error-invalid-email" || code === "error-email-already-in-use") return "error.email";
-  if (code === "error-duplicate-channel-name") return "error.channelDuplicate";
-  if (code === "error-invalid-room-name") return "error.channelName";
+  }
+  if (code === "error-invalid-email" || code === "error-email-already-in-use") {
+    return "error.email";
+  }
+  if (code === "error-duplicate-channel-name") {
+    return "error.channelDuplicate";
+  }
+  if (code === "error-invalid-room-name") {
+    return "error.channelName";
+  }
   if (
     code &&
-    ["error-you-are-last-owner", "error-remove-last-owner", "last-owner-can-not-be-removed"].includes(code)
-  )
+    [
+      "error-you-are-last-owner",
+      "error-remove-last-owner",
+      "last-owner-can-not-be-removed",
+    ].includes(code)
+  ) {
     return "error.lastOwner";
-  if (code === "error-join-request-pending" || code === "error-pending-approval") return "error.pendingRoom";
-  if (code === "error-join-request-denied" || code === "error-join-request-rejected")
+  }
+  if (code === "error-join-request-pending" || code === "error-pending-approval") {
+    return "error.pendingRoom";
+  }
+  if (code === "error-join-request-denied" || code === "error-join-request-rejected") {
     return "error.joinDenied";
-  if (code === "error-code-required" || code === "error-code-invalid") return "error.joinCode";
-  if (status === 401) return "error.unauthorized";
-  if (status === 403) return "error.forbidden";
-  if (status === 429) return "error.rateLimit";
+  }
+  if (code === "error-code-required" || code === "error-code-invalid") {
+    return "error.joinCode";
+  }
+  if (status === 401) {
+    return "error.unauthorized";
+  }
+  if (status === 403) {
+    return "error.forbidden";
+  }
+  if (status === 429) {
+    return "error.rateLimit";
+  }
   return "error.http";
 }
 
 function retryDelay(headers: Headers) {
   const after = headers.get("Retry-After");
   if (after) {
-    const delay = Number.isFinite(Number(after)) ? Number(after) * 1000 : Date.parse(after) - Date.now();
-    if (delay > 0) return delay;
+    const delay = Number.isFinite(Number(after))
+      ? Number(after) * 1000
+      : Date.parse(after) - Date.now();
+    if (delay > 0) {
+      return delay;
+    }
   }
   const reset = Number(headers.get("X-RateLimit-Reset"));
   const deadline = reset < 1e12 ? reset * 1000 : reset;
@@ -1372,6 +1686,7 @@ interface ResponseBody {
   error?: string;
   details?: { method?: string };
 }
+
 export class Client {
   private token = "";
   private uid = "";
@@ -1403,7 +1718,9 @@ export class Client {
   }
 
   credentials() {
-    return this.token && this.uid ? { base: this.base, uid: this.uid, token: this.token } : null;
+    return this.token && this.uid
+      ? { base: this.base, uid: this.uid, token: this.token }
+      : null;
   }
 
   private authHeaders(): Record<string, string> {
@@ -1414,7 +1731,9 @@ export class Client {
   // cookies when FileUpload_ProtectFiles is enabled. Only send on same-origin
   // requests with redirect: "error".
   private mediaHeaders(): Record<string, string> {
-    if (!this.token) return {};
+    if (!this.token) {
+      return {};
+    }
     return {
       ...this.authHeaders(),
       Cookie: `rc_uid=${encodeURIComponent(this.uid)}; rc_token=${encodeURIComponent(this.token)}`,
@@ -1441,13 +1760,17 @@ export class Client {
         path,
       ) &&
       !data
-    )
+    ) {
       cancel = cancel ? AbortSignal.any([this.grants.signal, cancel]) : this.grants.signal;
+    }
     const headers: Record<string, string> = path === "info" ? {} : this.authHeaders();
     if (verification) {
       headers["X-2FA-Method"] = verification.method;
       if (verification.method === "password") {
-        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verification.code));
+        const digest = await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(verification.code),
+        );
         headers["X-2FA-Code"] = Buffer.from(digest).toString("hex");
       } else {
         headers["X-2FA-Code"] = verification.code;
@@ -1457,54 +1780,102 @@ export class Client {
     const part = upload && progress ? data.get("file") : null;
     // One-chunk files only have start/finish transitions. Preserve native
     // FormData encoding (including the original filename) on that path.
-    if (part instanceof File && part.size <= 65536) progress?.(0);
+    if (part instanceof File && part.size <= 65536) {
+      progress?.(0);
+    }
     const stream =
-      part instanceof File && part.size > 65536 && progress ? uploadStream(part, progress) : undefined;
-    if (stream) headers["Content-Type"] = stream.type;
-    if ((data && !upload) || path.startsWith("v1/calendar-events."))
+      part instanceof File && part.size > 65536 && progress
+        ? uploadStream(part, progress)
+        : undefined;
+    if (stream) {
+      headers["Content-Type"] = stream.type;
+    }
+    if ((data && !upload) || path.startsWith("v1/calendar-events.")) {
       headers["Content-Type"] = "application/json";
+    }
     let response: Response;
     let text: string;
+    let status = 0;
+    let ok = false;
+    let responseHeaders: Headers;
     try {
       // Explicit sign-out runs after the workspace has cancelled its other requests.
-      const timeout = AbortSignal.timeout(
-        upload || path === "v1/uploadImportFile" || path === "v1/getImportFileData" ? 90000 : 15000,
-      );
-      response = await fetch(this.base + "/api/" + path, {
-        headers,
-        redirect: "error",
-        method: methodOverride ?? (data ? "POST" : "GET"),
-        body: stream?.body ?? (upload ? data : data ? JSON.stringify(data) : undefined),
-        duplex: stream ? "half" : undefined,
-        signal:
-          path === "v1/logout"
-            ? timeout
-            : AbortSignal.any(cancel ? [this.abort.signal, timeout, cancel] : [this.abort.signal, timeout]),
-      });
-      onHeaders?.(response.headers);
-      text = await response.text();
+      const timeoutMs =
+        upload || path === "v1/uploadImportFile" || path === "v1/getImportFileData"
+          ? 90000
+          : 15000;
+      const timeout = AbortSignal.timeout(timeoutMs);
+      const reqSignal =
+        path === "v1/logout"
+          ? timeout
+          : AbortSignal.any(
+              cancel ? [this.abort.signal, timeout, cancel] : [this.abort.signal, timeout],
+            );
+      const workspaceScope = this.uid ? this.base + "|" + this.uid : this.base;
+      const method = methodOverride ?? (data ? "POST" : "GET");
+      if (!upload && !stream && workspaceUsesNativeNetwork(this.base, workspaceScope)) {
+        const nativeRes = await nativeHttpFetch(this.base + "/api/" + path, {
+          method,
+          headers,
+          body: data ? JSON.stringify(data) : undefined,
+          signal: reqSignal,
+          timeoutMs,
+          workspaceKey: workspaceScope,
+        });
+        status = nativeRes.status;
+        ok = status >= 200 && status < 300;
+        responseHeaders = new Headers(nativeRes.headers);
+        onHeaders?.(responseHeaders);
+        text = nativeRes.body;
+      } else {
+        response = await fetch(this.base + "/api/" + path, {
+          headers,
+          redirect: "error",
+          method,
+          body: stream?.body ?? (upload ? data : data ? JSON.stringify(data) : undefined),
+          duplex: stream ? "half" : undefined,
+          signal: reqSignal,
+        });
+        status = response.status;
+        ok = response.ok;
+        responseHeaders = response.headers;
+        onHeaders?.(responseHeaders);
+        text = await response.text();
+      }
     } catch {
       throw new RequestError(0, "error.network");
     }
-    if (cancel?.aborted) throw new RequestError(403, "error.forbidden");
-    if (path === "v1/logout" && response.ok && !text) return undefined as T;
+    if (cancel?.aborted) {
+      throw new RequestError(403, "error.forbidden");
+    }
+    if (path === "v1/logout" && ok && !text) {
+      return undefined as T;
+    }
+
     // A failed second-factor challenge can also be a 401. Verify the session separately.
-    if (response.status === 401 && this.token && path !== "v1/me" && path !== "v1/logout" && !verification) {
+    if (
+      status === 401 &&
+      this.token &&
+      path !== "v1/me" &&
+      path !== "v1/logout" &&
+      !verification
+    ) {
       this.onUnauthorized?.();
     }
     let body: ResponseBody & T;
     try {
       body = JSON.parse(text);
     } catch {
-      throw new RequestError(response.status, "error.invalidResponse");
+      throw new RequestError(status, "error.invalidResponse");
     }
-    if (!body || !response.ok || body.success === false || body.status === "error") {
+    if (!body || !ok || body.success === false || body.status === "error") {
       const code = body?.errorType || body?.error;
       if (
         code === "error-calendar-managed-by-server-sync" ||
         body?.error === "error-calendar-managed-by-server-sync"
-      )
-        throw new RequestError(response.status, "error.managedCalendar");
+      ) {
+        throw new RequestError(status, "error.managedCalendar");
+      }
       const method = body?.details?.method;
       let challenge: VerificationMethod | undefined;
       if (code === "totp-required" || code === "totp-invalid") {
@@ -1515,10 +1886,10 @@ export class Client {
         }
       }
       throw new RequestError(
-        response.status,
-        errorKey(response.status, typeof code === "string" ? code : undefined),
+        status,
+        errorKey(status, typeof code === "string" ? code : undefined),
         challenge,
-        response.status === 429 ? retryDelay(response.headers) : undefined,
+        status === 429 ? retryDelay(responseHeaders) : undefined,
       );
     }
     return body;
@@ -1530,19 +1901,36 @@ export class Client {
     const fallback = shortNameTarget(input);
     try {
       // No authentication headers, cookies or automatic redirects on discovery.
-      response = await fetch(url, {
-        redirect: "manual",
-        credentials: "omit",
-        signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(15000)]),
-      });
+      const probeSignal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(15000)]);
+      if (workspaceUsesNativeNetwork(this.base)) {
+        const nativeRes = await nativeHttpFetch(url, {
+          method: "GET",
+          signal: probeSignal,
+          timeoutMs: 15000,
+        });
+        response = new Response(nativeRes.body, {
+          status: nativeRes.status,
+          headers: nativeRes.headers,
+        });
+      } else {
+        response = await fetch(url, {
+          redirect: "manual",
+          credentials: "omit",
+          signal: probeSignal,
+        });
+      }
     } catch {
-      if (fallback && !this.abort.signal.aborted) throw new WorkspaceDestination(fallback);
+      if (fallback && !this.abort.signal.aborted) {
+        throw new WorkspaceDestination(fallback);
+      }
       throw new RequestError(0, "error.network");
     }
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       await response.body?.cancel();
       const location = response.headers.get("location");
-      if (!location) throw new RequestError(0, "error.unsafeAddress");
+      if (!location) {
+        throw new RequestError(0, "error.unsafeAddress");
+      }
       let target: URL;
       try {
         target = new URL(location, url);
@@ -1552,11 +1940,14 @@ export class Client {
       if (
         (this.base.startsWith("https:") && target.protocol !== "https:") ||
         !/\/api\/info\/?$/.test(target.pathname)
-      )
+      ) {
         throw new RequestError(0, "error.unsafeAddress");
+      }
       target.pathname = target.pathname.replace(/\/api\/info\/?$/, "");
       const proposed = workspaceURL(target.href);
-      if (proposed === this.base) throw new RequestError(0, "error.unknownWorkspace");
+      if (proposed === this.base) {
+        throw new RequestError(0, "error.unknownWorkspace");
+      }
       throw new WorkspaceDestination(proposed);
     }
     const info = (await response.json().catch(() => null)) as {
@@ -1564,8 +1955,15 @@ export class Client {
       success?: boolean;
       minimumClientVersions?: { desktop?: string };
     } | null;
-    if (!response.ok || info?.success === false || typeof info?.version !== "string" || !info.version) {
-      if (fallback && ![401, 403, 429].includes(response.status)) throw new WorkspaceDestination(fallback);
+    if (
+      !response.ok ||
+      info?.success === false ||
+      typeof info?.version !== "string" ||
+      !info.version
+    ) {
+      if (fallback && ![401, 403, 429].includes(response.status)) {
+        throw new WorkspaceDestination(fallback);
+      }
       throw new RequestError(response.status, "error.unknownWorkspace");
     }
     const major = /^v?(\d+)\.\d+/.exec(info.version);
@@ -1574,8 +1972,9 @@ export class Client {
       Number(major[1]) < 2 ||
       evaluateServerCompatibility(info.version, info.minimumClientVersions?.desktop).status ===
         "clientOutdated"
-    )
+    ) {
       throw new RequestError(0, "error.unsupportedSite");
+    }
   }
 
   async login(
@@ -1588,37 +1987,54 @@ export class Client {
     await this.probe(input);
     return this.signIn(passwordPayload(user, password, code, directory));
   }
+
   async externalLogin(login: ExternalLogin, code?: string) {
     await this.probe(this.base);
-    return this.signIn(loginPayload(login, code), login.kind === "resume" ? login.uid : undefined);
+    return this.signIn(
+      loginPayload(login, code),
+      login.kind === "resume" ? login.uid : undefined,
+    );
   }
 
   async loginWithLink(token: string) {
     await this.probe(this.base);
     return this.signIn({ loginToken: token });
   }
+
   private async signIn(payload: object, expected?: string) {
-    const { data } = await this.request<{ data: { userId: string; authToken: string } }>("v1/login", payload);
-    if (!data?.authToken || !data.userId) throw new RequestError(0, "error.noToken");
-    if (expected && data.userId !== expected) throw new RequestError(401, "error.account");
+    const { data } = await this.request<{ data: { userId: string; authToken: string } }>(
+      "v1/login",
+      payload,
+    );
+    if (!data?.authToken || !data.userId) {
+      throw new RequestError(0, "error.noToken");
+    }
+    if (expected && data.userId !== expected) {
+      throw new RequestError(401, "error.account");
+    }
     this.uid = data.userId;
     this.token = data.authToken;
     return this.me();
   }
 
   sendLoginEmailCode(emailOrUsername: string) {
-    return this.request("v1/users.2fa.sendEmailCode", { emailOrUsername: emailOrUsername.trim() });
+    return this.request("v1/users.2fa.sendEmailCode", {
+      emailOrUsername: emailOrUsername.trim(),
+    });
   }
 
   async unsubscribeMail(link: { _id: string; createdAt: string }, signal: AbortSignal) {
-    if (link._id !== this.uid || !/^\d{10,15}$/.test(link.createdAt))
+    if (link._id !== this.uid || !/^\d{10,15}$/.test(link.createdAt)) {
       throw new RequestError(403, "error.forbidden");
+    }
     return this.request("v1/mailer.unsubscribe", link, undefined, undefined, undefined, signal);
   }
 
   async checkAuthorization(input: string, signal: AbortSignal) {
     const request = parseAuthorization(input, this.base);
-    if (!request || !this.uid || !this.token) throw new RequestError(400, "error.forbidden");
+    if (!request || !this.uid || !this.token) {
+      throw new RequestError(400, "error.forbidden");
+    }
     const { oauthApp: app } = await this.request<{
       oauthApp?: {
         _id: string;
@@ -1646,8 +2062,9 @@ export class Client {
       !app._id ||
       app.clientId !== request.clientId ||
       !allowedRedirects.includes(request.redirect)
-    )
+    ) {
       throw new RequestError(403, "error.forbidden");
+    }
     return { ...request, id: app._id, name: app.name, account: this.uid };
   }
 
@@ -1666,8 +2083,9 @@ export class Client {
       checked.scope !== grant.scope ||
       checked.state !== grant.state ||
       checked.query !== grant.query
-    )
+    ) {
       throw new RequestError(403, "error.forbidden");
+    }
     const body = new URLSearchParams(checked.query);
     body.set("allow", "yes");
     body.set("access_token", this.token);
@@ -1685,14 +2103,16 @@ export class Client {
       throw new RequestError(0, "error.network");
     }
     const location =
-      response.status === 302 && authorizedCallback(checked, response.headers.get("location") ?? "");
+      response.status === 302 &&
+      authorizedCallback(checked, response.headers.get("location") ?? "");
     if (
       !location ||
       location.includes(encodeURIComponent(this.token)) ||
       cancel.aborted ||
       this.abort.signal.aborted
-    )
+    ) {
       throw new RequestError(response.status, "error.invalidResponse");
+    }
     return location;
   }
 
@@ -1709,7 +2129,9 @@ export class Client {
         enabled?: boolean;
       }[];
     }>("v1/settings.oauth");
-    if (!Array.isArray(services)) return [];
+    if (!Array.isArray(services)) {
+      return [];
+    }
     const seen = new Set<string>();
     const list: OAuthProvider[] = [];
     for (const item of services) {
@@ -1724,8 +2146,9 @@ export class Client {
         item.enabled === false ||
         item.showButton === false ||
         seen.has(name)
-      )
+      ) {
         continue;
+      }
       seen.add(name);
       const label =
         (typeof item?.buttonLabelText === "string" && item.buttonLabelText.trim()) ||
@@ -1734,7 +2157,10 @@ export class Client {
         name,
         label,
         popup: item.loginStyle === "popup",
-        provider: typeof item.clientConfig?.provider === "string" ? item.clientConfig.provider : undefined,
+        provider:
+          typeof item.clientConfig?.provider === "string"
+            ? item.clientConfig.provider
+            : undefined,
         casURL: typeof item.login_url === "string" ? item.login_url : undefined,
       });
     }
@@ -1753,10 +2179,15 @@ export class Client {
         statusDefault?: string;
         requirePasswordChange?: boolean;
         services?: { password?: { exists?: boolean }; totp?: { enabled?: boolean } };
-        settings?: { preferences?: Identity["preferences"]; calendar?: { outlook?: OutlookConfig } };
+        settings?: {
+          preferences?: Identity["preferences"];
+          calendar?: { outlook?: OutlookConfig };
+        };
       }
     >("v1/me");
-    if (me._id !== this.uid) throw new RequestError(401, "error.account");
+    if (me._id !== this.uid) {
+      throw new RequestError(401, "error.account");
+    }
     const status = me.status ?? me.statusDefault;
     return {
       id: this.uid,
@@ -1786,6 +2217,8 @@ export class Client {
       "Assets_favicon_32",
       "Assets_favicon_192",
       "theme-color-primary-color",
+      "VoIP_TeamCollab_Ice_Servers",
+      "VideoConf_Conference_Window_Enabled",
       previewDefaults,
       ...accountSettings.map((key) => "Accounts_" + key),
       ...Object.values(displaySettings),
@@ -1793,15 +2226,19 @@ export class Client {
       ...messageNumberSettings,
       ...mediaSettings,
     ];
-    const { settings: rawSettings } = await this.request<{ settings?: { _id: string; value: unknown }[] }>(
-      "v1/settings.public?_id=" + ids.join(",") + "&count=" + ids.length,
-    );
+    const { settings: rawSettings } = await this.request<{
+      settings?: { _id: string; value: unknown }[];
+    }>("v1/settings.public?_id=" + ids.join(",") + "&count=" + ids.length);
     const settings = Array.isArray(rawSettings) ? rawSettings : [];
     const result: AccountPolicy = {};
     const features = settings.find((item) => item._id === previewDefaults);
-    if (features) result.featureDefaults = parseFeatures(features.value);
+    if (features) {
+      result.featureDefaults = parseFeatures(features.value);
+    }
     const brand = settings.find((item) => item._id === "theme-color-primary-color")?.value;
-    if (typeof brand === "string" && /^#[0-9a-f]{6}$/i.test(brand)) result.brandColor = brand;
+    if (typeof brand === "string" && /^#[0-9a-f]{6}$/i.test(brand)) {
+      result.brandColor = brand;
+    }
     for (const id of ["Assets_favicon_32", "Assets_favicon_192"]) {
       const asset = settings.find((item) => item._id === id)?.value as
         | { url?: unknown; defaultUrl?: unknown }
@@ -1813,34 +2250,58 @@ export class Client {
       }
     }
     const siteName = settings.find((setting) => setting._id === "Site_Name")?.value;
-    if (typeof siteName === "string" && siteName.trim()) result.Site_Name = siteName.trim();
+    if (typeof siteName === "string" && siteName.trim()) {
+      result.Site_Name = siteName.trim();
+    }
     for (const key of accountSettings) {
       const value = settings.find((setting) => setting._id === "Accounts_" + key)?.value;
-      if (typeof value === "boolean") result[key] = value;
+      if (typeof value === "boolean") {
+        result[key] = value;
+      }
     }
     for (const key of Object.keys(displaySettings) as (keyof typeof displaySettings)[]) {
       const value = settings.find((setting) => setting._id === displaySettings[key])?.value;
-      if (typeof value === "boolean") result[key] = value;
+      if (typeof value === "boolean") {
+        result[key] = value;
+      }
     }
     for (const key of messageBoolSettings) {
       const value = settings.find((setting) => setting._id === key)?.value;
-      if (typeof value === "boolean") result[key] = value;
+      if (typeof value === "boolean") {
+        result[key] = value;
+      }
     }
     for (const key of mediaSettings) {
       const value = settings.find((setting) => setting._id === key)?.value;
-      if (typeof value === "string") result[key] = value;
+      if (typeof value === "string") {
+        result[key] = value;
+      }
     }
     for (const key of messageNumberSettings) {
       const value = settings.find((setting) => setting._id === key)?.value;
-      if (typeof value === "number" && Number.isFinite(value)) result[key] = value;
+      if (typeof value === "number" && Number.isFinite(value)) {
+        result[key] = value;
+      }
+    }
+    const iceServers = settings.find(
+      (setting) => setting._id === "VoIP_TeamCollab_Ice_Servers",
+    )?.value;
+    if (typeof iceServers === "string" && iceServers.trim()) {
+      result.VoIP_TeamCollab_Ice_Servers = iceServers.trim();
+    }
+    const confWindow = settings.find(
+      (setting) => setting._id === "VideoConf_Conference_Window_Enabled",
+    )?.value;
+    if (typeof confWindow === "boolean") {
+      result.VideoConf_Conference_Window_Enabled = confWindow;
     }
     return result;
   }
 
   async workspacePermissions(): Promise<WorkspacePermissions> {
-    const { update: rawUpdate } = await this.request<{ update?: { _id: string; roles: string[] }[] }>(
-      "v1/permissions.listAll",
-    );
+    const { update: rawUpdate } = await this.request<{
+      update?: { _id: string; roles: string[] }[];
+    }>("v1/permissions.listAll");
     const update = Array.isArray(rawUpdate) ? rawUpdate : [];
     const optionalRoles = (id: string) => {
       const found = update.find((item) => item._id === id);
@@ -1848,7 +2309,9 @@ export class Client {
     };
     return {
       grants: new Map(
-        update.filter((entry) => Array.isArray(entry.roles)).map((entry) => [entry._id, entry.roles]),
+        update
+          .filter((entry) => Array.isArray(entry.roles))
+          .map((entry) => [entry._id, entry.roles]),
       ),
       mail: optionalRoles("mail-messages") ?? [],
       pdf: optionalRoles("export-messages-as-pdf") ?? [],
@@ -1864,11 +2327,15 @@ export class Client {
   }
 
   async mentionTeams(name: string) {
-    if (!name.trim()) return [];
+    if (!name.trim()) {
+      return [];
+    }
     const { teams } = await this.request<{ teams?: { _id: string; name: string }[] }>(
       "v1/teams.autocomplete?name=" + encodeURIComponent(name.trim()),
     );
-    if (!Array.isArray(teams)) return [];
+    if (!Array.isArray(teams)) {
+      return [];
+    }
     return teams
       .filter(
         (t) =>
@@ -1885,13 +2352,17 @@ export class Client {
     const { items } = await this.request<{ items?: { username: string; name?: string }[] }>(
       "v1/users.autocomplete?selector=" + selector,
     );
-    if (!Array.isArray(items)) return [];
+    if (!Array.isArray(items)) {
+      return [];
+    }
     return items.filter((u) => typeof u?.username === "string" && u.username).slice(0, 6);
   }
 
   async directoryChannels(text: string): Promise<DirectoryRoom[]> {
     const params = new URLSearchParams({ type: "channels", count: "20" });
-    if (text.trim()) params.set("text", text.trim());
+    if (text.trim()) {
+      params.set("text", text.trim());
+    }
     const { result } = await this.request<{
       result: {
         _id: string;
@@ -1902,7 +2373,9 @@ export class Client {
         t?: string;
       }[];
     }>("v1/directory?" + params.toString());
-    if (!Array.isArray(result)) return [];
+    if (!Array.isArray(result)) {
+      return [];
+    }
     return result
       .filter((item) => typeof item?._id === "string" && item._id)
       .map((item) => ({
@@ -1916,11 +2389,18 @@ export class Client {
 
   async createDirect(usernames: string[]): Promise<string> {
     const clean = [...new Set(usernames.map((u) => u.trim()).filter(Boolean))];
-    if (!clean.length) throw new RequestError(0, "error.dmRecipient");
+    if (!clean.length) {
+      throw new RequestError(0, "error.dmRecipient");
+    }
     const body = clean.length === 1 ? { username: clean[0] } : { usernames: clean.join(",") };
-    const { room } = await this.request<{ room: { _id?: string; rid?: string } }>("v1/im.create", body);
+    const { room } = await this.request<{ room: { _id?: string; rid?: string } }>(
+      "v1/im.create",
+      body,
+    );
     const id = room?.rid || room?._id || "";
-    if (!id) throw new RequestError(0, "error.invalidResponse");
+    if (!id) {
+      throw new RequestError(0, "error.invalidResponse");
+    }
     return id;
   }
 
@@ -1929,7 +2409,9 @@ export class Client {
     options: { private: boolean; readOnly?: boolean; members?: string[] },
   ): Promise<string> {
     const clean = name.trim();
-    if (!clean) throw new RequestError(0, "error.channelName");
+    if (!clean) {
+      throw new RequestError(0, "error.channelName");
+    }
     const members = [...new Set((options.members ?? []).map((u) => u.trim()).filter(Boolean))];
     const payload = {
       name: clean,
@@ -1937,68 +2419,115 @@ export class Client {
       ...(members.length ? { members } : {}),
     };
     if (options.private) {
-      const { group } = await this.request<{ group: { _id: string } }>("v1/groups.create", payload);
-      if (!group?._id) throw new RequestError(0, "error.invalidResponse");
+      const { group } = await this.request<{ group: { _id: string } }>(
+        "v1/groups.create",
+        payload,
+      );
+      if (!group?._id) {
+        throw new RequestError(0, "error.invalidResponse");
+      }
       return group._id;
     }
-    const { channel } = await this.request<{ channel: { _id: string } }>("v1/channels.create", payload);
-    if (!channel?._id) throw new RequestError(0, "error.invalidResponse");
+    const { channel } = await this.request<{ channel: { _id: string } }>(
+      "v1/channels.create",
+      payload,
+    );
+    if (!channel?._id) {
+      throw new RequestError(0, "error.invalidResponse");
+    }
     return channel._id;
   }
 
   async joinByName(name: string, joinCode?: string) {
     const roomName = name.trim().replace(/^#/, "");
-    if (!roomName || /[\\/?#]/.test(roomName)) throw new RequestError(400, "error.invalidInvite");
+    if (!roomName || /[\\/?#]/.test(roomName)) {
+      throw new RequestError(400, "error.invalidInvite");
+    }
     const { room } = await this.request<{ room?: { _id?: string } }>("v1/rooms.join", {
       roomName,
       ...(joinCode ? { joinCode } : {}),
     });
-    if (!room?._id) throw new RequestError(0, "error.pendingRoom");
+    if (!room?._id) {
+      throw new RequestError(0, "error.pendingRoom");
+    }
     return room._id;
   }
+
   async joinByInvitation(input: string) {
     let token = input.trim();
     const link = inviteLink(token);
-    if (link?.base === this.base) token = link.token;
-    if (!/^[A-Za-z\d_-]{1,256}$/.test(token)) throw new RequestError(400, "error.invalidInvite");
+    if (link?.base === this.base) {
+      token = link.token;
+    }
+    if (!/^[A-Za-z\d_-]{1,256}$/.test(token)) {
+      throw new RequestError(400, "error.invalidInvite");
+    }
     const valid = await this.request<{ valid: boolean }>("v1/validateInviteToken", { token });
-    if (valid.valid !== true) throw new RequestError(400, "error.invalidInvite");
-    const result = await this.request<{ room?: { rid?: string } }>("v1/useInviteToken", { token });
-    if (!result.room?.rid) throw new RequestError(0, "error.pendingRoom");
+    if (valid.valid !== true) {
+      throw new RequestError(400, "error.invalidInvite");
+    }
+    const result = await this.request<{ room?: { rid?: string } }>("v1/useInviteToken", {
+      token,
+    });
+    if (!result.room?.rid) {
+      throw new RequestError(0, "error.pendingRoom");
+    }
     return result.room.rid;
   }
+
   async pendingInvitations() {
     const { update } = await this.request<{ update?: Subscription[] }>("v1/subscriptions.get");
-    if (!Array.isArray(update)) return [];
+    if (!Array.isArray(update)) {
+      return [];
+    }
     return update
       .filter((s) => s?.status === "INVITED" && !!s.inviter && s.rid)
-      .map((s) => ({ rid: s.rid, name: s.fname || s.name || s.rid, inviter: s.inviter?.username }));
+      .map((s) => ({
+        rid: s.rid,
+        name: s.fname || s.name || s.rid,
+        inviter: s.inviter?.username,
+      }));
   }
+
   respondToInvitation(roomId: string, accept: boolean) {
     return this.request("v1/rooms.invite", { roomId, action: accept ? "accept" : "reject" });
   }
+
   async joinChannel(roomId: string, joinCode?: string): Promise<string> {
     const body = joinCode?.trim() ? { roomId, joinCode: joinCode.trim() } : { roomId };
-    const result = await this.request<{ channel?: { _id?: string }; pending?: boolean; status?: string }>(
-      "v1/channels.join",
-      body,
-    );
-    if (result.channel?._id && result.channel._id !== roomId)
+    const result = await this.request<{
+      channel?: { _id?: string };
+      pending?: boolean;
+      status?: string;
+    }>("v1/channels.join", body);
+    if (result.channel?._id && result.channel._id !== roomId) {
       throw new RequestError(400, "error.invalidResponse");
-    if (joinState(result.status) === "rejected") throw new RequestError(403, "error.joinDenied");
-    if (result.pending === true || joinState(result.status) === "pending")
+    }
+    if (joinState(result.status) === "rejected") {
+      throw new RequestError(403, "error.joinDenied");
+    }
+    if (result.pending === true || joinState(result.status) === "pending") {
       throw new RequestError(0, "error.pendingRoom");
+    }
     return roomId;
   }
 
-  async leaveRoom(room: Pick<Room, "id" | "section" | "private" | "livechat" | "teamMain" | "teamId">) {
-    if (room.livechat) throw new RequestError(400, "error.forbidden");
+  async leaveRoom(
+    room: Pick<Room, "id" | "section" | "private" | "livechat" | "teamMain" | "teamId">,
+  ) {
+    if (room.livechat) {
+      throw new RequestError(400, "error.forbidden");
+    }
     if (room.teamMain && room.teamId) {
       await this.leaveTeam(room.teamId);
       return;
     }
     const endpoint =
-      room.section === "direct" ? "v1/im.close" : room.private ? "v1/groups.leave" : "v1/channels.leave";
+      room.section === "direct"
+        ? "v1/im.close"
+        : room.private
+          ? "v1/groups.leave"
+          : "v1/channels.leave";
     await this.request(endpoint, { roomId: room.id });
   }
 
@@ -2007,11 +2536,18 @@ export class Client {
     const { items } = await this.request<{
       items: { _id: string; name?: string; fname?: string; t?: string }[];
     }>("v1/rooms.autocomplete.channelAndPrivate?selector=" + selector);
-    if (!Array.isArray(items)) return [];
+    if (!Array.isArray(items)) {
+      return [];
+    }
     return items
       .filter((r) => typeof r?.name === "string" && r.name)
       .slice(0, 6)
-      .map((r) => ({ id: r._id, name: r.name!, label: r.fname || r.name!, private: r.t === "p" }));
+      .map((r) => ({
+        id: r._id,
+        name: r.name!,
+        label: r.fname || r.name!,
+        private: r.t === "p",
+      }));
   }
 
   readThread(tmid: string) {
@@ -2028,11 +2564,16 @@ export class Client {
 
   async threadMessages(tmid: string, offset = 0, count = 50, aroundId?: string) {
     const params = new URLSearchParams({ tmid, count: String(count) });
-    if (aroundId) params.set("aroundId", aroundId);
-    else if (offset > 0) params.set("offset", String(offset));
-    const page = await this.request<{ messages: WireMessage[]; offset?: number; total?: number }>(
-      "v1/chat.getThreadMessages?" + params.toString(),
-    );
+    if (aroundId) {
+      params.set("aroundId", aroundId);
+    } else if (offset > 0) {
+      params.set("offset", String(offset));
+    }
+    const page = await this.request<{
+      messages: WireMessage[];
+      offset?: number;
+      total?: number;
+    }>("v1/chat.getThreadMessages?" + params.toString());
     const messages = Array.isArray(page.messages) ? page.messages.map(decodeMessage) : [];
     const nextOffset = (page.offset ?? offset) + messages.length;
     const hasMore =
@@ -2058,7 +2599,9 @@ export class Client {
   }
 
   star(messageId: string, starred: boolean) {
-    return this.request(starred ? "v1/chat.starMessage" : "v1/chat.unStarMessage", { messageId });
+    return this.request(starred ? "v1/chat.starMessage" : "v1/chat.unStarMessage", {
+      messageId,
+    });
   }
 
   async pinnedMessages(roomId: string): Promise<Message[]> {
@@ -2077,7 +2620,13 @@ export class Client {
     return Array.isArray(messages) ? messages.map(decodeMessage) : [];
   }
 
-  async searchMessages(roomId: string, searchText: string, offset = 0, count = 25, cancel?: AbortSignal) {
+  async searchMessages(
+    roomId: string,
+    searchText: string,
+    offset = 0,
+    count = 25,
+    cancel?: AbortSignal,
+  ) {
     const params = new URLSearchParams({
       roomId,
       searchText: searchText.trim(),
@@ -2094,7 +2643,9 @@ export class Client {
     );
     const messages = Array.isArray(res.messages) ? res.messages.map(decodeMessage) : [];
     const hasMore =
-      typeof res.total === "number" ? offset + messages.length < res.total : messages.length >= count;
+      typeof res.total === "number"
+        ? offset + messages.length < res.total
+        : messages.length >= count;
     return { messages, hasMore: messages.length > 0 && hasMore };
   }
 
@@ -2105,13 +2656,19 @@ export class Client {
         roles?: unknown;
       }[];
     }>("v1/rooms.roles?rid=" + encodeURIComponent(rid));
-    if (!Array.isArray(res.roles)) return [];
+    if (!Array.isArray(res.roles)) {
+      return [];
+    }
     const out: RoomRoleEntry[] = [];
     for (const item of res.roles) {
       const uid = item?.u?._id;
-      if (typeof uid !== "string" || !uid || !Array.isArray(item.roles)) continue;
+      if (typeof uid !== "string" || !uid || !Array.isArray(item.roles)) {
+        continue;
+      }
       const roles = item.roles.filter((r): r is string => typeof r === "string" && !!r.trim());
-      if (!roles.length) continue;
+      if (!roles.length) {
+        continue;
+      }
       out.push({
         uid,
         username: typeof item.u?.username === "string" ? item.u.username : undefined,
@@ -2128,22 +2685,38 @@ export class Client {
     offset = 0,
     count = 30,
   ) {
-    if (room.livechat) return { members: [], total: 0, hasMore: false };
+    if (room.livechat) {
+      return { members: [], total: 0, hasMore: false };
+    }
     const endpoint =
       room.section === "direct"
         ? "v1/im.members"
         : room.private
           ? "v1/groups.members"
           : "v1/channels.members";
-    const params = new URLSearchParams({ roomId: room.id, count: String(count), offset: String(offset) });
-    if (filter.trim()) params.set("filter", filter.trim());
+    const params = new URLSearchParams({
+      roomId: room.id,
+      count: String(count),
+      offset: String(offset),
+    });
+    if (filter.trim()) {
+      params.set("filter", filter.trim());
+    }
     const res = await this.request<{
-      members?: { _id: string; username?: string; name?: string; status?: string; statusText?: string }[];
+      members?: {
+        _id: string;
+        username?: string;
+        name?: string;
+        status?: string;
+        statusText?: string;
+      }[];
       total?: number;
     }>(endpoint + "?" + params.toString());
     const rawMembers = Array.isArray(res.members) ? res.members : [];
     const members: RoomMember[] = rawMembers
-      .filter((m) => typeof m?._id === "string" && typeof m?.username === "string" && !!m.username)
+      .filter(
+        (m) => typeof m?._id === "string" && typeof m?.username === "string" && !!m.username,
+      )
       .map((m) => ({
         id: m._id,
         username: m.username!,
@@ -2160,7 +2733,9 @@ export class Client {
   }
 
   async userInfo(username: string, byId = false): Promise<UserProfileInfo> {
-    const params = new URLSearchParams(byId ? { userId: username.trim() } : { username: username.trim() });
+    const params = new URLSearchParams(
+      byId ? { userId: username.trim() } : { username: username.trim() },
+    );
     const { user } = await this.request<{
       user?: {
         _id: string;
@@ -2175,7 +2750,9 @@ export class Client {
         emails?: { address?: string }[];
       };
     }>("v1/users.info?" + params.toString());
-    if (!user?._id || !user.username) throw new RequestError(0, "error.invalidResponse");
+    if (!user?._id || !user.username) {
+      throw new RequestError(0, "error.invalidResponse");
+    }
     return {
       id: user._id,
       username: user.username,
@@ -2186,14 +2763,18 @@ export class Client {
       bio: user.bio ?? "",
       roles: Array.isArray(user.roles) ? user.roles : [],
       utcOffset:
-        typeof user.utcOffset === "number" && Number.isFinite(user.utcOffset) ? user.utcOffset : undefined,
+        typeof user.utcOffset === "number" && Number.isFinite(user.utcOffset)
+          ? user.utcOffset
+          : undefined,
       email: typeof user.emails?.[0]?.address === "string" ? user.emails[0].address : undefined,
     };
   }
 
   async usersPresence(ids: string[]) {
     const unique = [...new Set(ids.filter((id) => typeof id === "string" && id.trim()))];
-    if (!unique.length) return [];
+    if (!unique.length) {
+      return [];
+    }
     const out: { id: string; username?: string; status: Presence; statusText: string }[] = [];
     for (let i = 0; i < unique.length; i += 50) {
       const chunk = unique.slice(i, i + 50);
@@ -2201,13 +2782,19 @@ export class Client {
       // Use repeated `ids` parameters (?ids=a&ids=b) rather than comma-separated
       // values: Rocket.Chat 8.0-8.4 OpenAPI coercion breaks comma-separated `ids`,
       // while repeated `ids` works across Rocket.Chat 5.x through 8.8+.
-      for (const id of chunk) params.append("ids", id);
+      for (const id of chunk) {
+        params.append("ids", id);
+      }
       const res = await this.request<{
         users?: { _id?: string; username?: string; status?: string; statusText?: string }[];
       }>("v1/users.presence?" + params.toString());
-      if (!Array.isArray(res.users)) continue;
+      if (!Array.isArray(res.users)) {
+        continue;
+      }
       for (const u of res.users) {
-        if (typeof u?._id !== "string" || !u._id) continue;
+        if (typeof u?._id !== "string" || !u._id) {
+          continue;
+        }
         out.push({
           id: u._id,
           username: typeof u.username === "string" ? u.username : undefined,
@@ -2221,16 +2808,27 @@ export class Client {
 
   async spotlight(query: string): Promise<SpotlightResult> {
     const q = query.trim();
-    if (!q) return { users: [], rooms: [] };
+    if (!q) {
+      return { users: [], rooms: [] };
+    }
     const params = new URLSearchParams({ query: q });
     const res = await this.request<{
-      users?: { _id?: string; username?: string; name?: string; status?: string; statusText?: string }[];
+      users?: {
+        _id?: string;
+        username?: string;
+        name?: string;
+        status?: string;
+        statusText?: string;
+      }[];
       rooms?: { _id?: string; name?: string; fname?: string; t?: string; topic?: string }[];
     }>("v1/spotlight?" + params.toString());
     return {
       users: Array.isArray(res.users)
         ? res.users
-            .filter((u) => typeof u?._id === "string" && typeof u?.username === "string" && !!u.username)
+            .filter(
+              (u) =>
+                typeof u?._id === "string" && typeof u?.username === "string" && !!u.username,
+            )
             .map((u) => ({
               id: u._id!,
               username: u.username!,
@@ -2241,7 +2839,9 @@ export class Client {
         : [],
       rooms: Array.isArray(res.rooms)
         ? res.rooms
-            .filter((r) => typeof r?._id === "string" && typeof r?.name === "string" && !!r.name)
+            .filter(
+              (r) => typeof r?._id === "string" && typeof r?.name === "string" && !!r.name,
+            )
             .map((r) => ({
               id: r._id!,
               name: r.fname || r.name!,
@@ -2254,7 +2854,9 @@ export class Client {
   }
 
   markUnread(firstMessageId: string) {
-    return this.request("v1/subscriptions.unread", { firstUnreadMessage: { _id: firstMessageId } });
+    return this.request("v1/subscriptions.unread", {
+      firstUnreadMessage: { _id: firstMessageId },
+    });
   }
 
   markRoomUnread(roomId: string) {
@@ -2262,8 +2864,13 @@ export class Client {
   }
 
   async exportRoom(data: RoomExport) {
-    const result = await this.request<{ success: boolean; missing?: string[] }>("v1/rooms.export", data);
-    if (result.success !== true) throw new RequestError(0, "error.invalidResponse");
+    const result = await this.request<{ success: boolean; missing?: string[] }>(
+      "v1/rooms.export",
+      data,
+    );
+    if (result.success !== true) {
+      throw new RequestError(0, "error.invalidResponse");
+    }
     return Array.isArray(result.missing) ? result.missing : [];
   }
 
@@ -2271,11 +2878,17 @@ export class Client {
     return this.request("v1/users.setStatus", change);
   }
 
-  async updateInfo(data: Partial<Profile> | { newPassword: string }, verification?: Verification) {
+  async updateInfo(
+    data: Partial<Profile> | { newPassword: string },
+    verification?: Verification,
+  ) {
     // Rocket.Chat uses the password digest as the fallback second factor. Never
     // send currentPassword alongside a TOTP or email code, which it overrides.
     if (verification?.method === "password") {
-      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verification.code));
+      const digest = await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(verification.code),
+      );
       const currentPassword = Buffer.from(digest).toString("hex");
       await this.request("v1/users.updateOwnBasicInfo", { data: { ...data, currentPassword } });
     } else {
@@ -2293,8 +2906,9 @@ export class Client {
       } catch {
         throw new RequestError(0, "error.avatarUrl");
       }
-      if (url.protocol !== "https:" || url.username || url.password)
+      if (url.protocol !== "https:" || url.username || url.password) {
         throw new RequestError(0, "error.avatarUrl");
+      }
       await this.request("v1/users.setAvatar", { userId: this.uid, avatarUrl: url.href });
     } else {
       const body = new FormData();
@@ -2307,7 +2921,9 @@ export class Client {
     // Build the URL on the authenticated origin. A server-provided avatarUrl
     // or a redirect must never receive the workspace token.
     const trimmed = rawUsername.trim();
-    if (!trimmed || trimmed === "." || trimmed === ".." || /[\\/?#\r\n\t]/.test(trimmed)) return "";
+    if (!trimmed || trimmed === "." || trimmed === ".." || /[\\/?#\r\n\t]/.test(trimmed)) {
+      return "";
+    }
     const username = encodeURIComponent(trimmed);
     const params = new URLSearchParams({ size: "160", etag: etag ?? "" });
     const response = await fetch(this.base + "/avatar/" + username + "?" + params.toString(), {
@@ -2319,7 +2935,8 @@ export class Client {
       await response.body?.cancel();
       return "";
     }
-    const contentType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+    const contentType =
+      response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
     if (
       etag &&
       contentType === "image/svg+xml" &&
@@ -2339,19 +2956,25 @@ export class Client {
 
   async avatarForRoom(rawRoomId: string, etag?: string) {
     const trimmed = rawRoomId.trim();
-    if (!trimmed || trimmed === "." || trimmed === ".." || /[\\/?#\r\n\t]/.test(trimmed)) return "";
+    if (!trimmed || trimmed === "." || trimmed === ".." || /[\\/?#\r\n\t]/.test(trimmed)) {
+      return "";
+    }
     const roomId = encodeURIComponent(trimmed);
     const params = new URLSearchParams({ size: "160", etag: etag ?? "" });
-    const response = await fetch(this.base + "/avatar/room/" + roomId + "?" + params.toString(), {
-      headers: this.mediaHeaders(),
-      redirect: "error",
-      signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(15000)]),
-    });
+    const response = await fetch(
+      this.base + "/avatar/room/" + roomId + "?" + params.toString(),
+      {
+        headers: this.mediaHeaders(),
+        redirect: "error",
+        signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(15000)]),
+      },
+    );
     if (!response.ok || Number(response.headers.get("content-length")) > maxAvatarSize) {
       await response.body?.cancel();
       return "";
     }
-    const contentType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+    const contentType =
+      response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
     if (
       etag &&
       contentType === "image/svg+xml" &&
@@ -2394,7 +3017,9 @@ export class Client {
       }
       await response.body?.cancel();
       const location = response.headers.get("location");
-      if (!location) break;
+      if (!location) {
+        break;
+      }
       let next: URL;
       try {
         next = new URL(location, target);
@@ -2409,23 +3034,27 @@ export class Client {
         next.href === initial ||
         next.href.includes(this.token) ||
         /[?&](?:rc_token|authToken|X-Auth-Token|rc_uid)=/i.test(next.search)
-      )
+      ) {
         break;
+      }
       target = next.href;
     }
     throw new RequestError(0, "error.forbidden");
   }
 
   async workspaceIcon(path: string) {
-    if (!path || /[\\\r\n]/.test(path) || path.startsWith("//")) return "";
+    if (!path || /[\\\r\n]/.test(path) || path.startsWith("//")) {
+      return "";
+    }
     const url = new URL(path.replace(/^\//, ""), this.base + "/");
     if (
       !url.href.startsWith(this.base + "/") ||
       url.username ||
       url.password ||
       !/\/(?:images\/logo|assets)\//.test(url.pathname)
-    )
+    ) {
       return "";
+    }
     const response = await fetch(url.href, {
       redirect: "error",
       credentials: "omit",
@@ -2436,7 +3065,9 @@ export class Client {
 
   async image(source: string, signal: AbortSignal) {
     const url = imageURL(this.base, source);
-    if (!url || !this.token) throw new Error("Invalid image URL");
+    if (!url || !this.token) {
+      throw new Error("Invalid image URL");
+    }
     return readImage(
       await this.attachmentResponse(
         url,
@@ -2453,7 +3084,9 @@ export class Client {
     expected?: number,
   ) {
     const url = imageURL(this.base, source);
-    if (!url || !this.token) throw new RequestError(0, "error.forbidden");
+    if (!url || !this.token) {
+      throw new RequestError(0, "error.forbidden");
+    }
     const cancel = AbortSignal.any([this.abort.signal, signal]);
     let target = url;
     let response: Response;
@@ -2466,12 +3099,17 @@ export class Client {
         },
       );
     } catch (error) {
-      if (error instanceof RequestError) throw error;
+      if (error instanceof RequestError) {
+        throw error;
+      }
       throw new RequestError(0, "error.network");
     }
     if (!response.ok) {
       await response.body?.cancel();
-      throw new RequestError(response.status, response.status === 403 ? "error.forbidden" : "error.http");
+      throw new RequestError(
+        response.status,
+        response.status === 403 ? "error.forbidden" : "error.http",
+      );
     }
     const size = Number(response.headers.get("content-length")) || expected || 0;
     if (size > maxDownloadBytes) {
@@ -2491,7 +3129,9 @@ export class Client {
     return readBinary(response, maxDownloadBytes, progress).catch((e) => {
       throw new RequestError(
         0,
-        e instanceof Error && e.message === "TOO_LARGE" ? "error.downloadSize" : "error.network",
+        e instanceof Error && e.message === "TOO_LARGE"
+          ? "error.downloadSize"
+          : "error.network",
       );
     });
   }
@@ -2503,7 +3143,9 @@ export class Client {
     limit = maxDownloadBytes,
   ) {
     const url = imageURL(this.base, source);
-    if (!url || !this.token) throw new RequestError(0, "error.forbidden");
+    if (!url || !this.token) {
+      throw new RequestError(0, "error.forbidden");
+    }
     let response: Response;
     try {
       response = await this.attachmentResponse(
@@ -2511,18 +3153,26 @@ export class Client {
         AbortSignal.any([this.abort.signal, signal, AbortSignal.timeout(60000)]),
       );
     } catch (error) {
-      if (error instanceof RequestError) throw error;
+      if (error instanceof RequestError) {
+        throw error;
+      }
       throw new RequestError(0, "error.network");
     }
     if (!response.ok) {
       await response.body?.cancel();
-      throw new RequestError(response.status, response.status === 403 ? "error.forbidden" : "error.http");
+      throw new RequestError(
+        response.status,
+        response.status === 403 ? "error.forbidden" : "error.http",
+      );
     }
     try {
       return await readBinary(response, Math.min(limit, maxDownloadBytes), progress);
     } catch (error) {
       if (error instanceof Error && error.message === "TOO_LARGE") {
-        throw new RequestError(0, limit < maxDownloadBytes ? "error.previewLimit" : "error.downloadSize");
+        throw new RequestError(
+          0,
+          limit < maxDownloadBytes ? "error.previewLimit" : "error.downloadSize",
+        );
       }
       throw new RequestError(0, "error.network");
     }
@@ -2538,7 +3188,9 @@ export class Client {
     const restricted = new Map<string, JoinState>();
     for (const s of subList) {
       const state = joinState(s?.status);
-      if (state) restricted.set(s.rid, state);
+      if (state) {
+        restricted.set(s.rid, state);
+      }
     }
     onRestricted?.(restricted);
     return roomIndex(roomList, subList, this.uid);
@@ -2552,28 +3204,31 @@ export class Client {
     // Rocket.Chat 9.1 uses an exclusive millisecond cursor. Re-read the
     // boundary millisecond so simultaneous posts are merged by message ID.
     const ms = Number(previous);
-    const overlap = includeBoundary && Number.isSafeInteger(ms) && ms > 0 && String(ms) === String(previous);
+    const overlap =
+      includeBoundary && Number.isSafeInteger(ms) && ms > 0 && String(ms) === String(previous);
     const params = new URLSearchParams({ roomId: rid, count: overlap ? "51" : "50" });
-    if (previous) params.set("previous", overlap ? String(ms + 1) : previous);
+    if (previous) {
+      params.set("previous", overlap ? String(ms + 1) : previous);
+    }
     const started = Date.now();
     let checkpoint = 0;
-    const result = await this.request<{ messages: WireMessage[]; cursor?: { previous?: string } }>(
-      "v1/rooms.history?" + params.toString(),
-      undefined,
-      undefined,
-      undefined,
-      (headers) => {
-        const serverTime = Date.parse(headers.get("date") ?? "");
-        // Use the server clock even for rooms whose latest page is empty. Subtract the
-        // round trip so the checkpoint cannot run past the start of the history request.
-        if (Number.isFinite(serverTime))
-          checkpoint = Math.max(0, serverTime - Math.max(0, Date.now() - started));
-      },
-    );
+    const result = await this.request<{
+      messages: WireMessage[];
+      cursor?: { previous?: string };
+    }>("v1/rooms.history?" + params.toString(), undefined, undefined, undefined, (headers) => {
+      const serverTime = Date.parse(headers.get("date") ?? "");
+      // Use the server clock even for rooms whose latest page is empty. Subtract the
+      // round trip so the checkpoint cannot run past the start of the history request.
+      if (Number.isFinite(serverTime)) {
+        checkpoint = Math.max(0, serverTime - Math.max(0, Date.now() - started));
+      }
+    });
     const rawMessages = Array.isArray(result.messages) ? result.messages : [];
     if (!checkpoint) {
       for (const m of rawMessages) {
-        if (m.rid === rid) checkpoint = Math.max(checkpoint, timestamp(m._updatedAt ?? m.ts));
+        if (m.rid === rid) {
+          checkpoint = Math.max(checkpoint, timestamp(m._updatedAt ?? m.ts));
+        }
       }
     }
     const messages = rawMessages.filter((m) => !m.tmid || m.tshow).map(decodeMessage);
@@ -2601,7 +3256,9 @@ export class Client {
     const start = Math.max(0, since - 1); // The server's timestamp comparisons are exclusive.
     const page = async (params: URLSearchParams) => {
       params.set("roomId", roomId);
-      const { result } = await this.request<{ result?: SyncPage }>("v1/chat.syncMessages?" + params);
+      const { result } = await this.request<{ result?: SyncPage }>(
+        "v1/chat.syncMessages?" + params,
+      );
       if (!Array.isArray(result?.updated) || !Array.isArray(result.deleted)) {
         throw new RequestError(0, "error.invalidResponse");
       }
@@ -2609,7 +3266,8 @@ export class Client {
     };
     const cursorPage = (type: SyncType, next: string) =>
       page(new URLSearchParams({ type, next, count: "50" }));
-    const legacyPage = () => page(new URLSearchParams({ lastUpdate: new Date(start).toISOString() }));
+    const legacyPage = () =>
+      page(new URLSearchParams({ lastUpdate: new Date(start).toISOString() }));
     const decoded = (updated: WireMessage[], deleted: SyncPage["deleted"]) => ({
       updated: updated.filter((m) => !m.tmid || m.tshow).map(decodeMessage),
       replies: updated.filter((m) => m.tmid).map(decodeMessage),
@@ -2622,13 +3280,19 @@ export class Client {
         cursorPage("DELETED", String(start)),
       ]);
     } catch (e) {
-      if (!isCurrent()) return decoded([], []);
-      if (!(e instanceof RequestError) || (e.status !== 400 && e.status !== 404)) throw e;
+      if (!isCurrent()) {
+        return decoded([], []);
+      }
+      if (!(e instanceof RequestError) || (e.status !== 400 && e.status !== 404)) {
+        throw e;
+      }
       const legacy = await legacyPage();
       return decoded(legacy.updated, legacy.deleted);
     }
     let [updates, deletions] = initial;
-    if (!isCurrent()) return decoded([], []);
+    if (!isCurrent()) {
+      return decoded([], []);
+    }
     if (deletions.cursor?.next) {
       // Rocket.Chat 9.1 sorts the trash by the original update time but advances by deletion time.
       // Read all tombstones through lastUpdate when a deletion crosses the page boundary.
@@ -2646,11 +3310,16 @@ export class Client {
       cursors.add(next);
       const ms = Number(next);
       // Include the boundary millisecond to retain messages sharing the last row's update time.
-      const cursor = Number.isSafeInteger(ms) && ms > 0 && String(ms) === next ? String(ms - 1) : next;
+      const cursor =
+        Number.isSafeInteger(ms) && ms > 0 && String(ms) === next ? String(ms - 1) : next;
       updates = await cursorPage("UPDATED", cursor);
-      for (const message of updates.updated) updated.push(message);
+      for (const message of updates.updated) {
+        updated.push(message);
+      }
     }
-    if (!isCurrent()) return decoded([], []);
+    if (!isCurrent()) {
+      return decoded([], []);
+    }
     return decoded(updated, deletions.deleted);
   }
 
@@ -2667,34 +3336,56 @@ export class Client {
     signal?: AbortSignal,
   ) {
     const { rid, tmid, fileId } = receipt;
-    const params = new URLSearchParams(tmid ? { tmid, count: "50" } : { roomId: rid, count: "50" });
+    const params = new URLSearchParams(
+      tmid ? { tmid, count: "50" } : { roomId: rid, count: "50" },
+    );
     const path = tmid ? "v1/chat.getThreadMessages?" : "v1/rooms.history?";
     for (let page = 0; page < 10; page++) {
-      if (signal?.aborted) break;
+      if (signal?.aborted) {
+        break;
+      }
       const recent = await this.request<{
         messages?: WireMessage[];
         total?: number;
         cursor?: { previous?: string };
-      }>(path + params.toString(), undefined, undefined, undefined, undefined, signal).catch(() => null);
-      if (!Array.isArray(recent?.messages) || !recent.messages.length) break;
+      }>(path + params.toString(), undefined, undefined, undefined, undefined, signal).catch(
+        () => null,
+      );
+      if (!Array.isArray(recent?.messages) || !recent.messages.length) {
+        break;
+      }
       const posted = recent.messages.find(
-        (m) => m._id && m.rid === rid && m.tmid === tmid && m.u?._id === this.uid && m.file?._id === fileId,
+        (m) =>
+          m._id &&
+          m.rid === rid &&
+          m.tmid === tmid &&
+          m.u?._id === this.uid &&
+          m.file?._id === fileId,
       );
       if (posted) {
         this.pendingFiles.delete(file);
         return decodeMessage(posted);
       }
       if (tmid) {
-        if (recent.messages.length < 50) break;
+        if (recent.messages.length < 50) {
+          break;
+        }
         const offset = (page + 1) * 50;
-        if (recent.total !== undefined && offset >= recent.total) break;
+        if (recent.total !== undefined && offset >= recent.total) {
+          break;
+        }
         params.set("offset", String(offset));
       } else {
         const nextCursor = recent.cursor?.previous ? String(recent.cursor.previous) : "";
-        if (!nextCursor && recent.messages.length < 50) break;
+        if (!nextCursor && recent.messages.length < 50) {
+          break;
+        }
         const oldest = Math.min(...recent.messages.map((m) => timestamp(m.ts)));
-        const prev = nextCursor || (Number.isFinite(oldest) && oldest > 0 ? String(oldest) : "");
-        if (!prev || prev === params.get("previous")) break;
+        const prev =
+          nextCursor || (Number.isFinite(oldest) && oldest > 0 ? String(oldest) : "");
+        if (!prev || prev === params.get("previous")) {
+          break;
+        }
         params.set("previous", prev);
       }
     }
@@ -2716,8 +3407,9 @@ export class Client {
     } = {},
   ) {
     const ensure = () => {
-      if (options.signal?.aborted || (options.valid && !options.valid()))
+      if (options.signal?.aborted || (options.valid && !options.valid())) {
         throw new RequestError(403, "error.forbidden");
+      }
     };
     ensure();
     const pending = this.pendingFiles.get(file);
@@ -2742,12 +3434,16 @@ export class Client {
       options.description?.trim() ?? "",
     );
     ensure();
-    if (options.encryption && !sealed) throw new RequestError(403, "error.forbidden");
+    if (options.encryption && !sealed) {
+      throw new RequestError(403, "error.forbidden");
+    }
     if (sealed) {
       body.append("file", sealed.file, sealed.file.name);
       body.append("content", JSON.stringify(sealed.content));
       options.progress?.(0);
-    } else body.append("file", file, fileName);
+    } else {
+      body.append("file", file, fileName);
+    }
     const room = encodeURIComponent(rid);
     const staged = await this.request<{ file: { _id: string; url: string } }>(
       "v1/rooms.media/" + room,
@@ -2760,16 +3456,23 @@ export class Client {
       sealed ? undefined : options.progress,
     );
     const fileId = staged.file?._id;
-    if (!fileId) throw new RequestError(0, "error.noFileId");
+    if (!fileId) {
+      throw new RequestError(0, "error.noFileId");
+    }
     options.progress?.(100);
-    if (options.signal?.aborted) throw new RequestError(0, "error.network");
+    if (options.signal?.aborted) {
+      throw new RequestError(0, "error.network");
+    }
     ensure();
     if (
       sealed &&
       (typeof staged.file.url !== "string" ||
-        !imageURL(this.base, staged.file.url)?.startsWith(this.base + "/file-upload/" + fileId + "/"))
-    )
+        !imageURL(this.base, staged.file.url)?.startsWith(
+          this.base + "/file-upload/" + fileId + "/",
+        ))
+    ) {
       throw new RequestError(400, "error.invalidResponse");
+    }
     const metadata = sealed
       ? await sealed.confirm(fileId, staged.file.url, msg, tmid)
       : {
@@ -2779,7 +3482,10 @@ export class Client {
           description: options.description?.trim() || undefined,
         };
     ensure();
-    if (!metadata || (sealed && !sealed.valid())) throw new RequestError(403, "error.forbidden");
+    if (!metadata || (sealed && !sealed.valid())) {
+      throw new RequestError(403, "error.forbidden");
+    }
+
     // Confirmation publishes the message. Do not interrupt a commit in progress.
     try {
       const result = await this.request<{ message: WireMessage }>(
@@ -2794,10 +3500,13 @@ export class Client {
           (result.message.t === "e2e" &&
             result.message.u?._id === this.uid &&
             result.message.file?._id === fileId))
-      )
+      ) {
         return decodeMessage(result.message);
+      }
     } catch (error) {
-      if (!(error instanceof RequestError) || (error.status >= 400 && error.status < 500)) throw error;
+      if (!(error instanceof RequestError) || (error.status >= 400 && error.status < 500)) {
+        throw error;
+      }
     }
     const receipt = { rid, tmid, fileId, msg: sealed ? undefined : msg };
     this.pendingFiles.set(file, receipt);
@@ -2806,31 +3515,55 @@ export class Client {
 
   async sendLocation(rid: string, coordinates: [number, number]) {
     const location = { type: "Point", coordinates };
-    if (!locationText(location)) throw new RequestError(400, "error.invalidResponse");
+    if (!locationText(location)) {
+      throw new RequestError(400, "error.invalidResponse");
+    }
     const result = await this.request<{ message: WireMessage }>("v1/chat.sendMessage", {
       message: { rid, location },
     });
-    if (result.message?.rid !== rid || !result.message._id)
+    if (result.message?.rid !== rid || !result.message._id) {
       throw new RequestError(400, "error.invalidResponse");
+    }
     return decodeMessage(result.message);
   }
-  async send(rid: string, id: string, text: string, thread?: { tmid: string; tshow?: boolean }) {
+
+  async send(
+    rid: string,
+    id: string,
+    text: string,
+    thread?: { tmid: string; tshow?: boolean },
+  ) {
     let result: { message: WireMessage };
     try {
       const payload = thread
-        ? { _id: id, rid, msg: text, tmid: thread.tmid, ...(thread.tshow ? { tshow: true } : {}) }
+        ? {
+            _id: id,
+            rid,
+            msg: text,
+            tmid: thread.tmid,
+            ...(thread.tshow ? { tshow: true } : {}),
+          }
         : { _id: id, rid, msg: text };
       result = await this.request("v1/chat.sendMessage", { message: payload });
     } catch (e) {
       // A lost response is ambiguous. Verify the original ID without sending twice.
-      if (!(e instanceof RequestError) || (e.status >= 400 && e.status < 500 && e.status !== 409)) throw e;
+      if (
+        !(e instanceof RequestError) ||
+        (e.status >= 400 && e.status < 500 && e.status !== 409)
+      ) {
+        throw e;
+      }
       result = await this.request<{ message: WireMessage }>(
         "v1/chat.getMessage?msgId=" + encodeURIComponent(id),
       ).catch(() => {
         throw new RequestError(0, "error.sendUnconfirmed");
       });
     }
-    if (result.message?._id !== id || result.message.rid !== rid || result.message.u?._id !== this.uid) {
+    if (
+      result.message?._id !== id ||
+      result.message.rid !== rid ||
+      result.message.u?._id !== this.uid
+    ) {
       throw new RequestError(0, "error.mismatch");
     }
     return decodeMessage(result.message);
@@ -2842,15 +3575,20 @@ export class Client {
       msgId,
       text,
     });
-    if (!message?._id) throw new RequestError(0, "error.invalidResponse");
+    if (!message?._id) {
+      throw new RequestError(0, "error.invalidResponse");
+    }
     return decodeMessage(message);
   }
+
   remove(roomId: string, msgId: string) {
     return this.request("v1/chat.delete", { roomId, msgId });
   }
+
   favorite(roomId: string, favorite: boolean) {
     return this.request("v1/rooms.favorite", { roomId, favorite });
   }
+
   read(rid: string) {
     return this.request("v1/subscriptions.read", { rid });
   }
@@ -2860,14 +3598,21 @@ export class Client {
       item?.uid === this.uid &&
       !!item._id &&
       ["inbound", "outbound"].includes(item.direction) &&
-      ["ended", "not-answered", "failed", "error", "transferred", "prevented"].includes(item.state) &&
+      ["ended", "not-answered", "failed", "error", "transferred", "prevented"].includes(
+        item.state,
+      ) &&
       Number.isFinite(Date.parse(item.ts))
     );
   }
+
   async callHistory(filter: CallFilter, offset: number, signal: AbortSignal) {
     const params = new URLSearchParams({ count: "25", offset: String(offset) });
-    if (filter !== "all") params.set("direction", filter === "missed" ? "inbound" : filter);
-    if (filter === "missed") params.set("state", "not-answered");
+    if (filter !== "all") {
+      params.set("direction", filter === "missed" ? "inbound" : filter);
+    }
+    if (filter === "missed") {
+      params.set("state", "not-answered");
+    }
     const response = await this.request<{ items: CallRecord[]; total: number }>(
       "v1/call-history.list?" + params,
       undefined,
@@ -2876,10 +3621,15 @@ export class Client {
       undefined,
       signal,
     );
-    if (!Array.isArray(response.items) || !response.items.every((item) => this.validCall(item)))
+    if (
+      !Array.isArray(response.items) ||
+      !response.items.every((item) => this.validCall(item))
+    ) {
       throw new RequestError(400, "error.invalidResponse");
+    }
     return response;
   }
+
   async callRecord(id: string, signal: AbortSignal) {
     const { item } = await this.request<{ item: CallRecord }>(
       "v1/call-history.info?historyId=" + encodeURIComponent(id),
@@ -2889,9 +3639,12 @@ export class Client {
       undefined,
       signal,
     );
-    if (!this.validCall(item) || item._id !== id) throw new RequestError(400, "error.invalidResponse");
+    if (!this.validCall(item) || item._id !== id) {
+      throw new RequestError(400, "error.invalidResponse");
+    }
     return item;
   }
+
   async calendarRequest(
     action: "list" | "update" | "import" | "delete",
     data: Record<string, unknown>,
@@ -2925,13 +3678,15 @@ export class Client {
           attempt >= 2 ||
           this.abort.signal.aborted ||
           (e instanceof RequestError && e.status > 0 && e.status < 500)
-        )
+        ) {
           throw e;
+        }
         await new Promise<void>((done) => setTimeout(done, 2000));
         this.abort.signal.throwIfAborted();
       }
     }
   }
+
   private async readServerInfo(): Promise<SiteVersion> {
     const info = await this.request<{
       version?: string;
@@ -2991,11 +3746,15 @@ export class Client {
     );
     const map = new Map<string, unknown>();
     for (const s of res.settings ?? []) {
-      if (typeof s?._id === "string") map.set(s._id, s.value);
+      if (typeof s?._id === "string") {
+        map.set(s._id, s.value);
+      }
     }
     return {
-      uniqueId: typeof map.get("uniqueID") === "string" ? String(map.get("uniqueID")) : undefined,
-      siteName: typeof map.get("Site_Name") === "string" ? (map.get("Site_Name") as string) : "",
+      uniqueId:
+        typeof map.get("uniqueID") === "string" ? String(map.get("uniqueID")) : undefined,
+      siteName:
+        typeof map.get("Site_Name") === "string" ? (map.get("Site_Name") as string) : "",
       outlook: {
         Enabled: map.has("Outlook_Calendar_Enabled")
           ? map.get("Outlook_Calendar_Enabled") === true
@@ -3035,7 +3794,9 @@ export class Client {
           ? (map.get("Layout_Privacy_Policy") as string)
           : "",
       legal:
-        typeof map.get("Layout_Legal_Notice") === "string" ? (map.get("Layout_Legal_Notice") as string) : "",
+        typeof map.get("Layout_Legal_Notice") === "string"
+          ? (map.get("Layout_Legal_Notice") as string)
+          : "",
       e2eEnabled: map.get("E2E_Enable") === true,
       readReceiptsEnabled: map.get("Message_Read_Receipt_Enabled") === true,
       videoConfEnabled: Boolean(map.get("VideoConf_Default_Provider")),
@@ -3046,11 +3807,18 @@ export class Client {
 
   async setupFields(signal: AbortSignal) {
     const result = await this.request<{
-      settings?: { _id: string; value?: unknown; values?: { key: string; i18nLabel?: string }[] }[];
+      settings?: {
+        _id: string;
+        value?: unknown;
+        values?: { key: string; i18nLabel?: string }[];
+      }[];
     }>("v1/setupWizard.parameters", undefined, undefined, undefined, undefined, signal);
-    if (!Array.isArray(result.settings)) throw new RequestError(400, "error.invalidResponse");
+    if (!Array.isArray(result.settings)) {
+      throw new RequestError(400, "error.invalidResponse");
+    }
     return result.settings;
   }
+
   async saveDeployment(
     edits: SiteOption[],
     desiredSite: string,
@@ -3060,17 +3828,37 @@ export class Client {
   ) {
     // On a new server Rocket.Chat may copy Organization_Name to Site_Name
     // during the bulk write. Check it before closing the wizard.
-    if (edits.length) await this.saveSiteOptions(edits, signal, verification);
-    const after = await this.setupFields(signal);
-    if (edits.some((s) => s._id !== "Site_Name" && after.find((f) => f._id === s._id)?.value !== s.value))
-      throw new RequestError(400, "error.staleSetup");
-    if (after.find((f) => f._id === "Site_Name")?.value !== desiredSite) {
-      await this.saveSiteOptions([{ _id: "Site_Name", value: desiredSite }], signal, verification);
-      if ((await this.setupFields(signal)).find((f) => f._id === "Site_Name")?.value !== desiredSite)
-        throw new RequestError(400, "error.staleSetup");
+    if (edits.length) {
+      await this.saveSiteOptions(edits, signal, verification);
     }
-    if (finish)
-      await this.saveSiteOptions([{ _id: "Show_Setup_Wizard", value: "completed" }], signal, verification);
+    const after = await this.setupFields(signal);
+    if (
+      edits.some(
+        (s) => s._id !== "Site_Name" && after.find((f) => f._id === s._id)?.value !== s.value,
+      )
+    ) {
+      throw new RequestError(400, "error.staleSetup");
+    }
+    if (after.find((f) => f._id === "Site_Name")?.value !== desiredSite) {
+      await this.saveSiteOptions(
+        [{ _id: "Site_Name", value: desiredSite }],
+        signal,
+        verification,
+      );
+      if (
+        (await this.setupFields(signal)).find((f) => f._id === "Site_Name")?.value !==
+        desiredSite
+      ) {
+        throw new RequestError(400, "error.staleSetup");
+      }
+    }
+    if (finish) {
+      await this.saveSiteOptions(
+        [{ _id: "Show_Setup_Wizard", value: "completed" }],
+        signal,
+        verification,
+      );
+    }
   }
   registerUser(data: {
     name: string;
@@ -3106,14 +3894,20 @@ export class Client {
   }
 
   async archiveRoom(room: Pick<Room, "id" | "private" | "livechat">, archive: boolean) {
-    if (room.livechat) throw new RequestError(400, "error.forbidden");
+    if (room.livechat) {
+      throw new RequestError(400, "error.forbidden");
+    }
     const base = room.private ? "v1/groups." : "v1/channels.";
     await this.request(base + (archive ? "archive" : "unarchive"), { roomId: room.id });
   }
 
   deleteRoom(room: Pick<Room, "id" | "private" | "livechat">) {
-    if (room.livechat) return Promise.reject(new RequestError(400, "error.forbidden"));
-    return this.request(room.private ? "v1/groups.delete" : "v1/channels.delete", { roomId: room.id });
+    if (room.livechat) {
+      return Promise.reject(new RequestError(400, "error.forbidden"));
+    }
+    return this.request(room.private ? "v1/groups.delete" : "v1/channels.delete", {
+      roomId: room.id,
+    });
   }
 
   cleanRoomHistory(
@@ -3153,7 +3947,9 @@ export class Client {
 
   async previewPublicChannel(roomId: string, count = 15): Promise<Message[]> {
     const params = new URLSearchParams({ roomId, count: String(count) });
-    const res = await this.request<{ messages?: WireMessage[] }>("v1/channels.history?" + params.toString());
+    const res = await this.request<{ messages?: WireMessage[] }>(
+      "v1/channels.history?" + params.toString(),
+    );
     return Array.isArray(res.messages) ? res.messages.map(decodeMessage).reverse() : [];
   }
 
@@ -3184,30 +3980,40 @@ export class Client {
   }
 
   async translateMessage(messageId: string, targetLanguage?: string): Promise<Message | null> {
-    const res = await this.request<{ message?: WireMessage }>("v1/autotranslate.translateMessage", {
-      messageId,
-      ...(targetLanguage ? { targetLanguage } : {}),
-    });
+    const res = await this.request<{ message?: WireMessage }>(
+      "v1/autotranslate.translateMessage",
+      {
+        messageId,
+        ...(targetLanguage ? { targetLanguage } : {}),
+      },
+    );
     return res.message?._id ? decodeMessage(res.message) : null;
   }
 
   async getUserPreferences(): Promise<ServerUserPreferences> {
     let p: Record<string, unknown>;
     try {
-      const res = await this.request<{ preferences?: Record<string, unknown> }>("v1/users.getPreferences");
+      const res = await this.request<{ preferences?: Record<string, unknown> }>(
+        "v1/users.getPreferences",
+      );
       p = res.preferences ?? {};
     } catch (e) {
       // Rocket.Chat 9.1 returns 400 for a new account with no user.settings.
-      if (!(e instanceof RequestError) || e.status !== 400) throw e;
+      if (!(e instanceof RequestError) || e.status !== 400) {
+        throw e;
+      }
       const me = await this.me();
-      if (!me.preferences) throw e;
+      if (!me.preferences) {
+        throw e;
+      }
       p = me.preferences;
     }
     return {
       featuresPreview: parseFeatures(p.featuresPreview),
       autoImageLoad: p.autoImageLoad !== false,
       collapseMediaByDefault: p.collapseMediaByDefault === true,
-      desktopNotifications: typeof p.desktopNotifications === "string" ? p.desktopNotifications : "all",
+      desktopNotifications:
+        typeof p.desktopNotifications === "string" ? p.desktopNotifications : "all",
       emailNotificationMode:
         typeof p.emailNotificationMode === "string" ? p.emailNotificationMode : "mentions",
       enableAutoAway: p.enableAutoAway !== false,
@@ -3224,15 +4030,26 @@ export class Client {
       undefined,
       signal,
     );
-    if (result._id !== id || !["string", "boolean", "number"].includes(typeof result.value))
+    if (result._id !== id || !["string", "boolean", "number"].includes(typeof result.value)) {
       throw new RequestError(400, "error.invalidResponse");
+    }
     return { _id: id, value: result.value };
   }
+
   saveSiteOptions(changes: SiteOption[], signal: AbortSignal, verification?: Verification) {
-    if (!changes.length || changes.some((item) => !validOption(item)))
+    if (!changes.length || changes.some((item) => !validOption(item))) {
       throw new RequestError(400, "error.invalidResponse");
-    return this.request("v1/settings", { settings: changes }, verification, undefined, undefined, signal);
+    }
+    return this.request(
+      "v1/settings",
+      { settings: changes },
+      verification,
+      undefined,
+      undefined,
+      signal,
+    );
   }
+
   setUserPreferences(data: Partial<ServerUserPreferences>) {
     return this.request("v1/users.setPreferences", { userId: this.uid, data });
   }
@@ -3246,23 +4063,42 @@ export class Client {
 
   async forwardLivechatRoom(roomId: string, usernameOrId: string) {
     let userId = usernameOrId.trim();
-    if (!userId) throw new RequestError(400, "error.invalidResponse");
+    if (!userId) {
+      throw new RequestError(400, "error.invalidResponse");
+    }
     try {
       const info = await this.userInfo(userId);
-      if (info.id) userId = info.id;
+      if (info.id) {
+        userId = info.id;
+      }
     } catch {
       // Allow passing a raw agent _id when username lookup does not match.
     }
     return this.request("v1/livechat/room.forward", { roomId, userId, clientAction: true });
   }
 
-  async cannedResponses(text = "", shortcut = "", cancel?: AbortSignal): Promise<CannedResponseItem[]> {
+  async cannedResponses(
+    text = "",
+    shortcut = "",
+    cancel?: AbortSignal,
+  ): Promise<CannedResponseItem[]> {
     const params = new URLSearchParams({ count: "25" });
-    if (text.trim()) params.set("text", text.trim());
-    if (shortcut.trim()) params.set("shortcut", shortcut.trim());
+    if (text.trim()) {
+      params.set("text", text.trim());
+    }
+    if (shortcut.trim()) {
+      params.set("shortcut", shortcut.trim());
+    }
     const res = await this.request<{
       cannedResponses?: ({ _id: string } & Partial<CannedResponseItem>)[];
-    }>("v1/canned-responses?" + params.toString(), undefined, undefined, undefined, undefined, cancel);
+    }>(
+      "v1/canned-responses?" + params.toString(),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      cancel,
+    );
     return Array.isArray(res.cannedResponses)
       ? res.cannedResponses.map((c) => ({
           id: c._id,
@@ -3276,10 +4112,16 @@ export class Client {
   }
 
   async listInvites(): Promise<InviteItem[]> {
-    const res =
-      await this.request<
-        { _id: string; rid?: string; uses?: number; maxUses?: number; days?: number; expires?: Stamp }[]
-      >("v1/listInvites");
+    const res = await this.request<
+      {
+        _id: string;
+        rid?: string;
+        uses?: number;
+        maxUses?: number;
+        days?: number;
+        expires?: Stamp;
+      }[]
+    >("v1/listInvites");
     return Array.isArray(res)
       ? res.map((i) => ({
           id: i._id,
@@ -3294,7 +4136,12 @@ export class Client {
   }
 
   removeInvite(id: string) {
-    return this.request("v1/removeInvite/" + encodeURIComponent(id), undefined, undefined, "DELETE");
+    return this.request(
+      "v1/removeInvite/" + encodeURIComponent(id),
+      undefined,
+      undefined,
+      "DELETE",
+    );
   }
 
   async moderationReports(): Promise<ModerationReportItem[]> {
@@ -3337,14 +4184,22 @@ export class Client {
   }
 
   hideRoom(room: Pick<Room, "id" | "section" | "private" | "livechat">) {
-    if (room.livechat) return Promise.reject(new RequestError(400, "error.forbidden"));
+    if (room.livechat) {
+      return Promise.reject(new RequestError(400, "error.forbidden"));
+    }
     const endpoint =
-      room.section === "direct" ? "v1/im.close" : room.private ? "v1/groups.close" : "v1/channels.close";
+      room.section === "direct"
+        ? "v1/im.close"
+        : room.private
+          ? "v1/groups.close"
+          : "v1/channels.close";
     return this.request(endpoint, { roomId: room.id });
   }
 
   inviteUser(room: Pick<Room, "id" | "private" | "livechat">, userId: string) {
-    if (room.livechat) return Promise.reject(new RequestError(400, "error.forbidden"));
+    if (room.livechat) {
+      return Promise.reject(new RequestError(400, "error.forbidden"));
+    }
     return this.request(room.private ? "v1/groups.invite" : "v1/channels.invite", {
       roomId: room.id,
       userId,
@@ -3352,12 +4207,20 @@ export class Client {
   }
 
   kickUser(room: Pick<Room, "id" | "private" | "livechat">, userId: string) {
-    if (room.livechat) return Promise.reject(new RequestError(400, "error.forbidden"));
-    return this.request(room.private ? "v1/groups.kick" : "v1/channels.kick", { roomId: room.id, userId });
+    if (room.livechat) {
+      return Promise.reject(new RequestError(400, "error.forbidden"));
+    }
+    return this.request(room.private ? "v1/groups.kick" : "v1/channels.kick", {
+      roomId: room.id,
+      userId,
+    });
   }
 
   muteUser(roomId: string, username: string, mute: boolean) {
-    return this.request(mute ? "v1/rooms.muteUser" : "v1/rooms.unmuteUser", { roomId, username });
+    return this.request(mute ? "v1/rooms.muteUser" : "v1/rooms.unmuteUser", {
+      roomId,
+      username,
+    });
   }
 
   async setMemberRole(
@@ -3366,7 +4229,9 @@ export class Client {
     role: "moderator" | "owner" | "leader",
     add: boolean,
   ) {
-    if (room.livechat) return Promise.reject(new RequestError(400, "error.forbidden"));
+    if (room.livechat) {
+      return Promise.reject(new RequestError(400, "error.forbidden"));
+    }
     if (room.teamMain && room.teamId) {
       const list = await this.roomRoles(room.id);
       const current = list.find((entry) => entry.uid === userId)?.roles ?? [];
@@ -3374,10 +4239,16 @@ export class Client {
         role === "owner" &&
         !add &&
         !list.some((entry) => entry.uid !== userId && entry.roles.includes("owner"))
-      )
+      ) {
         throw new RequestError(400, "error.lastOwner");
-      const roles = add ? [...new Set([...current, role])] : current.filter((item) => item !== role);
-      return this.request("v1/teams.updateMember", { teamId: room.teamId, member: { userId, roles } });
+      }
+      const roles = add
+        ? [...new Set([...current, role])]
+        : current.filter((item) => item !== role);
+      return this.request("v1/teams.updateMember", {
+        teamId: room.teamId,
+        member: { userId, roles },
+      });
     }
     const prefix = room.private ? "v1/groups." : "v1/channels.";
     const action = (add ? "add" : "remove") + role[0].toUpperCase() + role.slice(1);
@@ -3385,8 +4256,9 @@ export class Client {
   }
 
   async transferOwnership(room: Room, recipient: string) {
-    if (!this.uid || this.uid === recipient || room.livechat || room.section === "direct")
+    if (!this.uid || this.uid === recipient || room.livechat || room.section === "direct") {
       throw new RequestError(403, "error.forbidden");
+    }
     const owners = async () =>
       new Set(
         (await this.roomRoles(room.id))
@@ -3394,17 +4266,30 @@ export class Client {
           .map((entry) => entry.uid),
       );
     const current = await owners();
-    if (!current.has(this.uid)) throw new RequestError(403, "error.forbidden");
-    if (!current.has(recipient)) await this.setMemberRole(room, recipient, "owner", true);
+    if (!current.has(this.uid)) {
+      throw new RequestError(403, "error.forbidden");
+    }
+    if (!current.has(recipient)) {
+      await this.setMemberRole(room, recipient, "owner", true);
+    }
     const confirmed = await owners();
-    if (!confirmed.has(recipient)) throw new RequestError(409, "error.transferIncomplete");
-    if (confirmed.has(this.uid)) await this.setMemberRole(room, this.uid, "owner", false);
+    if (!confirmed.has(recipient)) {
+      throw new RequestError(409, "error.transferIncomplete");
+    }
+    if (confirmed.has(this.uid)) {
+      await this.setMemberRole(room, this.uid, "owner", false);
+    }
     const after = await owners();
-    if (!after.has(recipient) || after.has(this.uid)) throw new RequestError(409, "error.transferIncomplete");
+    if (!after.has(recipient) || after.has(this.uid)) {
+      throw new RequestError(409, "error.transferIncomplete");
+    }
   }
 
   reportUser(userId: string, description: string) {
-    return this.request("v1/moderation.reportUser", { userId, description: description.trim() });
+    return this.request("v1/moderation.reportUser", {
+      userId,
+      description: description.trim(),
+    });
   }
 
   setBanned(roomId: string, userId: string, ban: boolean) {
@@ -3417,7 +4302,9 @@ export class Client {
       bannedUsers: { _id: string; username: string; name?: string }[];
       total: number;
     }>("v1/rooms.bannedUsers?" + params.toString());
-    if (!Array.isArray(bannedUsers)) throw new RequestError(0, "error.invalidResponse");
+    if (!Array.isArray(bannedUsers)) {
+      throw new RequestError(0, "error.invalidResponse");
+    }
     const members = bannedUsers.map((u): RoomMember => ({
       id: u._id,
       username: u.username,
@@ -3444,12 +4331,26 @@ export class Client {
     offset = 0,
     count = 25,
   ): Promise<{ files: RoomFileItem[]; hasMore: boolean }> {
-    if (room.livechat) return { files: [], hasMore: false };
+    if (room.livechat) {
+      return { files: [], hasMore: false };
+    }
     const endpoint =
-      room.section === "direct" ? "v1/im.files" : room.private ? "v1/groups.files" : "v1/channels.files";
-    const params = new URLSearchParams({ roomId: room.id, count: String(count), offset: String(offset) });
-    if (query.trim()) params.set("name", query.trim());
-    if (typeGroup && typeGroup !== "all") params.set("typeGroup", typeGroup);
+      room.section === "direct"
+        ? "v1/im.files"
+        : room.private
+          ? "v1/groups.files"
+          : "v1/channels.files";
+    const params = new URLSearchParams({
+      roomId: room.id,
+      count: String(count),
+      offset: String(offset),
+    });
+    if (query.trim()) {
+      params.set("name", query.trim());
+    }
+    if (typeGroup && typeGroup !== "all") {
+      params.set("typeGroup", typeGroup);
+    }
     const res = await this.request<{
       files?: {
         _id: string;
@@ -3491,7 +4392,11 @@ export class Client {
   }
 
   async mentionedMessages(roomId: string, offset = 0, count = 25) {
-    const params = new URLSearchParams({ roomId, count: String(count), offset: String(offset) });
+    const params = new URLSearchParams({
+      roomId,
+      count: String(count),
+      offset: String(offset),
+    });
     const res = await this.request<{ messages?: WireMessage[]; total?: number }>(
       "v1/chat.getMentionedMessages?" + params.toString(),
     );
@@ -3506,8 +4411,12 @@ export class Client {
 
   async directory(type: "users" | "channels" | "teams", text = "", offset = 0, count = 25) {
     const params = new URLSearchParams({ type, count: String(count), offset: String(offset) });
-    if (text.trim()) params.set("text", text.trim());
-    if (type === "users") params.set("workspace", "local");
+    if (text.trim()) {
+      params.set("text", text.trim());
+    }
+    if (type === "users") {
+      params.set("workspace", "local");
+    }
     const res = await this.request<{
       result?: {
         _id: string;
@@ -3548,13 +4457,18 @@ export class Client {
 
   async historyAround(rid: string, aroundId: string) {
     const params = new URLSearchParams({ roomId: rid, count: "50", aroundId });
-    const res = await this.request<{ messages?: WireMessage[] }>("v1/rooms.history?" + params.toString());
+    const res = await this.request<{ messages?: WireMessage[] }>(
+      "v1/rooms.history?" + params.toString(),
+    );
     return Array.isArray(res.messages)
       ? res.messages.filter((m) => !m.tmid || m.tshow).map(decodeMessage)
       : [];
   }
 
-  async historyAtDate(room: Pick<Room, "id" | "section" | "private" | "livechat">, timeMs: number) {
+  async historyAtDate(
+    room: Pick<Room, "id" | "section" | "private" | "livechat">,
+    timeMs: number,
+  ) {
     const cutoff = timeMs + 86_400_000;
     const latest = new Date(cutoff).toISOString();
     const endpoint = room.livechat
@@ -3565,21 +4479,29 @@ export class Client {
           ? "v1/groups.history"
           : "v1/channels.history";
     const params = new URLSearchParams({ roomId: room.id, count: "50" });
-    if (room.livechat) params.set("previous", String(cutoff));
-    else params.set("latest", latest);
-    const res = await this.request<{ messages?: WireMessage[] }>(endpoint + "?" + params.toString());
+    if (room.livechat) {
+      params.set("previous", String(cutoff));
+    } else {
+      params.set("latest", latest);
+    }
+    const res = await this.request<{ messages?: WireMessage[] }>(
+      endpoint + "?" + params.toString(),
+    );
     return Array.isArray(res.messages)
       ? res.messages.filter((m) => !m.tmid || m.tshow).map(decodeMessage)
       : [];
   }
 
   async createDiscussion(prid: string, name: string, pmid?: string, reply?: string) {
-    const res = await this.request<{ discussion?: { _id?: string } }>("v1/rooms.createDiscussion", {
-      prid,
-      t_name: name.trim(),
-      ...(pmid ? { pmid } : {}),
-      ...(reply?.trim() ? { reply: reply.trim() } : {}),
-    });
+    const res = await this.request<{ discussion?: { _id?: string } }>(
+      "v1/rooms.createDiscussion",
+      {
+        prid,
+        t_name: name.trim(),
+        ...(pmid ? { pmid } : {}),
+        ...(reply?.trim() ? { reply: reply.trim() } : {}),
+      },
+    );
     return res.discussion?._id ?? "";
   }
 
@@ -3589,8 +4511,14 @@ export class Client {
     offset = 0,
     count = 25,
   ): Promise<{ items: DiscussionItem[]; hasMore: boolean }> {
-    const params = new URLSearchParams({ roomId, count: String(count), offset: String(offset) });
-    if (text.trim()) params.set("text", text.trim());
+    const params = new URLSearchParams({
+      roomId,
+      count: String(count),
+      offset: String(offset),
+    });
+    if (text.trim()) {
+      params.set("text", text.trim());
+    }
     const res = await this.request<{
       discussions?: {
         _id: string;
@@ -3620,29 +4548,41 @@ export class Client {
   }
 
   async createTeam(name: string, isPrivate: boolean, members: string[] = []) {
-    const res = await this.request<{ team?: { _id?: string; roomId?: string } }>("v1/teams.create", {
-      name: name.trim(),
-      type: isPrivate ? 1 : 0,
-      ...(members.length ? { members } : {}),
-    });
+    const res = await this.request<{ team?: { _id?: string; roomId?: string } }>(
+      "v1/teams.create",
+      {
+        name: name.trim(),
+        type: isPrivate ? 1 : 0,
+        ...(members.length ? { members } : {}),
+      },
+    );
     return res.team?.roomId || "";
   }
 
   convertTeam(room: Room) {
-    if (room.teamMain && room.teamId)
-      return this.request("v1/teams.convertToChannel", { teamId: room.teamId, roomsToRemove: [] });
-    if (room.section !== "channels" || room.livechat || room.teamId || room.prid)
+    if (room.teamMain && room.teamId) {
+      return this.request("v1/teams.convertToChannel", {
+        teamId: room.teamId,
+        roomsToRemove: [],
+      });
+    }
+    if (room.section !== "channels" || room.livechat || room.teamId || room.prid) {
       return Promise.reject(new RequestError(0, "error.forbidden"));
+    }
     return room.private
       ? this.request("v1/groups.convertToTeam", { roomId: room.id })
       : this.request("v1/channels.convertToTeam", { channelId: room.id });
   }
+
   setDefaultTeamRoom(roomId: string, isDefault: boolean) {
     return this.request("v1/teams.updateRoom", { roomId, isDefault });
   }
+
   async teamRooms(teamId: string, filter = "") {
     const params = new URLSearchParams({ teamId, count: "50" });
-    if (filter.trim()) params.set("filter", filter.trim());
+    if (filter.trim()) {
+      params.set("filter", filter.trim());
+    }
     const res = await this.request<{
       rooms?: {
         _id: string;
@@ -3665,12 +4605,20 @@ export class Client {
   }
 
   reportMessage(messageId: string, description: string) {
-    return this.request("v1/chat.reportMessage", { messageId, description: description.trim() });
+    return this.request("v1/chat.reportMessage", {
+      messageId,
+      description: description.trim(),
+    });
   }
 
   async readReceipts(messageId: string): Promise<ReadReceiptItem[]> {
     const res = await this.request<{
-      receipts?: { _id?: string; userId?: string; ts?: Stamp; user?: { username?: string; name?: string } }[];
+      receipts?: {
+        _id?: string;
+        userId?: string;
+        ts?: Stamp;
+        user?: { username?: string; name?: string };
+      }[];
     }>("v1/chat.getMessageReadReceipts?messageId=" + encodeURIComponent(messageId));
     return Array.isArray(res.receipts)
       ? res.receipts.map((r, i) => ({
@@ -3723,7 +4671,9 @@ export class Client {
             id: e._id,
             version: typeof e._updatedAt === "string" ? e._updatedAt : undefined,
             name: e.name!,
-            aliases: Array.isArray(e.aliases) ? e.aliases.filter((a) => typeof a === "string") : [],
+            aliases: Array.isArray(e.aliases)
+              ? e.aliases.filter((a) => typeof a === "string")
+              : [],
             extension: e.extension || "png",
           }))
       : [];
@@ -3746,7 +4696,9 @@ export class Client {
 
   // E2EE REST endpoints
   async fetchE2EKeys(): Promise<{ publicKey: string; privateKey: string } | null> {
-    const res = await this.request<{ public_key?: string; private_key?: string }>("v1/e2e.fetchMyKeys");
+    const res = await this.request<{ public_key?: string; private_key?: string }>(
+      "v1/e2e.fetchMyKeys",
+    );
     if (
       typeof res.public_key === "string" &&
       res.public_key &&
@@ -3783,9 +4735,9 @@ export class Client {
   }
 
   async getUsersOfRoomWithoutKey(rid: string): Promise<{ id: string; publicKey: string }[]> {
-    const res = await this.request<{ users?: { _id?: string; e2e?: { public_key?: string } }[] }>(
-      "v1/e2e.getUsersOfRoomWithoutKey?rid=" + encodeURIComponent(rid),
-    );
+    const res = await this.request<{
+      users?: { _id?: string; e2e?: { public_key?: string } }[];
+    }>("v1/e2e.getUsersOfRoomWithoutKey?rid=" + encodeURIComponent(rid));
     return Array.isArray(res.users)
       ? res.users
           .filter((u) => typeof u?._id === "string" && typeof u?.e2e?.public_key === "string")
@@ -3793,7 +4745,9 @@ export class Client {
       : [];
   }
 
-  provideUsersSuggestedGroupKeys(usersSuggestedGroupKeys: Record<string, { _id: string; key: string }[]>) {
+  provideUsersSuggestedGroupKeys(
+    usersSuggestedGroupKeys: Record<string, { _id: string; key: string }[]>,
+  ) {
     return this.request("v1/e2e.provideUsersSuggestedGroupKeys", { usersSuggestedGroupKeys });
   }
 
@@ -3810,7 +4764,9 @@ export class Client {
       content,
       ...(thread ? { tmid: thread.tmid, ...(thread.tshow ? { tshow: true } : {}) } : {}),
     };
-    const result = await this.request<{ message: WireMessage }>("v1/chat.sendMessage", { message: payload });
+    const result = await this.request<{ message: WireMessage }>("v1/chat.sendMessage", {
+      message: payload,
+    });
     if (result.message?._id !== id || result.message.rid !== rid) {
       throw new RequestError(0, "error.mismatch");
     }
@@ -3819,15 +4775,24 @@ export class Client {
 
   // Account Security: Sessions, PATs, Email 2FA
   async beginTotp(verification?: Verification) {
-    const result = await this.request<{ secret: string }>("v1/users.enableTotp", {}, verification);
-    if (typeof result.secret !== "string" || !result.secret)
+    const result = await this.request<{ secret: string }>(
+      "v1/users.enableTotp",
+      {},
+      verification,
+    );
+    if (typeof result.secret !== "string" || !result.secret) {
       throw new RequestError(0, "error.invalidResponse");
+    }
     return result.secret;
   }
 
   async confirmTotp(code: string, regenerate: boolean, verification?: Verification) {
     const path = regenerate ? "v1/users.regenerateTotpCodes" : "v1/users.validateTotp";
-    const result = await this.request<{ codes: string[] }>(path, { code: code.trim() }, verification);
+    const result = await this.request<{ codes: string[] }>(
+      path,
+      { code: code.trim() },
+      verification,
+    );
     if (
       !Array.isArray(result.codes) ||
       !result.codes.length ||
@@ -3839,13 +4804,21 @@ export class Client {
   }
 
   async disableTotp(code: string) {
-    const result = await this.request<{ disabled: boolean }>("v1/users.disableTotp", { code: code.trim() });
-    if (!result.disabled) throw new RequestError(400, "error.verification");
+    const result = await this.request<{ disabled: boolean }>("v1/users.disableTotp", {
+      code: code.trim(),
+    });
+    if (!result.disabled) {
+      throw new RequestError(400, "error.verification");
+    }
   }
 
   async totpCodesRemaining() {
-    const { remaining } = await this.request<{ remaining: number }>("v1/users.totpCodesRemaining");
-    if (!Number.isSafeInteger(remaining) || remaining < 0) throw new RequestError(0, "error.invalidResponse");
+    const { remaining } = await this.request<{ remaining: number }>(
+      "v1/users.totpCodesRemaining",
+    );
+    if (!Number.isSafeInteger(remaining) || remaining < 0) {
+      throw new RequestError(0, "error.invalidResponse");
+    }
     return remaining;
   }
 
@@ -3878,7 +4851,12 @@ export class Client {
 
   async listPATs(): Promise<PersonalAccessToken[]> {
     const res = await this.request<{
-      tokens?: { name?: string; lastTokenPart?: string; createdAt?: Stamp; bypassTwoFactor?: boolean }[];
+      tokens?: {
+        name?: string;
+        lastTokenPart?: string;
+        createdAt?: Stamp;
+        bypassTwoFactor?: boolean;
+      }[];
     }>("v1/users.getPersonalAccessTokens");
     return Array.isArray(res.tokens)
       ? res.tokens
@@ -3916,12 +4894,18 @@ export class Client {
   appButtons() {
     return this.request<AppButton[]>("apps/actionButtons");
   }
+
   async externalComponents() {
-    const result = await this.request<{ externalComponents: ComponentLink[] }>("apps/externalComponents");
+    const result = await this.request<{ externalComponents: ComponentLink[] }>(
+      "apps/externalComponents",
+    );
     return result.externalComponents;
   }
+
   interact(id: string, data: object, signal: AbortSignal) {
-    if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new RequestError(403, "error.forbidden");
+    if (!/^[a-zA-Z0-9_-]+$/.test(id)) {
+      throw new RequestError(403, "error.forbidden");
+    }
     return this.request<Record<string, unknown>>(
       "apps/ui.interaction/" + id,
       data,
@@ -3931,8 +4915,11 @@ export class Client {
       AbortSignal.any([this.grants.signal, signal]),
     );
   }
+
   async conference(callId: string, signal: AbortSignal) {
-    if (!/^[\w-]{1,160}$/.test(callId)) throw new RequestError(400, "error.invalidResponse");
+    if (!/^[\w-]{1,160}$/.test(callId)) {
+      throw new RequestError(400, "error.invalidResponse");
+    }
     const info = await this.request<{
       _id: string;
       rid: string;
@@ -3952,34 +4939,269 @@ export class Client {
       typeof info.rid !== "string" ||
       !info.rid ||
       ![0, 1, 2, 3, 4].includes(info.status)
-    )
+    ) {
       throw new RequestError(400, "error.invalidResponse");
+    }
     return {
       ...info,
       title: typeof info.title === "string" ? info.title : undefined,
       providerName: typeof info.providerName === "string" ? info.providerName : undefined,
     };
   }
+
   // Video Conferences
   async listVideoConferences(roomId: string): Promise<VideoConferenceItem[]> {
     const res = await this.request<{
       data?: {
         _id: string;
         rid?: string;
+        title?: string;
+        type?: "direct" | "videoconference" | "livechat" | "voip";
         status?: number;
         providerName?: string;
         createdAt?: Stamp;
+        users?: unknown[];
       }[];
     }>("v1/video-conference.list?roomId=" + encodeURIComponent(roomId) + "&count=20");
     return Array.isArray(res.data)
       ? res.data.map((item) => ({
           id: item._id,
           rid: item.rid || roomId,
+          title: typeof item.title === "string" ? item.title : undefined,
+          type: item.type,
           status: typeof item.status === "number" ? item.status : 0,
           providerName: item.providerName || "Video",
           createdAt: item.createdAt ? timestamp(item.createdAt) : 0,
+          usersCount: Array.isArray(item.users) ? item.users.length : undefined,
         }))
       : [];
+  }
+
+  async videoConferenceProviders(signal?: AbortSignal): Promise<VideoConferenceProvider[]> {
+    const res = await this.request<{ data?: { key?: string; label?: string }[] }>(
+      "v1/video-conference.providers",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      signal,
+    );
+    return Array.isArray(res.data)
+      ? res.data
+          .filter(
+            (p): p is { key: string; label: string } => typeof p?.key === "string" && !!p.key,
+          )
+          .map((p) => ({
+            key: p.key,
+            label: typeof p.label === "string" && p.label ? p.label : p.key,
+          }))
+      : [];
+  }
+
+  async videoConferenceCapabilities(
+    signal?: AbortSignal,
+  ): Promise<{ providerName: string; capabilities: VideoConferenceCapabilities }> {
+    const res = await this.request<{
+      providerName?: string;
+      capabilities?: VideoConferenceCapabilities;
+    }>("v1/video-conference.capabilities", undefined, undefined, undefined, undefined, signal);
+    return {
+      providerName: typeof res.providerName === "string" ? res.providerName : "",
+      capabilities: {
+        mic: res.capabilities?.mic === true,
+        cam: res.capabilities?.cam === true,
+        title: res.capabilities?.title === true,
+      },
+    };
+  }
+
+  async videoConferenceJoinable(signal?: AbortSignal): Promise<VideoConferenceItem[]> {
+    const res = await this.request<{
+      calls?: {
+        callId: string;
+        name?: string;
+        createdAt?: Stamp;
+        usersCount?: number;
+      }[];
+    }>("v1/video-conference.joinable", undefined, undefined, undefined, undefined, signal);
+    return Array.isArray(res.calls)
+      ? res.calls
+          .filter((c) => typeof c?.callId === "string" && !!c.callId)
+          .map((c) => ({
+            id: c.callId,
+            rid: "",
+            title: typeof c.name === "string" ? c.name : undefined,
+            status: 1,
+            providerName: "Video",
+            createdAt: c.createdAt ? timestamp(c.createdAt) : 0,
+            usersCount: typeof c.usersCount === "number" ? c.usersCount : undefined,
+          }))
+      : [];
+  }
+
+  async startVideoConference(
+    roomId: string,
+    title?: string,
+    allowRinging = true,
+    signal?: AbortSignal,
+  ): Promise<VideoConferenceStartResult> {
+    const payload: Record<string, unknown> = { roomId, allowRinging };
+    if (title?.trim()) {
+      payload.title = title.trim();
+    }
+    const res = await this.request<{
+      data?: {
+        type?: "direct" | "videoconference" | "livechat";
+        callId?: string;
+        rid?: string;
+        calleeId?: string;
+        providerName?: string;
+      };
+    }>("v1/video-conference.start", payload, undefined, "POST", undefined, signal);
+    const data = res.data;
+    if (!data?.callId || !/^[\w-]{1,160}$/.test(data.callId)) {
+      throw new RequestError(400, "error.invalidResponse");
+    }
+    return {
+      type: data.type === "direct" || data.type === "livechat" ? data.type : "videoconference",
+      callId: data.callId,
+      rid: typeof data.rid === "string" ? data.rid : roomId,
+      calleeId: typeof data.calleeId === "string" ? data.calleeId : undefined,
+      providerName: typeof data.providerName === "string" ? data.providerName : "Video",
+    };
+  }
+
+  async joinVideoConference(
+    callId: string,
+    state?: { mic?: boolean; cam?: boolean },
+    signal?: AbortSignal,
+  ): Promise<VideoConferenceJoinResult> {
+    if (!/^[\w-]{1,160}$/.test(callId)) {
+      throw new RequestError(400, "error.invalidResponse");
+    }
+    const payload: Record<string, unknown> = { callId };
+    if (state) {
+      payload.state = state;
+    }
+    const res = await this.request<{
+      url?: string;
+      providerName?: string;
+      callId?: string;
+      rid?: string;
+    }>("v1/video-conference.join", payload, undefined, "POST", undefined, signal);
+    return {
+      url: typeof res.url === "string" ? res.url : "",
+      providerName: typeof res.providerName === "string" ? res.providerName : "Video",
+      callId: typeof res.callId === "string" ? res.callId : callId,
+      rid: typeof res.rid === "string" ? res.rid : undefined,
+    };
+  }
+
+  async videoConferenceCallConfig(
+    callId: string,
+    signal?: AbortSignal,
+  ): Promise<VideoConferenceCallConfig> {
+    if (!/^[\w-]{1,160}$/.test(callId)) {
+      throw new RequestError(400, "error.invalidResponse");
+    }
+    const res = await this.request<{
+      providerName?: string;
+      livekit?: { serverUrl?: string; token?: string; roomName?: string };
+    }>(
+      "v1/video-conference.callConfig?callId=" + encodeURIComponent(callId),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      signal,
+    );
+    const lk = res.livekit;
+    return {
+      providerName: typeof res.providerName === "string" ? res.providerName : "",
+      livekit:
+        lk &&
+        typeof lk.serverUrl === "string" &&
+        lk.serverUrl &&
+        typeof lk.token === "string" &&
+        lk.token
+          ? {
+              serverUrl: lk.serverUrl,
+              token: lk.token,
+              roomName: typeof lk.roomName === "string" ? lk.roomName : callId,
+            }
+          : undefined,
+    };
+  }
+
+  async leaveVideoConference(callId: string, signal?: AbortSignal) {
+    if (!/^[\w-]{1,160}$/.test(callId)) {
+      throw new RequestError(400, "error.invalidResponse");
+    }
+    await this.request(
+      "v1/video-conference.leave",
+      { callId },
+      undefined,
+      "POST",
+      undefined,
+      signal,
+    );
+  }
+
+  async heartbeatVideoConference(callId: string, signal?: AbortSignal) {
+    if (!/^[\w-]{1,160}$/.test(callId)) {
+      throw new RequestError(400, "error.invalidResponse");
+    }
+    await this.request(
+      "v1/video-conference.heartbeat",
+      { callId },
+      undefined,
+      "POST",
+      undefined,
+      signal,
+    );
+  }
+
+  async cancelVideoConference(callId: string, signal?: AbortSignal) {
+    if (!/^[\w-]{1,160}$/.test(callId)) {
+      throw new RequestError(400, "error.invalidResponse");
+    }
+    await this.request(
+      "v1/video-conference.cancel",
+      { callId },
+      undefined,
+      "POST",
+      undefined,
+      signal,
+    );
+  }
+
+  async declineVideoConference(callId: string, signal?: AbortSignal) {
+    if (!/^[\w-]{1,160}$/.test(callId)) {
+      throw new RequestError(400, "error.invalidResponse");
+    }
+    await this.request(
+      "v1/video-conference.decline",
+      { callId },
+      undefined,
+      "POST",
+      undefined,
+      signal,
+    );
+  }
+
+  async ringVideoConference(callId: string, userId: string, signal?: AbortSignal) {
+    if (!/^[\w-]{1,160}$/.test(callId) || !userId) {
+      throw new RequestError(400, "error.invalidResponse");
+    }
+    const res = await this.request<{ rang?: boolean }>(
+      "v1/video-conference.ring",
+      { callId, userId },
+      undefined,
+      "POST",
+      undefined,
+      signal,
+    );
+    return res.rang === true;
   }
 
   // Omnichannel Livechat Agent
@@ -4054,7 +5276,13 @@ export class Client {
       offset: String(offset),
     });
     const res = await this.request<{
-      users?: { _id: string; username?: string; name?: string; active?: boolean; roles?: string[] }[];
+      users?: {
+        _id: string;
+        username?: string;
+        name?: string;
+        active?: boolean;
+        roles?: string[];
+      }[];
     }>("v1/users.list?" + params.toString());
     const mapped = Array.isArray(res.users)
       ? res.users.map((u) => ({
@@ -4065,8 +5293,12 @@ export class Client {
           roles: Array.isArray(u.roles) ? u.roles : [],
         }))
       : [];
-    if (!q) return mapped;
-    return mapped.filter((u) => u.username.toLowerCase().includes(q) || u.name.toLowerCase().includes(q));
+    if (!q) {
+      return mapped;
+    }
+    return mapped.filter(
+      (u) => u.username.toLowerCase().includes(q) || u.name.toLowerCase().includes(q),
+    );
   }
 
   adminSetUserActive(userId: string, activeStatus: boolean) {
@@ -4075,7 +5307,9 @@ export class Client {
 
   async adminRooms(filter = "", offset = 0, count = 25): Promise<AdminRoomItem[]> {
     const params = new URLSearchParams({ count: String(count), offset: String(offset) });
-    if (filter.trim()) params.set("filter", filter.trim());
+    if (filter.trim()) {
+      params.set("filter", filter.trim());
+    }
     const res = await this.request<{
       rooms?: {
         _id: string;
@@ -4105,9 +5339,9 @@ export class Client {
       count: String(q ? Math.max(count, 200) : count),
       offset: String(offset),
     });
-    const res = await this.request<{ settings?: { _id: string; type?: string; value?: unknown }[] }>(
-      "v1/settings?" + params.toString(),
-    );
+    const res = await this.request<{
+      settings?: { _id: string; type?: string; value?: unknown }[];
+    }>("v1/settings?" + params.toString());
     const mapped = Array.isArray(res.settings)
       ? res.settings.map((s) => ({
           id: s._id,
@@ -4121,9 +5355,12 @@ export class Client {
   subscribe(events: ChatEvents) {
     return new LiveConnection(this.base, this.uid, this.token, events);
   }
+
   async logout() {
     try {
-      if (this.token) await this.request("v1/logout", {});
+      if (this.token) {
+        await this.request("v1/logout", {});
+      }
     } finally {
       this.abort.abort();
       this.token = "";
@@ -4146,11 +5383,17 @@ interface ChatEvents {
   threadMessage?: (message: Message) => void;
   notification?: (notification: IncomingNotification) => void;
   ring?: (event: RingEvent) => void;
+  mediaSignal?: (signal: unknown) => void;
   interaction?: (event: unknown) => void;
   appsChanged?: () => void;
   avatarUpdated?: (username: string) => void;
   roomAvatarUpdated?: (rid: string) => void;
-  peerPresence?: (change: { id?: string; username?: string; status?: Presence; text?: string }) => void;
+  peerPresence?: (change: {
+    id?: string;
+    username?: string;
+    status?: Presence;
+    text?: string;
+  }) => void;
   ready: () => void;
   refreshRooms: () => void;
   membershipRemoved?: (rid: string) => void;
@@ -4181,27 +5424,45 @@ export interface MessageDeletion {
 }
 
 export function decodeDeletion(rid: string, data: unknown): MessageDeletion | undefined {
-  if (!data || typeof data !== "object" || !rid) return;
+  if (!data || typeof data !== "object" || !rid) {
+    return;
+  }
   const value = data as Record<string, unknown>;
-  if (value.rid !== undefined && value.rid !== rid) return;
-  if (value.users !== undefined && !Array.isArray(value.users)) return;
+  if (value.rid !== undefined && value.rid !== rid) {
+    return;
+  }
+  if (value.users !== undefined && !Array.isArray(value.users)) {
+    return;
+  }
   const users = new Set(Array.isArray(value.users) ? value.users : []);
   let ids: Set<string> | undefined;
   const limits: { op: string; time: number }[] = [];
   if (value.ids !== undefined) {
-    if (!Array.isArray(value.ids)) return;
+    if (!Array.isArray(value.ids)) {
+      return;
+    }
     ids = new Set(value.ids.filter((id): id is string => typeof id === "string" && !!id));
-    if (!ids.size) return;
+    if (!ids.size) {
+      return;
+    }
   } else {
-    if (!value.ts || typeof value.ts !== "object") return;
+    if (!value.ts || typeof value.ts !== "object") {
+      return;
+    }
     for (const [op, date] of Object.entries(value.ts)) {
-      if (!["$gt", "$gte", "$lt", "$lte"].includes(op)) return;
+      if (!["$gt", "$gte", "$lt", "$lte"].includes(op)) {
+        return;
+      }
       const raw = typeof date === "object" ? date?.$date : date;
       const time = typeof raw === "string" ? Date.parse(raw) : raw;
-      if (!Number.isFinite(time)) return;
+      if (!Number.isFinite(time)) {
+        return;
+      }
       limits.push({ op, time });
     }
-    if (!limits.length) return;
+    if (!limits.length) {
+      return;
+    }
   }
   return {
     rid,
@@ -4209,14 +5470,28 @@ export function decodeDeletion(rid: string, data: unknown): MessageDeletion | un
     filesOnly: value.filesOnly === true,
     showDeletedStatus: value.showDeletedStatus === true,
     matches(message) {
-      if (message.rid !== rid || (ids && !ids.has(message.id))) return false;
-      if (value.excludePinned && message.pinned) return false;
-      if (value.ignoreDiscussion && message.drid) return false;
-      if (users.size && !users.has(message.username)) return false;
+      if (message.rid !== rid || (ids && !ids.has(message.id))) {
+        return false;
+      }
+      if (value.excludePinned && message.pinned) {
+        return false;
+      }
+      if (value.ignoreDiscussion && message.drid) {
+        return false;
+      }
+      if (users.size && !users.has(message.username)) {
+        return false;
+      }
       return limits.every(({ op, time }) => {
-        if (op === "$gt") return message.time > time;
-        if (op === "$gte") return message.time >= time;
-        if (op === "$lt") return message.time < time;
+        if (op === "$gt") {
+          return message.time > time;
+        }
+        if (op === "$gte") {
+          return message.time >= time;
+        }
+        if (op === "$lt") {
+          return message.time < time;
+        }
         return message.time <= time;
       });
     },
@@ -4240,7 +5515,7 @@ interface Frame {
 }
 
 export class LiveConnection {
-  private socket?: WebSocket;
+  private socket?: WebSocket | NativeEnterpriseWebSocket;
   private readonly searchRequests = new Map<string, (frame?: Frame) => void>();
   private authenticated = false;
   private sequence = 0;
@@ -4269,7 +5544,9 @@ export class LiveConnection {
   }
 
   private write(frame: object) {
-    if (this.socket?.readyState === 1) this.socket.send(JSON.stringify(frame));
+    if (this.socket?.readyState === 1) {
+      this.socket.send(JSON.stringify(frame));
+    }
   }
 
   private searchMethod(
@@ -4286,15 +5563,21 @@ export class LiveConnection {
       const abort = () => finish();
       const timer = setTimeout(abort, 15000);
       const finish = (frame?: Frame) => {
-        if (!this.searchRequests.delete(id)) return;
+        if (!this.searchRequests.delete(id)) {
+          return;
+        }
         clearTimeout(timer);
         signal.removeEventListener("abort", abort);
-        if (!frame) reject(new RequestError(0, "error.network"));
-        else if (frame.error) {
+        if (!frame) {
+          reject(new RequestError(0, "error.network"));
+        } else if (frame.error) {
           const code = (frame.error as { error?: unknown }).error;
-          const status = typeof code === "number" ? code : code === "too-many-requests" ? 429 : 400;
+          const status =
+            typeof code === "number" ? code : code === "too-many-requests" ? 429 : 400;
           reject(new RequestError(status, errorKey(status, String(code))));
-        } else resolve(frame.result);
+        } else {
+          resolve(frame.result);
+        }
       };
       this.searchRequests.set(id, finish);
       signal.addEventListener("abort", abort);
@@ -4310,7 +5593,9 @@ export class LiveConnection {
     const provider = (await this.searchMethod("rocketchatSearch.getProvider", [], signal)) as
       | { settings?: { GlobalSearchEnabled?: unknown; PageSize?: number } }
       | undefined;
-    if (!provider?.settings) return null;
+    if (!provider?.settings) {
+      return null;
+    }
     const size = provider.settings.PageSize;
     return {
       global: provider.settings.GlobalSearchEnabled === true,
@@ -4318,23 +5603,41 @@ export class LiveConnection {
     };
   }
 
-  async searchMessages(rid: string, text: string, limit: number, searchAll: boolean, signal: AbortSignal) {
+  async searchMessages(
+    rid: string,
+    text: string,
+    limit: number,
+    searchAll: boolean,
+    signal: AbortSignal,
+  ) {
     const data = (await this.searchMethod(
       "rocketchatSearch.search",
       [text, { uid: this.uid, rid }, { limit, searchAll }],
       signal,
     )) as { message?: { docs?: WireMessage[] } } | undefined;
     const docs = data?.message?.docs;
-    if (!Array.isArray(docs)) throw new RequestError(0, "error.invalidResponse");
+    if (!Array.isArray(docs)) {
+      throw new RequestError(0, "error.invalidResponse");
+    }
     return { messages: docs.slice(0, limit).map(decodeMessage), hasMore: docs.length >= limit };
   }
 
   select(rid: string, roomKeyId?: string) {
-    if (this.roomSub) this.write({ msg: "unsub", id: this.roomSub });
-    if (this.keyRequestSub) this.write({ msg: "unsub", id: this.keyRequestSub });
-    if (this.activitySub) this.write({ msg: "unsub", id: this.activitySub });
-    if (this.deleteSub) this.write({ msg: "unsub", id: this.deleteSub });
-    if (this.bulkDeleteSub) this.write({ msg: "unsub", id: this.bulkDeleteSub });
+    if (this.roomSub) {
+      this.write({ msg: "unsub", id: this.roomSub });
+    }
+    if (this.keyRequestSub) {
+      this.write({ msg: "unsub", id: this.keyRequestSub });
+    }
+    if (this.activitySub) {
+      this.write({ msg: "unsub", id: this.activitySub });
+    }
+    if (this.deleteSub) {
+      this.write({ msg: "unsub", id: this.deleteSub });
+    }
+    if (this.bulkDeleteSub) {
+      this.write({ msg: "unsub", id: this.bulkDeleteSub });
+    }
     this.rid = rid;
     this.roomKeyId = roomKeyId;
     this.keyRequestSub = "";
@@ -4342,9 +5645,16 @@ export class LiveConnection {
     this.activitySub = "";
     this.deleteSub = "";
     this.bulkDeleteSub = "";
-    if (!rid || !this.authenticated) return;
+    if (!rid || !this.authenticated) {
+      return;
+    }
     this.roomSub = "room-" + ++this.sequence;
-    this.write({ msg: "sub", name: "stream-room-messages", id: this.roomSub, params: [rid, false] });
+    this.write({
+      msg: "sub",
+      name: "stream-room-messages",
+      id: this.roomSub,
+      params: [rid, false],
+    });
     if (roomKeyId && this.events.roomKeyRequested) {
       this.keyRequestSub = "key-" + ++this.sequence;
       this.write({
@@ -4380,11 +5690,15 @@ export class LiveConnection {
   watchPresence(ids: string[]) {
     const added: string[] = [];
     for (const id of ids) {
-      if (typeof id !== "string" || !id || id === this.uid || this.watchedPresence.has(id)) continue;
+      if (typeof id !== "string" || !id || id === this.uid || this.watchedPresence.has(id)) {
+        continue;
+      }
       this.watchedPresence.add(id);
       added.push(id);
     }
-    if (!added.length || !this.authenticated) return;
+    if (!added.length || !this.authenticated) {
+      return;
+    }
     for (let i = 0; i < added.length; i += 100) {
       this.write({
         msg: "sub",
@@ -4396,13 +5710,45 @@ export class LiveConnection {
   }
 
   publishActivity(rid: string, name: string, actions: string[], tmid?: string) {
-    if (!this.authenticated || !rid || !name) return;
+    if (!this.authenticated || !rid || !name) {
+      return;
+    }
     this.write({
       msg: "method",
       method: "stream-notify-room",
       id: "action-" + ++this.sequence,
       params: [rid + "/user-activity", name, actions, tmid ? { tmid } : {}],
     });
+  }
+
+  notifyVideoConference(
+    targetUid: string,
+    action: "call" | "accepted" | "confirmed" | "rejected" | "canceled" | "join" | "end",
+    params: { uid: string; rid: string; callId: string },
+  ) {
+    if (!this.authenticated || !targetUid) {
+      return false;
+    }
+    this.write({
+      msg: "method",
+      method: "stream-notify-user",
+      id: "vconf-" + ++this.sequence,
+      params: [targetUid + "/video-conference", { action, params }],
+    });
+    return true;
+  }
+
+  sendMediaSignal(signal: Record<string, unknown>) {
+    if (!this.authenticated || !this.uid) {
+      return false;
+    }
+    this.write({
+      msg: "method",
+      method: "stream-notify-user",
+      id: "mcall-" + ++this.sequence,
+      params: [this.uid + "/media-calls", JSON.stringify(signal)],
+    });
+    return true;
   }
 
   private retryDelay() {
@@ -4414,13 +5760,19 @@ export class LiveConnection {
     this.events.status(this.attempt ? "reconnecting" : "connecting");
     const retry = () => {
       this.disconnect();
-      if (this.stopped) return;
+      if (this.stopped) {
+        return;
+      }
       this.timer = setTimeout(() => this.connect(), this.retryDelay());
       this.events.status("reconnecting", "network");
     };
-    let socket: WebSocket;
+    let socket: WebSocket | NativeEnterpriseWebSocket;
     try {
-      socket = new WebSocket(this.base.replace(/^http/, "ws") + "/websocket");
+      const wsUrl = this.base.replace(/^http/, "ws") + "/websocket";
+      const scope = this.uid ? this.base + "|" + this.uid : this.base;
+      socket = workspaceUsesNativeNetwork(this.base, scope)
+        ? new NativeEnterpriseWebSocket(wsUrl, this.base, scope)
+        : new WebSocket(wsUrl);
     } catch {
       retry();
       return;
@@ -4432,28 +5784,39 @@ export class LiveConnection {
     };
     watch();
     socket.onclose = socket.onerror = () => {
-      if (this.socket === socket) retry();
+      if (this.socket === socket) {
+        retry();
+      }
     };
     socket.onopen = () => {
-      if (socket === this.socket)
+      if (socket === this.socket) {
         this.write({ msg: "connect", version: "1", support: ["1", "pre2", "pre1"] });
+      }
     };
-    socket.onmessage = (event) => {
-      if (this.socket !== socket || typeof event.data !== "string") return;
+    socket.onmessage = (event: { data: unknown }) => {
+      if (this.socket !== socket || typeof event.data !== "string") {
+        return;
+      }
       let frame: Frame;
       try {
         frame = JSON.parse(event.data);
       } catch {
         return;
       }
-      if (!frame?.msg) return;
+      if (!frame?.msg) {
+        return;
+      }
       this.receive(frame);
-      if (this.socket === socket) watch();
+      if (this.socket === socket) {
+        watch();
+      }
     };
   }
 
   private isAuthExpiredError(err: unknown): boolean {
-    if (!err || typeof err !== "object") return false;
+    if (!err || typeof err !== "object") {
+      return false;
+    }
     const obj = err as { error?: unknown; reason?: unknown; message?: unknown };
     const code = obj.error;
     const reason = typeof obj.reason === "string" ? obj.reason : "";
@@ -4463,7 +5826,9 @@ export class LiveConnection {
       code === 429 ||
       code === "too-many-requests" ||
       (typeof code === "number" && code >= 500) ||
-      /too many|rate limit|slow down|temporar|timeout|try again|unavailable|econn|network/.test(text)
+      /too many|rate limit|slow down|temporar|timeout|try again|unavailable|econn|network/.test(
+        text,
+      )
     ) {
       return false;
     }
@@ -4472,7 +5837,10 @@ export class LiveConnection {
     }
     if (code === 403) {
       return (
-        !text || /logged out|invalid|expired|token|user not found|unauthorized|incorrect|disabled/.test(text)
+        !text ||
+        /logged out|invalid|expired|token|user not found|unauthorized|incorrect|disabled/.test(
+          text,
+        )
       );
     }
     return false;
@@ -4483,10 +5851,17 @@ export class LiveConnection {
       this.searchRequests.get(f.id)?.(f);
       return;
     }
-    if (f.msg === "ping") this.write({ msg: "pong", id: f.id });
+    if (f.msg === "ping") {
+      this.write({ msg: "pong", id: f.id });
+    }
     if (f.msg === "connected") {
       this.sessionId = f.session ?? "";
-      this.write({ msg: "method", method: "login", id: "login", params: [{ resume: this.token }] });
+      this.write({
+        msg: "method",
+        method: "login",
+        id: "login",
+        params: [{ resume: this.token }],
+      });
     }
     if (f.msg === "result" && f.id === "login") {
       if (f.error) {
@@ -4509,7 +5884,10 @@ export class LiveConnection {
       }
       this.authenticated = true;
       clearInterval(this.heartbeat);
-      this.heartbeat = setInterval(() => this.write({ msg: "ping", id: String(++this.sequence) }), 30000);
+      this.heartbeat = setInterval(
+        () => this.write({ msg: "ping", id: String(++this.sequence) }),
+        30000,
+      );
       this.attempt = 0;
       this.events.status("connected");
       const tracked = [this.uid, ...this.watchedPresence];
@@ -4534,22 +5912,38 @@ export class LiveConnection {
         id: "rooms",
         params: [this.uid + "/rooms-changed", false],
       });
-      if (this.events.interaction)
+      if (this.events.interaction) {
         this.write({
           msg: "sub",
           name: "stream-notify-user",
           id: "ui-actions",
           params: [this.uid + "/uiInteraction", false],
         });
-      if (this.events.appsChanged)
-        this.write({ msg: "sub", name: "stream-apps", id: "app-changes", params: ["apps", false] });
-      if (this.events.ring)
+      }
+      if (this.events.appsChanged) {
+        this.write({
+          msg: "sub",
+          name: "stream-apps",
+          id: "app-changes",
+          params: ["apps", false],
+        });
+      }
+      if (this.events.ring) {
         this.write({
           msg: "sub",
           name: "stream-notify-user",
           id: "ring",
           params: [this.uid + "/video-conference", false],
         });
+      }
+      if (this.events.mediaSignal) {
+        this.write({
+          msg: "sub",
+          name: "stream-notify-user",
+          id: "media-signal",
+          params: [this.uid + "/media-signal", false],
+        });
+      }
       this.write({
         msg: "sub",
         name: "stream-notify-user",
@@ -4568,8 +5962,14 @@ export class LiveConnection {
         "Users:NameChanged",
         "updateCustomUserStatus",
         "deleteCustomUserStatus",
-      ])
-        this.write({ msg: "sub", name: "stream-notify-logged", id: topic, params: [topic, false] });
+      ]) {
+        this.write({
+          msg: "sub",
+          name: "stream-notify-logged",
+          id: topic,
+          params: [topic, false],
+        });
+      }
       this.write({
         msg: "sub",
         name: "stream-notify-logged",
@@ -4584,13 +5984,19 @@ export class LiveConnection {
       });
       this.select(this.rid, this.roomKeyId);
     }
-    if (!this.authenticated) return;
+    if (!this.authenticated) {
+      return;
+    }
     if (f.msg === "ready" && f.subs?.includes(this.roomSub)) {
       this.events.status("connected");
       this.events.ready();
     }
-    if (f.msg === "nosub" && f.id === this.roomSub && f.error) this.events.status("limited");
-    if (f.msg !== "changed") return;
+    if (f.msg === "nosub" && f.id === this.roomSub && f.error) {
+      this.events.status("limited");
+    }
+    if (f.msg !== "changed") {
+      return;
+    }
     const fields = f.fields;
     if (
       this.keyRequestSub &&
@@ -4601,7 +6007,10 @@ export class LiveConnection {
       this.events.roomKeyRequested?.(this.rid);
       return;
     }
-    if (f.collection === "stream-notify-user" && fields?.eventName === this.uid + "/force_logout") {
+    if (
+      f.collection === "stream-notify-user" &&
+      fields?.eventName === this.uid + "/force_logout"
+    ) {
       const target = fields.args?.[0];
       if (target == null || target === "" || target === this.sessionId) {
         this.stop();
@@ -4615,7 +6024,9 @@ export class LiveConnection {
       fields?.eventName === this.rid + "/deleteMessageBulk"
     ) {
       const deletion = decodeDeletion(this.rid, fields.args?.[0]);
-      if (deletion) this.events.deletedBatch?.(deletion);
+      if (deletion) {
+        this.events.deletedBatch?.(deletion);
+      }
       return;
     }
     if (
@@ -4650,8 +6061,11 @@ export class LiveConnection {
       const raw = fields.args?.[0];
       const change = decodePresence(raw);
       if (change) {
-        if (fields.eventName === this.uid) this.events.presence(change.status, change.text);
-        const username = Array.isArray(raw) && typeof raw[0] === "string" && raw[0] ? raw[0] : undefined;
+        if (fields.eventName === this.uid) {
+          this.events.presence(change.status, change.text);
+        }
+        const username =
+          Array.isArray(raw) && typeof raw[0] === "string" && raw[0] ? raw[0] : undefined;
         this.events.peerPresence?.({
           id: fields.eventName,
           username,
@@ -4673,48 +6087,85 @@ export class LiveConnection {
         typeof value?.rid === "string" &&
         (fields.args?.[0] === "removed" || value.status === "BANNED") &&
         (!value.u?._id || value.u._id === this.uid)
-      )
+      ) {
         this.events.membershipRemoved?.(value.rid);
+      }
       this.events.refreshRooms();
     }
     if (f.collection === "stream-notify-logged" && fields?.eventName === "Users:NameChanged") {
-      const user = fields.args?.[0] as { _id?: unknown; name?: unknown; username?: unknown } | undefined;
-      if (typeof user?._id === "string" && user._id && typeof user.name === "string")
+      const user = fields.args?.[0] as
+        | { _id?: unknown; name?: unknown; username?: unknown }
+        | undefined;
+      if (typeof user?._id === "string" && user._id && typeof user.name === "string") {
         this.events.nameChanged?.(
           user._id,
           user.name,
           typeof user.username === "string" ? user.username : undefined,
         );
+      }
     }
     if (
       f.collection === "stream-notify-logged" &&
-      (fields?.eventName === "updateCustomUserStatus" || fields?.eventName === "deleteCustomUserStatus")
-    )
+      (fields?.eventName === "updateCustomUserStatus" ||
+        fields?.eventName === "deleteCustomUserStatus")
+    ) {
       this.events.statusOptionsChanged?.();
-    if (f.collection === "stream-notify-logged" && fields?.eventName === "permissions-changed")
+    }
+    if (
+      f.collection === "stream-notify-logged" &&
+      fields?.eventName === "permissions-changed"
+    ) {
       this.events.accessChanged?.();
+    }
     if (f.collection === "stream-notify-logged" && fields?.eventName === "roles-change") {
       const role = fields.args?.[0] as { scope?: unknown; u?: { _id?: unknown } } | undefined;
       const scope = typeof role?.scope === "string" ? role.scope : undefined;
-      if (role?.u?._id === this.uid) this.events.accessChanged?.(scope);
-      else if (scope && scope === this.rid) this.events.accessChanged?.(scope, true);
+      if (role?.u?._id === this.uid) {
+        this.events.accessChanged?.(scope);
+      } else if (scope && scope === this.rid) {
+        this.events.accessChanged?.(scope, true);
+      }
     }
-    if (f.collection === "stream-notify-user" && fields?.eventName === this.uid + "/uiInteraction")
+    if (
+      f.collection === "stream-notify-user" &&
+      fields?.eventName === this.uid + "/uiInteraction"
+    ) {
       this.events.interaction?.(fields.args?.[0]);
+    }
     if (
       f.collection === "stream-apps" &&
       fields?.eventName === "apps" &&
       Array.isArray(fields.args?.[0]) &&
       fields.args[0][0] === "actions/changed"
-    )
+    ) {
       this.events.appsChanged?.();
-    if (f.collection === "stream-notify-user" && fields?.eventName === this.uid + "/video-conference") {
-      const event = decodeRing(fields.args?.[0]);
-      if (event) this.events.ring?.(event);
     }
-    if (f.collection === "stream-notify-user" && fields?.eventName === this.uid + "/notification") {
+    if (
+      f.collection === "stream-notify-user" &&
+      fields?.eventName === this.uid + "/video-conference"
+    ) {
+      const event = decodeRing(fields.args?.[0]);
+      if (event) {
+        this.events.ring?.(event);
+      }
+    }
+    if (
+      f.collection === "stream-notify-user" &&
+      fields?.eventName === this.uid + "/media-signal"
+    ) {
+      const payload = fields.args?.[0];
+      if (payload && typeof payload === "object") {
+        this.events.mediaSignal?.(payload);
+      }
+    }
+    if (
+      f.collection === "stream-notify-user" &&
+      fields?.eventName === this.uid + "/notification"
+    ) {
       const incoming = decodeNotification(fields.args?.[0]);
-      if (incoming) this.events.notification?.(incoming);
+      if (incoming) {
+        this.events.notification?.(incoming);
+      }
     }
     if (f.collection === "stream-notify-logged" && fields?.eventName === "updateAvatar") {
       const payload = fields.args?.[0] as { username?: unknown; rid?: unknown } | undefined;
@@ -4727,23 +6178,32 @@ export class LiveConnection {
     }
     if (f.collection === "stream-notify-logged" && fields?.eventName === "user-status") {
       const change = decodeLoggedUserStatus(fields.args?.[0]);
-      if (change) this.events.peerPresence?.(change);
+      if (change) {
+        this.events.peerPresence?.(change);
+      }
     }
     if (f.collection === "stream-room-messages" && fields?.eventName === this.rid) {
       const message = fields.args?.[0] as WireMessage | undefined;
       if (message?._id && message.rid === this.rid) {
         // Rocket.Chat 9.1 emits au for an invitation and uj for a direct join.
-        if (this.keyRequestSub && (message.t === "au" || message.t === "uj"))
+        if (this.keyRequestSub && (message.t === "au" || message.t === "uj")) {
           this.events.roomKeyRequested?.(this.rid);
+        }
         const decoded = decodeMessage(message);
-        if (decoded.tmid) this.events.threadMessage?.(decoded);
-        if (!decoded.tmid || message.tshow) this.events.message(decoded);
+        if (decoded.tmid) {
+          this.events.threadMessage?.(decoded);
+        }
+        if (!decoded.tmid || message.tshow) {
+          this.events.message(decoded);
+        }
       }
     }
   }
 
   private disconnect() {
-    for (const finish of this.searchRequests.values()) finish();
+    for (const finish of this.searchRequests.values()) {
+      finish();
+    }
     clearTimeout(this.watchdog);
     clearInterval(this.heartbeat);
     const socket = this.socket;
@@ -4765,7 +6225,9 @@ export class LiveConnection {
   }
 
   reconnect() {
-    if (this.stopped || !this.token) return;
+    if (this.stopped || !this.token) {
+      return;
+    }
     clearTimeout(this.timer);
     this.disconnect();
     this.stopped = false;

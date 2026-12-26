@@ -20,8 +20,8 @@ export function uploadStream(file: File, progress: (percent: number) => void) {
       mime +
       "\r\n\r\n",
   );
-  let offset = 0,
-    last = 0;
+  let offset = 0;
+  let last = 0;
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
       progress(0);
@@ -34,7 +34,9 @@ export function uploadStream(file: File, progress: (percent: number) => void) {
         return;
       }
       const data = await file.slice(offset, offset + 65536).bytes();
-      if (!data.length) throw new Error("Empty upload chunk");
+      if (!data.length) {
+        throw new Error("Empty upload chunk");
+      }
       controller.enqueue(data);
       offset += data.length;
       const percent = Math.min(99, Math.floor((100 * offset) / file.size));
@@ -53,16 +55,22 @@ const active = new Map<Promise<unknown>, string>();
 export async function flushTransfers() {
   await Promise.allSettled(active.keys());
 }
+
 export function fileValidator(headers: Headers) {
   const etag = headers.get("etag");
-  if (etag && /^"[^"\r\n]+"$/.test(etag)) return etag;
+  if (etag && /^"[^"\r\n]+"$/.test(etag)) {
+    return etag;
+  }
   const modified = headers.get("last-modified");
   return modified && Number.isFinite(Date.parse(modified)) ? modified : "";
 }
+
 type Pending = { dir: string; size: number; validator: string };
 async function readPending(key: string) {
   const text = await Storage.getItem(key);
-  if (!text) return;
+  if (!text) {
+    return;
+  }
   let item: Pending | null;
   try {
     item = JSON.parse(text);
@@ -75,10 +83,12 @@ async function readPending(key: string) {
     !/[\\/]\.rc-part-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(item.dir) ||
     !Number.isSafeInteger(item.size) ||
     typeof item.validator !== "string"
-  )
+  ) {
     return;
+  }
   return item;
 }
+
 async function discard(key: string, dir: string) {
   const parent = await lstat(dir).catch(() => null);
   if (parent?.isDirectory() && !parent.isSymbolicLink()) {
@@ -87,21 +97,32 @@ async function discard(key: string, dir: string) {
   }
   await Storage.removeItem(key);
 }
+
 async function hash(input: string) {
-  return Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input))).toString("hex");
+  return Buffer.from(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input)),
+  ).toString("hex");
 }
+
 export async function clearPartials(account?: string) {
   // Account disposal aborts its requests first. Let curl close its files
   // before clearing their records, without waiting on other workspaces.
   await Promise.allSettled(
-    [...active].filter(([, key]) => account === undefined || key === account).map(([job]) => job),
+    [...active]
+      .filter(([, key]) => account === undefined || key === account)
+      .map(([job]) => job),
   );
   const start = account === undefined ? prefix : prefix + (await hash(account)) + ":";
   for (const key of await Storage.keys()) {
-    if (!key.startsWith(start)) continue;
+    if (!key.startsWith(start)) {
+      continue;
+    }
     const record = await readPending(key);
-    if (record) await discard(key, record.dir);
-    else await Storage.removeItem(key);
+    if (record) {
+      await discard(key, record.dir);
+    } else {
+      await Storage.removeItem(key);
+    }
   }
 }
 
@@ -116,21 +137,26 @@ interface Transfer {
   signal: AbortSignal;
   progress: Progress;
 }
+
 export function largeDownload(input: Transfer) {
   const job = streamToFile(input);
   active.set(job, input.account);
   return job.finally(() => active.delete(job));
 }
+
 async function streamToFile(input: Transfer) {
-  const { account, source, target, headers, destination, size, validator, signal, progress } = input;
+  const { account, source, target, headers, destination, size, validator, signal, progress } =
+    input;
   const separator =
     process.platform === "windows"
       ? Math.max(destination.lastIndexOf("/"), destination.lastIndexOf("\\"))
       : destination.lastIndexOf("/");
   const parent = destination.slice(0, separator + 1);
-  if (!process.dataDir || !parent || !Number.isSafeInteger(size) || size <= 0)
+  if (!process.dataDir || !parent || !Number.isSafeInteger(size) || size <= 0) {
     throw new RequestError(0, "error.downloadSize");
-  const key = prefix + (await hash(account)) + ":" + (await hash(JSON.stringify([source, destination])));
+  }
+  const key =
+    prefix + (await hash(account)) + ":" + (await hash(JSON.stringify([source, destination])));
   const saved = await readPending(key);
   let offset = 0;
   if (saved && saved.dir === parent + ".rc-part-" + saved.dir.slice(-36)) {
@@ -143,26 +169,36 @@ async function streamToFile(input: Transfer) {
       !info.isSymbolicLink() &&
       info.size < size &&
       (await lstat(saved.dir)).isDirectory()
-    )
+    ) {
       offset = info.size;
-    if (!offset) await discard(key, saved.dir);
+    }
+    if (!offset) {
+      await discard(key, saved.dir);
+    }
   }
   signal.throwIfAborted();
   const dir = offset && saved ? saved.dir : parent + ".rc-part-" + crypto.randomUUID();
   const file = dir + "/data";
-  if (!offset) await mkdir(dir, { mode: 0o700 });
+  if (!offset) {
+    await mkdir(dir, { mode: 0o700 });
+  }
   let retain = false;
   let timer: number | undefined;
   try {
     await Storage.setItem(key, JSON.stringify({ dir, size, validator }));
-    if (offset) headers["If-Range"] = validator;
-    else if (validator) headers[validator.startsWith('"') ? "If-Match" : "If-Unmodified-Since"] = validator;
+    if (offset) {
+      headers["If-Range"] = validator;
+    } else if (validator) {
+      headers[validator.startsWith('"') ? "If-Match" : "If-Unmodified-Since"] = validator;
+    }
     const config =
       [
         "url = " + JSON.stringify(target),
         "output = " + JSON.stringify(file),
         ...Object.entries(headers).map(([k, v]) => {
-          if (/[\r\n\0]/.test(v)) throw new RequestError(0, "error.forbidden");
+          if (/[\r\n\0]/.test(v)) {
+            throw new RequestError(0, "error.forbidden");
+          }
           return "header = " + JSON.stringify(k + ": " + v);
         }),
       ].join("\n") + "\n";
@@ -171,7 +207,9 @@ async function streamToFile(input: Transfer) {
       () =>
         void lstat(file)
           .then((info) => {
-            if (!signal.aborted && info.size < size) progress(info.size, size);
+            if (!signal.aborted && info.size < size) {
+              progress(info.size, size);
+            }
           })
           .catch(() => {}),
       180,
@@ -196,7 +234,9 @@ async function streamToFile(input: Transfer) {
       "--config",
       "-",
     ];
-    if (offset) args.push("--continue-at", String(offset));
+    if (offset) {
+      args.push("--continue-at", String(offset));
+    }
     const result = await runPrivate(
       process.platform === "windows" ? "curl.exe" : "/usr/bin/curl",
       args,
@@ -212,7 +252,10 @@ async function streamToFile(input: Transfer) {
     const complete = offset
       ? status === "206" && range === "bytes " + offset + "-" + (size - 1) + "/" + size
       : status === "200";
-    if (!complete || (validator && (validator.startsWith('"') ? etag : modified) !== validator)) {
+    if (
+      !complete ||
+      (validator && (validator.startsWith('"') ? etag : modified) !== validator)
+    ) {
       retain = !!offset && (status === "000" || Number(status) >= 500);
       throw new RequestError(0, offset && !retain ? "error.rangeRejected" : "error.network");
     }
@@ -229,8 +272,12 @@ async function streamToFile(input: Transfer) {
     clearInterval(timer);
     if (retain) {
       const info = await lstat(file).catch(() => null);
-      if (!info?.isFile() || info.isSymbolicLink() || info.size <= 0 || info.size >= size) retain = false;
+      if (!info?.isFile() || info.isSymbolicLink() || info.size <= 0 || info.size >= size) {
+        retain = false;
+      }
     }
-    if (!retain) await discard(key, dir).catch(() => {});
+    if (!retain) {
+      await discard(key, dir).catch(() => {});
+    }
   }
 }

@@ -8,9 +8,11 @@ import type { Workspace } from "./workspace";
 export function departmentAccess(w: Workspace) {
   return (
     (w.sitePermission("view-livechat-departments") || w.sitePermission("view-l-room")) &&
-    (w.sitePermission("manage-livechat-departments") || w.sitePermission("add-livechat-department-agents"))
+    (w.sitePermission("manage-livechat-departments") ||
+      w.sitePermission("add-livechat-department-agents"))
   );
 }
+
 const flags = [
   ["enabled", "enabled"],
   ["showOnRegistration", "depRegistration"],
@@ -25,27 +27,27 @@ type Change =
   | { kind: "member"; member: DepartmentMember; remove: boolean };
 
 export function Departments(p: { w: Workspace }) {
-  const api = p.w.client.management,
-    task = useTask();
+  const api = p.w.client.management;
+  const task = useTask();
   const manager = () => p.w.sitePermission("manage-livechat-departments");
-  const list = signal<Department[]>([]),
-    total = signal(0),
-    archived = signal(false),
-    query = signal("");
+  const list = signal<Department[]>([]);
+  const total = signal(0);
+  const archived = signal(false);
+  const query = signal("");
   let search = "";
-  const selected = signal<Department | null>(null),
-    editing = signal(false);
-  const name = signal(""),
-    email = signal(""),
-    description = signal(""),
-    tags = signal("");
+  const selected = signal<Department | null>(null);
+  const editing = signal(false);
+  const name = signal("");
+  const email = signal("");
+  const description = signal("");
+  const tags = signal("");
   const settings = signal<Partial<Record<Flag, boolean>>>({});
-  const members = signal<DepartmentMember[]>([]),
-    count = signal(0),
-    lookup = signal(""),
-    candidates = signal<DepartmentMember[]>([]);
-  const pending = signal<Change | null>(null),
-    stale = signal(false);
+  const members = signal<DepartmentMember[]>([]);
+  const count = signal(0);
+  const lookup = signal("");
+  const candidates = signal<DepartmentMember[]>([]);
+  const pending = signal<Change | null>(null);
+  const stale = signal(false);
   const locked = () => task.busy() || !!pending();
   const parsedTags = () => [
     ...new Set(
@@ -77,6 +79,7 @@ export function Departments(p: { w: Workspace }) {
       },
     );
   }
+
   function populate(dept: Department | null) {
     selected.set(dept);
     editing.set(true);
@@ -92,6 +95,7 @@ export function Departments(p: { w: Workspace }) {
     lookup.set("");
     candidates.set([]);
   }
+
   function loadMembers(dept: Department, more = false) {
     const offset = more ? members().length : 0;
     void task.run(
@@ -102,6 +106,7 @@ export function Departments(p: { w: Workspace }) {
       },
     );
   }
+
   function open(dept: Department) {
     void task.run(
       (cancel) => api.department(dept._id, cancel),
@@ -111,23 +116,32 @@ export function Departments(p: { w: Workspace }) {
       },
     );
   }
+
   function find() {
     const term = lookup().trim();
-    if (!term || !selected() || locked()) return;
+    if (!term || !selected() || locked()) {
+      return;
+    }
     candidates.set([]);
     void task.run(
       (signal) => api.operators("agent", term, false, 0, signal),
       (page) => {
         candidates.set(
           page.users
-            .filter((user) => user._id && user.username && !members().some((m) => m.agentId === user._id))
+            .filter(
+              (user) =>
+                user._id && user.username && !members().some((m) => m.agentId === user._id),
+            )
             .map((u) => ({ agentId: u._id, username: u.username })),
         );
       },
     );
   }
+
   function save() {
-    if (!manager() || !valid() || locked()) return;
+    if (!manager() || !valid() || locked()) {
+      return;
+    }
     pending.set({
       kind: "save",
       data: {
@@ -143,13 +157,18 @@ export function Departments(p: { w: Workspace }) {
       },
     });
   }
+
   function apply() {
-    const change = pending(),
-      dept = selected();
-    if (!change || task.busy() || !departmentAccess(p.w)) return;
+    const change = pending();
+    const dept = selected();
+    if (!change || task.busy() || !departmentAccess(p.w)) {
+      return;
+    }
     pending.set(null);
     if (change.kind === "member") {
-      if (!dept || dept.archived) return;
+      if (!dept || dept.archived) {
+        return;
+      }
       void task.run(
         (signal) => api.changeDepartmentMember(dept._id, change.member, change.remove, signal),
         () => {
@@ -159,19 +178,23 @@ export function Departments(p: { w: Workspace }) {
         },
       );
     } else if (manager()) {
-      if (change.kind === "save")
+      if (change.kind === "save") {
         void task.run(
           (signal) => api.saveDepartment(dept, change.data, signal),
           (ok) => {
-            if (ok) load();
-            else stale.set(true);
+            if (ok) {
+              load();
+            } else {
+              stale.set(true);
+            }
           },
         );
-      else
+      } else {
         void task.run(
           (signal) => api.archiveDepartment(change.department._id, !archived(), signal),
           () => load(),
         );
+      }
     }
   }
   load();
@@ -186,7 +209,12 @@ export function Departments(p: { w: Workspace }) {
             disabled={locked()}
             submit={() => load()}
           />
-          <Action id="dep-search" label={t("nav.refresh")} action={() => load()} disabled={locked()} />
+          <Action
+            id="dep-search"
+            label={t("nav.refresh")}
+            action={() => load()}
+            disabled={locked()}
+          />
           <Action
             id="dep-archived"
             label={t("admin.depArchived")}
@@ -244,12 +272,27 @@ export function Departments(p: { w: Workspace }) {
         </If>
       </If>
       <If when={editing()}>
-        <Action id="dep-back" label={t("admin.back")} action={() => load()} disabled={locked()} />
+        <Action
+          id="dep-back"
+          label={t("admin.back")}
+          action={() => load()}
+          disabled={locked()}
+        />
         <If when={manager()} else={<Text style={body()}>{selected()?.name}</Text>}>
           <View style={card()}>
             <View style={row}>
-              <Field id="dep-name" value={name} label={t("admin.departmentTitle")} disabled={locked()} />
-              <Field id="dep-email" value={email} label={t("admin.depEmail")} disabled={locked()} />
+              <Field
+                id="dep-name"
+                value={name}
+                label={t("admin.departmentTitle")}
+                disabled={locked()}
+              />
+              <Field
+                id="dep-email"
+                value={email}
+                label={t("admin.depEmail")}
+                disabled={locked()}
+              />
             </View>
             <View style={row}>
               <Field
@@ -258,7 +301,12 @@ export function Departments(p: { w: Workspace }) {
                 label={t("admin.ruleDescription")}
                 disabled={locked()}
               />
-              <Field id="dep-tags" value={tags} label={t("admin.depTags")} disabled={locked()} />
+              <Field
+                id="dep-tags"
+                value={tags}
+                label={t("admin.depTags")}
+                disabled={locked()}
+              />
             </View>
             <View style={row}>
               <Each of={flags}>
@@ -268,7 +316,9 @@ export function Departments(p: { w: Workspace }) {
                     label={t(`admin.${item()[1]}`)}
                     disabled={locked()}
                     primary={!!settings()[item()[0]]}
-                    action={() => settings.update((prev) => ({ ...prev, [item()[0]]: !prev[item()[0]] }))}
+                    action={() =>
+                      settings.update((prev) => ({ ...prev, [item()[0]]: !prev[item()[0]] }))
+                    }
                   />
                 )}
               </Each>
@@ -345,16 +395,19 @@ export function Departments(p: { w: Workspace }) {
         {(change) => {
           const summary = () => {
             const action = change();
-            if (action.kind === "member")
+            if (action.kind === "member") {
               return [
                 selected()?.name,
                 t(action.remove ? "admin.remove" : "admin.add"),
                 "@" + action.member.username,
               ].join(" · ");
-            if (action.kind === "archive")
-              return [action.department.name, t(archived() ? "admin.depRestore" : "admin.depArchive")].join(
-                " · ",
-              );
+            }
+            if (action.kind === "archive") {
+              return [
+                action.department.name,
+                t(archived() ? "admin.depRestore" : "admin.depArchive"),
+              ].join(" · ");
+            }
             return [
               action.data.name,
               action.data.email,

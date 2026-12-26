@@ -7,26 +7,31 @@ import config from "../nsh.json" with { type: "json" };
 
 // Keep evidence outside dist so neither the app nor the updater packages it.
 const [label, archive, junit] = process.argv.slice(2);
-if (!/^(linux|windows|macos)-(x64|arm64)$/.test(label) || !archive || !junit)
+if (!/^(linux|windows|macos)-(x64|arm64)$/.test(label) || !archive || !junit) {
   throw new Error("Expected a target label, release archive and NSH JUnit report");
+}
 
 const xml = readFileSync(junit, "utf8");
 const suite = xml.match(/<testsuites\b[^>]*>/)?.[0] ?? "";
 function count(field: string) {
   const value = suite.match(new RegExp(" " + field + '="([0-9]+)"'))?.[1];
-  if (value === undefined) throw new Error("Missing NSH test count for " + field);
+  if (value === undefined) {
+    throw new Error("Missing NSH test count for " + field);
+  }
   return Number(value);
 }
-const tests = count("tests"),
-  skipped = count("skipped");
+
+const tests = count("tests");
+const skipped = count("skipped");
 if (
   tests <= skipped ||
   count("failures") ||
   count("errors") ||
   !xml.includes("</testsuites>") ||
   xml.match(/<testcase\b/g)?.length !== tests
-)
+) {
   throw new Error("Missing, failed or incomplete headless tests");
+}
 
 const files = [archive];
 if (label.startsWith("macos-")) {
@@ -34,9 +39,12 @@ if (label.startsWith("macos-")) {
   const matches = readdirSync(dirname(archive)).filter((f) =>
     f.endsWith("-" + config.version + "-macos-" + arch + ".tar.gz"),
   );
-  if (matches.length !== 1) throw new Error("Expected one matching macOS updater archive");
+  if (matches.length !== 1) {
+    throw new Error("Expected one matching macOS updater archive");
+  }
   files.push(join(dirname(archive), matches[0]));
 }
+
 async function digest(path: string) {
   const hash = createHash("sha256");
   let bytes = 0;
@@ -44,9 +52,12 @@ async function digest(path: string) {
     hash.update(chunk);
     bytes += chunk.length;
   }
-  if (!bytes) throw new Error("Empty artifact " + path);
+  if (!bytes) {
+    throw new Error("Empty artifact " + path);
+  }
   return { file: basename(path), bytes, sha256: hash.digest("hex") };
 }
+
 const env = process.env;
 function linuxRunner() {
   const path = join(dirname(archive), "rocket-chat-nsh", "RocketChatNSH");
@@ -57,9 +68,12 @@ function linuxRunner() {
   const libraries = Array.from(elf.matchAll(/\(NEEDED\).*?\[([^\]]+)\]/g), (match) => match[1]);
   const versions = Array.from(elf.matchAll(/Name: GLIBC_([\d.]+)/g), (match) => match[1]);
   const glibc = versions.sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1);
-  if (!glibc || !libraries.length) throw new Error("Missing Linux runtime requirements");
+  if (!glibc || !libraries.length) {
+    throw new Error("Missing Linux runtime requirements");
+  }
   return { glibc, libraries };
 }
+
 const evidence = {
   createdAt: new Date().toISOString(),
   version: config.version,
@@ -74,11 +88,20 @@ const evidence = {
     runner: env.ImageOS,
     runnerVersion: env.ImageVersion,
   },
-  tools: { nsh: execFileSync("nsh", ["--version"], { encoding: "utf8" }).trim(), node: process.version },
-  commit: env.GITHUB_SHA ?? execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+  tools: {
+    nsh: execFileSync("nsh", ["--version"], { encoding: "utf8" }).trim(),
+    node: process.version,
+  },
+  commit:
+    env.GITHUB_SHA ?? execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
   workflow: env.GITHUB_RUN_ID
     ? {
-        url: env.GITHUB_SERVER_URL + "/" + env.GITHUB_REPOSITORY + "/actions/runs/" + env.GITHUB_RUN_ID,
+        url:
+          env.GITHUB_SERVER_URL +
+          "/" +
+          env.GITHUB_REPOSITORY +
+          "/actions/runs/" +
+          env.GITHUB_RUN_ID,
         attempt: env.GITHUB_RUN_ATTEMPT,
       }
     : null,

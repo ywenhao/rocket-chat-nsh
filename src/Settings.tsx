@@ -74,24 +74,37 @@ const pages = [
 ] as const;
 
 function SidebarGroups(p: { w: Workspace }) {
-  const name = signal(""),
-    editing = signal(""),
-    removing = signal("");
+  const name = signal("");
+  const editing = signal("");
+  const removing = signal("");
   const invalid = () =>
     !name().trim() ||
     p.w
       .groups()
-      .some((group) => group.id !== editing() && group.name.toLowerCase() === name().trim().toLowerCase());
+      .some(
+        (group) =>
+          group.id !== editing() && group.name.toLowerCase() === name().trim().toLowerCase(),
+      );
   function reset() {
     name.set("");
     editing.set("");
     removing.set("");
   }
+
   function save() {
-    if (invalid()) return;
-    if (editing())
-      p.w.setGroups(p.w.groups().map((g) => (g.id === editing() ? { ...g, name: name().trim() } : g)));
-    else p.w.setGroups([...p.w.groups(), { id: crypto.randomUUID(), name: name().trim(), roomIds: [] }]);
+    if (invalid()) {
+      return;
+    }
+    if (editing()) {
+      p.w.setGroups(
+        p.w.groups().map((g) => (g.id === editing() ? { ...g, name: name().trim() } : g)),
+      );
+    } else {
+      p.w.setGroups([
+        ...p.w.groups(),
+        { id: crypto.randomUUID(), name: name().trim(), roomIds: [] },
+      ]);
+    }
     reset();
   }
   return (
@@ -139,7 +152,10 @@ function SidebarGroups(p: { w: Workspace }) {
               testID={"custom-group-" + group().name}
               dragValue={{ groupId: group().id }}
               canDrop={(value) =>
-                !!value && typeof value === "object" && "groupId" in value && value.groupId !== group().id
+                !!value &&
+                typeof value === "object" &&
+                "groupId" in value &&
+                value.groupId !== group().id
               }
               onDrop={({ value }) => {
                 if (
@@ -147,8 +163,9 @@ function SidebarGroups(p: { w: Workspace }) {
                   typeof value === "object" &&
                   "groupId" in value &&
                   typeof value.groupId === "string"
-                )
+                ) {
                   p.w.moveGroup(value.groupId, group().id);
+                }
               }}
             >
               <Text style={{ flex: 1, color: c().ink, fontSize: 14, numberOfLines: 1 }}>
@@ -196,10 +213,11 @@ function Source(p: { name: PreferenceKey }) {
     </Text>
   );
 }
+
 function NumberPreference(p: { name: NumberSetting }) {
   const current = p.name === "calendarMinutes" ? calendarMinutes : documentLimit;
-  const input = signal(String(current())),
-    invalid = signal(false);
+  const input = signal(String(current()));
+  const invalid = signal(false);
   const apply = () => {
     if (!updateNumber(p.name, input())) {
       invalid.set(true);
@@ -215,7 +233,10 @@ function NumberPreference(p: { name: NumberSetting }) {
         <Source name={p.name} />
       </View>
       <View style={row}>
-        <If when={!managed(p.name)} else={<Text style={{ color: c().ink, fontSize: 14 }}>{current()}</Text>}>
+        <If
+          when={!managed(p.name)}
+          else={<Text style={{ color: c().ink, fontSize: 14 }}>{current()}</Text>}
+        >
           <Input
             testID={"number-" + p.name}
             accessibilityLabel={t(`calendar.${p.name}`)}
@@ -245,45 +266,62 @@ function NumberPreference(p: { name: NumberSetting }) {
     </View>
   );
 }
+
 function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
-  const mailURL = signal(""),
-    mailBusy = signal(false),
-    mailError = signal<Notice | null>(null);
+  const mailURL = signal("");
+  const mailBusy = signal(false);
+  const mailError = signal<Notice | null>(null);
   const mailToken = () => mailRequest(mailURL(), p.w.client.base, p.w.me.id);
   const cancelMail = new AbortController();
   cleanup(() => cancelMail.abort());
   async function unsubscribe() {
     const target = mailToken();
-    if (!target || mailBusy() || p.w.mailUnsubscribed() === target.createdAt) return;
+    if (!target || mailBusy() || p.w.mailUnsubscribed() === target.createdAt) {
+      return;
+    }
     mailBusy.set(true);
     mailError.set(null);
     try {
       await p.w.unsubscribe(target, cancelMail.signal);
     } catch (error) {
-      if (alive) mailError.set(reason(error));
+      if (alive) {
+        mailError.set(reason(error));
+      }
     } finally {
-      if (alive) mailBusy.set(false);
+      if (alive) {
+        mailBusy.set(false);
+      }
     }
   }
   const cleared = signal(false);
-  const clearing = signal(false),
-    confirmClear = signal(false);
+  const clearing = signal(false);
+  const confirmClear = signal(false);
   async function clearHistory(all: boolean) {
-    if (clearing()) return;
+    if (clearing()) {
+      return;
+    }
     cleared.set(false);
     clearing.set(true);
     confirmClear.set(false);
-    if (all) p.discardHistories();
+    if (all) {
+      p.discardHistories();
+    }
     const ok = await (all ? clearAllCaches() : p.w.clearOfflineCache());
-    if (!alive) return;
+    if (!alive) {
+      return;
+    }
     clearing.set(false);
     cleared.set(ok);
-    if (!ok) preferenceError.set(true);
+    if (!ok) {
+      preferenceError.set(true);
+    }
   }
-  const resetting = signal(false),
-    confirmReset = signal(false);
+  const resetting = signal(false);
+  const confirmReset = signal(false);
   function resetLocal() {
-    if (!confirmReset() || resetting()) return;
+    if (!confirmReset() || resetting()) {
+      return;
+    }
     resetting.set(true);
     void requestLocalReset().catch(() => {
       if (alive) {
@@ -309,7 +347,9 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
   });
 
   async function testNotification() {
-    if (notificationTestBusy()) return;
+    if (notificationTestBusy()) {
+      return;
+    }
     notificationTestBusy.set(true);
     notificationTestResult.set(null);
     const sent = await p.notifications.sendTestNotification();
@@ -320,7 +360,9 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
   }
 
   async function loadServerPrefs() {
-    if (srvPrefsBusy()) return;
+    if (srvPrefsBusy()) {
+      return;
+    }
     srvPrefsBusy.set(true);
     srvPrefsErr.set(null);
     srvPrefsSaved.set(false);
@@ -331,62 +373,88 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
         srvPrefs.set(prefs);
       }
     } catch (e) {
-      if (alive) srvPrefsErr.set(reason(e));
+      if (alive) {
+        srvPrefsErr.set(reason(e));
+      }
     } finally {
-      if (alive) srvPrefsBusy.set(false);
+      if (alive) {
+        srvPrefsBusy.set(false);
+      }
     }
   }
 
   async function saveServerPrefs() {
     const cur = srvPrefs();
-    if (!cur || srvPrefsBusy()) return;
+    if (!cur || srvPrefsBusy()) {
+      return;
+    }
     srvPrefsBusy.set(true);
     srvPrefsErr.set(null);
     srvPrefsSaved.set(false);
     try {
       const changed: Partial<ServerUserPreferences> = {};
-      if (cur.autoImageLoad !== original?.autoImageLoad) changed.autoImageLoad = cur.autoImageLoad;
-      if (cur.collapseMediaByDefault !== original?.collapseMediaByDefault)
+      if (cur.autoImageLoad !== original?.autoImageLoad) {
+        changed.autoImageLoad = cur.autoImageLoad;
+      }
+      if (cur.collapseMediaByDefault !== original?.collapseMediaByDefault) {
         changed.collapseMediaByDefault = cur.collapseMediaByDefault;
+      }
       if (cur.featuresPreview !== original?.featuresPreview) {
         const latest = await p.w.client.policy();
-        if (!alive) return;
+        if (!alive) {
+          return;
+        }
         if (!latest.AllowFeaturePreview) {
           srvPrefsErr.set({ key: "error.forbidden" });
           return;
         }
         changed.featuresPreview = cur.featuresPreview;
       }
-      if (Object.keys(changed).length) await p.w.client.setUserPreferences(changed);
+      if (Object.keys(changed).length) {
+        await p.w.client.setUserPreferences(changed);
+      }
       await p.w.refreshProfile().catch(() => {});
       if (alive) {
         original = cur;
         srvPrefsSaved.set(true);
       }
     } catch (e) {
-      if (alive) srvPrefsErr.set(reason(e));
+      if (alive) {
+        srvPrefsErr.set(reason(e));
+      }
     } finally {
-      if (alive) srvPrefsBusy.set(false);
+      if (alive) {
+        srvPrefsBusy.set(false);
+      }
     }
   }
   if (isAvailable) {
     void Application.launchAtLogin()
       .then((val) => {
-        if (alive) launchLogin.set(val);
+        if (alive) {
+          launchLogin.set(val);
+        }
       })
       .catch(() => {});
   }
+
   async function toggleLaunchAtLogin() {
-    if (launchBusy() || launchLogin() === null) return;
+    if (launchBusy() || launchLogin() === null) {
+      return;
+    }
     launchBusy.set(true);
     const next = !launchLogin();
     try {
       await Application.setLaunchAtLogin(next);
-      if (alive) launchLogin.set(next);
+      if (alive) {
+        launchLogin.set(next);
+      }
     } catch {
       // platform does not support launch at login in dev host
     } finally {
-      if (alive) launchBusy.set(false);
+      if (alive) {
+        launchBusy.set(false);
+      }
     }
   }
   const matches = (keywords: string) => {
@@ -399,7 +467,11 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
         <View style={{ ...row, flexWrap: "wrap" }}>
           <Text style={{ color: c().accent }}>{t("error.saveLocal")}</Text>
           <If when={hasUnsavedPreferences()}>
-            <Action id="preferences-retry" label={t("prefs.retrySave")} action={retryPreferences} />
+            <Action
+              id="preferences-retry"
+              label={t("prefs.retrySave")}
+              action={retryPreferences}
+            />
           </If>
         </View>
       </If>
@@ -420,7 +492,9 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
           </View>
           <View style={row}>
             <ThemeSwitch theme={p.theme} idPrefix="settings-theme" />
-            <Text style={{ fontSize: 13, color: c().muted }}>{t(`theme.${p.theme.preference()}`)}</Text>
+            <Text style={{ fontSize: 13, color: c().muted }}>
+              {t(`theme.${p.theme.preference()}`)}
+            </Text>
           </View>
         </View>
       </If>
@@ -469,7 +543,10 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
       </If>
       <If
         when={matches(
-          "notification desktop 通知 提醒 " + t("notifications.title") + " " + t("notifications.test"),
+          "notification desktop 通知 提醒 " +
+            t("notifications.title") +
+            " " +
+            t("notifications.test"),
         )}
       >
         <View style={{ alignItems: "flex-start", gap: 10 }}>
@@ -482,7 +559,9 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
               id="notifications-toggle"
               disabled={managed("notifications")}
               primary={p.notifications.enabled()}
-              label={t(p.notifications.enabled() ? "notifications.enabled" : "notifications.disabled")}
+              label={t(
+                p.notifications.enabled() ? "notifications.enabled" : "notifications.disabled",
+              )}
               action={() => p.notifications.setEnabled(!p.notifications.enabled())}
             />
             <If when={p.notifications.enabled()}>
@@ -491,7 +570,11 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
                 id="notifications-preview"
                 disabled={managed("notificationsPreview")}
                 primary={p.notifications.preview()}
-                label={t(p.notifications.preview() ? "notifications.previewOn" : "notifications.previewOff")}
+                label={t(
+                  p.notifications.preview()
+                    ? "notifications.previewOn"
+                    : "notifications.previewOff",
+                )}
                 action={() => p.notifications.setPreview(!p.notifications.preview())}
               />
             </If>
@@ -507,9 +590,16 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
             <Text
               testID="notifications-test-result"
               accessibilityLiveRegion="polite"
-              style={{ fontSize: 12, color: notificationTestResult() ? c().infoText : c().accent }}
+              style={{
+                fontSize: 12,
+                color: notificationTestResult() ? c().infoText : c().accent,
+              }}
             >
-              {t(notificationTestResult() ? "notifications.testSent" : "notifications.testFailed")}
+              {t(
+                notificationTestResult()
+                  ? "notifications.testSent"
+                  : "notifications.testFailed",
+              )}
             </Text>
           </If>
         </View>
@@ -523,17 +613,23 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
       </If>
       <If
         when={
-          process.platform === "linux" && matches("屏幕 共享 预览 设备 测试 screen share preview device test")
+          process.platform === "linux" &&
+          matches("屏幕 共享 预览 设备 测试 screen share preview device test")
         }
       >
         <ScreenCheck w={p.w} rid="" />
       </If>
-      <If when={matches("浏览器 浏览器选择 企业 登录 链接 协议 browser links enterprise sso mailto")}>
+      <If
+        when={matches(
+          "浏览器 浏览器选择 企业 登录 链接 协议 browser links enterprise sso mailto",
+        )}
+      >
         <BrowserSettings w={p.w} />
       </If>
       <If
         when={matches(
-          "电话 快捷 拨号 协议 通话记录 history phone dial tel callto shortcut " + t("phone.title"),
+          "电话 快捷 拨号 协议 通话记录 history phone dial tel callto shortcut " +
+            t("phone.title"),
         )}
       >
         <PhoneSettings phone={p.phone} />
@@ -597,7 +693,8 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
       </If>
       <If
         when={matches(
-          "workspace navigation tabs sidebar 工作区 导航 侧栏 标签 隐藏 " + t("workspace.navigation"),
+          "workspace navigation tabs sidebar 工作区 导航 侧栏 标签 隐藏 " +
+            t("workspace.navigation"),
         )}
       >
         <View style={{ gap: 8 }}>
@@ -620,7 +717,11 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
           </View>
         </View>
       </If>
-      <If when={matches("density compact comfortable font scale 密度 字体 缩放 " + t("prefs.density"))}>
+      <If
+        when={matches(
+          "density compact comfortable font scale 密度 字体 缩放 " + t("prefs.density"),
+        )}
+      >
         <View style={{ alignItems: "flex-start", gap: 10 }}>
           <View style={row}>
             <Text style={label()}>{t("prefs.density")}</Text>
@@ -716,7 +817,11 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
               disabled={resetting()}
               action={() => confirmReset.set(true)}
             />
-            <Action id="reset-window" label={t("prefs.resetWindow")} action={resetWindowPlacement} />
+            <Action
+              id="reset-window"
+              label={t("prefs.resetWindow")}
+              action={resetWindowPlacement}
+            />
             <Action
               id="clear-cache"
               label={t("idle.clearCache")}
@@ -740,13 +845,25 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
               <Action label={t("message.cancel")} action={() => confirmClear.set(false)} />
             </If>
             <If when={p.openDownloads}>
-              {(open) => <Action id="settings-downloads" label={t("menu.downloads")} action={open()} />}
+              {(open) => (
+                <Action id="settings-downloads" label={t("menu.downloads")} action={open()} />
+              )}
             </If>
             <If when={p.openDiagnostics}>
-              {(open) => <Action id="settings-diagnostics" label={t("menu.diagnostics")} action={open()} />}
+              {(open) => (
+                <Action
+                  id="settings-diagnostics"
+                  label={t("menu.diagnostics")}
+                  action={open()}
+                />
+              )}
             </If>
             <If when={p.openAdmin && p.w.canOpenConsole()}>
-              <Action id="settings-admin" label={t("admin.title")} action={() => p.openAdmin!()} />
+              <Action
+                id="settings-admin"
+                label={t("admin.title")}
+                action={() => p.openAdmin!()}
+              />
             </If>
             <If when={cleared()}>
               <Text style={{ fontSize: 12, color: c().muted }}>{t("idle.cacheCleared")}</Text>
@@ -797,7 +914,10 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
                 }
               >
                 <Text style={{ color: c().text, fontSize: 13 }}>
-                  {t("prefs.unsubscribeHint", { site: p.w.client.base, name: p.w.me.profile.username })}
+                  {t("prefs.unsubscribeHint", {
+                    site: p.w.client.base,
+                    name: p.w.me.profile.username,
+                  })}
                 </Text>
                 <View style={row}>
                   <Action
@@ -806,7 +926,11 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
                     label={t("security.confirm")}
                     action={() => void unsubscribe()}
                   />
-                  <Action disabled={mailBusy()} label={t("message.cancel")} action={() => mailURL.set("")} />
+                  <Action
+                    disabled={mailBusy()}
+                    label={t("message.cancel")}
+                    action={() => mailURL.set("")}
+                  />
                 </View>
               </If>
             )}
@@ -816,7 +940,9 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
           </If>
         </View>
       </If>
-      <If when={matches("server sync preferences image media preview 服务端 偏好 同步 预览功能")}>
+      <If
+        when={matches("server sync preferences image media preview 服务端 偏好 同步 预览功能")}
+      >
         <View style={{ alignItems: "flex-start", gap: 10 }}>
           <Text style={label()}>{t("extra.serverPrefs")}</Text>
           <View style={{ ...row, flexWrap: "wrap", gap: 8 }}>
@@ -846,11 +972,16 @@ function Preferences(p: PreferencesProps & { filter: string; w: Workspace }) {
                     label={t("extra.collapseMedia")}
                     action={() => {
                       srvPrefsSaved.set(false);
-                      srvPrefs.set({ ...sp(), collapseMediaByDefault: !sp().collapseMediaByDefault });
+                      srvPrefs.set({
+                        ...sp(),
+                        collapseMediaByDefault: !sp().collapseMediaByDefault,
+                      });
                     }}
                   />
                   <If when={p.w.policy().AllowFeaturePreview}>
-                    <Text style={{ fontSize: 12, color: c().muted }}>{t("admin.featureExplanation")}</Text>
+                    <Text style={{ fontSize: 12, color: c().muted }}>
+                      {t("admin.featureExplanation")}
+                    </Text>
                     <Each of={previewNames}>
                       {(item) => (
                         <Action
@@ -907,11 +1038,17 @@ function CustomStatus(p: { w: Workspace; close: () => void }) {
   });
   void w.loadCustomStatuses();
   async function save() {
-    if (unchanged() || w.changingStatus()) return;
+    if (unchanged() || w.changingStatus()) {
+      return;
+    }
     const message = text().trim();
     const expiresAt =
-      duration() && message ? new Date(Date.now() + duration() * 60000).toISOString() : undefined;
-    if ((await w.changeStatus({ message, expiresAt })) && active) p.close();
+      duration() && message
+        ? new Date(Date.now() + duration() * 60000).toISOString()
+        : undefined;
+    if ((await w.changeStatus({ message, expiresAt })) && active) {
+      p.close();
+    }
   }
   return (
     <Scroll style={{ flexShrink: 1 }} contentStyle={{ padding: 22, gap: 16 }}>
@@ -1017,12 +1154,16 @@ export function Settings(
       animation="none"
       accessibilityLabel={title()}
       onOpenChange={({ open }) => {
-        if (!open) p.close();
+        if (!open) {
+          p.close();
+        }
       }}
       backdropStyle={backdrop}
       style={{
         margin: "auto",
-        width: custom() ? Math.min(430, windowSize().width - 36) : Math.min(744, windowSize().width - 40),
+        width: custom()
+          ? Math.min(430, windowSize().width - 36)
+          : Math.min(744, windowSize().width - 40),
         height: custom() ? "auto" : Math.min(576, windowSize().height - 40),
         maxHeight: windowSize().height - 40,
         flexDirection: "row",
@@ -1054,7 +1195,11 @@ export function Settings(
                 <View
                   role="tab"
                   accessibilityState={{ selected: selected() }}
-                  focusVisibleStyle={{ outlineWidth: 2, outlineColor: c().accent, outlineOffset: -2 }}
+                  focusVisibleStyle={{
+                    outlineWidth: 2,
+                    outlineColor: c().accent,
+                    outlineOffset: -2,
+                  }}
                   testID={"settings-" + item().page}
                   onPress={() => p.navigate(item().page)}
                   style={{
@@ -1068,7 +1213,11 @@ export function Settings(
                   }}
                   hoverStyle={{ backgroundColor: selected() ? c().tint : c().hover }}
                 >
-                  <Icon name={item().icon} size={17} color={selected() ? c().accent : c().muted} />
+                  <Icon
+                    name={item().icon}
+                    size={17}
+                    color={selected() ? c().accent : c().muted}
+                  />
                   <Text
                     style={{
                       fontSize: 14,
@@ -1108,7 +1257,9 @@ export function Settings(
             borderBottomWidth: 1,
           }}
         >
-          <Text style={{ flex: 1, fontSize: 18, fontWeight: 700, color: c().ink }}>{title()}</Text>
+          <Text style={{ flex: 1, fontSize: 18, fontWeight: 700, color: c().ink }}>
+            {title()}
+          </Text>
           <If when={p.page === "preferences"}>
             <Input
               testID="settings-search"

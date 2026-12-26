@@ -14,7 +14,9 @@ export interface DeepLinkTarget {
 
 function normalizeHost(host: string): string | null {
   const trimmed = host.trim();
-  if (!trimmed) return null;
+  if (!trimmed) {
+    return null;
+  }
   try {
     return workspaceURL(trimmed);
   } catch {
@@ -24,7 +26,9 @@ function normalizeHost(host: string): string | null {
 
 export function parseDeepLink(raw: string): DeepLinkTarget | null {
   const input = raw.trim();
-  if (!input) return null;
+  if (!input) {
+    return null;
+  }
   let parsed: URL;
   try {
     parsed = new URL(input);
@@ -36,7 +40,11 @@ export function parseDeepLink(raw: string): DeepLinkTarget | null {
   const params = parsed.searchParams;
 
   if (parsed.protocol === "rocketchat:") {
-    action = (parsed.hostname || parsed.pathname.replace(/^\/+/, "").split("/")[0] || "").toLowerCase();
+    action = (
+      parsed.hostname ||
+      parsed.pathname.replace(/^\/+/, "").split("/")[0] ||
+      ""
+    ).toLowerCase();
   } else if (
     parsed.protocol === "https:" &&
     parsed.hostname.toLowerCase() === "go.rocket.chat" &&
@@ -51,7 +59,9 @@ export function parseDeepLink(raw: string): DeepLinkTarget | null {
 
   if (action === "invite") {
     const link = inviteLink(input);
-    return link ? { kind: "invite", base: link.base, invitation: link.token, rawUrl: "" } : null;
+    return link
+      ? { kind: "invite", base: link.base, invitation: link.token, rawUrl: "" }
+      : null;
   }
   if (
     parsed.username ||
@@ -68,7 +78,9 @@ export function parseDeepLink(raw: string): DeepLinkTarget | null {
       ? "http://" + hostParam
       : hostParam,
   );
-  if (!base) return null;
+  if (!base) {
+    return null;
+  }
 
   if (action === "auth") {
     if (
@@ -77,9 +89,12 @@ export function parseDeepLink(raw: string): DeepLinkTarget | null {
         (/^auth$/i.test(parsed.hostname) && ["", "/"].includes(parsed.pathname)) ||
         (!parsed.hostname && /^\/+auth\/?$/i.test(parsed.pathname))
       )
-    )
+    ) {
       return null;
-    if (parsed.protocol === "https:" && !/^\/auth\/?$/i.test(parsed.pathname)) return null;
+    }
+    if (parsed.protocol === "https:" && !/^\/auth\/?$/i.test(parsed.pathname)) {
+      return null;
+    }
     return { kind: "auth", action, base, rawUrl: input };
   }
 
@@ -103,27 +118,47 @@ export function parseDeepLink(raw: string): DeepLinkTarget | null {
         params.has("name") ||
         params.getAll("rid").length > 1 ||
         (params.has("path") && !roomPath)
-      )
+      ) {
         return null;
+      }
       if (
         parsed.protocol === "rocketchat:" &&
         (!/^conference$/i.test(parsed.hostname) || !["", "/"].includes(parsed.pathname))
-      )
+      ) {
         return null;
-      if (parsed.protocol === "https:" && !/^\/conference\/?$/i.test(parsed.pathname)) return null;
+      }
+      if (parsed.protocol === "https:" && !/^\/conference\/?$/i.test(parsed.pathname)) {
+        return null;
+      }
       if (roomPath) {
-        const found = /^\/?conference\/([\w-]{1,160})\/?(?:\?scheduled=(?:true|1))?$/.exec(roomPath);
-        if (!found || (callId && callId !== found[1])) return null;
+        const found = /^\/?conference\/([\w-]{1,160})\/?(?:\?scheduled=(?:true|1))?$/.exec(
+          roomPath,
+        );
+        if (!found || (callId && callId !== found[1])) {
+          return null;
+        }
         callId = found[1];
       }
-      if (!callId || !/^([\w-]{1,160})$/.test(callId)) return null;
+      if (!callId || !/^([\w-]{1,160})$/.test(callId)) {
+        return null;
+      }
     }
-    if (!rid && !roomPath && !callId) return null;
+    if (!rid && !roomPath && !callId) {
+      return null;
+    }
     const target: DeepLinkTarget = { kind: "room", action, base, rawUrl: input };
-    if (rid) target.rid = rid;
-    if (roomPath) target.roomPath = roomPath;
-    if (msgId) target.msgId = msgId;
-    if (callId) target.callId = callId;
+    if (rid) {
+      target.rid = rid;
+    }
+    if (roomPath) {
+      target.roomPath = roomPath;
+    }
+    if (msgId) {
+      target.msgId = msgId;
+    }
+    if (callId) {
+      target.callId = callId;
+    }
     return target;
   }
 
@@ -133,10 +168,14 @@ export function parseDeepLink(raw: string): DeepLinkTarget | null {
 export function extractDeepLinkFromArgs(args: readonly string[]): DeepLinkTarget | null {
   for (const arg of args) {
     const trimmed = arg.trim();
-    if (!trimmed) continue;
+    if (!trimmed) {
+      continue;
+    }
     if (/^(?:rocketchat:|https:\/\/go\.rocket\.chat\/)/i.test(trimmed)) {
       const target = parseDeepLink(trimmed);
-      if (target) return target;
+      if (target) {
+        return target;
+      }
     }
   }
   return null;

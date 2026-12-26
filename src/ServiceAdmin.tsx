@@ -14,6 +14,7 @@ import { Departments, departmentAccess } from "./Departments";
 
 import { availableCatalogs, ServicePolicies } from "./ServicePolicies";
 import type { Catalog } from "./support";
+
 const catalogLabels = {
   tags: "catalogTags",
   sla: "catalogSla",
@@ -41,36 +42,53 @@ export function serviceAccess(w: Workspace, licensed = false) {
     w.sitePermission("view-livechat-business-hours") ||
     w.sitePermission("view-livechat-manager") ||
     (w.sitePermission("manage-livechat-agents") &&
-      (w.sitePermission("transfer-livechat-guest") || w.sitePermission("edit-omnichannel-contact")))
+      (w.sitePermission("transfer-livechat-guest") ||
+        w.sitePermission("edit-omnichannel-contact")))
   );
 }
+
 export function ServiceAdmin(p: { w: Workspace; licensed: boolean }) {
   const view = signal<Mode | null>(null);
   const can = (grant: string) => p.w.sitePermission(grant);
   const manager = () => can("view-livechat-manager");
   const choices = () => {
     const items: { mode: Mode; label: string }[] = [];
-    if (can("view-livechat-business-hours")) items.push({ mode: "hours", label: t("admin.hours") });
-    if (departmentAccess(p.w)) items.push({ mode: "departments", label: t("admin.departmentTitle") });
+    if (can("view-livechat-business-hours")) {
+      items.push({ mode: "hours", label: t("admin.hours") });
+    }
+    if (departmentAccess(p.w)) {
+      items.push({ mode: "departments", label: t("admin.departmentTitle") });
+    }
     if (manager() && can("view-livechat-rooms")) {
       items.push(
         { mode: "monitor", label: t("admin.monitor") },
         { mode: "report", label: t("admin.serviceReport") },
       );
     }
-    if (can("manage-livechat-agents") && (can("transfer-livechat-guest") || can("edit-omnichannel-contact")))
+    if (
+      can("manage-livechat-agents") &&
+      (can("transfer-livechat-guest") || can("edit-omnichannel-contact"))
+    ) {
       items.push({ mode: "agents", label: t("admin.agents") });
-    if (can("manage-livechat-managers") && manager())
+    }
+    if (can("manage-livechat-managers") && manager()) {
       items.push({ mode: "managers", label: t("admin.managers") });
-    if (manager() && can("view-l-room")) items.push({ mode: "fields", label: t("admin.serviceFields") });
-    if (manager())
+    }
+    if (manager() && can("view-l-room")) {
+      items.push({ mode: "fields", label: t("admin.serviceFields") });
+    }
+    if (manager()) {
       items.push(
         { mode: "appearance", label: t("admin.serviceAppearance") },
         { mode: "rules", label: t("admin.serviceRules") },
         { mode: "hooks", label: t("admin.serviceHooks") },
       );
-    if (p.licensed)
-      for (const k of availableCatalogs(p.w)) items.push({ mode: k, label: t(`admin.${catalogLabels[k]}`) });
+    }
+    if (p.licensed) {
+      for (const k of availableCatalogs(p.w)) {
+        items.push({ mode: k, label: t(`admin.${catalogLabels[k]}`) });
+      }
+    }
     return items;
   };
   return (
@@ -88,7 +106,10 @@ export function ServiceAdmin(p: { w: Workspace; licensed: boolean }) {
         </Each>
       </View>
       <If when={view() && choices().some((item) => item.mode === view())}>
-        <Each of={p.licensed ? availableCatalogs(p.w).filter((k) => k === view()) : []} key={(k) => k}>
+        <Each
+          of={p.licensed ? availableCatalogs(p.w).filter((k) => k === view()) : []}
+          key={(k) => k}
+        >
           {(kind) => <ServicePolicies w={p.w} kind={kind()} />}
         </Each>
         <If when={view() === "departments"}>
@@ -127,15 +148,16 @@ export function ServiceAdmin(p: { w: Workspace; licensed: boolean }) {
 }
 
 function Monitor(p: { w: Workspace }) {
-  const task = useTask(),
-    counts = signal<Awaited<ReturnType<ManagementApi["liveTotals"]>> | null>(null);
+  const task = useTask();
+  const counts = signal<Awaited<ReturnType<ManagementApi["liveTotals"]>> | null>(null);
   function refresh() {
     if (
       task.busy() ||
       !p.w.sitePermission("view-livechat-manager") ||
       !p.w.sitePermission("view-livechat-rooms")
-    )
+    ) {
       return;
+    }
     void task.run(
       (signal) => p.w.client.management.liveTotals(signal),
       (c) => counts.set(c),
@@ -163,7 +185,12 @@ function Monitor(p: { w: Workspace }) {
         )}
       </If>
       <Feedback task={task} />
-      <Action id="service-monitor-refresh" label={t("nav.refresh")} disabled={task.busy()} action={refresh} />
+      <Action
+        id="service-monitor-refresh"
+        label={t("nav.refresh")}
+        disabled={task.busy()}
+        action={refresh}
+      />
     </View>
   );
 }
@@ -175,18 +202,21 @@ function localDay(date: Date) {
     String(date.getDate()).padStart(2, "0"),
   ].join("-");
 }
+
 export function ReportPanel(p: { w: Workspace; service?: boolean }) {
   const task = useTask();
   const month = new Date();
   month.setDate(month.getDate() - 29);
-  const from = signal(localDay(month)),
-    to = signal(localDay(new Date())),
-    department = signal("");
+  const from = signal(localDay(month));
+  const to = signal(localDay(new Date()));
+  const department = signal("");
   const report = signal<Awaited<ReturnType<ManagementApi["serviceReports"]>> | null>(null);
   const samples = signal<SiteStatistics[] | null>(null);
   const valid = () => !!from() && !!to() && validDates(from(), to());
   function search() {
-    if (task.busy() || !valid()) return;
+    if (task.busy() || !valid()) {
+      return;
+    }
     const api = p.w.client.management;
     report.set(null);
     samples.set(null);
@@ -195,11 +225,12 @@ export function ReportPanel(p: { w: Workspace; service?: boolean }) {
         (cancel) => api.serviceReports(from(), to(), department().trim(), cancel),
         (r) => report.set(r),
       );
-    } else
+    } else {
       void task.run(
         (cancel) => api.statistics(from(), to(), cancel),
         (r) => samples.set(r),
       );
+    }
   }
   search();
   const amount = (n: number) => (Number.isFinite(n) ? localNumber(n) : "—");
@@ -302,19 +333,22 @@ export function ReportPanel(p: { w: Workspace; service?: boolean }) {
 }
 
 function Operators(p: { w: Workspace; role: "agent" | "manager" }) {
-  const task = useTask(),
-    input = signal(""),
-    filter = signal(""),
-    only = signal(false),
-    users = signal<AgentUser[]>([]),
-    total = signal(0);
+  const task = useTask();
+  const input = signal("");
+  const filter = signal("");
+  const only = signal(false);
+  const users = signal<AgentUser[]>([]);
+  const total = signal(0);
   const pending = signal<{ username: string; removeId?: string } | null>(null);
   const agent = p.role === "agent";
-  const can = () => p.w.sitePermission(agent ? "manage-livechat-agents" : "manage-livechat-managers");
+  const can = () =>
+    p.w.sitePermission(agent ? "manage-livechat-agents" : "manage-livechat-managers");
   const api = p.w.client.management;
   let applied = "";
   function load(more = false) {
-    if (!can()) return;
+    if (!can()) {
+      return;
+    }
     if (!more) {
       applied = filter().trim();
       users.set([]);
@@ -328,11 +362,20 @@ function Operators(p: { w: Workspace; role: "agent" | "manager" }) {
       },
     );
   }
+
   function submit() {
     const change = pending();
-    if (!change || !can() || task.busy()) return;
+    if (!change || !can() || task.busy()) {
+      return;
+    }
     void task.run(
-      (cancel) => api.assignOperator(p.role, change.removeId || change.username, !!change.removeId, cancel),
+      (cancel) =>
+        api.assignOperator(
+          p.role,
+          change.removeId || change.username,
+          !!change.removeId,
+          cancel,
+        ),
       () => {
         input.set("");
         pending.set(null);
@@ -350,7 +393,9 @@ function Operators(p: { w: Workspace; role: "agent" | "manager" }) {
           value={filter}
           disabled={task.busy()}
           submit={() => {
-            if (!task.busy()) load();
+            if (!task.busy()) {
+              load();
+            }
           }}
         />
         <If when={agent}>
@@ -373,7 +418,12 @@ function Operators(p: { w: Workspace; role: "agent" | "manager" }) {
         />
       </View>
       <View style={row}>
-        <Field id="operator-name" label={t("admin.actor")} value={input} disabled={task.busy()} />
+        <Field
+          id="operator-name"
+          label={t("admin.actor")}
+          value={input}
+          disabled={task.busy()}
+        />
         <Action
           id="operator-assign"
           label={t("admin.assign")}
@@ -400,7 +450,11 @@ function Operators(p: { w: Workspace; role: "agent" | "manager" }) {
                 label={t("security.confirm")}
                 action={submit}
               />
-              <Action disabled={task.busy()} label={t("message.cancel")} action={() => pending.set(null)} />
+              <Action
+                disabled={task.busy()}
+                label={t("message.cancel")}
+                action={() => pending.set(null)}
+              />
             </View>
           </View>
         )}
@@ -431,21 +485,21 @@ function Operators(p: { w: Workspace; role: "agent" | "manager" }) {
 }
 
 function Fields(p: { w: Workspace }) {
-  const api = p.w.client.management,
-    task = useTask();
-  const fields = signal<ServiceField[]>([]),
-    total = signal(0),
-    editing = signal<ServiceField | null>(null),
-    deleting = signal<ServiceField | null>(null);
-  const key = signal(""),
-    label = signal(""),
-    choices = signal(""),
-    required = signal(false),
-    visible = signal(false),
-    searchable = signal(false),
-    shared = signal(false),
-    room = signal(false),
-    select = signal(false);
+  const api = p.w.client.management;
+  const task = useTask();
+  const fields = signal<ServiceField[]>([]);
+  const total = signal(0);
+  const editing = signal<ServiceField | null>(null);
+  const deleting = signal<ServiceField | null>(null);
+  const key = signal("");
+  const label = signal("");
+  const choices = signal("");
+  const required = signal(false);
+  const visible = signal(false);
+  const searchable = signal(false);
+  const shared = signal(false);
+  const room = signal(false);
+  const select = signal(false);
   const validId = () => /^[a-z0-9_-]+$/i.test(key().trim());
   const valid = () => validId() && !!label().trim() && (!select() || !!choices().trim());
   function load(more = false) {
@@ -461,6 +515,7 @@ function Fields(p: { w: Workspace }) {
       },
     );
   }
+
   function edit(f?: ServiceField) {
     deleting.set(null);
     editing.set(f ?? null);
@@ -474,9 +529,16 @@ function Fields(p: { w: Workspace }) {
     room.set(f?.scope === "room");
     select.set(f?.type === "select");
   }
+
   function apply(remove = false) {
     const target = deleting();
-    if (task.busy() || !p.w.sitePermission("view-livechat-manager") || (remove ? !target : !valid())) return;
+    if (
+      task.busy() ||
+      !p.w.sitePermission("view-livechat-manager") ||
+      (remove ? !target : !valid())
+    ) {
+      return;
+    }
     const field: ServiceField = {
       ...editing(),
       _id: key().trim(),
@@ -490,7 +552,10 @@ function Fields(p: { w: Workspace }) {
       public: shared(),
     };
     void task.run(
-      (cancel) => (remove ? api.removeField(target!._id, cancel) : api.storeField(field, !editing(), cancel)),
+      (cancel) =>
+        remove
+          ? api.removeField(target!._id, cancel)
+          : api.storeField(field, !editing(), cancel),
       () => {
         edit();
         load();
@@ -635,13 +700,18 @@ function Fields(p: { w: Workspace }) {
 }
 
 function BusinessHours(p: { w: Workspace }) {
-  const task = useTask(),
-    original = signal<Schedule | null>(null),
-    zone = signal(""),
-    active = signal(false),
-    saved = signal(false),
-    now = signal(Date.now());
-  const rows = weekdays.map((day) => ({ day, open: signal(false), start: signal(""), finish: signal("") }));
+  const task = useTask();
+  const original = signal<Schedule | null>(null);
+  const zone = signal("");
+  const active = signal(false);
+  const saved = signal(false);
+  const now = signal(Date.now());
+  const rows = weekdays.map((day) => ({
+    day,
+    open: signal(false),
+    start: signal(""),
+    finish: signal(""),
+  }));
   const draft = (): Schedule => ({
     ...original()!,
     timezone: zone().trim(),
@@ -656,19 +726,22 @@ function BusinessHours(p: { w: Workspace }) {
   const status = computed(() => (original() ? scheduleStatus(draft(), new Date(now())) : null));
   const changed = () => JSON.stringify(draft()) !== JSON.stringify(original());
   const canEdit = () =>
-    p.w.sitePermission("view-livechat-business-hours") && p.w.sitePermission("view-livechat-manager");
+    p.w.sitePermission("view-livechat-business-hours") &&
+    p.w.sitePermission("view-livechat-manager");
   function run(save = false) {
     const old = original();
     if (
       task.busy() ||
       !p.w.sitePermission("view-livechat-business-hours") ||
       (save && (!old || !canEdit() || status() === null || !changed()))
-    )
+    ) {
       return;
+    }
     const api = p.w.client.management;
     saved.set(false);
     void task.run(
-      (cancel) => (save && old ? api.saveBusinessHours(old, draft(), cancel) : api.businessHours(cancel)),
+      (cancel) =>
+        save && old ? api.saveBusinessHours(old, draft(), cancel) : api.businessHours(cancel),
       (data) => {
         zone.set(data.timezone);
         active.set(data.active);
@@ -698,14 +771,23 @@ function BusinessHours(p: { w: Workspace }) {
             disabled={locked()}
             action={() => active.set(!active())}
           />
-          <Field id="hours-zone" label={t("admin.hoursZone")} value={zone} disabled={locked()} />
+          <Field
+            id="hours-zone"
+            label={t("admin.hoursZone")}
+            value={zone}
+            disabled={locked()}
+          />
         </View>
         <Each of={rows} key={(d) => d.day}>
           {(d) => (
             <View style={row}>
               <Action
                 id={"hours-" + d().day}
-                label={t(`admin.${d().day}`) + " · " + t(d().open() ? "admin.dayOpen" : "admin.dayClosed")}
+                label={
+                  t(`admin.${d().day}`) +
+                  " · " +
+                  t(d().open() ? "admin.dayOpen" : "admin.dayClosed")
+                }
                 primary={d().open()}
                 disabled={locked()}
                 action={() => d().open.set(!d().open())}
@@ -727,7 +809,13 @@ function BusinessHours(p: { w: Workspace }) {
           )}
         </Each>
         <Text style={body()}>
-          {t(status() === null ? "admin.hoursInvalid" : status() ? "admin.hoursPreview" : "admin.hoursAway")}
+          {t(
+            status() === null
+              ? "admin.hoursInvalid"
+              : status()
+                ? "admin.hoursPreview"
+                : "admin.hoursAway",
+          )}
         </Text>
         <If when={saved() && !changed()}>
           <Text style={note()}>{t("admin.hoursSaved")}</Text>
@@ -743,7 +831,12 @@ function BusinessHours(p: { w: Workspace }) {
         </If>
       </If>
       <Feedback task={task} />
-      <Action id="hours-refresh" label={t("nav.refresh")} disabled={task.busy()} action={() => run()} />
+      <Action
+        id="hours-refresh"
+        label={t("nav.refresh")}
+        disabled={task.busy()}
+        action={() => run()}
+      />
     </View>
   );
 }

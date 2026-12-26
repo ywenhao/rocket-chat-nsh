@@ -35,18 +35,26 @@ export type NumberSetting = "calendarMinutes" | "documentLimit";
 export const calendarMinutes = signal(60);
 export const documentLimit = signal(8);
 export function boundedNumber(key: NumberSetting, value: unknown) {
-  if (typeof value !== "string" && typeof value !== "number") return;
-  if (typeof value === "string" && !/^[+-]?\d+$/.test(value.trim())) return;
+  if (typeof value !== "string" && typeof value !== "number") {
+    return;
+  }
+  if (typeof value === "string" && !/^[+-]?\d+$/.test(value.trim())) {
+    return;
+  }
   const n = Number(value);
   return Number.isSafeInteger(n) ? Math.max(1, Math.min(values[key].length, n)) : undefined;
 }
+
 export function updateNumber(key: NumberSetting, input: string) {
   const n = boundedNumber(key, input);
-  if (n === undefined || managed(key)) return false;
+  if (n === undefined || managed(key)) {
+    return false;
+  }
   (key === "calendarMinutes" ? calendarMinutes : documentLimit).set(n);
   savePreference(key, String(n));
   return true;
 }
+
 type Preferences = Partial<Record<PreferenceKey, string>>;
 const keys = Object.keys(values) as PreferenceKey[];
 const files = process.dataDir ? preferenceFiles(process.dataDir) : null;
@@ -58,14 +66,21 @@ let policyActions: unknown;
 // copy a policy value into the user's preferences or their recovery files.
 export function quickReplyPolicy(bundled: unknown, local: unknown) {
   for (const source of [bundled, local]) {
-    if (!source || typeof source !== "object" || Array.isArray(source)) continue;
-    if (!Object.hasOwn(source, "isNotificationQuickReplyEnabled")) continue;
-    const value = (source as { isNotificationQuickReplyEnabled?: unknown }).isNotificationQuickReplyEnabled;
-    if (value !== undefined)
+    if (!source || typeof source !== "object" || Array.isArray(source)) {
+      continue;
+    }
+    if (!Object.hasOwn(source, "isNotificationQuickReplyEnabled")) {
+      continue;
+    }
+    const value = (source as { isNotificationQuickReplyEnabled?: unknown })
+      .isNotificationQuickReplyEnabled;
+    if (value !== undefined) {
       return value === true || (typeof value === "string" && value.toLowerCase() === "true");
+    }
   }
   return true;
 }
+
 export function notificationQuickReplyEnabled() {
   return quickReplyPolicy(installedPolicy, policyActions);
 }
@@ -75,6 +90,7 @@ export function provisionedServers() {
     (source) => (source as { servers?: unknown } | undefined)?.servers,
   );
 }
+
 export function hiddenAppActions(context: "roomAction" | "messageAction" | "messageBoxAction") {
   const field =
     context === "roomAction"
@@ -84,11 +100,15 @@ export function hiddenAppActions(context: "roomAction" | "messageAction" | "mess
         : "composerToolbox";
   const hidden: string[] = [];
   for (const source of [installedPolicy, policyActions]) {
-    const items = (source as { hideActions?: Record<string, unknown> } | undefined)?.hideActions?.[field];
-    if (Array.isArray(items)) hidden.push(...items.filter((s): s is string => typeof s === "string"));
+    const items = (source as { hideActions?: Record<string, unknown> } | undefined)
+      ?.hideActions?.[field];
+    if (Array.isArray(items)) {
+      hidden.push(...items.filter((s): s is string => typeof s === "string"));
+    }
   }
   return hidden;
 }
+
 const changed = signal(0);
 const pending = new Map<PreferenceKey, string>();
 const failed = new Map<PreferenceKey, string>();
@@ -101,8 +121,11 @@ let migrationError = false;
 function valid(key: PreferenceKey, value: unknown): value is string {
   return typeof value === "string" && (values[key] as readonly string[]).includes(value);
 }
+
 export function parsePreferences(raw: unknown): Preferences {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {};
+  }
   const input = raw as Record<string, unknown>;
   const result: Preferences = {};
   for (const key of keys) {
@@ -110,15 +133,20 @@ export function parsePreferences(raw: unknown): Preferences {
       key === "calendarMinutes" || key === "documentLimit"
         ? String(boundedNumber(key, input[key]))
         : input[key];
-    if (valid(key, value)) result[key] = value;
+    if (valid(key, value)) {
+      result[key] = value;
+    }
   }
-  if (!result.sidebarViewMode && result.sidebarExtended)
+  if (!result.sidebarViewMode && result.sidebarExtended) {
     result.sidebarViewMode = result.sidebarExtended === "1" ? "extended" : "medium";
+  }
   return result;
 }
+
 export function managed(key: PreferenceKey) {
   return packaged[key] !== undefined || localPolicy[key] !== undefined;
 }
+
 export function preferenceSource(key: PreferenceKey) {
   changed();
   return packaged[key] !== undefined
@@ -129,25 +157,33 @@ export function preferenceSource(key: PreferenceKey) {
         ? "prefs.personal"
         : "prefs.default";
 }
+
 export async function readPreference(key: PreferenceKey) {
   return packaged[key] ?? localPolicy[key] ?? personal[key] ?? null;
 }
+
 async function commit() {
   while (pending.size) {
     const writes = [...pending];
     pending.clear();
     try {
-      if (readOnly) throw new Error("Unknown preferences schema");
+      if (readOnly) {
+        throw new Error("Unknown preferences schema");
+      }
       await files?.save({ ...personal });
     } catch {
-      for (const [key, value] of writes) failed.set(key, value);
+      for (const [key, value] of writes) {
+        failed.set(key, value);
+      }
       hasUnsavedPreferences.set(true);
       preferenceError.set(true);
       logEvent("warn", "app", "Could not commit desktop preferences");
       continue;
     }
     for (const [key, value] of writes) {
-      if (pending.has(key)) continue;
+      if (pending.has(key)) {
+        continue;
+      }
       try {
         await Storage.setItem(key, value);
         failed.delete(key);
@@ -160,8 +196,11 @@ async function commit() {
     preferenceError.set(migrationError || failed.size > 0);
   }
 }
+
 function schedule() {
-  if (queued || !pending.size) return;
+  if (queued || !pending.size) {
+    return;
+  }
   queued = Promise.resolve()
     .then(commit)
     .finally(() => {
@@ -169,20 +208,30 @@ function schedule() {
       schedule();
     });
 }
+
 export function savePreference(key: PreferenceKey, value: string) {
-  if (managed(key) || !valid(key, value)) return;
+  if (managed(key) || !valid(key, value)) {
+    return;
+  }
   personal[key] = value;
   changed.update((n) => n + 1);
   pending.set(key, value);
   schedule();
 }
+
 export function retryPreferences() {
-  for (const [key, value] of failed)
-    if (!pending.has(key) && personal[key] === value) pending.set(key, value);
+  for (const [key, value] of failed) {
+    if (!pending.has(key) && personal[key] === value) {
+      pending.set(key, value);
+    }
+  }
   schedule();
 }
+
 export async function flushPreferences() {
-  while (queued) await queued;
+  while (queued) {
+    await queued;
+  }
   return failed.size === 0;
 }
 
@@ -204,27 +253,35 @@ export async function migratePreferences(
 ) {
   const versionKey = "preferencesSchema";
   const version = (await store.getItem(versionKey)) ?? "0";
-  if (!["0", "1", "2"].includes(version)) return false;
+  if (!["0", "1", "2"].includes(version)) {
+    return false;
+  }
   if (version === "0") {
     const [mode, extended] = await Promise.all([
       store.getItem("sidebarViewMode"),
       store.getItem("sidebarExtended"),
     ]);
-    if (!mode && (extended === "0" || extended === "1"))
+    if (!mode && (extended === "0" || extended === "1")) {
       await store.setItem("sidebarViewMode", extended === "1" ? "extended" : "medium");
+    }
     await store.setItem(versionKey, "1");
   }
   if (version !== "2") {
     if (!(await store.getItem("windowPlacement:v1"))) {
       const saved = parsePlacement(await store.getItem("windowPlacement"));
-      if (saved) await store.setItem("windowPlacement:v1", JSON.stringify(saved));
+      if (saved) {
+        await store.setItem("windowPlacement:v1", JSON.stringify(saved));
+      }
     }
     await store.setItem(versionKey, "2");
   }
   return true;
 }
 
-export async function prepareLocalStore(parsePlacement: ParsePlacement, beforeReset: () => Promise<void>) {
+export async function prepareLocalStore(
+  parsePlacement: ParsePlacement,
+  beforeReset: () => Promise<void>,
+) {
   if ((await Storage.getItem(resetKey)) === "confirmed") {
     await beforeReset();
     await files?.clear();
@@ -250,7 +307,9 @@ export async function prepareLocalStore(parsePlacement: ParsePlacement, beforeRe
   if (files) {
     const { data, damaged } = await files.restore();
     Object.assign(personal, parsePreferences(data));
-    if (damaged) logEvent("warn", "app", "A desktop preferences snapshot was unavailable");
+    if (damaged) {
+      logEvent("warn", "app", "A desktop preferences snapshot was unavailable");
+    }
     try {
       policyActions = await files.policy();
       Object.assign(localPolicy, parsePreferences(policyActions));
@@ -258,7 +317,9 @@ export async function prepareLocalStore(parsePlacement: ParsePlacement, beforeRe
       logEvent("warn", "app", "Invalid desktop preferences policy");
     }
     preferenceError.set(migrationError || damaged);
-  } else preferenceError.set(migrationError);
+  } else {
+    preferenceError.set(migrationError);
+  }
   calendarMinutes.set(Number((await readPreference("calendarMinutes")) ?? 60));
   documentLimit.set(Number((await readPreference("documentLimit")) ?? 8));
 }

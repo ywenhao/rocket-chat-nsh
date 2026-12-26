@@ -10,11 +10,14 @@ import { useMountDismiss } from "./overlay";
 import { Action } from "./ui";
 import { palette as c } from "./theme";
 
-export function QuickReply(p: { current: { w: Workspace; target: NotificationTarget }; close: () => void }) {
+export function QuickReply(p: {
+  current: { w: Workspace; target: NotificationTarget };
+  close: () => void;
+}) {
   const { w, target } = p.current;
-  const message = signal(""),
-    error = signal(""),
-    busy = signal(false);
+  const message = signal("");
+  const error = signal("");
+  const busy = signal(false);
   let active = true;
   const id = crypto.randomUUID().replace(/-/g, "").slice(0, 17);
   cleanup(() => {
@@ -22,16 +25,24 @@ export function QuickReply(p: { current: { w: Workspace; target: NotificationTar
   });
   useMountDismiss(p.close, 42);
   async function send() {
-    if (busy() || !message().trim()) return;
+    if (busy() || !message().trim()) {
+      return;
+    }
     busy.set(true);
     error.set("");
     try {
       await w.quickReply(target, id, message(), () => active && w.selected() === target.rid);
-      if (active) p.close();
+      if (active) {
+        p.close();
+      }
     } catch (e) {
-      if (active) error.set(noticeText(reason(e)));
+      if (active) {
+        error.set(noticeText(reason(e)));
+      }
     } finally {
-      if (active) busy.set(false);
+      if (active) {
+        busy.set(false);
+      }
     }
   }
   return (
@@ -40,7 +51,9 @@ export function QuickReply(p: { current: { w: Workspace; target: NotificationTar
       testID="reply-notification"
       accessibilityLabel={t("desk.reply")}
       onOpenChange={({ open }) => {
-        if (!open) p.close();
+        if (!open) {
+          p.close();
+        }
       }}
       backdropStyle={{ backgroundColor: "#0b122080" }}
       style={{
@@ -53,9 +66,17 @@ export function QuickReply(p: { current: { w: Workspace; target: NotificationTar
       }}
     >
       <Text style={body()}>{w.displayName() + " · @" + w.me.profile.username}</Text>
-      <Text style={{ ...body(), fontWeight: 600 }}>{t("desk.replyTo", { name: w.room()?.name ?? "" })}</Text>
+      <Text style={{ ...body(), fontWeight: 600 }}>
+        {t("desk.replyTo", { name: w.room()?.name ?? "" })}
+      </Text>
       <View style={row}>
-        <Field id="reply-content" label={t("desk.reply")} value={message} disabled={busy()} submit={send} />
+        <Field
+          id="reply-content"
+          label={t("desk.reply")}
+          value={message}
+          disabled={busy()}
+          submit={send}
+        />
       </View>
       <If when={error()}>
         <Text style={{ ...body(), color: c().accent }}>{error()}</Text>

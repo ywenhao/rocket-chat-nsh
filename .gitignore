@@ -1,5 +1,6 @@
 .nsh/
 target/
+native/rc-native/target/
 dist/
 node_modules/
 .env

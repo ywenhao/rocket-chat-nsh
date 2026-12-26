@@ -29,6 +29,7 @@ const modal = () => ({
   borderRadius: 12,
   margin: "auto" as const,
 });
+
 const backdrop = { backgroundColor: "#0b122080" };
 function buttonId(b: AppButton) {
   return b.appId + "/" + b.actionId;
@@ -41,8 +42,8 @@ export function AppComposer(p: {
   thread?: string;
   disabled: boolean;
 }) {
-  const choose = signal(false),
-    items = () => p.w.apps.available("messageBoxAction", p.room, !!p.thread);
+  const choose = signal(false);
+  const items = () => p.w.apps.available("messageBoxAction", p.room, !!p.thread);
   useDismissIfOpen(choose);
   return (
     <If when={items().length > 0}>
@@ -75,8 +76,8 @@ export function AppComposer(p: {
                   id={"run-" + buttonId(item())}
                   disabled={p.disabled || p.w.apps.busy()}
                   action={() => {
-                    const action = item(),
-                      value = p.value;
+                    const action = item();
+                    const value = p.value;
                     choose.set(false);
                     void p.w.apps.start(action, p.room.id, undefined, value, p.thread);
                   }}
@@ -90,15 +91,22 @@ export function AppComposer(p: {
     </If>
   );
 }
+
 function useDismissIfOpen(visible: Signal<boolean>) {
   useDismiss(visible, () => visible.set(false), 35);
 }
-export function ExternalTools(p: { w: Workspace; room: Room; support: boolean; close: () => void }) {
-  const w = p.w,
-    rid = p.room.id,
-    selected = signal<ComponentLink | null>(null),
-    busy = signal(false),
-    failed = signal(false);
+
+export function ExternalTools(p: {
+  w: Workspace;
+  room: Room;
+  support: boolean;
+  close: () => void;
+}) {
+  const w = p.w;
+  const rid = p.room.id;
+  const selected = signal<ComponentLink | null>(null);
+  const busy = signal(false);
+  const failed = signal(false);
   let alive = true;
   const allowed = () =>
     alive &&
@@ -108,20 +116,27 @@ export function ExternalTools(p: { w: Workspace; room: Room; support: boolean; c
     w.room()?.id === rid &&
     !w.room()?.encrypted;
   const target = () => {
-    if (!allowed()) return;
-    if (p.support)
+    if (!allowed()) {
+      return;
+    }
+    if (p.support) {
       return w.room()?.livechat && w.isLivechatAgent()
         ? supportLink(w.apps.support(), w.client.base, w.me.id, rid)
         : undefined;
+    }
     const link = selected();
-    if (link && w.apps.links().includes(link)) return safeComponentUrl(link.url, w.client.base);
+    if (link && w.apps.links().includes(link)) {
+      return safeComponentUrl(link.url, w.client.base);
+    }
     return;
   };
   function back() {
     if (selected() && !p.support) {
       selected.set(null);
       failed.set(false);
-    } else p.close();
+    } else {
+      p.close();
+    }
   }
   useMountDismiss(back, 35);
   cleanup(() => {
@@ -129,33 +144,56 @@ export function ExternalTools(p: { w: Workspace; room: Room; support: boolean; c
     selected.set(null);
   });
   effect(() => {
-    if (!allowed() || (p.support && !target())) p.close();
+    if (!allowed() || (p.support && !target())) {
+      p.close();
+    }
   });
   async function open() {
     const url = target();
-    if (!url || busy()) return;
+    if (!url || busy()) {
+      return;
+    }
     busy.set(true);
     failed.set(false);
     try {
       if (p.support) {
         const pub = await w.client.publicSettings();
-        if (!allowed()) return;
+        if (!allowed()) {
+          return;
+        }
         w.apps.support.set(pub.supportTool ?? "");
         const [rooms, access] = await Promise.all([w.refreshRooms(), w.refreshAccess()]);
-        if (!rooms || !access) throw Error("membership");
+        if (!rooms || !access) {
+          throw Error("membership");
+        }
       } else {
         const link = selected();
         const current = await w.client.externalComponents();
-        if (!current.some((c) => c.appId === link?.appId && c.name === link.name && c.url === link.url))
+        if (
+          !current.some(
+            (c) => c.appId === link?.appId && c.name === link.name && c.url === link.url,
+          )
+        ) {
           throw Error("disabled");
+        }
       }
-      if (!alive || url !== target()) return;
-      if (!(await openWeb(url)).opened) throw Error("open");
-      if (alive) p.close();
+      if (!alive || url !== target()) {
+        return;
+      }
+      if (!(await openWeb(url)).opened) {
+        throw Error("open");
+      }
+      if (alive) {
+        p.close();
+      }
     } catch {
-      if (alive) failed.set(true);
+      if (alive) {
+        failed.set(true);
+      }
     } finally {
-      if (alive) busy.set(false);
+      if (alive) {
+        busy.set(false);
+      }
     }
   }
   return (
@@ -164,14 +202,18 @@ export function ExternalTools(p: { w: Workspace; room: Room; support: boolean; c
       testID="external-tools"
       accessibilityLabel={t("integrated.component")}
       onOpenChange={({ open }) => {
-        if (!open) p.close();
+        if (!open) {
+          p.close();
+        }
       }}
       style={modal()}
       backdropStyle={backdrop}
     >
       <Scroll contentStyle={{ gap: 9 }}>
         <Text style={{ ...body(), fontSize: 17, fontWeight: 600 }}>
-          {p.support ? t("integrated.support") : (selected()?.name ?? t("integrated.component"))}
+          {p.support
+            ? t("integrated.support")
+            : (selected()?.name ?? t("integrated.component"))}
         </Text>
         <Text style={note()}>{w.displayName() + " · " + p.room.name}</Text>
         <If
@@ -212,6 +254,7 @@ export function ExternalTools(p: { w: Workspace; room: Room; support: boolean; c
     </Dialog>
   );
 }
+
 type State = NonNullable<Form["state"]>;
 function input(block: Control) {
   const e = block.element;
@@ -219,19 +262,25 @@ function input(block: Control) {
     !safeKey(block.blockId) ||
     !safeKey(e?.actionId) ||
     !e ||
-    !["plain_text_input", "static_select", "datepicker", "number_input", "timepicker"].includes(e.type)
-  )
+    !["plain_text_input", "static_select", "datepicker", "number_input", "timepicker"].includes(
+      e.type,
+    )
+  ) {
     return;
+  }
   return { key: block.blockId, name: e.actionId, element: e };
 }
+
 export function AppForm(p: { w: Workspace; view: Form }) {
-  const { w, view } = p,
-    apps = w.apps;
+  const { w, view } = p;
+  const apps = w.apps;
   const values = signal<State>({});
   const initial: State = {};
   for (const block of view.blocks) {
     const item = input(block);
-    if (!item) continue;
+    if (!item) {
+      continue;
+    }
     const { key, name, element } = item;
     initial[key] = {
       ...initial[key],
@@ -241,13 +290,23 @@ export function AppForm(p: { w: Workspace; view: Form }) {
   values.set(initial);
   const valid = () =>
     view.blocks.every((b) => {
-      if (b.type !== "input") return true;
+      if (b.type !== "input") {
+        return true;
+      }
       const field = input(b);
-      if (!field) return false;
+      if (!field) {
+        return false;
+      }
       const value = values()[field.key]?.[field.name] ?? "";
-      if (!value.trim()) return !!b.optional;
-      if (field.element.type === "static_select")
-        return Array.isArray(field.element.options) && field.element.options.some((o) => o?.value === value);
+      if (!value.trim()) {
+        return !!b.optional;
+      }
+      if (field.element.type === "static_select") {
+        return (
+          Array.isArray(field.element.options) &&
+          field.element.options.some((o) => o?.value === value)
+        );
+      }
       return true;
     });
   function close() {
@@ -266,11 +325,15 @@ export function AppForm(p: { w: Workspace; view: Form }) {
       style={modal()}
       backdropStyle={backdrop}
       onOpenChange={({ open }) => {
-        if (!open) close();
+        if (!open) {
+          close();
+        }
       }}
     >
       <Scroll contentStyle={{ gap: 10 }}>
-        <Text style={{ ...body(), fontWeight: 600, fontSize: 17 }}>{plain(view.title) || view.appId}</Text>
+        <Text style={{ ...body(), fontWeight: 600, fontSize: 17 }}>
+          {plain(view.title) || view.appId}
+        </Text>
         <Text style={note()}>{view.appId + " · " + w.room()?.name}</Text>
         <Each of={view.blocks}>
           {(b) => {
@@ -318,7 +381,9 @@ export function AppForm(p: { w: Workspace; view: Form }) {
                           <Each
                             of={
                               Array.isArray(f().element.options)
-                                ? f().element.options!.filter((o) => typeof o?.value === "string")
+                                ? f().element.options!.filter(
+                                    (o) => typeof o?.value === "string",
+                                  )
                                 : []
                             }
                           >
@@ -344,7 +409,9 @@ export function AppForm(p: { w: Workspace; view: Form }) {
                         label={plain(button().text)}
                         action={() => {
                           const source = apps.surface()?.source;
-                          if (source) void apps.block(source, b(), button(), view.id);
+                          if (source) {
+                            void apps.block(source, b(), button(), view.id);
+                          }
                         }}
                       />
                     )}
@@ -356,11 +423,17 @@ export function AppForm(p: { w: Workspace; view: Form }) {
         </Each>
         <If when={!valid() || apps.error()}>
           <Text style={{ ...body(), color: c().accent }}>
-            {apps.error() && apps.error() !== "invalid" ? apps.error() : t("integrated.invalid")}
+            {apps.error() && apps.error() !== "invalid"
+              ? apps.error()
+              : t("integrated.invalid")}
           </Text>
         </If>
         <View style={row}>
-          <Action id="app-close" label={plain(view.close?.text) || t("message.cancel")} action={close} />
+          <Action
+            id="app-close"
+            label={plain(view.close?.text) || t("message.cancel")}
+            action={close}
+          />
           <If when={view.submit}>
             <Action
               id="app-submit"
@@ -375,6 +448,7 @@ export function AppForm(p: { w: Workspace; view: Form }) {
     </Dialog>
   );
 }
+
 export function MessageBlocks(p: { w: Workspace; message: Message }) {
   return (
     <Each of={p.message.blocks ?? []}>
@@ -395,7 +469,12 @@ export function MessageBlocks(p: { w: Workspace; message: Message }) {
                       disabled={p.w.apps.busy() || !p.w.canPost()}
                       action={() =>
                         void p.w.apps.block(
-                          { appId: app()!, rid: p.message.rid, mid: p.message.id, tmid: p.message.tmid },
+                          {
+                            appId: app()!,
+                            rid: p.message.rid,
+                            mid: p.message.id,
+                            tmid: p.message.tmid,
+                          },
                           block(),
                           button(),
                         )

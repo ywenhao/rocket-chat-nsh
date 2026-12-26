@@ -21,14 +21,22 @@ function keyFor(workspaceKey: string): string {
 export async function loadQueuedMessages(workspaceKey: string): Promise<QueuedMessage[]> {
   try {
     const raw = await readAccountData(keyFor(workspaceKey));
-    if (!raw) return [];
+    if (!raw) {
+      return [];
+    }
     const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
     const out: QueuedMessage[] = [];
     for (const item of parsed) {
-      if (!item || typeof item !== "object") continue;
+      if (!item || typeof item !== "object") {
+        continue;
+      }
       const q = item as Record<string, unknown>;
-      if (typeof q.id !== "string" || typeof q.rid !== "string" || typeof q.text !== "string") continue;
+      if (typeof q.id !== "string" || typeof q.rid !== "string" || typeof q.text !== "string") {
+        continue;
+      }
       out.push({
         id: q.id,
         rid: q.rid,

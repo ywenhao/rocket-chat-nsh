@@ -9,9 +9,9 @@ import type { Workspace } from "./workspace";
 type Grant = Awaited<ReturnType<Client["checkAuthorization"]>>;
 
 export function AuthorizationPanel(p: { w: Workspace; login: () => void }) {
-  const task = useTask(),
-    link = signal(""),
-    grant = signal<Grant | null>(null);
+  const task = useTask();
+  const link = signal("");
+  const grant = signal<Grant | null>(null);
   const outcome = signal<"declined" | "sent" | null>(null);
   let expires: number | undefined;
   cleanup(() => clearTimeout(expires));
@@ -22,8 +22,11 @@ export function AuthorizationPanel(p: { w: Workspace; login: () => void }) {
     grant.set(null);
     outcome.set(null);
   }
+
   function review() {
-    if (task.busy() || !link().trim()) return;
+    if (task.busy() || !link().trim()) {
+      return;
+    }
     const input = link();
     clear();
     void task.run(
@@ -34,22 +37,31 @@ export function AuthorizationPanel(p: { w: Workspace; login: () => void }) {
       },
     );
   }
+
   function allow() {
     const request = grant();
-    if (task.busy() || !request) return;
+    if (task.busy() || !request) {
+      return;
+    }
     clearTimeout(expires);
     grant.set(null);
     const w = p.w;
     void task.run(
       async (cancel) => {
         const callback = await w.client.authorizeApplication(request, cancel);
-        if (cancel.aborted || w !== p.w || w.status() === "expired") return false;
+        if (cancel.aborted || w !== p.w || w.status() === "expired") {
+          return false;
+        }
         const result = await openUrl(callback).catch(() => ({ opened: false }));
-        if (!result.opened) throw new RequestError(0, "error.openLink");
+        if (!result.opened) {
+          throw new RequestError(0, "error.openLink");
+        }
         return true;
       },
       (sent) => {
-        if (sent) outcome.set("sent");
+        if (sent) {
+          outcome.set("sent");
+        }
       },
     );
   }
@@ -134,7 +146,9 @@ export function AuthorizationPanel(p: { w: Workspace; login: () => void }) {
         </View>
       </If>
       <If when={outcome()}>
-        <Text style={note()}>{t(outcome() === "declined" ? "prefs.oauthDeclined" : "prefs.oauthSent")}</Text>
+        <Text style={note()}>
+          {t(outcome() === "declined" ? "prefs.oauthDeclined" : "prefs.oauthSent")}
+        </Text>
       </If>
     </View>
   );

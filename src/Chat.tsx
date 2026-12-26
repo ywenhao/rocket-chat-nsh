@@ -64,7 +64,13 @@ import {
   type RichEditorPastedFiles,
   type TextViewDocument,
 } from "nsh/base";
-import { codeLanguage, displayMessage, messageDocument, messageSource, webLink } from "./richText";
+import {
+  codeLanguage,
+  displayMessage,
+  messageDocument,
+  messageSource,
+  webLink,
+} from "./richText";
 import { activityText } from "./activity";
 import { EmojiPicker, EmojiPickerButton, emojiPopupStyle, rememberEmoji } from "./EmojiPicker";
 import { ExportPanel, panelWidth, useExportSelection } from "./ExportPanel";
@@ -73,7 +79,12 @@ import { FileAttachment, FileIcon, ImageAttachment, SealedAttachment } from "./I
 import { imageURL, maxAttachmentBytes } from "./images";
 import { MessageAuthor, MessageInline, RemovalNotice } from "./MessageInline";
 import { copyableMessageText } from "./permissions";
-import { customEmojiUrl, formatReactionTooltip, reactionList, searchPickerEmojis } from "./reactions";
+import {
+  customEmojiUrl,
+  formatReactionTooltip,
+  reactionList,
+  searchPickerEmojis,
+} from "./reactions";
 import {
   ForwardDialog,
   MembersPanel,
@@ -128,7 +139,14 @@ import {
   useMainPopup,
   type Glyph,
 } from "./ui";
-import { messageQuotes, quoteLink, reason, stripLeadingQuote, type Message, type Room } from "./protocol";
+import {
+  messageQuotes,
+  quoteLink,
+  reason,
+  stripLeadingQuote,
+  type Message,
+  type Room,
+} from "./protocol";
 import type { Workspace } from "./workspace";
 
 const mimeByExt: Record<string, string> = {
@@ -145,21 +163,34 @@ const mimeByExt: Record<string, string> = {
 function fileUriToPath(uri: string): string | null {
   try {
     const parsed = new URL(uri);
-    if (parsed.protocol !== "file:") return null;
+    if (parsed.protocol !== "file:") {
+      return null;
+    }
     let pathname = decodeURIComponent(parsed.pathname);
-    if (/^\/[A-Za-z]:\//.test(pathname)) pathname = pathname.slice(1);
+    if (/^\/[A-Za-z]:\//.test(pathname)) {
+      pathname = pathname.slice(1);
+    }
     return pathname || null;
   } catch {
     return null;
   }
 }
 
-async function readLocalFileUri(uri: string, mimeHint?: string): Promise<File | "tooLarge" | null> {
+async function readLocalFileUri(
+  uri: string,
+  mimeHint?: string,
+): Promise<File | "tooLarge" | null> {
   const filePath = fileUriToPath(uri);
-  if (!filePath) return null;
+  if (!filePath) {
+    return null;
+  }
   const info = await stat(filePath);
-  if (!info.isFile()) return null;
-  if (info.size > maxAttachmentBytes) return "tooLarge";
+  if (!info.isFile()) {
+    return null;
+  }
+  if (info.size > maxAttachmentBytes) {
+    return "tooLarge";
+  }
   const bytes = await readFile(filePath);
   const name = filePath.split(/[\\/]/).pop() || "attachment";
   const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
@@ -168,7 +199,9 @@ async function readLocalFileUri(uri: string, mimeHint?: string): Promise<File | 
 }
 
 function timeLabel(ts: number) {
-  if (!ts) return "";
+  if (!ts) {
+    return "";
+  }
   const now = new Date();
   const date = new Date(ts);
   const prefix = now.toDateString() === date.toDateString() ? "" : formatLocalDate(date) + " ";
@@ -251,68 +284,87 @@ function Composer(p: {
   let lookupVersion = 0;
   let lastLookupKey = "";
   let lastOpenKey = "";
-  const openState = { mention: false, channel: false, command: false, emoji: false, canned: false };
+  const openState = {
+    mention: false,
+    channel: false,
+    command: false,
+    emoji: false,
+    canned: false,
+  };
   const seenKeys = { mention: 0, channel: 0, command: 0, emoji: 0, canned: 0 };
   const active = (type: string) => {
     revision();
     return editor.isActive(type);
   };
-  const submit = new RichEditorPlugin("chat-submit").captureKeys(["Enter", "Escape", "ArrowUp"], (key) => {
-    if (!alive || composing || editor.composing) return key === "ArrowUp" ? false : true;
-    if (key === "Enter" && !locked() && startCodeFence()) return true;
-    const currentSuggestion = activeSuggestion();
-    if (key === "ArrowUp") {
-      if (
-        !editor.isEmpty ||
-        currentSuggestion ||
-        w.editing() ||
-        w.sending() ||
-        w.file() ||
-        w.extraFiles().length
-      ) {
+  const submit = new RichEditorPlugin("chat-submit").captureKeys(
+    ["Enter", "Escape", "ArrowUp"],
+    (key) => {
+      if (!alive || composing || editor.composing) {
+        return key === "ArrowUp" ? false : true;
+      }
+      if (key === "Enter" && !locked() && startCodeFence()) {
+        return true;
+      }
+      const currentSuggestion = activeSuggestion();
+      if (key === "ArrowUp") {
+        if (
+          !editor.isEmpty ||
+          currentSuggestion ||
+          w.editing() ||
+          w.sending() ||
+          w.file() ||
+          w.extraFiles().length
+        ) {
+          return false;
+        }
+        const list = w.items();
+        for (let i = list.length - 1; i >= 0; i--) {
+          const candidate = list[i];
+          if (candidate.uid === w.me.id && w.canEdit(candidate)) {
+            w.edit(candidate);
+            return true;
+          }
+        }
         return false;
       }
-      const list = w.items();
-      for (let i = list.length - 1; i >= 0; i--) {
-        const candidate = list[i];
-        if (candidate.uid === w.me.id && w.canEdit(candidate)) {
-          w.edit(candidate);
+      if (key === "Escape") {
+        if (currentSuggestion) {
+          editor.run(exitSuggestion(currentSuggestion.kind));
           return true;
         }
-      }
-      return false;
-    }
-    if (key === "Escape") {
-      if (currentSuggestion) {
-        editor.run(exitSuggestion(currentSuggestion.kind));
+        if (linking()) {
+          closeLink();
+          return true;
+        }
+        if (picker()) {
+          picker.set(false);
+          return true;
+        }
+        p.hide();
         return true;
       }
-      if (linking()) {
-        closeLink();
+      if (currentSuggestion && currentSuggestion.state.open && suggestions().length > 0) {
+        const list = suggestions();
+        applySuggestion(list[Math.min(suggestionIndex(), list.length - 1)]);
         return true;
       }
-      if (picker()) {
-        picker.set(false);
-        return true;
-      }
-      p.hide();
+      send();
       return true;
-    }
-    if (currentSuggestion && currentSuggestion.state.open && suggestions().length > 0) {
-      const list = suggestions();
-      applySuggestion(list[Math.min(suggestionIndex(), list.length - 1)]);
-      return true;
-    }
-    send();
-    return true;
-  });
+    },
+  );
   submit.capturing = true;
   submit.handlePaste((_slice, clipboard) => {
-    if (!alive || locked() || editor.isActive("codeBlock") || !clipboard.text.includes("```")) return false;
+    if (!alive || locked() || editor.isActive("codeBlock") || !clipboard.text.includes("```")) {
+      return false;
+    }
     const source = clipboard.text.replace(/\r\n?/g, "\n");
     const doc = messageDocument(source);
-    if (!doc.content?.some((n) => n.type === "codeBlock") || messageSource(doc) !== source.trim())
+    if (
+      !doc.content?.some((n) => n.type === "codeBlock") ||
+      messageSource(doc) !== source.trim()
+    ) {
       return false;
+    }
     return editor.insertContent(doc.content);
   });
   // Chat owns Enter, suggestions and shortcuts ahead of the native editor keymap.
@@ -320,11 +372,31 @@ function Composer(p: {
     name: "chatBindings",
     priority: 1000,
     addProseMirrorPlugins: () => [
-      suggestion({ key: "mention", char: "@", captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"] }),
-      suggestion({ key: "channel", char: "#", captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"] }),
-      suggestion({ key: "command", char: "/", captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"] }),
-      suggestion({ key: "canned", char: "!", captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"] }),
-      suggestion({ key: "emoji", char: ":", captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"] }),
+      suggestion({
+        key: "mention",
+        char: "@",
+        captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"],
+      }),
+      suggestion({
+        key: "channel",
+        char: "#",
+        captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"],
+      }),
+      suggestion({
+        key: "command",
+        char: "/",
+        captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"],
+      }),
+      suggestion({
+        key: "canned",
+        char: "!",
+        captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"],
+      }),
+      suggestion({
+        key: "emoji",
+        char: ":",
+        captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"],
+      }),
       submit,
       // Bind Mod-a and Mod-e ahead of the platform defaults so cross-platform
       // Select All and inline-code shortcuts always take precedence over host
@@ -366,12 +438,22 @@ function Composer(p: {
   const editor = createRichEditor({ doc: w.draft(), extensions: [kit, ...marks, bindings] });
   function startCodeFence() {
     const { anchor, head, type } = editor.selection;
-    if (type !== "text" || !head || anchor !== head) return false;
-    const { start, end, parent } = editor.resolve(head) as { start: number; end: number; parent: string };
-    if (parent !== "paragraph" || head !== end || end - start > 51) return false;
+    if (type !== "text" || !head || anchor !== head) {
+      return false;
+    }
+    const { start, end, parent } = editor.resolve(head) as {
+      start: number;
+      end: number;
+      parent: string;
+    };
+    if (parent !== "paragraph" || head !== end || end - start > 51) {
+      return false;
+    }
     const line = editor.textBetween(start, end);
     const fence = /^```([\w.+#-]{0,48})$/.exec(line);
-    if (!fence) return false;
+    if (!fence) {
+      return false;
+    }
     return editor.run(
       chain([
         deleteRange({ from: start, to: end }),
@@ -387,28 +469,47 @@ function Composer(p: {
   const languageItems = computed(() => {
     const value = language();
     const items = [{ value: "", title: t("format.plainText") }, ...codeLanguages];
-    if (!items.some((item) => item.value === value)) items.push({ value, title: value });
+    if (!items.some((item) => item.value === value)) {
+      items.push({ value, title: value });
+    }
     return items;
   });
   if (w.draft()) {
     const cursor = w.draftCursor(rid);
-    if (!cursor || !editor.run(setTextSelection(cursor.anchor, cursor.head))) editor.run(focus("end"));
+    if (!cursor || !editor.run(setTextSelection(cursor.anchor, cursor.head))) {
+      editor.run(focus("end"));
+    }
   }
   let alive = true;
   const refocus = () => {
-    if (alive && !locked() && !composing && !linking()) editor.focus();
+    if (alive && !locked() && !composing && !linking()) {
+      editor.focus();
+    }
   };
-  if (w.focusedComposerRoom === rid) p.focusTarget(refocus);
+  if (w.focusedComposerRoom === rid) {
+    p.focusTarget(refocus);
+  }
   const activeSuggestion = computed(() => {
     revision();
-    if (locked() || editor.isActive("codeBlock")) return null;
+    if (locked() || editor.isActive("codeBlock")) {
+      return null;
+    }
     const quick = editor.suggestion("canned");
-    if (quick?.active && p.room.livechat && w.allowed("view-canned-responses", p.room, w.isLivechatAgent()))
+    if (
+      quick?.active &&
+      p.room.livechat &&
+      w.allowed("view-canned-responses", p.room, w.isLivechatAgent())
+    ) {
       return { kind: "canned" as const, state: quick };
+    }
     const mention = editor.suggestion("mention");
-    if (mention?.active) return { kind: "mention" as const, state: mention };
+    if (mention?.active) {
+      return { kind: "mention" as const, state: mention };
+    }
     const channel = editor.suggestion("channel");
-    if (channel?.active) return { kind: "channel" as const, state: channel };
+    if (channel?.active) {
+      return { kind: "channel" as const, state: channel };
+    }
     const command = editor.suggestion("command");
     if (command?.active && messageSource(editor.doc).trimStart().startsWith("/")) {
       return { kind: "command" as const, state: command };
@@ -421,32 +522,48 @@ function Composer(p: {
   });
   const suggestions = computed<SuggestionItem[]>(() => {
     const current = activeSuggestion();
-    if (!current) return [];
+    if (!current) {
+      return [];
+    }
     const q = (current.state.query ?? "").trim().toLowerCase();
     const seen = new Set<string>();
     const list: SuggestionItem[] = [];
     const push = (item: SuggestionItem) => {
       const key = item.value.toLowerCase();
-      if (!key || seen.has(key)) return;
+      if (!key || seen.has(key)) {
+        return;
+      }
       if (
         q &&
         !key.includes(q) &&
         !item.label.toLowerCase().includes(q) &&
         !(item.detail ?? "").toLowerCase().includes(q)
-      )
+      ) {
         return;
+      }
       seen.add(key);
       list.push(item);
     };
     if (current.kind === "canned") {
-      for (const item of remoteSuggestions()) if (item.kind === "canned") push(item);
+      for (const item of remoteSuggestions()) {
+        if (item.kind === "canned") {
+          push(item);
+        }
+      }
     } else if (current.kind === "mention") {
-      if (q)
+      if (q) {
         for (const group of mentionGroups(w.groups(), w.rooms(), w.me.profile.username)) {
           // A member name alone must never select the entire group.
-          if (group.label.slice(1).toLowerCase().includes(q)) push(group);
+          if (group.label.slice(1).toLowerCase().includes(q)) {
+            push(group);
+          }
         }
-      for (const item of remoteSuggestions()) if (item.kind === "mention") push(item);
+      }
+      for (const item of remoteSuggestions()) {
+        if (item.kind === "mention") {
+          push(item);
+        }
+      }
       for (const m of w.items()) {
         if (m.username) {
           push({
@@ -502,7 +619,9 @@ function Composer(p: {
       }
     } else {
       for (const r of w.rooms()) {
-        if (r.section === "direct") continue;
+        if (r.section === "direct") {
+          continue;
+        }
         const slug = r.slug || r.name;
         push({
           kind: "channel",
@@ -512,14 +631,22 @@ function Composer(p: {
           privateRoom: r.private,
         });
       }
-      for (const item of remoteSuggestions()) if (item.kind === "channel") push(item);
+      for (const item of remoteSuggestions()) {
+        if (item.kind === "channel") {
+          push(item);
+        }
+      }
     }
     return list.slice(0, 8);
   });
   function applySuggestion(item: SuggestionItem) {
-    if (!alive || locked()) return;
+    if (!alive || locked()) {
+      return;
+    }
     if (item.kind === "canned") {
-      if (item.insert) editor.run(replaceSuggestion(item.insert, "canned"));
+      if (item.insert) {
+        editor.run(replaceSuggestion(item.insert, "canned"));
+      }
     } else if (item.kind === "emoji") {
       const insert = item.insert ?? `:${item.value}: `;
       editor.run(replaceSuggestion(insert, "emoji"));
@@ -553,14 +680,18 @@ function Composer(p: {
     }
     const q = (current.state.query ?? "").trim();
     const key = current.kind + ":" + q;
-    if (key === lastLookupKey) return;
+    if (key === lastLookupKey) {
+      return;
+    }
     lastLookupKey = key;
     suggestionIndex.set(0);
     clearTimeout(lookupTimer);
     const req = ++lookupVersion;
     const kind = current.kind;
     lookupTimer = setTimeout(() => {
-      if (!alive) return;
+      if (!alive) {
+        return;
+      }
       if (kind === "canned") {
         void w.client
           .cannedResponses(q)
@@ -570,8 +701,9 @@ function Composer(p: {
               req !== lookupVersion ||
               w.selected() !== rid ||
               activeSuggestion()?.kind !== "canned"
-            )
+            ) {
               return;
+            }
             remoteSuggestions.set(
               items
                 .filter(
@@ -590,7 +722,9 @@ function Composer(p: {
             );
           })
           .catch(() => {
-            if (alive && req === lookupVersion) remoteSuggestions.set([]);
+            if (alive && req === lookupVersion) {
+              remoteSuggestions.set([]);
+            }
           });
       } else if (kind === "mention") {
         const matches: SuggestionItem[] = [];
@@ -600,9 +734,12 @@ function Composer(p: {
             req !== lookupVersion ||
             w.selected() !== rid ||
             activeSuggestion()?.kind !== "mention"
-          )
+          ) {
             return;
-          remoteSuggestions.set([...matches].sort((a, b) => Number(!!a.team) - Number(!!b.team)));
+          }
+          remoteSuggestions.set(
+            [...matches].sort((a, b) => Number(!!a.team) - Number(!!b.team)),
+          );
         };
         void w.client
           .exportRecipients(q)
@@ -618,7 +755,7 @@ function Composer(p: {
             publish();
           })
           .catch(() => {});
-        if (!w.policy().Troubleshoot_Disable_Teams_Mention)
+        if (!w.policy().Troubleshoot_Disable_Teams_Mention) {
           void w.client
             .mentionTeams(q)
             .then((teams) => {
@@ -634,11 +771,14 @@ function Composer(p: {
               publish();
             })
             .catch(() => {});
+        }
       } else {
         void w.client
           .autocompleteRooms(q)
           .then((rooms) => {
-            if (!alive || req !== lookupVersion) return;
+            if (!alive || req !== lookupVersion) {
+              return;
+            }
             remoteSuggestions.set(
               rooms.map((r) => ({
                 kind: "channel" as const,
@@ -676,14 +816,22 @@ function Composer(p: {
     }
   });
   const unsubscribeRevision = editor.on("revision", ({ revision: next }) => {
-    if (!alive) return;
+    if (!alive) {
+      return;
+    }
     revision.set(next);
-    if (locked()) return;
+    if (locked()) {
+      return;
+    }
     const current = activeSuggestion();
-    if (!current || current.state.keyCount <= seenKeys[current.kind]) return;
+    if (!current || current.state.keyCount <= seenKeys[current.kind]) {
+      return;
+    }
     seenKeys[current.kind] = current.state.keyCount;
     const list = suggestions();
-    if (!list.length) return;
+    if (!list.length) {
+      return;
+    }
     if (current.state.lastKey === "ArrowDown") {
       suggestionIndex.set((suggestionIndex() + 1) % list.length);
     } else if (current.state.lastKey === "ArrowUp") {
@@ -701,12 +849,16 @@ function Composer(p: {
     submit.dispose();
     bindings.dispose();
     kit.dispose();
-    for (const mark of marks) mark.dispose();
+    for (const mark of marks) {
+      mark.dispose();
+    }
   });
   function sync(changed = false) {
     if (alive && w.selected() === rid && w.composerVersion() === version && !w.sending()) {
       w.draft.set(editor.isEmpty ? null : editor.doc);
-      if (changed) w.typing();
+      if (changed) {
+        w.typing();
+      }
     }
   }
   function send() {
@@ -718,10 +870,13 @@ function Composer(p: {
       editor.composing ||
       w.selected() !== rid ||
       version !== w.composerVersion()
-    )
+    ) {
       return;
+    }
     sync();
-    if (disabled()) return;
+    if (disabled()) {
+      return;
+    }
     picker.set(false);
     void w.send();
   }
@@ -746,32 +901,53 @@ function Composer(p: {
   useDismiss(() => linking(), closeLink, 10);
   function applyLink() {
     const href = webLink(address().trim());
-    if (!href || locked()) return;
+    if (!href || locked()) {
+      return;
+    }
     const selection = editor.selection;
     if (editor.isActive("link")) {
       editor.run(chain([extendMarkRange("link"), setLink({ href })]));
     } else if (selection.type === "text" && selection.anchor === selection.head) {
-      editor.insertContent({ type: "text", text: href, marks: [{ type: "link", attrs: { href } }] });
-    } else editor.run(setLink({ href }));
+      editor.insertContent({
+        type: "text",
+        text: href,
+        marks: [{ type: "link", attrs: { href } }],
+      });
+    } else {
+      editor.run(setLink({ href }));
+    }
     closeLink();
   }
   async function pick() {
-    if (!w.uploadsEnabled()) return;
+    if (!w.uploadsEnabled()) {
+      return;
+    }
     try {
       const pickedList = await Picker.pickFiles({ multiple: true, maxSize: w.uploadLimit() });
-      if (!alive || !pickedList.length || w.selected() !== rid || w.sending() || w.editing()) return;
+      if (!alive || !pickedList.length || w.selected() !== rid || w.sending() || w.editing()) {
+        return;
+      }
       let anyTooLarge = false;
       for (const picked of pickedList) {
-        if (picked.file) w.stageFile(picked.file);
-        else anyTooLarge = true;
+        if (picked.file) {
+          w.stageFile(picked.file);
+        } else {
+          anyTooLarge = true;
+        }
       }
-      if (anyTooLarge) w.error.set({ key: "error.tooLarge" });
+      if (anyTooLarge) {
+        w.error.set({ key: "error.tooLarge" });
+      }
     } catch {
-      if (alive) w.error.set({ key: "error.fileRead" });
+      if (alive) {
+        w.error.set({ key: "error.fileRead" });
+      }
     }
   }
   async function handlePasteFiles(paste: RichEditorPastedFiles) {
-    if (!alive || locked() || w.editing() || !w.uploadsEnabled() || w.selected() !== rid) return;
+    if (!alive || locked() || w.editing() || !w.uploadsEnabled() || w.selected() !== rid) {
+      return;
+    }
     if (paste.tooLarge.length > 0 && !paste.files.length && !paste.uris.length) {
       w.error.set({ key: "error.tooLarge" });
       return;
@@ -787,7 +963,9 @@ function Composer(p: {
         const type = pasted.mime || "application/octet-stream";
         w.stageFile(new File([new Uint8Array(pasted.data)], name, { type }));
       }
-      if (tooLarge) w.error.set({ key: "error.tooLarge" });
+      if (tooLarge) {
+        w.error.set({ key: "error.tooLarge" });
+      }
       return;
     }
     if (paste.uris.length) {
@@ -795,17 +973,28 @@ function Composer(p: {
       for (const uri of paste.uris) {
         try {
           const file = await readLocalFileUri(uri);
-          if (!alive || w.selected() !== rid || w.sending() || w.editing()) return;
-          if (file === "tooLarge") tooLarge = true;
-          else if (file) w.stageFile(file);
-          else readFailed = true;
+          if (!alive || w.selected() !== rid || w.sending() || w.editing()) {
+            return;
+          }
+          if (file === "tooLarge") {
+            tooLarge = true;
+          } else if (file) {
+            w.stageFile(file);
+          } else {
+            readFailed = true;
+          }
         } catch {
           readFailed = true;
         }
       }
-      if (!alive) return;
-      if (tooLarge) w.error.set({ key: "error.tooLarge" });
-      else if (readFailed) w.error.set({ key: "error.fileRead" });
+      if (!alive) {
+        return;
+      }
+      if (tooLarge) {
+        w.error.set({ key: "error.tooLarge" });
+      } else if (readFailed) {
+        w.error.set({ key: "error.fileRead" });
+      }
     }
   }
 
@@ -826,7 +1015,8 @@ function Composer(p: {
         >
           <Each of={suggestions()} key={(item) => item.kind + ":" + item.value}>
             {(item, index) => {
-              const chosen = () => index() === Math.min(suggestionIndex(), suggestions().length - 1);
+              const chosen = () =>
+                index() === Math.min(suggestionIndex(), suggestions().length - 1);
               return (
                 <View
                   role="button"
@@ -854,10 +1044,16 @@ function Composer(p: {
                       item().value !== "here"
                     }
                   >
-                    <PresenceDot status={w.peerPresenceByUsername(item().value)?.status ?? "offline"} />
+                    <PresenceDot
+                      status={w.peerPresenceByUsername(item().value)?.status ?? "offline"}
+                    />
                   </If>
                   <If when={item().kind === "channel"}>
-                    <Icon name={item().privateRoom ? "hashLock" : "hash"} size={13} color={c().muted} />
+                    <Icon
+                      name={item().privateRoom ? "hashLock" : "hash"}
+                      size={13}
+                      color={c().muted}
+                    />
                   </If>
                   <Text
                     style={{
@@ -904,14 +1100,18 @@ function Composer(p: {
                   id="draft-mine"
                   label={t("composeTools.mine")}
                   action={() => {
-                    if (!editor.composing) w.resolveDraft("room:" + rid, false);
+                    if (!editor.composing) {
+                      w.resolveDraft("room:" + rid, false);
+                    }
                   }}
                 />
                 <Action
                   id="draft-other"
                   label={t("composeTools.other")}
                   action={() => {
-                    if (!editor.composing) w.resolveDraft("room:" + rid, true);
+                    if (!editor.composing) {
+                      w.resolveDraft("room:" + rid, true);
+                    }
                   }}
                 />
               </View>
@@ -927,7 +1127,9 @@ function Composer(p: {
               alignItems: "center",
             }}
           >
-            <Text style={{ flex: 1, fontSize: 13, color: c().accent }}>{t("composer.editing")}</Text>
+            <Text style={{ flex: 1, fontSize: 13, color: c().accent }}>
+              {t("composer.editing")}
+            </Text>
             <Tool
               id="cancel-edit"
               label={t("composer.cancel")}
@@ -989,17 +1191,23 @@ function Composer(p: {
                   ...m.style,
                 }}
               >
-                <Text style={{ fontSize: 12, fontWeight: 600, color: c().accent }}>{t("queue.title")}</Text>
+                <Text style={{ fontSize: 12, fontWeight: 600, color: c().accent }}>
+                  {t("queue.title")}
+                </Text>
                 <Each of={p.w.outbox().filter((item) => item.rid === rid)} key={(q) => q.id}>
                   {(q) => (
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                      <Text style={{ flex: 1, fontSize: 12, color: c().text, numberOfLines: 1 }}>
+                      <Text
+                        style={{ flex: 1, fontSize: 12, color: c().text, numberOfLines: 1 }}
+                      >
                         {q().text}
                       </Text>
                       <Action
                         id={"queue-retry-" + q().id}
                         primary
-                        disabled={q().status === "sending" || p.w.cachedOffline() || !p.w.canPost()}
+                        disabled={
+                          q().status === "sending" || p.w.cachedOffline() || !p.w.canPost()
+                        }
                         label={t("queue.retry")}
                         action={() => void p.w.retryQueued(q())}
                       />
@@ -1022,7 +1230,14 @@ function Composer(p: {
         </If>
         <If when={p.w.uploading()?.rid === rid ? p.w.uploading() : null}>
           {(upload) => (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12 }}>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                paddingHorizontal: 12,
+              }}
+            >
               <Text style={{ flex: 1, fontSize: 12, color: c().muted, numberOfLines: 1 }}>
                 {t("composer.uploadProgress", {
                   index: upload().index,
@@ -1035,7 +1250,11 @@ function Composer(p: {
                   {upload().percent + "%"}
                 </Text>
               </If>
-              <Action id="cancel-upload" label={t("message.cancel")} action={() => p.w.cancelUpload()} />
+              <Action
+                id="cancel-upload"
+                label={t("message.cancel")}
+                action={() => p.w.cancelUpload()}
+              />
             </View>
           )}
         </If>
@@ -1071,11 +1290,15 @@ function Composer(p: {
               <Input
                 testID="attachment-caption"
                 accessibilityLabel={t(
-                  file().type.startsWith("image/") ? "composer.imageAlt" : "composer.fileCaption",
+                  file().type.startsWith("image/")
+                    ? "composer.imageAlt"
+                    : "composer.fileCaption",
                 )}
                 readonly={locked()}
                 placeholder={t(
-                  file().type.startsWith("image/") ? "composer.imageAlt" : "composer.fileCaption",
+                  file().type.startsWith("image/")
+                    ? "composer.imageAlt"
+                    : "composer.fileCaption",
                 )}
                 value={p.w.fileCaption()}
                 onChange={(e) => p.w.fileCaption.set(e.value)}
@@ -1142,10 +1365,14 @@ function Composer(p: {
               <Input
                 testID={"attachment-caption-" + item().id}
                 accessibilityLabel={t(
-                  item().file.type.startsWith("image/") ? "composer.imageAlt" : "composer.fileCaption",
+                  item().file.type.startsWith("image/")
+                    ? "composer.imageAlt"
+                    : "composer.fileCaption",
                 )}
                 placeholder={t(
-                  item().file.type.startsWith("image/") ? "composer.imageAlt" : "composer.fileCaption",
+                  item().file.type.startsWith("image/")
+                    ? "composer.imageAlt"
+                    : "composer.fileCaption",
                 )}
                 value={item().description}
                 readonly={locked()}
@@ -1189,7 +1416,9 @@ function Composer(p: {
               value={language()}
               disabled={locked()}
               onChange={({ value }) => {
-                if (!alive || locked() || !editor.isActive("codeBlock")) return;
+                if (!alive || locked() || !editor.isActive("codeBlock")) {
+                  return;
+                }
                 editor.run(updateAttributes("codeBlock", { language: value || null }));
                 sync(true);
                 editor.focus();
@@ -1236,7 +1465,7 @@ function Composer(p: {
           editor={editor}
           testID="composer"
           onContextMenu={(e) => {
-            if (!composing)
+            if (!composing) {
               void editorMenu(
                 editor,
                 () => !locked(),
@@ -1244,6 +1473,7 @@ function Composer(p: {
                 e.pagePosition,
                 !p.room.encrypted,
               ).catch(() => {});
+            }
           }}
           accessibilityLabel={t("composer.message")}
           showOnlyWhenEditable={false}
@@ -1261,8 +1491,9 @@ function Composer(p: {
               !composing &&
               w.composerVersion() === version &&
               (selection.kind === "text" || selection.kind === "all")
-            )
+            ) {
               w.rememberCursor(rid, { anchor: selection.anchor, head: selection.head });
+            }
           }}
           onBlur={() => w.activity.stopTyping()}
           onCompositionChange={(event) => {
@@ -1275,11 +1506,18 @@ function Composer(p: {
               ? t("composer.encrypted")
               : p.room.readonly
                 ? t("composer.readonly")
-                : t(p.room.section === "direct" ? "composer.direct" : "composer.room", { name: p.room.name })
+                : t(p.room.section === "direct" ? "composer.direct" : "composer.room", {
+                    name: p.room.name,
+                  })
           }
-          onContentSizeChange={({ contentSize }) => contentHeight.set(Math.ceil(contentSize.height))}
+          onContentSizeChange={({ contentSize }) =>
+            contentHeight.set(Math.ceil(contentSize.height))
+          }
           style={{
-            height: Math.min(windowSize().height < 620 ? 98 : 176, Math.max(62, contentHeight() + 16)),
+            height: Math.min(
+              windowSize().height < 620 ? 98 : 176,
+              Math.max(62, contentHeight() + 16),
+            ),
           }}
           styles={{
             root: { color: c().ink, fontSize: 15, paddingHorizontal: 12, paddingVertical: 8 },
@@ -1293,7 +1531,11 @@ function Composer(p: {
               link: linkStyle(),
             },
             nodes: {
-              codeBlock: { color: c().codeText, backgroundColor: c().code, fontFamily: "monospace" },
+              codeBlock: {
+                color: c().codeText,
+                backgroundColor: c().code,
+                fontFamily: "monospace",
+              },
               blockquote: { borderLeftWidth: 3, borderLeftColor: c().line, paddingLeft: 10 },
             },
           }}
@@ -1368,7 +1610,9 @@ function Composer(p: {
               editor.focus();
             }}
           />
-          <View style={{ backgroundColor: c().line, marginHorizontal: 6, width: 1, height: 18 }} />
+          <View
+            style={{ backgroundColor: c().line, marginHorizontal: 6, width: 1, height: 18 }}
+          />
           <Scroll
             horizontal
             scrollbar={false}
@@ -1382,7 +1626,9 @@ function Composer(p: {
                   icon={f().icon}
                   label={t(`format.${f().icon}`)}
                   active={active(f().type)}
-                  disabled={locked() || linking() || (f().type !== "codeBlock" && active("codeBlock"))}
+                  disabled={
+                    locked() || linking() || (f().type !== "codeBlock" && active("codeBlock"))
+                  }
                   action={() => {
                     editor.run(f().command);
                     editor.focus();
@@ -1399,7 +1645,12 @@ function Composer(p: {
               action={openLink}
             />
           </Scroll>
-          <AppComposer w={w} room={p.room} value={w.outgoing()} disabled={locked() || !!w.editing()} />
+          <AppComposer
+            w={w}
+            room={p.room}
+            value={w.outgoing()}
+            disabled={locked() || !!w.editing()}
+          />
           <If when={!p.room.encrypted}>
             <CaptureAction w={w} disabled={locked() || !!w.editing() || w.cachedOffline()} />
           </If>
@@ -1412,11 +1663,18 @@ function Composer(p: {
           />
           <View style={{ flex: 1 }} />
           <If
-            when={windowSize().width > 940 || (p.w.sending() && (p.w.file() || p.w.extraFiles().length > 0))}
+            when={
+              windowSize().width > 940 ||
+              (p.w.sending() && (p.w.file() || p.w.extraFiles().length > 0))
+            }
           >
             <Text style={{ fontSize: 11, color: c().muted, marginRight: 9 }}>
               {p.w.sending()
-                ? t(p.w.file() || p.w.extraFiles().length > 0 ? "composer.uploading" : "composer.sending")
+                ? t(
+                    p.w.file() || p.w.extraFiles().length > 0
+                      ? "composer.uploading"
+                      : "composer.sending",
+                  )
                 : t("composer.newline")}
             </Text>
           </If>
@@ -1450,7 +1708,9 @@ function Body(p: {
       document={document()}
       contextMenu={[{ id: "copy" }, { id: "copyLink" }, { id: "openLink" }]}
       onTaskPress={
-        p.w.canEdit(p.message) ? (e) => void p.w.toggleTask(p.message, e.index, e.checked) : undefined
+        p.w.canEdit(p.message)
+          ? (e) => void p.w.toggleTask(p.message, e.index, e.checked)
+          : undefined
       }
       links="report"
       onLinkPress={(e) => void open(e.url)}
@@ -1471,7 +1731,12 @@ function Body(p: {
           marginVertical: 3,
         },
         codeBlockCode: { color: c().codeText, fontFamily: "monospace" },
-        blockquote: { borderLeftColor: c().line, borderLeftWidth: 3, paddingLeft: 10, marginVertical: 2 },
+        blockquote: {
+          borderLeftColor: c().line,
+          borderLeftWidth: 3,
+          paddingLeft: 10,
+          marginVertical: 2,
+        },
         list: { marginVertical: 0 },
         listMarker: { color: c().muted },
       }}
@@ -1481,16 +1746,21 @@ function Body(p: {
 
 function authorLabel(message: Message, workspace: Workspace) {
   const actor = message.removedBy;
-  if (actor && actor.uid !== workspace.me.id)
+  if (actor && actor.uid !== workspace.me.id) {
     return (
-      actor.author || (actor.username && (workspace.displayNameOf(actor.username) || actor.username)) || ""
+      actor.author ||
+      (actor.username && (workspace.displayNameOf(actor.username) || actor.username)) ||
+      ""
     );
+  }
   return authorName(actor ?? message, workspace.me);
 }
 
 function messageText(message: Message) {
   const sys = formatSystemMessage(message);
-  if (sys) return sys;
+  if (sys) {
+    return sys;
+  }
   return message.placeholder ? t(message.placeholder) : message.text;
 }
 
@@ -1500,8 +1770,12 @@ function formatDateDivider(ts: number): string {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const target = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
   const diffDays = Math.round((today - target) / 86_400_000);
-  if (diffDays === 0) return t("date.today");
-  if (diffDays === 1) return t("date.yesterday");
+  if (diffDays === 0) {
+    return t("date.today");
+  }
+  if (diffDays === 1) {
+    return t("date.yesterday");
+  }
   return formatLocalDate(date, true);
 }
 
@@ -1511,7 +1785,9 @@ function splitTextLinks(text: string): { text: string; url?: string }[] {
   let last = 0;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(text)) !== null) {
-    if (match.index > last) parts.push({ text: text.slice(last, match.index) });
+    if (match.index > last) {
+      parts.push({ text: text.slice(last, match.index) });
+    }
     let raw = match[0];
     let suffix = "";
     while (raw.length > 8 && /[.,;:!?)}\]]$/.test(raw)) {
@@ -1520,10 +1796,14 @@ function splitTextLinks(text: string): { text: string; url?: string }[] {
     }
     const safe = webLink(raw);
     parts.push(safe ? { text: raw, url: safe } : { text: raw });
-    if (suffix) parts.push({ text: suffix });
+    if (suffix) {
+      parts.push({ text: suffix });
+    }
     last = match.index + match[0].length;
   }
-  if (last < text.length) parts.push({ text: text.slice(last) });
+  if (last < text.length) {
+    parts.push({ text: text.slice(last) });
+  }
   return parts.length ? parts : [{ text }];
 }
 
@@ -1538,13 +1818,17 @@ function InlineLinkText(p: {
   const size = p.fontSize ?? 13;
   async function open(url: string) {
     const res = await openWeb(url).catch(() => ({ opened: false }));
-    if (!res.opened) p.onError?.();
+    if (!res.opened) {
+      p.onError?.();
+    }
   }
   if (p.singleLine) {
     const line = computed((): TextViewDocument => {
       const text = p.text.replace(/\s+/g, " ").trim();
       const parsed = displayMessage(text);
-      if (parsed.blocks.length === 1 && parsed.blocks[0].type === "paragraph") return parsed;
+      if (parsed.blocks.length === 1 && parsed.blocks[0].type === "paragraph") {
+        return parsed;
+      }
       return {
         blocks: [
           {
@@ -1562,7 +1846,9 @@ function InlineLinkText(p: {
         document={line()}
         onLinkPress={(e) => {
           const url = webLink(e.url);
-          if (url) void open(url);
+          if (url) {
+            void open(url);
+          }
         }}
         styles={{
           root: { fontSize: size, color: p.color },
@@ -1668,7 +1954,9 @@ function Row(p: {
   const messageTime = () => (p.message.time ? formatLocalTime(p.message.time) : "");
   const images = computed(() => {
     const base = p.w.client.base;
-    return p.message.images ? p.message.images.filter((image) => imageURL(base, image.url)) : [];
+    return p.message.images
+      ? p.message.images.filter((image) => imageURL(base, image.url))
+      : [];
   });
   const files = computed(() => {
     const base = p.w.client.base;
@@ -1680,13 +1968,19 @@ function Row(p: {
   const translating = signal(false);
   const translatedText = () => {
     const tr = p.message.translations;
-    if (!tr) return "";
+    if (!tr) {
+      return "";
+    }
     const lang = p.room.autoTranslateLanguage;
-    if (lang && tr[lang]) return tr[lang];
+    if (lang && tr[lang]) {
+      return tr[lang];
+    }
     return Object.values(tr)[0] || "";
   };
   const text = () => {
-    if (showTranslated() && translatedText()) return translatedText();
+    if (showTranslated() && translatedText()) {
+      return translatedText();
+    }
     return messageText(p.message);
   };
   const displayText = () => (quotes().length ? stripLeadingQuote(text()) : text());
@@ -1738,14 +2032,21 @@ function Row(p: {
       fn();
     };
     const communication: MessageMenuEntry[] = [];
-    if (!mine() && p.message.username && p.room.section !== "direct" && !p.message.placeholder) {
+    if (
+      !mine() &&
+      p.message.username &&
+      p.room.section !== "direct" &&
+      !p.message.placeholder
+    ) {
       communication.push({
         id: "reply-dm",
         label: t("message.replyDm"),
         icon: "replyDm",
         action: closeAnd(() => {
           void p.w.replyInDirect(p.message).catch((e: unknown) => {
-            if (alive) p.w.error.set(reason(e));
+            if (alive) {
+              p.w.error.set(reason(e));
+            }
           });
         }),
       });
@@ -1880,7 +2181,9 @@ function Row(p: {
       });
     }
 
-    return [communication, interaction, duplication, management].filter((group) => group.length > 0);
+    return [communication, interaction, duplication, management].filter(
+      (group) => group.length > 0,
+    );
   });
   let timeout: number | undefined;
   let alive = true;
@@ -1889,7 +2192,9 @@ function Row(p: {
     clearTimeout(timeout);
   });
   async function toggleTranslate() {
-    if (translating()) return;
+    if (translating()) {
+      return;
+    }
     if (showTranslated()) {
       showTranslated.set(false);
       return;
@@ -1902,27 +2207,44 @@ function Row(p: {
     translating.set(true);
     try {
       const updated = await p.w.translateMessage(p.message, p.room.autoTranslateLanguage);
-      if (alive && p.message.id === id && updated?.translations && Object.keys(updated.translations).length) {
+      if (
+        alive &&
+        p.message.id === id &&
+        updated?.translations &&
+        Object.keys(updated.translations).length
+      ) {
         showTranslated.set(true);
       }
     } catch (e) {
-      if (alive) p.w.error.set(reason(e));
+      if (alive) {
+        p.w.error.set(reason(e));
+      }
     } finally {
-      if (alive && p.message.id === id) translating.set(false);
+      if (alive && p.message.id === id) {
+        translating.set(false);
+      }
     }
   }
   async function copy(value: string) {
-    if (!value) return;
-    const id = p.message.id;
-    if ((await Clipboard.writeText(value)) === "failed") {
-      if (alive) p.w.error.set({ key: "error.copyFailed" });
+    if (!value) {
       return;
     }
-    if (!alive || p.message.id !== id) return;
+    const id = p.message.id;
+    if ((await Clipboard.writeText(value)) === "failed") {
+      if (alive) {
+        p.w.error.set({ key: "error.copyFailed" });
+      }
+      return;
+    }
+    if (!alive || p.message.id !== id) {
+      return;
+    }
     copied.set(true);
     clearTimeout(timeout);
     timeout = setTimeout(() => {
-      if (alive && p.message.id === id) copied.set(false);
+      if (alive && p.message.id === id) {
+        copied.set(false);
+      }
     }, 1000);
   }
   return (
@@ -1949,7 +2271,9 @@ function Row(p: {
               backgroundColor: c().panel,
             }}
           >
-            <Text style={{ fontSize: 11, fontWeight: 600, color: c().muted }}>{p.dateLabel}</Text>
+            <Text style={{ fontSize: 11, fontWeight: 600, color: c().muted }}>
+              {p.dateLabel}
+            </Text>
           </View>
           <View style={{ flex: 1, height: 1, backgroundColor: c().border }} />
         </View>
@@ -1966,7 +2290,9 @@ function Row(p: {
           }}
         >
           <View style={{ flex: 1, height: 1, backgroundColor: c().accent }} />
-          <Text style={{ fontSize: 11, fontWeight: 600, color: c().accent }}>{t("room.unreadDivider")}</Text>
+          <Text style={{ fontSize: 11, fontWeight: 600, color: c().accent }}>
+            {t("room.unreadDivider")}
+          </Text>
           <View style={{ flex: 1, height: 1, backgroundColor: c().accent }} />
         </View>
       </If>
@@ -2013,7 +2339,9 @@ function Row(p: {
             hover.set(false);
           }}
           onContextMenu={() => {
-            if (p.selecting || !menuSections().length) return;
+            if (p.selecting || !menuSections().length) {
+              return;
+            }
             hover.set(true);
             reacting.set(false);
             moreOpen.set(true);
@@ -2056,11 +2384,15 @@ function Row(p: {
               name={author()}
               size={37}
               square
-              src={p.message.uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(p.message.username)}
+              src={
+                p.message.uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(p.message.username)
+              }
             />
           </View>
           <View style={{ flex: 1, gap: 3, minWidth: 0 }} selectable>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}
+            >
               <MessageAuthor
                 id={p.message.id}
                 name={author()}
@@ -2136,19 +2468,39 @@ function Row(p: {
                     void p.w.client
                       .getMessage(id)
                       .then(async (fetched) => {
-                        if (!alive || p.w.selected() !== rid || !fetched || fetched.rid !== rid) return;
+                        if (
+                          !alive ||
+                          p.w.selected() !== rid ||
+                          !fetched ||
+                          fetched.rid !== rid
+                        ) {
+                          return;
+                        }
                         let root = fetched;
                         if (p.room.encrypted && fetched.encryptedRaw) {
-                          const plain = await p.w.e2e.openMessage(rid, fetched.encryptedRaw, p.w.client.base);
-                          if (!alive || p.w.selected() !== rid) return;
+                          const plain = await p.w.e2e.openMessage(
+                            rid,
+                            fetched.encryptedRaw,
+                            p.w.client.base,
+                          );
+                          if (!alive || p.w.selected() !== rid) {
+                            return;
+                          }
                           if (plain && (plain.text || plain.sealed)) {
-                            root = { ...fetched, ...plain, placeholder: undefined, decrypted: true };
+                            root = {
+                              ...fetched,
+                              ...plain,
+                              placeholder: undefined,
+                              decrypted: true,
+                            };
                           }
                         }
                         p.openThread(root);
                       })
                       .catch((e: unknown) => {
-                        if (alive) p.w.error.set(reason(e));
+                        if (alive) {
+                          p.w.error.set(reason(e));
+                        }
                       });
                   }}
                   style={{
@@ -2187,11 +2539,15 @@ function Row(p: {
                   <If when={q().author || q().ts}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                       <If when={q().author}>
-                        <Text style={{ fontSize: 12, fontWeight: 600, color: c().ink }}>{q().author}</Text>
+                        <Text style={{ fontSize: 12, fontWeight: 600, color: c().ink }}>
+                          {q().author}
+                        </Text>
                       </If>
                       <If when={q().ts}>
                         {(ts) => (
-                          <Text style={{ fontSize: 11, color: c().muted }}>{formatLocalTime(ts())}</Text>
+                          <Text style={{ fontSize: 11, color: c().muted }}>
+                            {formatLocalTime(ts())}
+                          </Text>
                         )}
                       </If>
                     </View>
@@ -2234,7 +2590,14 @@ function Row(p: {
                 >
                   <Icon name="discussion" size={16} color={c().accent} />
                   <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                    <Text style={{ fontSize: 12, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 600,
+                        color: c().ink,
+                        numberOfLines: 1,
+                      }}
+                    >
                       {t("discussions.messagesCount", { count: p.message.dcount ?? 0 })}
                     </Text>
                   </View>
@@ -2255,7 +2618,9 @@ function Row(p: {
             <Each of={files()} key={(file) => file.url}>
               {(file) => <FileAttachment w={p.w} file={file()} />}
             </Each>
-            <If when={p.message.attachment !== undefined && !images().length && !files().length}>
+            <If
+              when={p.message.attachment !== undefined && !images().length && !files().length}
+            >
               <View style={{ flexDirection: "row", gap: 5, alignItems: "center" }}>
                 <Icon name="clip" size={15} color={c().muted} />
                 <Text style={{ color: c().muted, fontSize: 13, numberOfLines: 1 }}>
@@ -2281,7 +2646,9 @@ function Row(p: {
                     }}
                   >
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                      <Text style={{ fontSize: 11, color: c().muted, flex: 1, numberOfLines: 1 }}>
+                      <Text
+                        style={{ fontSize: 11, color: c().muted, flex: 1, numberOfLines: 1 }}
+                      >
                         {preview().host}
                       </Text>
                       <View
@@ -2321,7 +2688,10 @@ function Row(p: {
                 );
               }}
             </Each>
-            <Each of={p.message.richAttachments ?? []} key={(_, i) => p.message.id + "-rich-" + i}>
+            <Each
+              of={p.message.richAttachments ?? []}
+              key={(_, i) => p.message.id + "-rich-" + i}
+            >
               {(att) => (
                 <View
                   testID={"rich-attachment-" + p.message.id}
@@ -2345,7 +2715,9 @@ function Row(p: {
                     <View
                       role={att().titleLink ? "link" : undefined}
                       onPress={
-                        att().titleLink ? () => void openWeb(att().titleLink!).catch(() => {}) : undefined
+                        att().titleLink
+                          ? () => void openWeb(att().titleLink!).catch(() => {})
+                          : undefined
                       }
                       style={{ cursor: att().titleLink ? "pointer" : "default" }}
                     >
@@ -2367,15 +2739,21 @@ function Row(p: {
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                       <Each of={att().actions ?? []} key={(_, i) => p.message.id + "-act-" + i}>
                         {(action, index) => {
-                          const busy = signal(false),
-                            confirm = signal(false);
+                          const busy = signal(false);
+                          const confirm = signal(false);
                           let requestId = "";
                           async function run() {
-                            if (busy()) return;
+                            if (busy()) {
+                              return;
+                            }
                             const item = action();
                             if (item.kind === "link") {
-                              const result = await openWeb(item.url).catch(() => ({ opened: false }));
-                              if (alive && !result.opened) p.w.error.set({ key: "error.openLink" });
+                              const result = await openWeb(item.url).catch(() => ({
+                                opened: false,
+                              }));
+                              if (alive && !result.opened) {
+                                p.w.error.set({ key: "error.openLink" });
+                              }
                               return;
                             }
                             if (item.kind === "send" && !confirm()) {
@@ -2385,7 +2763,9 @@ function Row(p: {
                             busy.set(true);
                             requestId ||= crypto.randomUUID().replace(/-/g, "").slice(0, 17);
                             const ok = await p.w.runCard(p.message, item, requestId);
-                            if (!alive) return;
+                            if (!alive) {
+                              return;
+                            }
                             if (ok) {
                               requestId = "";
                               confirm.set(false);
@@ -2399,7 +2779,9 @@ function Row(p: {
                           return (
                             <View style={{ gap: 4 }}>
                               <If when={preview()}>
-                                <Text style={{ color: c().text, fontSize: 13 }}>{preview()}</Text>
+                                <Text style={{ color: c().text, fontSize: 13 }}>
+                                  {preview()}
+                                </Text>
                               </If>
                               <Action
                                 id={"card-action-" + p.message.id + "-" + index()}
@@ -2425,14 +2807,20 @@ function Row(p: {
                     </View>
                   </If>
                   <If when={att().fields?.length}>
-                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 2 }}>
+                    <View
+                      style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 2 }}
+                    >
                       <Each of={att().fields ?? []} key={(_, fi) => String(fi)}>
                         {(field) => (
-                          <View style={{ minWidth: field().short ? 140 : 280, flexGrow: 1, gap: 1 }}>
+                          <View
+                            style={{ minWidth: field().short ? 140 : 280, flexGrow: 1, gap: 1 }}
+                          >
                             <Text style={{ fontSize: 11, fontWeight: 700, color: c().ink }}>
                               {field().title}
                             </Text>
-                            <Text style={{ fontSize: 12, color: c().muted }}>{field().value}</Text>
+                            <Text style={{ fontSize: 12, color: c().muted }}>
+                              {field().value}
+                            </Text>
                           </View>
                         )}
                       </Each>
@@ -2458,15 +2846,21 @@ function Row(p: {
                         ? customEmojiUrl(p.w.client.base, r().emoji, p.w.customEmojis())
                         : undefined;
                     const tipText = () =>
-                      formatReactionTooltip(r(), p.w.me.profile.username, (u) => p.w.displayNameOf(u), {
-                        you: (emoji) => t("message.reactionYou", { emoji }),
-                        youAndUsers: (users, emoji) => t("message.reactionYouAndUsers", { users, emoji }),
-                        users: (users, emoji) => t("message.reactionUsers", { users, emoji }),
-                        youAndMore: (users, count, emoji) =>
-                          t("message.reactionYouAndMore", { users, count, emoji }),
-                        usersAndMore: (users, count, emoji) =>
-                          t("message.reactionUsersAndMore", { users, count, emoji }),
-                      });
+                      formatReactionTooltip(
+                        r(),
+                        p.w.me.profile.username,
+                        (u) => p.w.displayNameOf(u),
+                        {
+                          you: (emoji) => t("message.reactionYou", { emoji }),
+                          youAndUsers: (users, emoji) =>
+                            t("message.reactionYouAndUsers", { users, emoji }),
+                          users: (users, emoji) => t("message.reactionUsers", { users, emoji }),
+                          youAndMore: (users, count, emoji) =>
+                            t("message.reactionYouAndMore", { users, count, emoji }),
+                          usersAndMore: (users, count, emoji) =>
+                            t("message.reactionUsersAndMore", { users, count, emoji }),
+                        },
+                      );
                     return (
                       <View
                         role="button"
@@ -2501,7 +2895,12 @@ function Row(p: {
                         <If
                           when={customUrl()}
                           else={
-                            <Text style={{ fontSize: r().glyph === r().emoji ? 12 : 14, color: c().ink }}>
+                            <Text
+                              style={{
+                                fontSize: r().glyph === r().emoji ? 12 : 14,
+                                color: c().ink,
+                              }}
+                            >
                               {r().glyph}
                             </Text>
                           }
@@ -2601,7 +3000,9 @@ function Row(p: {
                 <View
                   role="button"
                   testID={"thread-follow-pill-" + p.message.id}
-                  tooltip={<Tip text={following() ? t("message.unfollow") : t("message.follow")} />}
+                  tooltip={
+                    <Tip text={following() ? t("message.unfollow") : t("message.follow")} />
+                  }
                   onPress={() => void p.w.toggleFollowThread(p.message)}
                   style={{
                     width: 24,
@@ -2629,7 +3030,14 @@ function Row(p: {
               accessibilityState={{ checked: p.selected }}
               accessibilityLabel={t("export.select", { author: author() })}
               onPress={p.toggle}
-              style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, cursor: "pointer" }}
+              style={{
+                position: "absolute",
+                top: 0,
+                right: 0,
+                bottom: 0,
+                left: 0,
+                cursor: "pointer",
+              }}
             />
           </If>
           <If when={!p.selecting && copied() && !hover() && !moreOpen() && !reacting()}>
@@ -2696,7 +3104,9 @@ function Row(p: {
                         open={reacting()}
                         onOpenChange={({ open }) => {
                           reacting.set(open);
-                          if (open) moreOpen.set(false);
+                          if (open) {
+                            moreOpen.set(false);
+                          }
                         }}
                         placement="bottom"
                         align="end"
@@ -2751,7 +3161,14 @@ function Row(p: {
                         }}
                       />
                     </If>
-                    <If when={!p.room.encrypted && !p.message.placeholder && !p.message.tmid && !isSystem()}>
+                    <If
+                      when={
+                        !p.room.encrypted &&
+                        !p.message.placeholder &&
+                        !p.message.tmid &&
+                        !isSystem()
+                      }
+                    >
                       <Tool
                         id="reply-thread"
                         label={t("thread.reply")}
@@ -2778,7 +3195,9 @@ function Row(p: {
                         open={moreOpen()}
                         onOpenChange={({ open }) => {
                           moreOpen.set(open);
-                          if (open) reacting.set(false);
+                          if (open) {
+                            reacting.set(false);
+                          }
                         }}
                         placement="bottom"
                         align="end"
@@ -2805,17 +3224,28 @@ function Row(p: {
                             hoverStyle={{ backgroundColor: c().hover }}
                             activeStyle={{ opacity: 0.78, scale: 0.94 }}
                           >
-                            <Icon name="moreVertical" fill color={moreOpen() ? c().accent : c().text} />
+                            <Icon
+                              name="moreVertical"
+                              fill
+                              color={moreOpen() ? c().accent : c().text}
+                            />
                           </View>
                         }
                       >
-                        <View testID="message-more-menu" style={{ minWidth: 184, paddingVertical: 2 }}>
+                        <View
+                          testID="message-more-menu"
+                          style={{ minWidth: 184, paddingVertical: 2 }}
+                        >
                           <Each of={menuSections()}>
                             {(section, sIdx) => (
                               <View>
                                 <If when={sIdx() > 0}>
                                   <View
-                                    style={{ height: 1, backgroundColor: c().border, marginVertical: 4 }}
+                                    style={{
+                                      height: 1,
+                                      backgroundColor: c().border,
+                                      marginVertical: 4,
+                                    }}
                                   />
                                 </If>
                                 <Each of={section()} key={(item) => item.id}>
@@ -2841,7 +3271,10 @@ function Row(p: {
                                         name={item().icon}
                                         size={16}
                                         fill={item().filled}
-                                        color={item().color ?? (item().danger ? c().accent : c().text)}
+                                        color={
+                                          item().color ??
+                                          (item().danger ? c().accent : c().text)
+                                        }
                                       />
                                       <Text
                                         style={{
@@ -2904,14 +3337,21 @@ export function Chat(p: {
   let previouslyBlocked = false;
   function refocusChat() {
     queueMicrotask(() => {
-      if (!alive || p.blocked || p.tool() === "search") return;
-      if (search()) findInput?.focus();
-      else restoreFocus?.();
+      if (!alive || p.blocked || p.tool() === "search") {
+        return;
+      }
+      if (search()) {
+        findInput?.focus();
+      } else {
+        restoreFocus?.();
+      }
     });
   }
   effect(() => {
     const blocked = p.blocked;
-    if (previouslyBlocked && !blocked) refocusChat();
+    if (previouslyBlocked && !blocked) {
+      refocusChat();
+    }
     previouslyBlocked = blocked;
   });
   const query = signal("");
@@ -2932,7 +3372,9 @@ export function Chat(p: {
   const jumpDateText = signal("");
   let timeline: ListRef | undefined;
   const savedPosition = p.w.readingPosition(p.room.id);
-  const restoreStage = signal<"waiting" | "positioning" | "done">(savedPosition ? "waiting" : "done");
+  const restoreStage = signal<"waiting" | "positioning" | "done">(
+    savedPosition ? "waiting" : "done",
+  );
   let restoreTarget: { id: string; offset: number } | undefined;
   let fetchingAnchor = false;
   let scrollDistance: number | undefined;
@@ -2985,17 +3427,24 @@ export function Chat(p: {
   };
   const closeThreads = () => {
     p.w.closeThread();
-    if (p.tool() === "threads") p.tool.set(null);
+    if (p.tool() === "threads") {
+      p.tool.set(null);
+    }
   };
   const openPanel = (next: RoomTool) => {
     deletion.set(null);
     info.set(false);
-    if (next !== "threads") p.w.closeThread();
+    if (next !== "threads") {
+      p.w.closeThread();
+    }
     p.tool.set(p.tool() === next ? null : next);
   };
   const toggleInfo = () => {
-    if (isTeam()) openPanel("teamInfo");
-    else info.update((open) => !open);
+    if (isTeam()) {
+      openPanel("teamInfo");
+    } else {
+      info.update((open) => !open);
+    }
   };
   const openThreadsList = () => {
     deletion.set(null);
@@ -3013,10 +3462,14 @@ export function Chat(p: {
     return p.w.openThread(message, replyId);
   };
   effect(() => {
-    if (p.tool() === "export" && !p.w.exportAccess().allowed) closeExport();
+    if (p.tool() === "export" && !p.w.exportAccess().allowed) {
+      closeExport();
+    }
   });
   effect(() => {
-    if (p.current() === owner && p.tool() !== "threads" && owner.activeThread()) owner.closeThread();
+    if (p.current() === owner && p.tool() !== "threads" && owner.activeThread()) {
+      owner.closeThread();
+    }
   });
   cleanup(() => {
     alive = false;
@@ -3034,7 +3487,9 @@ export function Chat(p: {
       ? p.w
           .items()
           .filter(
-            (m) => messageText(m).toLowerCase().includes(q) || authorLabel(m, p.w).toLowerCase().includes(q),
+            (m) =>
+              messageText(m).toLowerCase().includes(q) ||
+              authorLabel(m, p.w).toLowerCase().includes(q),
           )
       : p.w.items();
   });
@@ -3044,37 +3499,55 @@ export function Chat(p: {
     !p.w.error() &&
     (!p.room.encrypted || p.w.roomKeyReady());
   function preparePosition(id: string | undefined) {
-    if (!alive || restoreStage() !== "waiting" || !savedPosition) return;
+    if (!alive || restoreStage() !== "waiting" || !savedPosition) {
+      return;
+    }
     if (id) {
       const currentList = preparingPosition() ? undefined : timeline;
       restoreTarget = { id, offset: id === savedPosition.messageId ? savedPosition.offset : 0 };
       restoreStage.set("positioning");
-      if (currentList) restorePosition(currentList);
+      if (currentList) {
+        restorePosition(currentList);
+      }
     } else {
       restoreStage.set("done");
     }
   }
   function restorePosition(ref: ListRef) {
-    if (!restoreTarget) return;
+    if (!restoreTarget) {
+      return;
+    }
     const { id, offset } = restoreTarget;
     restoreTarget = undefined;
     const index = filtered().findIndex((m) => m.id === id);
-    if (index >= 0) ref.scrollToIndex({ index, viewOffset: -offset, animated: false });
+    if (index >= 0) {
+      ref.scrollToIndex({ index, viewOffset: -offset, animated: false });
+    }
     void ref
       .measureScrollPosition()
       .catch(() => null)
       .then(() => {
-        if (alive && restoreStage() === "positioning") restoreStage.set("done");
+        if (alive && restoreStage() === "positioning") {
+          restoreStage.set("done");
+        }
       });
   }
   effect(() => {
-    if (!savedPosition || restoreStage() !== "waiting" || p.searchHit?.rid === p.room.id) return;
-    if (p.room.encrypted && !p.w.roomKeyReady()) return;
-    if (p.w.cachedOffline()) {
-      if (p.w.items().some((m) => m.id === savedPosition.messageId)) preparePosition(savedPosition.messageId);
+    if (!savedPosition || restoreStage() !== "waiting" || p.searchHit?.rid === p.room.id) {
       return;
     }
-    if (!p.w.historyReady() || p.w.loading() || fetchingAnchor) return;
+    if (p.room.encrypted && !p.w.roomKeyReady()) {
+      return;
+    }
+    if (p.w.cachedOffline()) {
+      if (p.w.items().some((m) => m.id === savedPosition.messageId)) {
+        preparePosition(savedPosition.messageId);
+      }
+      return;
+    }
+    if (!p.w.historyReady() || p.w.loading() || fetchingAnchor) {
+      return;
+    }
     if (p.w.items().some((m) => m.id === savedPosition.messageId)) {
       preparePosition(savedPosition.messageId);
     } else {
@@ -3083,7 +3556,14 @@ export function Chat(p: {
     }
   });
   function captureReadingPosition() {
-    if (!timeline || restoreStage() !== "done" || query().trim() || scrollDistance === undefined) return;
+    if (
+      !timeline ||
+      restoreStage() !== "done" ||
+      query().trim() ||
+      scrollDistance === undefined
+    ) {
+      return;
+    }
     const request = ++readingRequest;
     if (scrollDistance <= 2) {
       p.w.rememberReadingPosition(p.room.id, null);
@@ -3094,8 +3574,15 @@ export function Chat(p: {
     void ref
       .measureScrollPosition()
       .then((position) => {
-        if (!alive || request !== readingRequest || timeline !== ref || messages !== filtered() || !position)
+        if (
+          !alive ||
+          request !== readingRequest ||
+          timeline !== ref ||
+          messages !== filtered() ||
+          !position
+        ) {
           return;
+        }
         const anchor = messages[position.index];
         if (anchor && Number.isFinite(position.offset)) {
           p.w.rememberReadingPosition(p.room.id, {
@@ -3115,34 +3602,51 @@ export function Chat(p: {
       restoreStage() !== "done" ||
       p.w.historicalJump() ||
       query().trim()
-    )
+    ) {
       return;
+    }
     const first = firstUnreadId() ?? p.w.items().at(-1)?.id;
-    if (!first || !visibleMessages().has(first)) return;
+    if (!first || !visibleMessages().has(first)) {
+      return;
+    }
     const read = p.w.markRead();
-    if (!read) return;
+    if (!read) {
+      return;
+    }
     // Re-evaluate the current viewport if more unread messages arrived during this request.
     autoReadPending.set(true);
     void read.finally(() => {
-      if (alive) autoReadPending.set(false);
+      if (alive) {
+        autoReadPending.set(false);
+      }
     });
   });
   effect(() => {
     const messages = p.w.items();
     const previous = lastMessageId;
     lastMessageId = messages.at(-1)?.id ?? "";
-    if (!awayFromBottom() || !previous || previous === lastMessageId || query().trim()) return;
+    if (!awayFromBottom() || !previous || previous === lastMessageId || query().trim()) {
+      return;
+    }
     const index = messages.findIndex((m) => m.id === previous);
-    if (index >= 0) newBelowCount.update((n) => n + messages.length - index - 1);
+    if (index >= 0) {
+      newBelowCount.update((n) => n + messages.length - index - 1);
+    }
   });
   function jumpTo(id: string) {
     const request = ++jumpRequest;
     const scrollAndHighlight = () => {
-      if (query().trim() && !filtered().some((m) => m.id === id)) query.set("");
+      if (query().trim() && !filtered().some((m) => m.id === id)) {
+        query.set("");
+      }
       queueMicrotask(() => {
-        if (!alive || request !== jumpRequest) return;
+        if (!alive || request !== jumpRequest) {
+          return;
+        }
         const index = filtered().findIndex((m) => m.id === id);
-        if (index >= 0) timeline?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+        if (index >= 0) {
+          timeline?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+        }
       });
       quoteMissing.set(false);
       highlighted.set(id);
@@ -3156,7 +3660,9 @@ export function Chat(p: {
       return;
     }
     void context.then((found) => {
-      if (!alive || request !== jumpRequest) return;
+      if (!alive || request !== jumpRequest) {
+        return;
+      }
       if (found) {
         scrollAndHighlight();
       } else {
@@ -3176,22 +3682,39 @@ export function Chat(p: {
     }
     const request = ++jumpRequest;
     const found = await p.w.loadMessageContext(hit.tmid);
-    if (!alive || request !== jumpRequest) return;
+    if (!alive || request !== jumpRequest) {
+      return;
+    }
     const root = found ? p.w.items().find((m) => m.id === hit.tmid) : undefined;
     if (!root) {
       showMissingMessage();
       return;
     }
     await openMessageThread(root, hit.id);
-    if (!alive || request !== jumpRequest || p.w.activeThread()?.id !== root.id || focusedReply() !== hit.id)
+    if (
+      !alive ||
+      request !== jumpRequest ||
+      p.w.activeThread()?.id !== root.id ||
+      focusedReply() !== hit.id
+    ) {
       return;
-    if (!p.w.threadItems().some((m) => m.id === hit.id)) showMissingMessage();
+    }
+    if (!p.w.threadItems().some((m) => m.id === hit.id)) {
+      showMissingMessage();
+    }
     clearTimeout(replyTimer);
     replyTimer = setTimeout(() => focusedReply.set(null), 2500);
   }
   effect(() => {
     const hit = p.searchHit;
-    if (!hit || hit.rid !== p.room.id || p.w.loading() || (!p.w.historyReady() && !p.w.error())) return;
+    if (
+      !hit ||
+      hit.rid !== p.room.id ||
+      p.w.loading() ||
+      (!p.w.historyReady() && !p.w.error())
+    ) {
+      return;
+    }
     untracked(() => {
       restoreTarget = undefined;
       restoreStage.set("done");
@@ -3211,30 +3734,41 @@ export function Chat(p: {
     query.set("");
     search.set(false);
     queueMicrotask(() => {
-      if (alive && !search() && timeline && restoreTarget) restorePosition(timeline);
+      if (alive && !search() && timeline && restoreTarget) {
+        restorePosition(timeline);
+      }
     });
     refocusChat();
   }
   function toggleSearch() {
     const win = focusedWindow();
-    if (p.blocked || (win && !win.main)) return;
-    if (p.tool() === "search") p.tool.set(null);
+    if (p.blocked || (win && !win.main)) {
+      return;
+    }
+    if (p.tool() === "search") {
+      p.tool.set(null);
+    }
     if (search()) {
       closeSearch();
       return;
     }
-    const list = timeline,
-      items = p.w.items(),
-      request = ++findSequence;
-    if (list && restoreStage() === "done")
+    const list = timeline;
+    const items = p.w.items();
+    const request = ++findSequence;
+    if (list && restoreStage() === "done") {
       void list
         .measureScrollPosition()
         .then((pos) => {
-          if (!pos || !alive || request !== findSequence || !search()) return;
+          if (!pos || !alive || request !== findSequence || !search()) {
+            return;
+          }
           const first = items[pos.index];
-          if (first) findAnchor = { id: first.id, offset: pos.offset };
+          if (first) {
+            findAnchor = { id: first.id, offset: pos.offset };
+          }
         })
         .catch(() => {});
+    }
     query.set("");
     search.set(true);
   }
@@ -3244,42 +3778,70 @@ export function Chat(p: {
       return;
     }
     searchSeed = query().trim();
-    if (search()) closeSearch();
+    if (search()) {
+      closeSearch();
+    }
     openPanel("search");
   }
   async function handleFileDrop(e: {
     uris: string[];
     mimeTypes: string[];
-    files: { file: File | null; name: string; type: string; size: number; status: "read" | "tooLarge" }[];
+    files: {
+      file: File | null;
+      name: string;
+      type: string;
+      size: number;
+      status: "read" | "tooLarge";
+    }[];
   }) {
     dragging.set(false);
-    if (!alive || !p.w.canPost() || p.w.sending() || p.w.editing() || !p.w.uploadsEnabled()) return;
+    if (!alive || !p.w.canPost() || p.w.sending() || p.w.editing() || !p.w.uploadsEnabled()) {
+      return;
+    }
     if (e.files.length) {
       let tooLarge = false;
       for (const dropped of e.files) {
-        if (dropped.status === "tooLarge" || dropped.size > maxAttachmentBytes) tooLarge = true;
-        else if (dropped.file) p.w.stageFile(dropped.file);
+        if (dropped.status === "tooLarge" || dropped.size > maxAttachmentBytes) {
+          tooLarge = true;
+        } else if (dropped.file) {
+          p.w.stageFile(dropped.file);
+        }
       }
-      if (tooLarge) p.w.error.set({ key: "error.tooLarge" });
+      if (tooLarge) {
+        p.w.error.set({ key: "error.tooLarge" });
+      }
       return;
     }
-    if (!e.uris.length) return;
+    if (!e.uris.length) {
+      return;
+    }
     let tooLarge = false;
     let readFailed = false;
     for (let i = 0; i < e.uris.length; i++) {
       try {
         const file = await readLocalFileUri(e.uris[i], e.mimeTypes[i]);
-        if (!alive || p.w.selected() !== p.room.id || p.w.sending() || p.w.editing()) return;
-        if (file === "tooLarge") tooLarge = true;
-        else if (file) p.w.stageFile(file);
-        else readFailed = true;
+        if (!alive || p.w.selected() !== p.room.id || p.w.sending() || p.w.editing()) {
+          return;
+        }
+        if (file === "tooLarge") {
+          tooLarge = true;
+        } else if (file) {
+          p.w.stageFile(file);
+        } else {
+          readFailed = true;
+        }
       } catch {
         readFailed = true;
       }
     }
-    if (!alive) return;
-    if (tooLarge) p.w.error.set({ key: "error.tooLarge" });
-    else if (readFailed) p.w.error.set({ key: "error.fileRead" });
+    if (!alive) {
+      return;
+    }
+    if (tooLarge) {
+      p.w.error.set({ key: "error.tooLarge" });
+    } else if (readFailed) {
+      p.w.error.set({ key: "error.fileRead" });
+    }
   }
   interface HeaderToolboxItem {
     id: string;
@@ -3432,7 +3994,7 @@ export function Chat(p: {
       });
     }
     if (!p.room.encrypted && !p.w.cachedOffline()) {
-      if (p.w.apps.links().length)
+      if (p.w.apps.links().length) {
         list.push({
           id: "workspace-tools",
           label: t("integrated.component"),
@@ -3441,7 +4003,8 @@ export function Chat(p: {
           active: false,
           action: () => external.set("apps"),
         });
-      if (p.room.livechat && p.w.isLivechatAgent() && p.w.apps.support())
+      }
+      if (p.room.livechat && p.w.isLivechatAgent() && p.w.apps.support()) {
         list.push({
           id: "customer-tool",
           label: t("integrated.support"),
@@ -3450,6 +4013,7 @@ export function Chat(p: {
           active: false,
           action: () => external.set("support"),
         });
+      }
       for (const a of p.w.apps.available("roomAction", p.room)) {
         list.push({
           id: "room-app-" + a.appId + "/" + a.actionId,
@@ -3473,19 +4037,25 @@ export function Chat(p: {
     const visible = actions.slice(0, headerVisibleCount());
     const find = actions.find((item) => item.id === "find");
     // Keep search reachable while a drawer takes up part of a narrow chat.
-    if (visible.length >= 2 && find && !visible.includes(find)) visible[visible.length - 1] = find;
+    if (visible.length >= 2 && find && !visible.includes(find)) {
+      visible[visible.length - 1] = find;
+    }
     return visible;
   });
   useMainPopup(
     () => p.tool() === "more",
     () => {
-      if (p.tool() === "more") p.tool.set(null);
+      if (p.tool() === "more") {
+        p.tool.set(null);
+      }
     },
   );
   useDismiss(
     () => p.tool() === "more",
     () => {
-      if (p.tool() === "more") p.tool.set(null);
+      if (p.tool() === "more") {
+        p.tool.set(null);
+      }
     },
     18,
   );
@@ -3510,7 +4080,9 @@ export function Chat(p: {
     <View
       testID="chat-drop-zone"
       onFileDragEnter={() => {
-        if (p.w.canPost() && !p.w.editing() && p.w.uploadsEnabled()) dragging.set(true);
+        if (p.w.canPost() && !p.w.editing() && p.w.uploadsEnabled()) {
+          dragging.set(true);
+        }
       }}
       onFileDragLeave={() => dragging.set(false)}
       onFileDrop={(e) => void handleFileDrop(e)}
@@ -3555,7 +4127,9 @@ export function Chat(p: {
               filled={p.room.favorite}
               color={p.room.favorite ? "#e2951a" : c().text}
               action={() => {
-                if (!p.room.favorite) playPop(favMotion);
+                if (!p.room.favorite) {
+                  playPop(favMotion);
+                }
                 void p.w.favorite();
               }}
             />
@@ -3571,7 +4145,11 @@ export function Chat(p: {
                   accessibilityLabel={p.room.name}
                   tooltip={<Tip text={p.room.name} placement="bottom" maxWidth={420} />}
                   onPress={
-                    isSingleDm ? () => selectedUser.set(p.room.username!) : isTeam() ? toggleInfo : undefined
+                    isSingleDm
+                      ? () => selectedUser.set(p.room.username!)
+                      : isTeam()
+                        ? toggleInfo
+                        : undefined
                   }
                   style={{
                     flexDirection: "row",
@@ -3646,7 +4224,9 @@ export function Chat(p: {
                       numberOfLines: 1,
                       textOverflow: "ellipsis",
                     }}
-                    tooltip={<Tip text={peer()?.statusText ?? ""} placement="bottom" maxWidth={360} />}
+                    tooltip={
+                      <Tip text={peer()?.statusText ?? ""} placement="bottom" maxWidth={360} />
+                    }
                   >
                     {peer()?.statusText}
                   </Text>
@@ -3679,7 +4259,9 @@ export function Chat(p: {
             tooltipPlacement="bottom"
             action={() => openPanel("videoconf")}
           />
-          <View style={{ width: 1, height: 18, backgroundColor: c().line, marginHorizontal: 3 }} />
+          <View
+            style={{ width: 1, height: 18, backgroundColor: c().line, marginHorizontal: 3 }}
+          />
           <Each of={visibleHeaderActions()} key={(item) => item.id}>
             {(item) => (
               <Tool
@@ -3696,8 +4278,11 @@ export function Chat(p: {
             <Popover
               open={p.tool() === "more"}
               onOpenChange={({ open }) => {
-                if (open) p.tool.set("more");
-                else if (p.tool() === "more") p.tool.set(null);
+                if (open) {
+                  p.tool.set("more");
+                } else if (p.tool() === "more") {
+                  p.tool.set(null);
+                }
               }}
               placement="bottom"
               align="end"
@@ -3731,7 +4316,11 @@ export function Chat(p: {
                   hoverStyle={{ backgroundColor: c().hover }}
                   activeStyle={{ opacity: 0.78, scale: 0.94 }}
                 >
-                  <Icon name="moreVertical" fill color={p.tool() === "more" ? c().accent : c().text} />
+                  <Icon
+                    name="moreVertical"
+                    fill
+                    color={p.tool() === "more" ? c().accent : c().text}
+                  />
                 </View>
               }
             >
@@ -3740,7 +4329,9 @@ export function Chat(p: {
                   {(section, sIdx) => (
                     <View>
                       <If when={sIdx() > 0}>
-                        <View style={{ height: 1, backgroundColor: c().border, marginVertical: 4 }} />
+                        <View
+                          style={{ height: 1, backgroundColor: c().border, marginVertical: 4 }}
+                        />
                       </If>
                       <Each of={section()} key={(item) => item.id}>
                         {(item) => (
@@ -3749,7 +4340,9 @@ export function Chat(p: {
                             role="button"
                             accessibilityLabel={item().label}
                             onPress={() => {
-                              if (p.tool() === "more") p.tool.set(null);
+                              if (p.tool() === "more") {
+                                p.tool.set(null);
+                              }
                               item().action();
                             }}
                             style={{
@@ -3849,7 +4442,9 @@ export function Chat(p: {
           animation="none"
           backdropStyle={dialogBackdrop()}
           onOpenChange={({ open }) => {
-            if (!open) showAnnouncement.set(false);
+            if (!open) {
+              showAnnouncement.set(false);
+            }
           }}
           style={{
             margin: "auto",
@@ -3864,11 +4459,21 @@ export function Chat(p: {
           }}
         >
           <View testID="announcement-dialog" style={{ gap: 10 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
+            >
               <Text style={{ fontSize: 16, fontWeight: 700, color: c().ink }}>
                 {t("extra.roomAnnouncement")}
               </Text>
-              <Tool label={t("message.cancel")} icon="close" action={() => showAnnouncement.set(false)} />
+              <Tool
+                label={t("message.cancel")}
+                icon="close"
+                action={() => showAnnouncement.set(false)}
+              />
             </View>
             <Scroll style={{ maxHeight: 320 }}>
               <InlineLinkText
@@ -3905,7 +4510,9 @@ export function Chat(p: {
                   </View>
                   <If when={isSingleDm}>
                     <Text style={{ fontSize: 12, color: c().muted }}>
-                      {"@" + p.room.username + (peer()?.statusText ? ` · ${peer()?.statusText}` : "")}
+                      {"@" +
+                        p.room.username +
+                        (peer()?.statusText ? ` · ${peer()?.statusText}` : "")}
                     </Text>
                   </If>
                 </View>
@@ -3921,7 +4528,9 @@ export function Chat(p: {
                 <If when={p.room.description}>
                   <Text style={{ fontSize: 13, color: c().text }}>{p.room.description}</Text>
                 </If>
-                <Text style={{ fontSize: 13, color: c().muted }}>{p.room.topic || t("room.noTopic")}</Text>
+                <Text style={{ fontSize: 13, color: c().muted }}>
+                  {p.room.topic || t("room.noTopic")}
+                </Text>
               </If>
               <Text style={{ fontSize: 12, color: c().muted }}>
                 {p.w.client.base} · {t(`status.${p.w.status()}`)}
@@ -3945,7 +4554,11 @@ export function Chat(p: {
                     action={() => openPanel("settings")}
                   />
                   <If when={!archiving()}>
-                    <Action id="room-archive" label={t("room.archive")} action={() => archiving.set(true)} />
+                    <Action
+                      id="room-archive"
+                      label={t("room.archive")}
+                      action={() => archiving.set(true)}
+                    />
                   </If>
                 </If>
                 <Action
@@ -3958,7 +4571,9 @@ export function Chat(p: {
                 />
               </View>
               <If when={archiving()}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 4 }}>
+                <View
+                  style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 4 }}
+                >
                   <Text style={{ flex: 1, fontSize: 13, color: c().text }}>
                     {t("room.confirmArchive", { name: p.room.name })}
                   </Text>
@@ -3976,11 +4591,18 @@ export function Chat(p: {
                 </View>
               </If>
               <If when={leaving()}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 4 }}>
+                <View
+                  style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 4 }}
+                >
                   <Text style={{ flex: 1, fontSize: 13, color: c().text }}>
-                    {t(p.room.section === "direct" ? "rooms.confirmCloseDm" : "rooms.confirmLeave", {
-                      name: p.room.name,
-                    })}
+                    {t(
+                      p.room.section === "direct"
+                        ? "rooms.confirmCloseDm"
+                        : "rooms.confirmLeave",
+                      {
+                        name: p.room.name,
+                      },
+                    )}
                   </Text>
                   <Action label={t("message.cancel")} action={() => leaving.set(false)} />
                   <Action
@@ -4048,7 +4670,9 @@ export function Chat(p: {
                   }}
                 />
                 <Text style={{ color: c().muted, fontSize: 13 }}>
-                  {t(filtered().length === 1 ? "room.match" : "room.matches", { count: filtered().length })}
+                  {t(filtered().length === 1 ? "room.match" : "room.matches", {
+                    count: filtered().length,
+                  })}
                 </Text>
                 <If when={query().trim() && filtered().length > 1}>
                   <Text testID="find-cursor" style={{ color: c().muted, fontSize: 12 }}>
@@ -4063,7 +4687,9 @@ export function Chat(p: {
                       const next = (findCursor() - 1 + len) % len;
                       findCursor.set(next);
                       const target = filtered()[next];
-                      if (target) jumpTo(target.id);
+                      if (target) {
+                        jumpTo(target.id);
+                      }
                     }}
                   />
                   <Tool
@@ -4075,7 +4701,9 @@ export function Chat(p: {
                       const next = (findCursor() + 1) % len;
                       findCursor.set(next);
                       const target = filtered()[next];
-                      if (target) jumpTo(target.id);
+                      if (target) {
+                        jumpTo(target.id);
+                      }
                     }}
                   />
                 </If>
@@ -4098,7 +4726,9 @@ export function Chat(p: {
                   onChange={(e) => jumpDateText.set(e.value)}
                   onSubmit={() => {
                     void p.w.jumpToDate(jumpDateText()).then((id) => {
-                      if (id && alive) jumpTo(id);
+                      if (id && alive) {
+                        jumpTo(id);
+                      }
                     });
                   }}
                   style={{
@@ -4115,7 +4745,11 @@ export function Chat(p: {
                   }}
                 />
                 <If when={!p.room.encrypted && !exporting()}>
-                  <Action id="server-search-open" label={t("room.find")} action={openMessageSearch} />
+                  <Action
+                    id="server-search-open"
+                    label={t("room.find")}
+                    action={openMessageSearch}
+                  />
                 </If>
               </View>
             </View>
@@ -4205,10 +4839,14 @@ export function Chat(p: {
             label={t("extra.jumpLatest")}
             action={() => {
               void p.w.returnToLatest().then(() => {
-                if (!alive) return;
+                if (!alive) {
+                  return;
+                }
                 p.w.rememberReadingPosition(p.room.id, null);
                 const last = filtered().length - 1;
-                if (last >= 0) timeline?.scrollToIndex({ index: last, viewPosition: 1, animated: false });
+                if (last >= 0) {
+                  timeline?.scrollToIndex({ index: last, viewPosition: 1, animated: false });
+                }
               });
             }}
           />
@@ -4235,7 +4873,9 @@ export function Chat(p: {
                 label={t(p.w.e2e.state() === "uninitialized" ? "e2e.initialize" : "e2e.unlock")}
                 action={() => {
                   void p.w.syncE2EState().then(() => {
-                    if (alive) showE2E.set(true);
+                    if (alive) {
+                      showE2E.set(true);
+                    }
                   });
                 }}
               />
@@ -4267,17 +4907,25 @@ export function Chat(p: {
               scrollDistance = dist;
               const away = dist > 220;
               awayFromBottom.set(away);
-              if (!away) newBelowCount.set(0);
+              if (!away) {
+                newBelowCount.set(0);
+              }
               captureReadingPosition();
             }}
             onScrollEnd={captureReadingPosition}
             onLoadMoreAtStart={() => {
-              if (p.w.previous() && !p.w.loading() && !query().trim()) void p.w.load(true);
+              if (p.w.previous() && !p.w.loading() && !query().trim()) {
+                void p.w.load(true);
+              }
             }}
             header={
               <If when={p.w.previous() && !p.w.loading()}>
                 <View style={{ alignItems: "center", paddingTop: 5, paddingBottom: 4 }}>
-                  <Action id="older" label={t("room.loadEarlier")} action={() => void p.w.load(true)} />
+                  <Action
+                    id="older"
+                    label={t("room.loadEarlier")}
+                    action={() => void p.w.load(true)}
+                  />
                 </View>
               </If>
             }
@@ -4285,7 +4933,9 @@ export function Chat(p: {
             {(item, index) => {
               const showDate = () => {
                 const cur = item().time;
-                if (!cur) return undefined;
+                if (!cur) {
+                  return undefined;
+                }
                 const pTime = filtered()[index() - 1]?.time;
                 if (!pTime || new Date(cur).toDateString() !== new Date(pTime).toDateString()) {
                   return formatDateDivider(cur);
@@ -4313,7 +4963,9 @@ export function Chat(p: {
                   onDiscuss={(m) => {
                     const title = (m.text || m.attachment || p.room.name).slice(0, 60);
                     void p.w.createDiscussion(p.room.id, title, m.id).catch((e: unknown) => {
-                      if (alive) p.w.error.set(reason(e));
+                      if (alive) {
+                        p.w.error.set(reason(e));
+                      }
                     });
                   }}
                 />
@@ -4329,7 +4981,9 @@ export function Chat(p: {
                 p.w.rememberReadingPosition(p.room.id, null);
                 newBelowCount.set(0);
                 const last = filtered().length - 1;
-                if (last >= 0) timeline?.scrollToIndex({ index: last, viewPosition: 1, animated: true });
+                if (last >= 0) {
+                  timeline?.scrollToIndex({ index: last, viewPosition: 1, animated: true });
+                }
               }}
               style={{
                 position: "absolute",
@@ -4351,7 +5005,11 @@ export function Chat(p: {
               hoverStyle={{ opacity: 0.92 }}
               activeStyle={{ scale: 0.96 }}
             >
-              <Icon name="arrowDown" size={14} color={newBelowCount() > 0 ? "#ffffff" : c().ink} />
+              <Icon
+                name="arrowDown"
+                size={14}
+                color={newBelowCount() > 0 ? "#ffffff" : c().ink}
+              />
               <Text
                 style={{
                   fontSize: 12,
@@ -4369,7 +5027,14 @@ export function Chat(p: {
       </If>
       <If when={deletion()}>
         {(m) => (
-          <View style={{ flexDirection: "row", paddingHorizontal: 20, alignItems: "center", gap: 8 }}>
+          <View
+            style={{
+              flexDirection: "row",
+              paddingHorizontal: 20,
+              alignItems: "center",
+              gap: 8,
+            }}
+          >
             <Text style={{ color: c().text, flex: 1, numberOfLines: 1 }}>
               {t(m().tcount ? "message.confirmThread" : "message.confirm")} {messageText(m())}
             </Text>
@@ -4386,7 +5051,13 @@ export function Chat(p: {
           </View>
         )}
       </If>
-      <View style={{ display: selecting() ? "none" : "flex", flexDirection: "column", flexShrink: 0 }}>
+      <View
+        style={{
+          display: selecting() ? "none" : "flex",
+          flexDirection: "column",
+          flexShrink: 0,
+        }}
+      >
         <Each of={[p.w.composerVersion()]} key={(version) => version}>
           {() => (
             <Composer
@@ -4490,10 +5161,20 @@ export function Chat(p: {
         />
       </If>
       <If when={p.tool() === "pinned"}>
-        <PinnedPanel w={p.w} room={p.room} close={() => p.tool.set(null)} onJump={(m) => jumpTo(m.id)} />
+        <PinnedPanel
+          w={p.w}
+          room={p.room}
+          close={() => p.tool.set(null)}
+          onJump={(m) => jumpTo(m.id)}
+        />
       </If>
       <If when={p.tool() === "starred"}>
-        <StarredPanel w={p.w} room={p.room} close={() => p.tool.set(null)} onJump={(m) => jumpTo(m.id)} />
+        <StarredPanel
+          w={p.w}
+          room={p.room}
+          close={() => p.tool.set(null)}
+          onJump={(m) => jumpTo(m.id)}
+        />
       </If>
       <If when={p.tool() === "search" && !p.room.encrypted}>
         <ServerSearchPanel
@@ -4502,8 +5183,12 @@ export function Chat(p: {
           initialQuery={searchSeed}
           close={() => p.tool.set(null)}
           onJump={(m) => {
-            if (m.rid !== p.room.id) return p.openSearchHit(m);
-            if (windowSize().width < 925) p.tool.set(null);
+            if (m.rid !== p.room.id) {
+              return p.openSearchHit(m);
+            }
+            if (windowSize().width < 925) {
+              p.tool.set(null);
+            }
             void jumpToSearchHit(m);
           }}
         />
@@ -4562,13 +5247,19 @@ export function Chat(p: {
         <E2EDialog w={p.w} close={() => showE2E.set(false)} />
       </If>
       <If when={reporting()}>
-        {(msg) => <ReportMessageDialog w={p.w} message={msg()} close={() => reporting.set(null)} />}
+        {(msg) => (
+          <ReportMessageDialog w={p.w} message={msg()} close={() => reporting.set(null)} />
+        )}
       </If>
       <If when={receiptsFor()}>
-        {(msg) => <ReadReceiptsDialog w={p.w} message={msg()} close={() => receiptsFor.set(null)} />}
+        {(msg) => (
+          <ReadReceiptsDialog w={p.w} message={msg()} close={() => receiptsFor.set(null)} />
+        )}
       </If>
       <If when={selectedUser()}>
-        {(username) => <UserCardDialog w={p.w} username={username()} close={() => selectedUser.set(null)} />}
+        {(username) => (
+          <UserCardDialog w={p.w} username={username()} close={() => selectedUser.set(null)} />
+        )}
       </If>
       <If when={forwarding()}>
         {(msg) => <ForwardDialog w={p.w} message={msg()} close={() => forwarding.set(null)} />}

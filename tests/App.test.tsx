@@ -14,7 +14,13 @@ import { parseLoginLink } from "../src/accountLinks";
 import { Workspace } from "../src/workspace";
 import { parseWorkspaceAddresses } from "../src/workspaceAddresses";
 import { shortNameTarget } from "../src/protocol";
-import { displayMessage, messageDocument, messageSource, taskUpdate, webLink } from "../src/richText";
+import {
+  displayMessage,
+  messageDocument,
+  messageSource,
+  taskUpdate,
+  webLink,
+} from "../src/richText";
 import { initialLanguage } from "../src/language";
 import {
   emailAddresses,
@@ -148,7 +154,11 @@ test("preferences share the sign-in theme without changing tray preferences or d
   await app.press("id:add");
   await preferences(app);
   await app.press("id:settings-theme-light");
-  expect(app.storage()).toMatchObject({ appearance: "light", trayMode: "number", language: "en" });
+  expect(app.storage()).toMatchObject({
+    appearance: "light",
+    trayMode: "number",
+    language: "en",
+  });
   const restarted = await desktop({ storage: app.storage(), network: routes });
   await restarted.setColorScheme("dark");
   expect(restarted.viewStyle("id:root")!.backgroundColor).toBe(light);
@@ -235,7 +245,15 @@ test("formats, edits and deletes a message only after confirmation", async () =>
         const { roomId, msgId, text } = JSON.parse(req.body!);
         return {
           body: {
-            message: { _id: msgId, rid: roomId, msg: text, ts: 500, _updatedAt: 600, editedAt: 600, u: user },
+            message: {
+              _id: msgId,
+              rid: roomId,
+              msg: text,
+              ts: 500,
+              _updatedAt: 600,
+              editedAt: 600,
+              u: user,
+            },
           },
         };
       },
@@ -264,7 +282,12 @@ test("normalizes subpaths and accepts HTTP and HTTPS workspaces while rejecting 
   expect(workspaceURL(" chat.example.org/tenant/ ")).toBe("https://chat.example.org/tenant");
   expect(workspaceURL("http://plain.example.org/")).toBe("http://plain.example.org");
   expect(workspaceURL("http://127.0.0.1:8123/")).toBe("http://127.0.0.1:8123");
-  for (const value of ["ftp://example.org", "file:///tmp", "https://user:pass@host", "https://host/?x=s"]) {
+  for (const value of [
+    "ftp://example.org",
+    "file:///tmp",
+    "https://user:pass@host",
+    "https://host/?x=s",
+  ]) {
     expect(() => workspaceURL(value)).toThrow();
   }
 });
@@ -291,20 +314,29 @@ test("keeps the newest version of a message and ignores cross-room events", () =
     ts: { $date: 500 },
     _updatedAt: { $date: 800 },
   });
-  const ack = decodeMessage({ _id: "1", rid: "A", msg: "before", ts: "1970-01-01T00:00:00.500Z" });
-  expect(mergeMessages([echo], [echo, ack, { ...ack, rid: "B", id: "2" }], "A")).toEqual([echo]);
+  const ack = decodeMessage({
+    _id: "1",
+    rid: "A",
+    msg: "before",
+    ts: "1970-01-01T00:00:00.500Z",
+  });
+  expect(mergeMessages([echo], [echo, ack, { ...ack, rid: "B", id: "2" }], "A")).toEqual([
+    echo,
+  ]);
 });
 
 const base = "https://chat.example.org/tenant/api/";
 const v1 = base + "v1/";
 const user = { _id: "me", username: "sample" };
-const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const png =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 // The network stub sends text bodies as UTF-8. This GIF survives that round trip.
 const fixtureGif = "R0lGODlhAQABAAAAACwAAAAAAQABAMKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAkQBADs=";
 const imageResponse = {
   headers: { "content-type": "image/gif" },
   body: new TextDecoder().decode(Buffer.from(fixtureGif, "base64")),
 };
+
 const imagePath = "/file-upload/thumb-id/hello%20world.gif";
 const imageAddress = "https://chat.example.org/tenant" + imagePath;
 const originalImagePath = "/file-upload/original-id/hello%20world.gif";
@@ -329,6 +361,7 @@ const photo = {
     },
   ],
 };
+
 const routes = {
   [base + "info"]: { body: { version: "9.1" } },
   ["POST " + v1 + "login"]: { body: { data: { userId: user._id, authToken: "fixture-only" } } },
@@ -365,10 +398,12 @@ test("sign-in keeps only registration and password recovery below the form and d
       "legal-terms",
       "legal-privacy",
       "legal-notice",
-    ])
+    ]) {
       expect(app.shows("id:" + id)).toBe(false);
-    for (const id of ["username", "password", "connect", "open-register", "open-forgot"])
+    }
+    for (const id of ["username", "password", "connect", "open-register", "open-forgot"]) {
       expect(app.shows("id:" + id)).toBe(true);
+    }
     expect(app.requests().some((req) => req.url.includes("/settings."))).toBe(false);
   }
 });
@@ -381,7 +416,12 @@ test("sign-in shows only the current workspace's visible providers below its add
       [v1 + "settings.oauth"]: {
         body: {
           services: [
-            { name: "nextcloud", custom: false, hideButtonOnMobile: true, buttonLabelText: "Nextcloud" },
+            {
+              name: "nextcloud",
+              custom: false,
+              hideButtonOnMobile: true,
+              buttonLabelText: "Nextcloud",
+            },
             { service: "nextcloud", buttonLabelText: "Duplicate" },
             { service: "hidden", showButton: false },
             { name: "disabled", enabled: false },
@@ -409,7 +449,9 @@ test("sign-in shows only the current workspace's visible providers below its add
   await app.submit("id:server");
   await app.waitFor("id:sso-nextcloud");
   const provider = app.layout("id:sso-nextcloud")!;
-  expect(provider.y > app.layout("id:server")!.y && provider.y < app.layout("id:username")!.y).toBe(true);
+  expect(
+    provider.y > app.layout("id:server")!.y && provider.y < app.layout("id:username")!.y,
+  ).toBe(true);
   expect(app.texts()).toContain("Nextcloud");
   expect(app.texts()).not.toContain("Duplicate");
   for (const id of [
@@ -419,10 +461,13 @@ test("sign-in shows only the current workspace's visible providers below its add
     "sso-..",
     "legal-privacy",
     "legal-notice",
-  ])
+  ]) {
     expect(app.shows("id:" + id)).toBe(false);
+  }
   await app.press("id:sso-nextcloud");
-  expect(app.openedUrls()).toEqual(["https://chat.example.org/tenant/oauth/nextcloud?loginClient=desktop"]);
+  expect(app.openedUrls()).toEqual([
+    "https://chat.example.org/tenant/oauth/nextcloud?loginClient=desktop",
+  ]);
   await app.press("id:sso-cancel");
   await app.press("id:open-register");
   await app.waitFor("id:legal-privacy");
@@ -440,7 +485,9 @@ test("sign-in shows only the current workspace's visible providers below its add
   await app.type("id:server", "plain.example.org");
   await app.submit("id:server");
   await app.wait(50);
-  expect(app.requests().some((r) => r.url === "https://plain.example.org/api/v1/settings.oauth")).toBe(true);
+  expect(
+    app.requests().some((r) => r.url === "https://plain.example.org/api/v1/settings.oauth"),
+  ).toBe(true);
   expect(app.shows("id:sso-providers")).toBe(false);
   expect(app.shows("id:open-register")).toBe(true);
   expect(app.shows("id:open-forgot")).toBe(true);
@@ -451,14 +498,22 @@ test("sign-in checks a selected workspace and retries unavailable services on co
   const app = await desktop({
     clock: {},
     storage: {
-      "workspaceAddresses:v1": JSON.stringify([{ title: "Saved", url: "https://chat.example.org/tenant" }]),
+      "workspaceAddresses:v1": JSON.stringify([
+        { title: "Saved", url: "https://chat.example.org/tenant" },
+      ]),
     },
     network: {
       ...routes,
       [v1 + "settings.oauth"]: () =>
         ++attempts === 1
           ? { status: 503, body: { success: false } }
-          : { body: { services: [{ service: "company", loginStyle: "popup", buttonLabelText: "Company" }] } },
+          : {
+              body: {
+                services: [
+                  { service: "company", loginStyle: "popup", buttonLabelText: "Company" },
+                ],
+              },
+            },
     },
   });
   await app.waitFor("id:address-select-0");
@@ -471,7 +526,9 @@ test("sign-in checks a selected workspace and retries unavailable services on co
   await app.waitFor("id:sso-company");
   expect(attempts).toBe(2);
   await app.press("id:sso-company");
-  expect(app.openedUrls()).toEqual(["https://chat.example.org/tenant/login?loginClient=desktop"]);
+  expect(app.openedUrls()).toEqual([
+    "https://chat.example.org/tenant/login?loginClient=desktop",
+  ]);
 });
 
 test("sign-in ignores late responses from a previous site and allows password login if discovery fails", async () => {
@@ -506,7 +563,9 @@ test("sign-in ignores late responses from a previous site and allows password lo
 });
 
 async function login(app: App) {
-  if (!app.shows("id:server")) await app.press("id:add");
+  if (!app.shows("id:server")) {
+    await app.press("id:add");
+  }
   await app.type("id:server", "https://chat.example.org/tenant/");
   await app.type("id:username", "sample");
   await app.type("id:password", "test-only");
@@ -527,7 +586,9 @@ test("keeps the sign-in button busy through authentication and room loading", as
   expect(button()?.busy).toBe(false);
   await login(app);
   expect(button()).toMatchObject(loading);
-  await expect(app.press("id:connect")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  await expect(app.press("id:connect")).rejects.toMatchObject({
+    code: "ERR_NSH_TEST_DISABLED",
+  });
   await app.wait(700);
   expect(app.requests().some((r) => r.url === v1 + "rooms.get")).toBe(true);
   expect(button()).toMatchObject(loading);
@@ -622,7 +683,9 @@ test("a room encrypted between sessions cannot restore plaintext drafts or pendi
         rooms: { one: messageDocument("still here"), two: messageDocument("stale draft") },
         threads: { note: { rid: "two", text: "stale reply" } },
       }),
-      ["outbox:v1:" + key]: JSON.stringify([{ id: "pending", rid: "two", text: "stale message" }]),
+      ["outbox:v1:" + key]: JSON.stringify([
+        { id: "pending", rid: "two", text: "stale message" },
+      ]),
     },
   });
   expect(app.value("id:composer")).toBe("still here");
@@ -658,7 +721,10 @@ test("keeps the draft if a server refuses a write and never automatically retrie
   const app = await desktop({
     network: {
       ...routes,
-      ["POST " + v1 + "chat.sendMessage"]: { status: 400, body: { errorType: "restricted-workspace" } },
+      ["POST " + v1 + "chat.sendMessage"]: {
+        status: 400,
+        body: { errorType: "restricted-workspace" },
+      },
     },
   });
   await login(app);
@@ -681,12 +747,17 @@ test("a room made read-only during send refreshes posting rights and keeps the d
     clock: {},
     network: {
       ...routes,
-      [v1 + "rooms.get"]: () => ({ body: { update: [{ _id: "one", name: "Lobby", t: "c", ro: locked }] } }),
+      [v1 + "rooms.get"]: () => ({
+        body: { update: [{ _id: "one", name: "Lobby", t: "c", ro: locked }] },
+      }),
       ["POST " + v1 + "chat.sendMessage"]: () => {
         locked = true;
         return {
           status: 400,
-          body: { success: false, error: "You can't send messages because the room is readonly." },
+          body: {
+            success: false,
+            error: "You can't send messages because the room is readonly.",
+          },
         };
       },
     },
@@ -710,7 +781,13 @@ test("stages an attachment only after Send and confirms it in the same room", as
       ["POST " + v1 + "rooms.media/one"]: { body: { file: { _id: "file-id" } } },
       ["POST " + v1 + "rooms.mediaConfirm/one/file-id"]: {
         body: {
-          message: { _id: "uploaded", rid: "one", ts: 800, file: { name: "note.txt" }, u: user },
+          message: {
+            _id: "uploaded",
+            rid: "one",
+            ts: 800,
+            file: { name: "note.txt" },
+            u: user,
+          },
         },
       },
     },
@@ -792,7 +869,11 @@ test("image attachments prefer the server thumbnail and keep encrypted files pri
   const small = decodeMessage({
     ...photo,
     attachments: [
-      { ...photo.attachments[0], image_dimensions: { width: 48, height: 24 }, image_preview: "not an image" },
+      {
+        ...photo.attachments[0],
+        image_dimensions: { width: 48, height: 24 },
+        image_preview: "not an image",
+      },
     ],
   }).images![0];
   expect([small.width, small.height, small.preview]).toEqual([48, 24, undefined]);
@@ -804,9 +885,12 @@ test("image attachments prefer the server thumbnail and keep encrypted files pri
 
 test("image URLs stay within the authenticated workspace file route", () => {
   const host = "https://chat.example.org/tenant";
-  for (const path of [imagePath, "/tenant" + imagePath, imageAddress])
+  for (const path of [imagePath, "/tenant" + imagePath, imageAddress]) {
     expect(imageURL(host, path)).toBe(imageAddress);
-  expect(imageURL("https://chat.example.org", imagePath)).toBe("https://chat.example.org" + imagePath);
+  }
+  expect(imageURL("https://chat.example.org", imagePath)).toBe(
+    "https://chat.example.org" + imagePath,
+  );
   for (const path of [
     "//other.example.org" + imagePath,
     "https://other.example.org/tenant" + imagePath,
@@ -818,8 +902,9 @@ test("image URLs stay within the authenticated workspace file route", () => {
     "/file-upload/id/a%2fb",
     "file:///tenant" + imagePath,
     "data:image/png;base64," + png,
-  ])
+  ]) {
     expect(imageURL(host, path)).toBe(undefined);
+  }
 });
 
 test("image loading reserves space, sends private headers and allows a manual retry", async () => {
@@ -833,7 +918,10 @@ test("image loading reserves space, sends private headers and allows a manual re
         ++attempts === 1
           ? { status: 404, delay: 1000 }
           : {
-              headers: { "content-type": "image/png", "content-length": String(maxAttachmentBytes + 1) },
+              headers: {
+                "content-type": "image/png",
+                "content-length": String(maxAttachmentBytes + 1),
+              },
               body: "reject",
               delay: 1000,
             },
@@ -873,11 +961,17 @@ test("collapsed or manual images wait for consent and stop loading on room chang
       [v1 + "settings.public?*"]: {
         delay: 250,
         body: {
-          settings: [{ _id: "Accounts_Default_User_Preferences_collapseMediaByDefault", value: true }],
+          settings: [
+            { _id: "Accounts_Default_User_Preferences_collapseMediaByDefault", value: true },
+          ],
         },
       },
       [v1 + "rooms.history?*"]: {
-        body: { messages: [{ ...photo, attachments: [{ ...photo.attachments[0], collapsed: false }] }] },
+        body: {
+          messages: [
+            { ...photo, attachments: [{ ...photo.attachments[0], collapsed: false }] },
+          ],
+        },
       },
       [imageAddress]: { headers: { "content-type": "image/png" }, open: true },
     },
@@ -918,7 +1012,9 @@ test("image header downloads the original while the thumbnail is collapsed", asy
     },
     network: {
       ...routes,
-      [v1 + "me"]: { body: { ...user, settings: { preferences: { collapseMediaByDefault: true } } } },
+      [v1 + "me"]: {
+        body: { ...user, settings: { preferences: { collapseMediaByDefault: true } } },
+      },
       [v1 + "rooms.history?*"]: { body: { messages: [photo] } },
       [imageAddress]: imageResponse,
       [originalImageAddress]: imageResponse,
@@ -990,7 +1086,11 @@ test("a picked image previews locally before upload and stays available after fa
     clock: {},
     network: {
       ...routes,
-      ["POST " + v1 + "rooms.media/one"]: { status: 403, body: { success: false }, delay: 1200 },
+      ["POST " + v1 + "rooms.media/one"]: {
+        status: 403,
+        body: { success: false },
+        delay: 1200,
+      },
     },
   });
   await login(app);
@@ -1014,7 +1114,15 @@ test("a picked image previews locally before upload and stays available after fa
 test("removal notices show the right person, compact avatar and inline timestamp in rooms and threads", async () => {
   const sender = { _id: "bob", name: "张超", username: "zhangchao" };
   const moderator = { _id: "moderator", username: "moderator" };
-  const original = { _id: "original", rid: "one", ts: 100, u: sender, msg: "Hello", tcount: 1, tlm: 600 };
+  const original = {
+    _id: "original",
+    rid: "one",
+    ts: 100,
+    u: sender,
+    msg: "Hello",
+    tcount: 1,
+    tlm: 600,
+  };
   const removed = {
     _id: "removed",
     rid: "one",
@@ -1047,7 +1155,9 @@ test("removal notices show the right person, compact avatar and inline timestamp
           ],
         },
       },
-      [v1 + "users.info?username=moderator"]: { body: { user: { ...moderator, name: "李明" } } },
+      [v1 + "users.info?username=moderator"]: {
+        body: { user: { ...moderator, name: "李明" } },
+      },
       [v1 + "chat.getThreadMessages?*"]: {
         body: { messages: [{ ...moderated, _id: "reply", tmid: original._id, ts: 600 }] },
       },
@@ -1128,7 +1238,9 @@ test("refresh applies deletions even when the history page still includes the me
   const app = await desktop({
     network: {
       ...routes,
-      [v1 + "chat.syncMessages?*"]: { body: { result: { updated: [], deleted: [{ _id: "a" }] } } },
+      [v1 + "chat.syncMessages?*"]: {
+        body: { result: { updated: [], deleted: [{ _id: "a" }] } },
+      },
     },
   });
   await login(app);
@@ -1139,7 +1251,14 @@ test("refresh applies deletions even when the history page still includes the me
 });
 
 test("reconnect drains message pages, retries a failed page, and refreshes background unread counts", async () => {
-  const original = { _id: "a", rid: "one", msg: "Old contents", ts: 100, _updatedAt: 100, u: user };
+  const original = {
+    _id: "a",
+    rid: "one",
+    msg: "Old contents",
+    ts: 100,
+    _updatedAt: 100,
+    u: user,
+  };
   const deleted = { ...original, _id: "removed-offline", msg: "Deleted while offline" };
   const latest = { ...original, _id: "latest", msg: "Latest page", ts: 600, _updatedAt: 600 };
   const syncRequests: string[] = [];
@@ -1160,15 +1279,20 @@ test("reconnect drains message pages, retries a failed page, and refreshes backg
       [v1 + "subscriptions.get"]: () => ({
         body: { update: [{ rid: "one" }, { rid: "bg", unread: reconnected ? 8 : 0 }] },
       }),
-      [v1 + "rooms.history?*"]: () => ({ body: { messages: reconnected ? [latest] : [original, deleted] } }),
+      [v1 + "rooms.history?*"]: () => ({
+        body: { messages: reconnected ? [latest] : [original, deleted] },
+      }),
       [v1 + "chat.syncMessages?*"]: (req) => {
         const params = new URL(req.url).searchParams;
         const next = params.get("next");
         const type = params.get("type");
         syncRequests.push(type ? type + ":" + next : "legacy");
-        if (!type) return { body: { result: { updated: [], deleted: [{ _id: deleted._id }] } } };
-        if (type === "DELETED")
+        if (!type) {
+          return { body: { result: { updated: [], deleted: [{ _id: deleted._id }] } } };
+        }
+        if (type === "DELETED") {
           return { body: { result: { updated: [], deleted: [], cursor: { next: "170" } } } };
+        }
         if (next === "99") {
           return {
             body: {
@@ -1188,7 +1312,13 @@ test("reconnect drains message pages, retries a failed page, and refreshes backg
           body: {
             result: {
               updated: [
-                { ...latest, _id: "missed", msg: "From an intermediate page", ts: 250, _updatedAt: 250 },
+                {
+                  ...latest,
+                  _id: "missed",
+                  msg: "From an intermediate page",
+                  ts: 250,
+                  _updatedAt: 250,
+                },
               ],
               deleted: [],
               cursor: { next: null },
@@ -1228,7 +1358,9 @@ test("verifies an ambiguous send by its original ID without posting twice", asyn
       },
       [v1 + "chat.getMessage?*"]: (req) => {
         const received = new URL(req.url).searchParams.get("msgId");
-        return { body: { message: { _id: received, rid: "one", u: user, ts: 210, msg: "ack test" } } };
+        return {
+          body: { message: { _id: received, rid: "one", u: user, ts: 210, msg: "ack test" } },
+        };
       },
     },
   });
@@ -1293,7 +1425,11 @@ test("switching accounts restores the focused conversation or thread and its sel
         return { body: { _id: uid, username: uid } };
       },
       [v1 + "rooms.history?*"]: {
-        body: { messages: [{ _id: "post", rid: "one", ts: 100, u: user, msg: "Root", tcount: 1, tlm: 105 }] },
+        body: {
+          messages: [
+            { _id: "post", rid: "one", ts: 100, u: user, msg: "Root", tcount: 1, tlm: 105 },
+          ],
+        },
       },
       [v1 + "chat.getThreadMessages?*"]: { body: { messages: [], total: 0 } },
     },
@@ -1427,7 +1563,10 @@ test("tray badges prefer counts over alerts and cap only the displayed number", 
   expect(trayFrame("number", 100)).toBe(99);
   const rooms = roomIndex([{ _id: "r", name: "Lobby", t: "c" }], [{ rid: "r", alert: true }]);
   expect(rooms[0]).toMatchObject({ unread: 0, alert: true });
-  const muted = roomIndex([{ _id: "r", t: "c" }], [{ rid: "r", alert: true, unreadAlert: "nothing" }]);
+  const muted = roomIndex(
+    [{ _id: "r", t: "c" }],
+    [{ rid: "r", alert: true, unreadAlert: "nothing" }],
+  );
   expect(muted[0]).toMatchObject({ unread: 0, alert: false });
 });
 
@@ -1448,7 +1587,9 @@ test("blink alternates the whole unbadged icon with transparency only while unre
 test("tray settings default to a dot, save immediately and keep in-app counts and drafts intact", async () => {
   const unreadRoutes = {
     ...routes,
-    [v1 + "subscriptions.get"]: { body: { update: [{ rid: "one" }, { rid: "two", unread: 6 }] } },
+    [v1 + "subscriptions.get"]: {
+      body: { update: [{ rid: "one" }, { rid: "two", unread: 6 }] },
+    },
   };
   const app = await signedIn({ width: 620, height: 475, clock: {}, network: unreadRoutes });
   await app.type("id:composer", "unsent");
@@ -1526,9 +1667,15 @@ test("uses Simplified Chinese for Chinese locales and English for every other pr
   expect(chinese.texts()).toContain("连接工作区");
   expect(chinese.texts()).toContain("登录");
   expect(chinese.storage().language).toBe(undefined);
-  const regional = await desktop({ locale: "en-US", localeSettings: { languages: ["zh-HK", "en-US"] } });
+  const regional = await desktop({
+    locale: "en-US",
+    localeSettings: { languages: ["zh-HK", "en-US"] },
+  });
   expect(regional.texts()).toContain("连接工作区");
-  const english = await desktop({ locale: "fr-FR", localeSettings: { languages: ["fr-FR", "zh-CN"] } });
+  const english = await desktop({
+    locale: "fr-FR",
+    localeSettings: { languages: ["fr-FR", "zh-CN"] },
+  });
   expect(english.texts()).toContain("Connect to a workspace");
   expect(english.texts()).toContain("Sign in");
   expect(english.storage().language).toBe(undefined);
@@ -1539,14 +1686,20 @@ test("uses Simplified Chinese for Chinese locales and English for every other pr
 test("switches language from the account menu and keeps drafts, messages and appearance", async () => {
   const langRoutes = {
     ...routes,
-    [v1 + "subscriptions.get"]: { body: { update: [{ rid: "one" }, { rid: "two", unread: 4 }] } },
+    [v1 + "subscriptions.get"]: {
+      body: { update: [{ rid: "one" }, { rid: "two", unread: 4 }] },
+    },
     ["POST " + v1 + "rooms.favorite"]: { body: { success: true } },
     ["POST " + v1 + "chat.sendMessage"]: (req: { body?: string | null }) => {
       const { message } = JSON.parse(req.body!);
       return { body: { message: { ...message, ts: 500, u: user } } };
     },
   };
-  const app = await signedIn({ locale: "en-US", storage: { appearance: "dark" }, network: langRoutes });
+  const app = await signedIn({
+    locale: "en-US",
+    storage: { appearance: "dark" },
+    network: langRoutes,
+  });
   const background = app.viewStyle("id:root")!.backgroundColor;
   await app.press("id:favorite");
   await app.type("id:composer", "Original 消息");
@@ -1566,7 +1719,11 @@ test("switches language from the account menu and keeps drafts, messages and app
   expect(app.value("id:composer")).toBe("keep this draft");
   expect(app.viewStyle("id:root")!.backgroundColor).toBe(background);
   expect(app.storage()).toMatchObject({ language: "zh-CN", appearance: "dark" });
-  const restarted = await desktop({ locale: "en-US", storage: app.storage(), network: langRoutes });
+  const restarted = await desktop({
+    locale: "en-US",
+    storage: app.storage(),
+    network: langRoutes,
+  });
   await restarted.waitFor("id:room-one");
   expect(restarted.texts()).toContain("频道");
   expect(restarted.shows("label:发送")).toBe(true);
@@ -1602,7 +1759,9 @@ test("localizes server placeholders while keeping workspace data and the active 
     network: {
       ...routes,
       [v1 + "rooms.get"]: {
-        body: { update: [{ _id: "one", t: "c", name: "设计", topic: "讨论", announcement: "欢迎" }] },
+        body: {
+          update: [{ _id: "one", t: "c", name: "设计", topic: "讨论", announcement: "欢迎" }],
+        },
       },
       [v1 + "rooms.history?*"]: {
         body: {
@@ -1727,7 +1886,9 @@ test("empty text, whitespace and empty formatting never submit or change the com
   await app.clear("id:composer");
   for (const format of ["", "bold", "quote", "codeBlock", "list"]) {
     await app.clear("id:composer");
-    if (format) await app.press("id:format-" + format);
+    if (format) {
+      await app.press("id:format-" + format);
+    }
     expect(app.enabled("id:send")).toBe(false);
     await app.keyboard.press("Enter");
     await app.type("id:composer", "  　 ");
@@ -1920,7 +2081,9 @@ test("room history renders native blocks and preserves literal content without f
     ["javascript", 'const name = "Rocket.Chat";'],
   ]) {
     const fenced = "```" + language + "\n" + code + "\n```";
-    expect(displayMessage(fenced).blocks).toEqual([{ type: "codeBlock", language, code, wrap: true }]);
+    expect(displayMessage(fenced).blocks).toEqual([
+      { type: "codeBlock", language, code, wrap: true },
+    ]);
     expect(messageSource(messageDocument(fenced))).toBe(fenced);
   }
   expect(messageSource(messageDocument("```\n  raw\n```"))).toBe("```\n  raw\n```");
@@ -1973,7 +2136,9 @@ test("formatting survives a failed send and cannot be sent twice while pending",
         const { message } = JSON.parse(request.body!);
         attempts++;
         expect(message.msg).toBe("*Try again*");
-        if (attempts === 1) return { status: 403, body: { success: false } };
+        if (attempts === 1) {
+          return { status: 403, body: { success: false } };
+        }
         return { delay: 1000, body: { message: { ...message, ts: 900, u: user } } };
       },
     },
@@ -2031,8 +2196,19 @@ test("the avatar opens a compact menu and modal without moving the conversation"
   const app = await signedIn({ width: 620, height: 475 });
   const before = app.layout("id:composer")!;
   await app.press("id:account");
-  for (const text of ["状态", "自定义状态", "在线", "离开", "忙碌", "离线", "账户", "资料", "偏好设置"])
+  for (const text of [
+    "状态",
+    "自定义状态",
+    "在线",
+    "离开",
+    "忙碌",
+    "离线",
+    "账户",
+    "资料",
+    "偏好设置",
+  ]) {
     expect(app.texts()).toContain(text);
+  }
   expect(app.texts()).not.toContain("键盘快捷键");
   expect(app.texts()).not.toContain("无障碍与外观");
   expect(app.shows("id:settings")).toBe(false);
@@ -2121,7 +2297,11 @@ test("presence changes use the active user, retain the selected status on a cust
   await app.press("id:status-online");
   await app.waitFor(badgeFor("online"));
   await app.setColorScheme("dark");
-  expect(app.layout(badgeFor("online"))).toMatchObject({ width: 10, height: 10, clipped: false });
+  expect(app.layout(badgeFor("online"))).toMatchObject({
+    width: 10,
+    height: 10,
+    clipped: false,
+  });
 });
 
 test("the server can restrict presence and account controls independently", async () => {
@@ -2213,7 +2393,9 @@ test("another device editing the same profile field requires resolving the confl
   name = "Server edit";
   await app.press("id:save-profile");
   await app.waitFor("id:profile-use-server");
-  expect(app.requests().some((request) => request.url.endsWith("updateOwnBasicInfo"))).toBe(false);
+  expect(app.requests().some((request) => request.url.endsWith("updateOwnBasicInfo"))).toBe(
+    false,
+  );
   await app.press("id:profile-use-server");
   expect(app.value("id:profile-name")).toBe("Server edit");
 });
@@ -2271,7 +2453,10 @@ test("a password challenge uses only a SHA-256 digest for the current password a
       ...routes,
       ["POST " + v1 + "users.updateOwnBasicInfo"]: () =>
         ++attempts === 1
-          ? { status: 400, body: { errorType: "totp-required", details: { method: "password" } } }
+          ? {
+              status: 400,
+              body: { errorType: "totp-required", details: { method: "password" } },
+            }
           : { body: { success: true, user } },
     },
   });
@@ -2327,10 +2512,15 @@ test("the email and TOTP challenges send scoped verification headers and allow a
         ...routes,
         ["POST " + v1 + "users.updateOwnBasicInfo"]: () => {
           count++;
-          if (count === 3) return { body: { success: true, user } };
+          if (count === 3) {
+            return { body: { success: true, user } };
+          }
           return {
             status: 400,
-            body: { errorType: count === 1 ? "totp-required" : "totp-invalid", details: { method } },
+            body: {
+              errorType: count === 1 ? "totp-required" : "totp-invalid",
+              details: { method },
+            },
           };
         },
       },
@@ -2358,7 +2548,9 @@ test("the email and TOTP challenges send scoped verification headers and allow a
     );
     expect(headers).toMatchObject({ "x-2fa-code": "654321", "x-2fa-method": method });
     expect(JSON.parse(writes[2].body!)).toEqual({ data: { email: "viewer@example.org" } });
-    expect(JSON.stringify(app.requests().filter((r) => r.method === "GET"))).not.toContain("654321");
+    expect(JSON.stringify(app.requests().filter((r) => r.method === "GET"))).not.toContain(
+      "654321",
+    );
     expect(JSON.stringify(app.storage())).not.toContain("654321");
   }
 });
@@ -2374,7 +2566,8 @@ test("avatar preview waits for confirmation, validates links and reloads images 
       "https://chat.example.org/tenant/avatar/sample?*": { status: 404, body: "" },
     },
   });
-  const avatarWrites = () => app.requests().filter((r) => r.url.endsWith("Avatar") && r.method === "POST");
+  const avatarWrites = () =>
+    app.requests().filter((r) => r.url.endsWith("Avatar") && r.method === "POST");
   await login(app);
   await app.waitFor("text:Welcome");
   await app.press("id:account");
@@ -2395,7 +2588,9 @@ test("avatar preview waits for confirmation, validates links and reloads images 
   await app.press("id:avatar-apply");
   await app.waitFor("text:" + zh.account.avatarSaved);
   expect(avatarWrites()[0].url).toBe(v1 + "users.setAvatar");
-  expect(Object.values(avatarWrites()[0].headers).some((v) => v.includes("multipart/form-data"))).toBe(true);
+  expect(
+    Object.values(avatarWrites()[0].headers).some((v) => v.includes("multipart/form-data")),
+  ).toBe(true);
   await app.press("id:avatar-url");
   await app.type("id:avatar-address", "http://example.org/avatar");
   await app.press("id:avatar-apply");
@@ -2415,11 +2610,16 @@ test("avatar preview waits for confirmation, validates links and reloads images 
   await app.waitFor("text:" + zh.account.avatarSaved);
   expect(JSON.parse(avatarWrites()[2].body!)).toEqual({ userId: "me" });
   expect(avatarWrites()[2].url).toBe(v1 + "users.resetAvatar");
-  expect(app.requests().every((r) => r.url.startsWith("https://chat.example.org/tenant/"))).toBe(true);
+  expect(
+    app.requests().every((r) => r.url.startsWith("https://chat.example.org/tenant/")),
+  ).toBe(true);
   const gets = app.requests().filter((r) => r.url.includes("/avatar/sample?"));
   expect(gets.length).toBeGreaterThan(1);
   expect(
-    gets.every((r) => !r.url.includes("fixture-only") && Object.values(r.headers).includes("fixture-only")),
+    gets.every(
+      (r) =>
+        !r.url.includes("fixture-only") && Object.values(r.headers).includes("fixture-only"),
+    ),
   ).toBe(true);
 });
 
@@ -2457,7 +2657,9 @@ test("a delayed response cannot move another account's presence or keep its pass
         logins++;
         return { body: { data: { userId: "u" + logins, authToken: "fixture" + logins } } };
       },
-      [v1 + "me"]: () => ({ body: { _id: "u" + logins, username: "user" + logins, status: "online" } }),
+      [v1 + "me"]: () => ({
+        body: { _id: "u" + logins, username: "user" + logins, status: "online" },
+      }),
       ["POST " + v1 + "users.setStatus"]: { delay: 1000, body: { success: true } },
     },
   });
@@ -2583,7 +2785,10 @@ async function openExport(app: App) {
 
 test("export visibility respects the room role and the separate PDF permission", async () => {
   const app = await desktop({
-    network: { ...exportRoutes, [v1 + "permissions.listAll"]: { body: { update: grants.slice(0, 1) } } },
+    network: {
+      ...exportRoutes,
+      [v1 + "permissions.listAll"]: { body: { update: grants.slice(0, 1) } },
+    },
   });
   await login(app);
   await app.waitFor("text:Welcome");
@@ -2685,7 +2890,10 @@ test("export stays unavailable when membership or permission is missing", async 
 });
 
 test("export scopes permissions to room roles and prevents chat data from leaking into JSON", () => {
-  const room = roomIndex([{ _id: "one", t: "d" }], [{ rid: "one", fname: "Alex", roles: ["owner"] }])[0];
+  const room = roomIndex(
+    [{ _id: "one", t: "d" }],
+    [{ rid: "one", fname: "Alex", roles: ["owner"] }],
+  )[0];
   const me: Identity = {
     id: "me",
     name: "Sample",
@@ -2700,17 +2908,34 @@ test("export scopes permissions to room roles and prevents chat data from leakin
       email: "private@example.org",
     },
   };
-  expect(exportAccess(me, room, { mail: ["owner"], pdf: ["owner"] })).toEqual({ allowed: true, pdf: false });
-  expect(exportAccess(me, room, { mail: ["owner"], pdf: ["user"] })).toEqual({ allowed: true, pdf: true });
-  expect(exportAccess(me, { ...room, encrypted: true }, { mail: ["owner"], pdf: ["user"] }).allowed).toBe(
-    false,
-  );
-  expect(exportAccess(me, { ...room, roles: [] }, { mail: ["owner"], pdf: ["user"] }).allowed).toBe(false);
+  expect(exportAccess(me, room, { mail: ["owner"], pdf: ["owner"] })).toEqual({
+    allowed: true,
+    pdf: false,
+  });
+  expect(exportAccess(me, room, { mail: ["owner"], pdf: ["user"] })).toEqual({
+    allowed: true,
+    pdf: true,
+  });
+  expect(
+    exportAccess(me, { ...room, encrypted: true }, { mail: ["owner"], pdf: ["user"] }).allowed,
+  ).toBe(false);
+  expect(
+    exportAccess(me, { ...room, roles: [] }, { mail: ["owner"], pdf: ["user"] }).allowed,
+  ).toBe(false);
   const selected = decodeMessage({
     ...photo,
-    attachments: [{ ...photo.attachments[0], title_link: "/file-upload/secret/private?authToken=private" }],
+    attachments: [
+      { ...photo.attachments[0], title_link: "/file-upload/secret/private?authToken=private" },
+    ],
   });
-  const thread = decodeMessage({ _id: "reply", rid: "one", msg: "Reply", ts: 500, tmid: "photo", u: user });
+  const thread = decodeMessage({
+    _id: "reply",
+    rid: "one",
+    msg: "Reply",
+    ts: 500,
+    tmid: "photo",
+    u: user,
+  });
   const other = decodeMessage({
     _id: "elsewhere",
     rid: "two",
@@ -2719,8 +2944,21 @@ test("export scopes permissions to room roles and prevents chat data from leakin
     tmid: "photo",
     u: user,
   });
-  const encrypted = decodeMessage({ _id: "locked", rid: "one", msg: "private", ts: 700, t: "e2e", u: user });
-  const unselected = decodeMessage({ _id: "plain", rid: "one", msg: "private", ts: 800, u: user });
+  const encrypted = decodeMessage({
+    _id: "locked",
+    rid: "one",
+    msg: "private",
+    ts: 700,
+    t: "e2e",
+    u: user,
+  });
+  const unselected = decodeMessage({
+    _id: "plain",
+    rid: "one",
+    msg: "private",
+    ts: 800,
+    u: user,
+  });
   const data = exportJSON(
     room,
     me,
@@ -2730,7 +2968,12 @@ test("export scopes permissions to room roles and prevents chat data from leakin
   );
   expect(data).not.toContain("private");
   const result = JSON.parse(data);
-  expect(result.userExport).toEqual({ id: "me", username: "sample", name: "Sample", roles: ["user"] });
+  expect(result.userExport).toEqual({
+    id: "me",
+    username: "sample",
+    name: "Sample",
+    roles: ["user"],
+  });
   expect(result.messages).toHaveLength(2);
   expect(result.messages[0]).toMatchObject({ _id: "photo", ts: new Date(400).toISOString() });
   expect(result.messages[0].attachments[0].image_url).toBe(imagePath);
@@ -2762,8 +3005,12 @@ test("export rechecks the current room membership before writing a local file", 
       "nsh/desktop": {
         "FileDialog.saveFile": ({ fileName }: SaveFileOptions) => {
           expect(fileName).toMatch(/\.json$/);
-          if (++choices === 1) return null;
-          if (revokeAtSave) membership = false;
+          if (++choices === 1) {
+            return null;
+          }
+          if (revokeAtSave) {
+            membership = false;
+          }
           return path;
         },
       },
@@ -3124,7 +3371,9 @@ test("fetches authenticated same-origin avatars for other users and direct messa
         r.url.startsWith("https://chat.example.org/tenant/avatar/") &&
         Object.values(r.headers).includes("fixture-only") &&
         Object.values(r.headers).includes("me") &&
-        Object.values(r.headers).some((v) => v.includes("rc_uid=me") && v.includes("rc_token=fixture-only")),
+        Object.values(r.headers).some(
+          (v) => v.includes("rc_uid=me") && v.includes("rc_token=fixture-only"),
+        ),
     ),
   ).toBe(true);
 });
@@ -3186,9 +3435,13 @@ test("creates direct messages and channels, joins directory channels with code r
           return { status: 400, body: { errorType: "error-you-are-last-owner" } };
         }
         const i = roomList.findIndex((r) => r._id === "pub-2");
-        if (i >= 0) roomList.splice(i, 1);
+        if (i >= 0) {
+          roomList.splice(i, 1);
+        }
         const s = subList.findIndex((r) => r.rid === "pub-2");
-        if (s >= 0) subList.splice(s, 1);
+        if (s >= 0) {
+          subList.splice(s, 1);
+        }
         return { body: { success: true } };
       },
       [v1 + "rooms.history?*"]: { body: { messages: [] } },
@@ -3275,7 +3528,13 @@ test("renders file attachments with authenticated download, oversize protection 
               rid: "one",
               ts: 200,
               u: user,
-              attachments: [{ type: "file", title: "evil.pdf", title_link: "https://evil.example/evil.pdf" }],
+              attachments: [
+                {
+                  type: "file",
+                  title: "evil.pdf",
+                  title_link: "https://evil.example/evil.pdf",
+                },
+              ],
             },
             photo,
           ],
@@ -3283,10 +3542,15 @@ test("renders file attachments with authenticated download, oversize protection 
       },
       [fileAddress]: () => {
         fileAttempts++;
-        if (fileAttempts === 1) return { status: 500, body: "boom" };
+        if (fileAttempts === 1) {
+          return { status: 500, body: "boom" };
+        }
         if (fileAttempts === 2) {
           return {
-            headers: { "content-type": "application/pdf", "content-length": String(9 * 1024 * 1024) },
+            headers: {
+              "content-type": "application/pdf",
+              "content-length": String(9 * 1024 * 1024),
+            },
             body: "too-big",
           };
         }
@@ -3440,7 +3704,16 @@ test("supports quote replies with jump highlighting and full thread conversation
       [v1 + "rooms.history?*"]: {
         body: {
           messages: [
-            { _id: "m1", rid: "one", msg: "Root message", ts: 100, u: bob, tcount: 1, tlm: 150, replies: [] },
+            {
+              _id: "m1",
+              rid: "one",
+              msg: "Root message",
+              ts: 100,
+              u: bob,
+              tcount: 1,
+              tlm: 150,
+              replies: [],
+            },
             {
               _id: "m2",
               rid: "one",
@@ -3479,16 +3752,32 @@ test("supports quote replies with jump highlighting and full thread conversation
       },
       [v1 + "chat.getThreadMessages?*"]: {
         body: {
-          messages: [{ _id: "tr1", rid: "one", tmid: "m1", msg: "First reply", ts: 150, u: bob }],
+          messages: [
+            { _id: "tr1", rid: "one", tmid: "m1", msg: "First reply", ts: 150, u: bob },
+          ],
         },
       },
       ["POST " + v1 + "chat.update"]: (req) => {
         const { msgId, text } = JSON.parse(req.body!);
-        return { body: { message: { _id: msgId, rid: "one", tmid: "m1", msg: text, ts: 600, u: user } } };
+        return {
+          body: {
+            message: { _id: msgId, rid: "one", tmid: "m1", msg: text, ts: 600, u: user },
+          },
+        };
       },
       [v1 + "chat.getThreadsList?*"]: {
         body: {
-          threads: [{ _id: "m1", rid: "one", msg: "Root message", ts: 100, u: bob, tcount: 2, tlm: 500 }],
+          threads: [
+            {
+              _id: "m1",
+              rid: "one",
+              msg: "Root message",
+              ts: 100,
+              u: bob,
+              tcount: 2,
+              tlm: 500,
+            },
+          ],
         },
       },
       ["POST " + v1 + "chat.followMessage"]: (req) => {
@@ -3520,7 +3809,9 @@ test("supports quote replies with jump highlighting and full thread conversation
   await app.type("id:composer", "Agreed!");
   await app.press("id:send");
   await app.waitUntil(() => sentPayloads.length === 1);
-  expect(sentPayloads[0].msg).toBe("[ ](https://chat.example.org/tenant/channel/Lobby?msg=m1) Agreed!");
+  expect(sentPayloads[0].msg).toBe(
+    "[ ](https://chat.example.org/tenant/channel/Lobby?msg=m1) Agreed!",
+  );
   expect(app.shows("id:quote-banner")).toBe(false);
 
   // Open thread from summary pill, send reply with tshow (auto-follows), then unfollow and re-follow
@@ -3730,11 +4021,22 @@ test("pins, stars, forwards messages, copies attachment fallback and permalink",
         return { body: { success: true } };
       },
       [v1 + "chat.getPinnedMessages?*"]: {
-        body: { messages: [{ _id: "a", rid: "one", msg: "Welcome", ts: 100, pinned: true, u: user }] },
+        body: {
+          messages: [{ _id: "a", rid: "one", msg: "Welcome", ts: 100, pinned: true, u: user }],
+        },
       },
       [v1 + "chat.getStarredMessages?*"]: {
         body: {
-          messages: [{ _id: "a", rid: "one", msg: "Welcome", ts: 100, starred: [{ _id: "u1" }], u: user }],
+          messages: [
+            {
+              _id: "a",
+              rid: "one",
+              msg: "Welcome",
+              ts: 100,
+              starred: [{ _id: "u1" }],
+              u: user,
+            },
+          ],
         },
       },
       ["POST " + v1 + "chat.sendMessage"]: (req) => {
@@ -3811,7 +4113,9 @@ test("runs server-side full-text search with pagination and opens member list an
         searchQueries.push(url.searchParams.get("searchText") ?? "");
         return {
           body: {
-            messages: [{ _id: "a", rid: "one", msg: "Welcome quarterly report", ts: 100, u: user }],
+            messages: [
+              { _id: "a", rid: "one", msg: "Welcome quarterly report", ts: 100, u: user },
+            ],
             total: 1,
           },
         };
@@ -3819,7 +4123,13 @@ test("runs server-side full-text search with pagination and opens member list an
       [v1 + "channels.members?*"]: {
         body: {
           members: [
-            { _id: "u2", username: "bob", name: "Bob Li", status: "online", statusText: "Reviewing PRs" },
+            {
+              _id: "u2",
+              username: "bob",
+              name: "Bob Li",
+              status: "online",
+              statusText: "Reviewing PRs",
+            },
           ],
           total: 1,
         },
@@ -3862,7 +4172,9 @@ test("runs server-side full-text search with pagination and opens member list an
   await app.press("id:server-search-panel-pinned");
   await app.press("id:server-search-go");
   await app.waitFor("id:search-hit-a");
-  expect(searchQueries.at(-1)).toBe('quarterly from:bob on:21/12/2026 file-title:"Plan A" is:pinned');
+  expect(searchQueries.at(-1)).toBe(
+    'quarterly from:bob on:21/12/2026 file-title:"Plan A" is:pinned',
+  );
   await app.press("id:server-search-panel-reset");
   expect(app.value("id:server-search-panel-date")).toBe("");
 
@@ -3880,7 +4192,9 @@ test("runs server-side full-text search with pagination and opens member list an
 
 const providerRoute = "POST https://ddp.invalid/rocketchatSearch.getProvider";
 const messageSearchRoute = "POST https://ddp.invalid/rocketchatSearch.search";
-async function searchDesktop(network: Exclude<OpenOptions["network"], "live" | null | undefined>) {
+async function searchDesktop(
+  network: Exclude<OpenOptions["network"], "live" | null | undefined>,
+) {
   const app = await open("./SearchApp.fixture.tsx", {
     platform: hostPlatform,
     locale: "zh-CN",
@@ -3924,7 +4238,13 @@ test("message search hides the global toggle unless the provider explicitly enab
 });
 
 test("global search follows the provider, expands the limit and jumps to a different room", async () => {
-  const target = { _id: "cross-room", rid: "other", msg: "A result in another room", ts: 2900, u: user };
+  const target = {
+    _id: "cross-room",
+    rid: "other",
+    msg: "A result in another room",
+    ts: 2900,
+    u: user,
+  };
   const first = { _id: "first", rid: "one", msg: "First match", ts: 3000, u: user };
   const calls: unknown[] = [];
   const app = await searchDesktop({
@@ -3946,7 +4266,9 @@ test("global search follows the provider, expands the limit and jumps to a diffe
         ],
       },
     },
-    [v1 + "subscriptions.get"]: { body: { update: [{ rid: "one" }, { rid: "other" }, { rid: "two" }] } },
+    [v1 + "subscriptions.get"]: {
+      body: { update: [{ rid: "one" }, { rid: "other" }, { rid: "two" }] },
+    },
     [v1 + "chat.getMessage?msgId=cross-room"]: { body: { message: target } },
     [v1 + "rooms.history?*"]: (req) => ({
       body: {
@@ -4065,13 +4387,18 @@ test("shows display names for mentions and previews the right users in chat and 
         body: {
           update: [
             { _id: "one", t: "c", name: "Lobby" },
-            ...(dmCreated ? [{ _id: "dm-bob", t: "d", name: "bob", usernames: [user.username, "bob"] }] : []),
+            ...(dmCreated
+              ? [{ _id: "dm-bob", t: "d", name: "bob", usernames: [user.username, "bob"] }]
+              : []),
           ],
         },
       }),
       [v1 + "subscriptions.get"]: () => ({
         body: {
-          update: [{ rid: "one" }, ...(dmCreated ? [{ rid: "dm-bob", name: "bob", fname: "Bob Li" }] : [])],
+          update: [
+            { rid: "one" },
+            ...(dmCreated ? [{ rid: "dm-bob", name: "bob", fname: "Bob Li" }] : []),
+          ],
         },
       }),
       [v1 + "rooms.history?*"]: (req) => ({
@@ -4098,7 +4425,15 @@ test("shows display names for mentions and previews the right users in chat and 
       [v1 + "chat.getThreadMessages?*"]: {
         body: {
           messages: [
-            { _id: "tr1", rid: "one", tmid: "m1", msg: "Thanks @bob", ts: 150, u: user, mentions: [bob] },
+            {
+              _id: "tr1",
+              rid: "one",
+              tmid: "m1",
+              msg: "Thanks @bob",
+              ts: 150,
+              u: user,
+              mentions: [bob],
+            },
           ],
         },
       },
@@ -4207,7 +4542,9 @@ test("shows every message header and preserves short upward scrolls in the timel
   }
   expect(app.texts().some((s) => /^\d{1,2}:30(?:\s+[AP]M)?$/.test(s))).toBe(true);
   await app.hover("id:message-time-wheel-38");
-  await app.waitUntil(() => app.texts().some((s) => s.includes("2024") && /:\d{2}:53\b/.test(s)));
+  await app.waitUntil(() =>
+    app.texts().some((s) => s.includes("2024") && /:\d{2}:53\b/.test(s)),
+  );
 
   await app.wheel("id:message-time-wheel-38", { y: -160 });
   await app.wait(250);
@@ -4215,7 +4552,12 @@ test("shows every message header and preserves short upward scrolls in the timel
   await app.wheel("id:message-wheel-36", { y: 240 });
   await app.wait(220);
 
-  history.push({ ...history[39], _id: "at-bottom", msg: "Arrived at the bottom", ts: started + 40_000 });
+  history.push({
+    ...history[39],
+    _id: "at-bottom",
+    msg: "Arrived at the bottom",
+    ts: started + 40_000,
+  });
   await app.press("id:refresh");
   await app.waitFor("id:message-at-bottom");
   expect(app.layout("id:message-at-bottom")?.clipped).toBe(false);
@@ -4233,7 +4575,12 @@ test("shows every message header and preserves short upward scrolls in the timel
   }
 
   const readingPosition = position();
-  history.push({ ...history[39], _id: "while-reading", msg: "Arrived while reading", ts: started + 41_000 });
+  history.push({
+    ...history[39],
+    _id: "while-reading",
+    msg: "Arrived while reading",
+    ts: started + 41_000,
+  });
   await app.press("id:refresh");
   await app.waitFor("id:message-while-reading");
   expect(Math.abs(position() - readingPosition)).toBeLessThan(1);
@@ -4254,7 +4601,8 @@ test("restart restores a historical message and the exact offset within its row"
   const app = await signedIn({ clock: {}, network });
   await app.waitFor("id:message-reading-49");
   await app.wheel("id:timeline", { y: -1133 });
-  const storedPosition = () => JSON.parse(app.storage().sessions).sessions[0].readingPositions?.one;
+  const storedPosition = () =>
+    JSON.parse(app.storage().sessions).sessions[0].readingPositions?.one;
   await app.waitUntil(() => Math.abs(storedPosition()?.offset ?? 0) > 2);
   const saved = storedPosition();
   const row = "id:message-" + saved.messageId;
@@ -4269,18 +4617,24 @@ test("restart restores a historical message and the exact offset within its row"
     network: {
       ...network,
       [v1 + "chat.getMessage?*"]: (req) => ({
-        body: { message: history.find((m) => m._id === new URL(req.url).searchParams.get("msgId")) },
+        body: {
+          message: history.find((m) => m._id === new URL(req.url).searchParams.get("msgId")),
+        },
       }),
       [v1 + "rooms.history?*"]: (req) => ({
         body: {
-          messages: new URL(req.url).searchParams.has("aroundId") ? history.slice(0, 50) : history.slice(50),
+          messages: new URL(req.url).searchParams.has("aroundId")
+            ? history.slice(0, 50)
+            : history.slice(50),
         },
       }),
     },
   });
   await restarted.waitFor(row);
   expect(Math.abs(relativePosition(restarted) - originalPosition)).toBeLessThan(2);
-  expect(restarted.requests().some((req) => req.url.includes("aroundId=" + saved.messageId))).toBe(true);
+  expect(
+    restarted.requests().some((req) => req.url.includes("aroundId=" + saved.messageId)),
+  ).toBe(true);
   expect(restarted.shows("id:jump-latest")).toBe(true);
 });
 
@@ -4323,8 +4677,12 @@ test("preserves unread messages outside the timeline viewport and clears the ban
       }),
       [v1 + "rooms.history?*"]: (req) => {
         const rid = new URL(req.url).searchParams.get("roomId");
-        if (rid === "u-room") return { body: { messages: history } };
-        return { body: { messages: [{ _id: "a", rid: "one", msg: "Welcome", ts: 100, u: other }] } };
+        if (rid === "u-room") {
+          return { body: { messages: history } };
+        }
+        return {
+          body: { messages: [{ _id: "a", rid: "one", msg: "Welcome", ts: 100, u: other }] },
+        };
       },
       [v1 + "chat.syncMessages?*"]: { body: { result: { updated: [], deleted: [] } } },
       ["POST " + v1 + "subscriptions.read"]: (req) => {
@@ -4395,7 +4753,8 @@ test("attaches images via clipboard paste and files via drag-and-drop", async ()
     "base64",
   );
   await writeFile(tmpFile, pngBytes);
-  const fileUri = hostPlatform === "windows" ? "file:///" + tmpFile.replace(/\\/g, "/") : "file://" + tmpFile;
+  const fileUri =
+    hostPlatform === "windows" ? "file:///" + tmpFile.replace(/\\/g, "/") : "file://" + tmpFile;
   try {
     const app = await desktop({
       network: {
@@ -4445,7 +4804,9 @@ test("hydrates cached messages offline on restart and clears cache on sign out",
   await app1.waitFor("text:Welcome");
   await app1.wait(450);
   const savedStorage = app1.storage();
-  const cacheKeys = Object.keys(savedStorage).filter((k) => k.startsWith("rocket-chat-nsh.cache.v1."));
+  const cacheKeys = Object.keys(savedStorage).filter((k) =>
+    k.startsWith("rocket-chat-nsh.cache.v1."),
+  );
   expect(cacheKeys.length).toBeGreaterThan(0);
 
   // Restart offline: me() fails with network error -> opens cached rooms & messages with offline banner
@@ -4525,7 +4886,10 @@ test("handles login 2FA email challenge with resend/retry and discovers workspac
   await app.type("id:password", "test-only");
   await app.press("id:connect");
   await app.waitFor("id:login-2fa-panel");
-  expect(app.accessibility("id:connect")).toMatchObject({ name: zh.login.verifyLogin, busy: false });
+  expect(app.accessibility("id:connect")).toMatchObject({
+    name: zh.login.verifyLogin,
+    busy: false,
+  });
 
   await app.press("id:resend-2fa");
   await app.waitUntil(() => resent === "sample");
@@ -4533,7 +4897,10 @@ test("handles login 2FA email challenge with resend/retry and discovers workspac
   await app.type("id:login-2fa-code", "000000");
   await app.press("id:connect");
   await app.waitFor(`text:${zh.error.verification}`);
-  expect(app.accessibility("id:connect")).toMatchObject({ name: zh.login.verifyLogin, busy: false });
+  expect(app.accessibility("id:connect")).toMatchObject({
+    name: zh.login.verifyLogin,
+    busy: false,
+  });
 
   await app.clear("id:login-2fa-code");
   await app.type("id:login-2fa-code", "654321");
@@ -4558,7 +4925,9 @@ test("persists auto-away preference, clears offline cache and enforces edit/dele
         },
       },
       [v1 + "rooms.history?*"]: {
-        body: { messages: [{ _id: "old", rid: "one", msg: "Ancient msg", ts: oldTs, u: user }] },
+        body: {
+          messages: [{ _id: "old", rid: "one", msg: "Ancient msg", ts: oldTs, u: user }],
+        },
       },
     },
   });
@@ -4582,16 +4951,28 @@ test("unlocks E2EE rooms, decrypts real rc.v2.aes-sha2 messages, encrypts sends 
   const passphrase = "amber-cedar-falcon-maple-quartz-river";
   const pair = await generateUserKeyPair();
   const publicKey = JSON.stringify(pair.publicJwk);
-  const privateKey = JSON.stringify(await encryptPrivateKeyJwk(user._id, pair.privateJwk, passphrase));
+  const privateKey = JSON.stringify(
+    await encryptPrivateKeyJwk(user._id, pair.privateJwk, passphrase),
+  );
   const roomSession = await generateRoomSessionKey();
-  const wrappedRoomKey = await wrapRoomKeyForPublicKey(publicKey, roomSession.keyId, roomSession.jwkString);
-  const cipherMsg = await encryptE2EContent(roomSession.key, roomSession.keyId, "Top secret UI message");
+  const wrappedRoomKey = await wrapRoomKeyForPublicKey(
+    publicKey,
+    roomSession.keyId,
+    roomSession.jwkString,
+  );
+  const cipherMsg = await encryptE2EContent(
+    roomSession.key,
+    roomSession.keyId,
+    "Top secret UI message",
+  );
   const sentPayloads: Record<string, unknown>[] = [];
   let receipt = "";
   const app = await desktop({
     network: {
       ...routes,
-      [v1 + "settings.public?*"]: { body: { settings: [{ _id: "E2E_Enable_Encrypt_Files", value: true }] } },
+      [v1 + "settings.public?*"]: {
+        body: { settings: [{ _id: "E2E_Enable_Encrypt_Files", value: true }] },
+      },
       ["POST " + v1 + "rooms.media/two"]: {
         body: { file: { _id: "protected", url: "/file-upload/protected/opaque" } },
       },
@@ -4632,12 +5013,22 @@ test("unlocks E2EE rooms, decrypts real rc.v2.aes-sha2 messages, encrypts sends 
           return {
             body: {
               messages: [
-                { _id: "sec1", rid: "two", t: "e2e", msg: "", content: cipherMsg, ts: 200, u: user },
+                {
+                  _id: "sec1",
+                  rid: "two",
+                  t: "e2e",
+                  msg: "",
+                  content: cipherMsg,
+                  ts: 200,
+                  u: user,
+                },
               ],
             },
           };
         }
-        return { body: { messages: [{ _id: "a", rid: "one", msg: "Welcome", ts: 100, u: user }] } };
+        return {
+          body: { messages: [{ _id: "a", rid: "one", msg: "Welcome", ts: 100, u: user }] },
+        };
       },
       [v1 + "e2e.fetchMyKeys"]: { body: { public_key: publicKey, private_key: privateKey } },
       ["POST " + v1 + "chat.sendMessage"]: (req) => {
@@ -4669,7 +5060,9 @@ test("unlocks E2EE rooms, decrypts real rc.v2.aes-sha2 messages, encrypts sends 
   expect(JSON.stringify(sentPayloads[0])).not.toContain("Encrypted reply 42");
   await app.waitFor("text:Encrypted reply 42");
 
-  app.onPick(() => [{ name: "confidential.png", type: "image/png", data: new Uint8Array(70000).fill(97) }]);
+  app.onPick(() => [
+    { name: "confidential.png", type: "image/png", data: new Uint8Array(70000).fill(97) },
+  ]);
   await app.press("id:attach");
   await app.waitFor("id:clear-attachment");
   await app.type("id:attachment-caption", "image description");
@@ -4684,7 +5077,12 @@ test("unlocks E2EE rooms, decrypts real rc.v2.aes-sha2 messages, encrypts sends 
   expect(posted.msg).toBe("");
   expect(posted.fileContent.algorithm).toBe("rc.v2.aes-sha2");
   const network = JSON.stringify(app.requests().filter((r) => r.url.includes("rooms.media")));
-  for (const text of ["confidential.png", "image description", "attachment caption", "aaaaaaaaaaaa"]) {
+  for (const text of [
+    "confidential.png",
+    "image description",
+    "attachment caption",
+    "aaaaaaaaaaaa",
+  ]) {
     expect(network).not.toContain(text);
     expect(JSON.stringify(app.storage())).not.toContain(text);
   }
@@ -4765,7 +5163,10 @@ test("supports room files, mentions, discussions, meeting history, room settings
           ? { status: 500, body: "download failed" }
           : { headers: { "content-type": "application/pdf" }, body: "%PDF-1.4\n" },
       [v1 + "chat.getMentionedMessages?*"]: {
-        body: { messages: [{ _id: "a", rid: "one", msg: "Ping @sample", ts: 100, u: user }], total: 1 },
+        body: {
+          messages: [{ _id: "a", rid: "one", msg: "Ping @sample", ts: 100, u: user }],
+          total: 1,
+        },
       },
       [v1 + "rooms.getDiscussions?*"]: {
         body: { discussions: [{ _id: "disc0", fname: "Existing topic", msgs: 3 }], total: 1 },
@@ -4779,7 +5180,12 @@ test("supports room files, mentions, discussions, meeting history, room settings
       [v1 + "video-conference.list?*"]: {
         body: {
           data: [
-            { _id: "call-1", providerName: "Jitsi", url: "https://meet.example.org/call-1", createdAt: 100 },
+            {
+              _id: "call-1",
+              providerName: "Jitsi",
+              url: "https://meet.example.org/call-1",
+              createdAt: 100,
+            },
           ],
         },
       },
@@ -4815,7 +5221,9 @@ test("supports room files, mentions, discussions, meeting history, room settings
     await app.waitUntil(() => !!fileDownload("failed"));
     await app.press("id:files-close");
     await app.press("id:transfer-summary");
-    await app.press("id:download-row-" + fileDownload("failed")!.id + " >> text:" + zh.file.retry);
+    await app.press(
+      "id:download-row-" + fileDownload("failed")!.id + " >> text:" + zh.file.retry,
+    );
     await app.waitUntil(() => !!fileDownload("completed"));
     expect(attempts).toBe(2);
     expect(await readFile(savePath, "utf8")).toBe("%PDF-1.4\n");
@@ -4830,12 +5238,11 @@ test("supports room files, mentions, discussions, meeting history, room settings
   await app.waitFor("text:Ping @sample");
   await app.press("id:mentions-close");
 
-  // Meeting history displays server records without launching their conference URL.
+  // Meeting history displays server records without auto-launching external conference URLs.
   await app.press("id:room-videoconf");
   await app.waitFor("id:videoconf-panel >> text:Jitsi");
   expect(app.texts()).toContain(zh.call.title);
-  expect(app.shows("id:call-start")).toBe(false);
-  expect(app.shows("id:videoconf-panel >> text:加入")).toBe(false);
+  expect(app.shows("id:videoconf-new")).toBe(true);
   expect(app.texts()).not.toContain("https://meet.example.org/call-1");
   expect(app.openedUrls()).toHaveLength(0);
   expect(
@@ -4901,19 +5308,25 @@ test("supports directory, create team, unread filter, slash commands and custom 
       [v1 + "directory?*"]: (req) => {
         const type = new URL(req.url).searchParams.get("type") ?? "channels";
         if (type === "users") {
-          return { body: { result: [{ _id: "u2", username: "alice", name: "Alice" }], total: 1 } };
+          return {
+            body: { result: [{ _id: "u2", username: "alice", name: "Alice" }], total: 1 },
+          };
         }
         if (type === "teams") {
           return { body: { result: [{ _id: "t1", name: "Core", roomId: "rt1" }], total: 1 } };
         }
-        return { body: { result: [{ _id: "c9", name: "design", topic: "UI specs" }], total: 1 } };
+        return {
+          body: { result: [{ _id: "c9", name: "design", topic: "UI specs" }], total: 1 },
+        };
       },
       ["POST " + v1 + "teams.create"]: (req) => {
         teamPayloads.push(JSON.parse(req.body!));
         return { body: { team: { _id: "team-1", roomId: "team-room-1" } } };
       },
       [v1 + "commands.list?*"]: {
-        body: { commands: [{ command: "topic", description: "Set room topic", params: "[topic]" }] },
+        body: {
+          commands: [{ command: "topic", description: "Set room topic", params: "[topic]" }],
+        },
       },
       ["POST " + v1 + "commands.run"]: (req) => {
         commandRuns.push(JSON.parse(req.body!));
@@ -4921,7 +5334,9 @@ test("supports directory, create team, unread filter, slash commands and custom 
       },
       [v1 + "emoji-custom.list"]: {
         body: {
-          emojis: { update: [{ _id: "e1", name: "rocket_nsh", aliases: ["rnsh"], extension: "png" }] },
+          emojis: {
+            update: [{ _id: "e1", name: "rocket_nsh", aliases: ["rnsh"], extension: "png" }],
+          },
         },
       },
     },
@@ -4968,7 +5383,11 @@ test("supports directory, create team, unread filter, slash commands and custom 
   await app.type("id:composer", "New sprint");
   await app.press("id:send");
   await app.waitUntil(() => commandRuns.length === 1);
-  expect(commandRuns[0]).toMatchObject({ command: "topic", roomId: "one", params: "New sprint" });
+  expect(commandRuns[0]).toMatchObject({
+    command: "topic",
+    roomId: "one",
+    params: "New sprint",
+  });
 
   // Custom emoji picker search & insert
   await app.press("id:emoji");
@@ -5013,7 +5432,12 @@ test("browses the full emoji grid, searches Chinese names and remembers skin ton
       app.storage()["emojiTone:v1"] === "3" &&
       String(app.storage()["recentEmojis:v1"]).includes("thumbsup_tone3"),
   );
-  const restored = await desktop({ network: routes, storage: app.storage(), width: 620, height: 475 });
+  const restored = await desktop({
+    network: routes,
+    storage: app.storage(),
+    width: 620,
+    height: 475,
+  });
   await restored.waitFor("id:composer");
   await restored.press("id:emoji");
   await restored.waitFor("id:emoji-grid");
@@ -5122,11 +5546,15 @@ test("downloads a stable NSH update, preserves drafts and retries an install fai
         },
         downloadUpdate: () => {
           downloads++;
-          if (downloads === 1) throw new Error("offline");
+          if (downloads === 1) {
+            throw new Error("offline");
+          }
         },
         installAndRestart: () => {
           installs++;
-          if (installs === 1) throw new Error("application is locked");
+          if (installs === 1) {
+            throw new Error("application is locked");
+          }
         },
       },
     },
@@ -5200,7 +5628,9 @@ test("supports sign-in register/forgot/legal docs, security sessions/PATs/email2
       ...routes,
       [v1 + "settings.public?*"]: {
         body: {
-          settings: [{ _id: "Layout_Terms_of_Service", value: "Workspace Terms of Service Content" }],
+          settings: [
+            { _id: "Layout_Terms_of_Service", value: "Workspace Terms of Service Content" },
+          ],
         },
       },
       ["POST " + v1 + "users.register"]: (req) => {
@@ -5214,11 +5644,17 @@ test("supports sign-in register/forgot/legal docs, security sessions/PATs/email2
       [v1 + "me"]: { body: adminMe },
       [v1 + "sessions/list?*"]: {
         body: {
-          sessions: [{ _id: "s1", sessionId: "s1", device: { name: "Linux Desktop" }, ip: "127.0.0.1" }],
+          sessions: [
+            { _id: "s1", sessionId: "s1", device: { name: "Linux Desktop" }, ip: "127.0.0.1" },
+          ],
         },
       },
       [v1 + "users.getPersonalAccessTokens"]: {
-        body: { tokens: [{ name: "ci-bot", createdAt: "2026-12-17T00:00:00Z", lastTokenPart: "abcd" }] },
+        body: {
+          tokens: [
+            { name: "ci-bot", createdAt: "2026-12-17T00:00:00Z", lastTokenPart: "abcd" },
+          ],
+        },
       },
       ["POST " + v1 + "users.generatePersonalAccessToken"]: {
         body: { token: "pat_generated_secret_1234" },
@@ -5228,10 +5664,18 @@ test("supports sign-in register/forgot/legal docs, security sessions/PATs/email2
         return { body: { success: true } };
       },
       [v1 + "statistics?*"]: {
-        body: { version: "9.1.0", totalUsers: 12, onlineUsers: 4, totalRooms: 8, totalMessages: 320 },
+        body: {
+          version: "9.1.0",
+          totalUsers: 12,
+          onlineUsers: 4,
+          totalRooms: 8,
+          totalMessages: 320,
+        },
       },
       [v1 + "livechat/inquiries.queuedForUser?*"]: {
-        body: { inquiries: [{ _id: "inq1", rid: "lr1", name: "Visitor One", status: "queued" }] },
+        body: {
+          inquiries: [{ _id: "inq1", rid: "lr1", name: "Visitor One", status: "queued" }],
+        },
       },
     },
   });
@@ -5313,7 +5757,9 @@ test("queues failed outgoing sends for lossless retry and supports report, read 
         sendAttempts++;
         const { message } = JSON.parse(req.body!);
         sentIds.push(message._id);
-        if (sendAttempts === 1) return { error: "network" };
+        if (sendAttempts === 1) {
+          return { error: "network" };
+        }
         return { body: { message: { ...message, ts: 200, u: user } } };
       },
       ["POST " + v1 + "chat.reportMessage"]: (req) => {
@@ -5321,7 +5767,11 @@ test("queues failed outgoing sends for lossless retry and supports report, read 
         return { body: { success: true } };
       },
       [v1 + "chat.getMessageReadReceipts?*"]: {
-        body: { receipts: [{ _id: "r1", ts: 150, user: { _id: "u-bob", username: "bob", name: "Bob" } }] },
+        body: {
+          receipts: [
+            { _id: "r1", ts: 150, user: { _id: "u-bob", username: "bob", name: "Bob" } },
+          ],
+        },
       },
       ["POST " + v1 + "im.create"]: (req) => {
         createdDms.push(JSON.parse(req.body!).username);
@@ -5368,8 +5818,12 @@ test("queues failed outgoing sends for lossless retry and supports report, read 
 });
 
 test("dismisses stacked overlays LIFO on Escape and blocks unsafe E2EE uploads and slash commands", async () => {
-  const { generateUserKeyPair, encryptPrivateKeyJwk, generateRoomSessionKey, wrapRoomKeyForPublicKey } =
-    await import("../src/e2e");
+  const {
+    generateUserKeyPair,
+    encryptPrivateKeyJwk,
+    generateRoomSessionKey,
+    wrapRoomKeyForPublicKey,
+  } = await import("../src/e2e");
   const pair = await generateUserKeyPair();
   const passphrase = "ALPHA-BRAVO-CHARL-DELTA-ECHO2-FOXTR";
   const storedPriv = await encryptPrivateKeyJwk(user._id, pair.privateJwk, passphrase);
@@ -5407,7 +5861,9 @@ test("dismisses stacked overlays LIFO on Escape and blocks unsafe E2EE uploads a
       },
       [v1 + "rooms.get"]: {
         body: {
-          update: [{ _id: "enc1", t: "p", name: "vault", encrypted: true, e2eKeyId: roomKey.keyId }],
+          update: [
+            { _id: "enc1", t: "p", name: "vault", encrypted: true, e2eKeyId: roomKey.keyId },
+          ],
         },
       },
       [v1 + "groups.history?*"]: { body: { messages: [] } },
@@ -5472,7 +5928,8 @@ test("keeps long team titles and topics on one line and opens the team informati
   const prototype = "http://share.intranet/团队文件夹/产品设计/YCPrediction/原型设计/";
   const wiki = "http://wiki.example.org/display/WEB3/web3";
   const gitlab = "https://gitlab.intranet/web3?from=项目#讨论";
-  const topic = "项目 Wiki: " + wiki + "，项目 GitLab：" + gitlab + "。\n" + "团队完整话题。".repeat(20);
+  const topic =
+    "项目 Wiki: " + wiki + "，项目 GitLab：" + gitlab + "。\n" + "团队完整话题。".repeat(20);
   const hidden: unknown[] = [];
   const left: unknown[] = [];
   let teamListed = true;
@@ -5609,7 +6066,9 @@ test("supports room invite links, 2-step history prune, room delete, auto-transl
       ...routes,
       [v1 + "subscriptions.get"]: {
         body: {
-          update: [{ _id: "s1", rid: "one", t: "c", name: "design", unread: 0, roles: ["owner"] }],
+          update: [
+            { _id: "s1", rid: "one", t: "c", name: "design", unread: 0, roles: ["owner"] },
+          ],
         },
       },
       [v1 + "rooms.get"]: {
@@ -5693,15 +6152,25 @@ test("supports room invite links, 2-step history prune, room delete, auto-transl
   await app.press("id:room-invite-create");
   await app.waitUntil(() => inviteCalls === 1);
   await app.waitFor("id:room-invite-url");
-  expect(app.texts().some((s) => s.includes("https://chat.example.org/invite/inv1"))).toBe(true);
+  expect(app.texts().some((s) => s.includes("https://chat.example.org/invite/inv1"))).toBe(
+    true,
+  );
 
   await app.press("id:room-autotranslate-toggle");
   await app.clear("id:room-autotranslate-lang");
   await app.type("id:room-autotranslate-lang", "fr");
   await app.press("id:room-autotranslate-save");
   await app.waitUntil(() => autoTranslateCalls.length === 2);
-  expect(autoTranslateCalls[0]).toMatchObject({ roomId: "one", field: "autoTranslate", value: true });
-  expect(autoTranslateCalls[1]).toMatchObject({ roomId: "one", field: "autoTranslateLanguage", value: "fr" });
+  expect(autoTranslateCalls[0]).toMatchObject({
+    roomId: "one",
+    field: "autoTranslate",
+    value: true,
+  });
+  expect(autoTranslateCalls[1]).toMatchObject({
+    roomId: "one",
+    field: "autoTranslateLanguage",
+    value: "fr",
+  });
 
   // Invalid date range must NOT arm confirmation or call cleanHistory
   await app.type("id:room-prune-oldest", "2025-12-31");
@@ -5750,13 +6219,17 @@ test("supports Find Prev/Next, Jump-to-Date, Back-to-Latest, channel preview and
         if (req.url.includes("roomId=pub-1")) {
           return {
             body: {
-              messages: [{ _id: "pm1", rid: "pub-1", msg: "Preview message here", ts: 500, u: user }],
+              messages: [
+                { _id: "pm1", rid: "pub-1", msg: "Preview message here", ts: 500, u: user },
+              ],
             },
           };
         }
         return {
           body: {
-            messages: [{ _id: "old-1", rid: "one", msg: "Historic archive message", ts: 50, u: user }],
+            messages: [
+              { _id: "old-1", rid: "one", msg: "Historic archive message", ts: 50, u: user },
+            ],
           },
         };
       },
@@ -5843,17 +6316,31 @@ test("supports Admin invites/moderation/omnichannel, server prefs refresh and na
         },
       },
       [v1 + "rooms.history?*"]: { body: { messages: [] } },
-      [v1 + "statistics"]: { body: { version: "9.1.0", totalUsers: 5, totalRooms: 3, totalMessages: 42 } },
+      [v1 + "statistics"]: {
+        body: { version: "9.1.0", totalUsers: 5, totalRooms: 3, totalMessages: 42 },
+      },
       [v1 + "listInvites"]: {
         body: [{ _id: "inv-a", rid: "one", uses: 1, maxUses: 10 }],
       },
       [v1 + "moderation.reportsByUsers?*"]: {
         body: {
-          reports: [{ userId: "u9", username: "spammer", name: "Spammer", count: 2, message: "Bad msg" }],
+          reports: [
+            {
+              userId: "u9",
+              username: "spammer",
+              name: "Spammer",
+              count: 2,
+              message: "Bad msg",
+            },
+          ],
         },
       },
       [v1 + "livechat/inquiries.queuedForUser?*"]: {
-        body: { inquiries: [{ _id: "inq-1", rid: "lc-1", name: "Visitor One", message: "Help please" }] },
+        body: {
+          inquiries: [
+            { _id: "inq-1", rid: "lc-1", name: "Visitor One", message: "Help please" },
+          ],
+        },
       },
       ["POST " + v1 + "livechat/inquiries.returnAsInquiry"]: (req) => {
         returned.push(JSON.parse(req.body!));
@@ -5966,11 +6453,17 @@ test("renders custom team/channel room icons, full Unicode emoji reactions, inli
         body: pngBytes,
       },
       "https://chat.example.org/tenant/avatar/room/ch-cloud?*": {
-        headers: { "content-type": "image/svg+xml", "last-modified": "Wed, 17 Dec 2026 06:00:00 GMT" },
+        headers: {
+          "content-type": "image/svg+xml",
+          "last-modified": "Wed, 17 Dec 2026 06:00:00 GMT",
+        },
         body: svgIcon,
       },
       "https://chat.example.org/tenant/avatar/room/ch-plain?*": {
-        headers: { "content-type": "image/svg+xml", "last-modified": "Thu, 01 Jan 2015 00:00:00 GMT" },
+        headers: {
+          "content-type": "image/svg+xml",
+          "last-modified": "Thu, 01 Jan 2015 00:00:00 GMT",
+        },
         body: svgIcon,
       },
       [v1 + "rooms.roles?*"]: {
@@ -6103,7 +6596,9 @@ test("renders custom team/channel room icons, full Unicode emoji reactions, inli
   // Room avatars fetched for teams & channels on authenticated origin
   await app.waitUntil(
     () =>
-      app.requests().some((r) => r.url.includes("/avatar/room/team-web3?size=160&etag=et-png")) &&
+      app
+        .requests()
+        .some((r) => r.url.includes("/avatar/room/team-web3?size=160&etag=et-png")) &&
       app.requests().some((r) => r.url.includes("/avatar/room/ch-cloud?size=160&etag=et-svg")),
   );
   // Fallback initial for ch-plain stays visible (fallback SVG ignored), while custom icons render images
@@ -6144,7 +6639,9 @@ test("renders custom team/channel room icons, full Unicode emoji reactions, inli
 
   // Channel header toolbar (even when channel belongs to a team): no # team-channels, members promoted to slot #6, no prune without permission
   await app.press("id:room-ch-cloud");
-  await app.waitUntil(() => app.shows("id:room-members") && !app.shows("id:room-team-channels"));
+  await app.waitUntil(
+    () => app.shows("id:room-members") && !app.shows("id:room-team-channels"),
+  );
   expect(app.shows("id:room-videoconf")).toBe(true);
   expect(app.shows("id:info")).toBe(true);
   expect(app.shows("id:room-threads")).toBe(true);
@@ -6247,7 +6744,12 @@ test("supports live DM presence, Spotlight search, URL/rich/discussion cards, th
       [v1 + "users.presence?*"]: {
         body: {
           users: [
-            { _id: "u-alice", username: "alice", status: "online", statusText: "Reviewing PRs" },
+            {
+              _id: "u-alice",
+              username: "alice",
+              status: "online",
+              statusText: "Reviewing PRs",
+            },
             { _id: "u-bob", username: "bob", status: "away", statusText: "Lunch" },
             { _id: "u-carol", username: "carol", status: "busy", statusText: "In meeting" },
           ],
@@ -6255,7 +6757,15 @@ test("supports live DM presence, Spotlight search, URL/rich/discussion cards, th
       },
       [v1 + "spotlight?*"]: {
         body: {
-          users: [{ _id: "u-zoe", username: "zoe", name: "Zoe Lin", status: "away", statusText: "Lunch" }],
+          users: [
+            {
+              _id: "u-zoe",
+              username: "zoe",
+              name: "Zoe Lin",
+              status: "away",
+              statusText: "Lunch",
+            },
+          ],
           rooms: [{ _id: "ch-ops", name: "ops", fname: "Ops", t: "c", topic: "Infra" }],
         },
       },
@@ -6519,14 +7029,21 @@ test("uses room grants for member reporting, leadership and confirmed ban change
   await app.press("id:member-ban-bob");
   expect(banned).toBe(false);
   await app.press("id:member-ban-confirm");
-  await app.waitUntil(() => banned && !app.shows("id:member-bob") && app.enabled("id:members-banned"));
+  await app.waitUntil(
+    () => banned && !app.shows("id:member-bob") && app.enabled("id:members-banned"),
+  );
   await app.press("id:members-banned");
   await app.waitFor("id:member-ban-bob");
   await app.press("id:member-ban-bob");
   await app.press("id:member-ban-confirm");
   await app.waitUntil(() => !banned && !app.shows("id:member-bob"));
   const target = { roomId: "one", userId: "u2" };
-  expect(submitted).toEqual([target, { userId: "u2", description: "unsolicited" }, target, target]);
+  expect(submitted).toEqual([
+    target,
+    { userId: "u2", description: "unsolicited" },
+    target,
+    target,
+  ]);
 });
 
 const enterpriseLicense = {
@@ -6538,9 +7055,10 @@ const enterpriseLicense = {
     },
   },
 };
+
 test("management checks import identity and submits only reviewed rows", async () => {
-  let taskId = "i1",
-    started = false;
+  let taskId = "i1";
+  let started = false;
   const starts: object[] = [];
   const app = await desktop({
     network: {
@@ -6633,18 +7151,28 @@ test("management checks import identity and submits only reviewed rows", async (
     },
   ]);
 });
+
 test("management scopes audits, masks private settings and confirms a device revocation", async () => {
   const actions: object[] = [];
-  const grants = ["view-device-management", "logout-device-management", "can-audit", "can-audit-log"];
+  const grants = [
+    "view-device-management",
+    "logout-device-management",
+    "can-audit",
+    "can-audit-log",
+  ];
   const app = await desktop({
     network: {
       ...routes,
       [v1 + "me"]: { body: { ...user, roles: ["auditor"] } },
-      [v1 + "permissions.listAll"]: { body: { update: grants.map((_id) => ({ _id, roles: ["auditor"] })) } },
+      [v1 + "permissions.listAll"]: {
+        body: { update: grants.map((_id) => ({ _id, roles: ["auditor"] })) },
+      },
       [v1 + "licenses.info"]: enterpriseLicense,
       ["POST " + v1 + "audit.messages"]: (req) => {
         actions.push(JSON.parse(req.body!));
-        return { body: { messages: [{ _id: "r", rid: "one", u: { username: "bob" }, msg: "Result" }] } };
+        return {
+          body: { messages: [{ _id: "r", rid: "one", u: { username: "bob" }, msg: "Result" }] },
+        };
       },
       [v1 + "audit.auditions?*"]: {
         body: {
@@ -6716,9 +7244,10 @@ test("management scopes audits, masks private settings and confirms a device rev
   await app.waitUntil(() => actions.length === 2);
   expect(actions[1]).toEqual({ sessionId: "d1" });
 });
+
 test("management limits agent queries, isolates contacts and refreshes held chats", async () => {
-  const filters: string[] = [],
-    holds: string[] = [];
+  const filters: string[] = [];
+  const holds: string[] = [];
   const chat = () => ({
     _id: "lc",
     t: "l",
@@ -6734,12 +7263,17 @@ test("management limits agent queries, isolates contacts and refreshes held chat
       [v1 + "me"]: { body: { ...user, roles: ["livechat-agent"] } },
       [v1 + "permissions.listAll"]: {
         body: {
-          update: ["view-l-room", "on-hold-livechat-room"].map((_id) => ({ _id, roles: ["livechat-agent"] })),
+          update: ["view-l-room", "on-hold-livechat-room"].map((_id) => ({
+            _id,
+            roles: ["livechat-agent"],
+          })),
         },
       },
       [v1 + "licenses.info"]: enterpriseLicense,
       [v1 + "livechat/inquiries.queuedForUser?*"]: { body: { inquiries: [] } },
-      [v1 + "livechat/visitors.search?*"]: { body: { visitors: [{ _id: "v9", name: "Guest" }], total: 1 } },
+      [v1 + "livechat/visitors.search?*"]: {
+        body: { visitors: [{ _id: "v9", name: "Guest" }], total: 1 },
+      },
       [v1 + "livechat/visitors.info?*"]: {
         body: {
           visitor: {
@@ -6811,28 +7345,39 @@ test("workspace discovery imports only safe addresses, and verifies the short na
   ]);
   expect(
     parseWorkspaceAddresses(
-      JSON.stringify({ "rocket.chat.hosts": JSON.stringify(["https://old.example/", "file:///secret"]) }),
+      JSON.stringify({
+        "rocket.chat.hosts": JSON.stringify(["https://old.example/", "file:///secret"]),
+      }),
     ),
   ).toEqual([{ title: "old.example", url: "https://old.example" }]);
   expect(shortNameTarget("localhost")).toBe(null);
   expect(shortNameTarget("http://intra")).toBe(null);
   expect(shortNameTarget("marketing/tenant")).toBe("https://marketing.rocket.chat/tenant");
-  const app = await desktop({ network: { "https://marketing/api/info": { status: 404, body: {} } } });
+  const app = await desktop({
+    network: { "https://marketing/api/info": { status: 404, body: {} } },
+  });
   await app.type("id:server", "marketing");
   await app.type("id:username", "sample");
   await app.type("id:password", "test-only");
   await app.press("id:connect");
   await app.waitFor("id:destination-confirm");
   expect(app.value("id:password")).toBe("");
-  expect(app.requests().some((r) => r.url.includes("rocket.chat") || r.url.endsWith("/login"))).toBe(false);
+  expect(
+    app.requests().some((r) => r.url.includes("rocket.chat") || r.url.endsWith("/login")),
+  ).toBe(false);
   await app.press("id:destination-confirm");
   expect(app.value("id:server")).toBe("https://marketing.rocket.chat");
 });
+
 test("workspace discovery requires confirmation on redirect and rejects old versions before login", async () => {
   const app = await desktop({
     network: {
       ...routes,
-      [base + "info"]: { status: 302, headers: { location: "https://next.example/path/api/info" }, body: "" },
+      [base + "info"]: {
+        status: 302,
+        headers: { location: "https://next.example/path/api/info" },
+        body: "",
+      },
       "https://next.example/path/api/info": { body: { version: "1.9.0" } },
     },
   });
@@ -6846,6 +7391,7 @@ test("workspace discovery requires confirmation on redirect and rejects old vers
   await app.waitFor("text:" + zh.error.unsupportedSite);
   expect(app.requests().some((r) => r.url.endsWith("/login"))).toBe(false);
 });
+
 test("workspace discovery scopes invited registration fields, verification and approval to the server", async () => {
   const submitted: object[] = [];
   const app = await desktop({
@@ -6897,17 +7443,22 @@ test("workspace discovery scopes invited registration fields, verification and a
   expect(app.value("id:password")).toBe("");
   expect(JSON.stringify(app.storage())).not.toContain("private");
 });
+
 test("workspace discovery blocks rooms until required password and username changes are verified", async () => {
-  let requirePasswordChange = true,
-    username = "";
+  let requirePasswordChange = true;
+  let username = "";
   const app = await desktop({
     network: {
       ...routes,
       [v1 + "me"]: () => ({ body: { ...user, username, requirePasswordChange } }),
       ["POST " + v1 + "users.updateOwnBasicInfo"]: (req) => {
         const { data } = JSON.parse(req.body!);
-        if (data.newPassword) requirePasswordChange = false;
-        if (data.username) username = data.username;
+        if (data.newPassword) {
+          requirePasswordChange = false;
+        }
+        if (data.username) {
+          username = data.username;
+        }
         return { body: { success: true } };
       },
     },
@@ -6928,14 +7479,16 @@ test("workspace discovery blocks rooms until required password and username chan
 
 test("transfer handling strips credentials on redirects and renews expired signed links", async () => {
   let probes = 0;
-  const oldLink = "https://objects.example.org/blob?sig=old",
-    newLink = "https://objects.example.org/blob?sig=new";
+  const oldLink = "https://objects.example.org/blob?sig=old";
+  const newLink = "https://objects.example.org/blob?sig=new";
   const path = fixtureFile("signed-download.png");
   const app = await signedIn({
     modules: { "nsh/desktop": { "FileDialog.saveFile": () => path } },
     network: {
       ...routes,
-      [v1 + "me"]: { body: { ...user, settings: { preferences: { collapseMediaByDefault: true } } } },
+      [v1 + "me"]: {
+        body: { ...user, settings: { preferences: { collapseMediaByDefault: true } } },
+      },
       [v1 + "rooms.history?*"]: { body: { messages: [photo] } },
       [originalImageAddress]: () => ({
         status: 302,
@@ -6970,6 +7523,7 @@ test("transfer handling strips credentials on redirects and renews expired signe
     await unlink(path).catch(() => {});
   }
 });
+
 test("transfer handling splits oversized exports without losing ranges or counting unknown bytes", async () => {
   const results: ExportPart[] = [];
   const records = ["a", "b", "c", "d"].map((_id, i) =>
@@ -6978,7 +7532,9 @@ test("transfer handling splits oversized exports without losing ranges or counti
   await writeExportParts(
     records,
     async (part) => {
-      if (part.length > 2 || part.some((m) => m.id === "b")) throw new RequestError(0, "error.exportSize");
+      if (part.length > 2 || part.some((m) => m.id === "b")) {
+        throw new RequestError(0, "error.exportSize");
+      }
       return part.map((m) => m.id).join("");
     },
     (part) => results.push(part),
@@ -6993,7 +7549,9 @@ test("transfer handling splits oversized exports without losing ranges or counti
   await writeExportParts(
     records,
     async (part) => {
-      if (part.length > 2) throw new RequestError(0, "error.exportSize");
+      if (part.length > 2) {
+        throw new RequestError(0, "error.exportSize");
+      }
       offered.push(part.map((m) => m.id).join(""));
       return null;
     },
@@ -7002,23 +7560,37 @@ test("transfer handling splits oversized exports without losing ranges or counti
   );
   expect(offered).toEqual(["ab"]);
   expect(results).toHaveLength(3);
-  const dl: DownloadItem = { id: "1", name: "a", status: "downloading", workspace: "site", time: 1 };
+  const dl: DownloadItem = {
+    id: "1",
+    name: "a",
+    status: "downloading",
+    workspace: "site",
+    time: 1,
+  };
   expect(
-    transferProgress([dl, { ...dl, size: 100, received: 50 }, { ...dl, size: 300, received: 50 }]),
+    transferProgress([
+      dl,
+      { ...dl, size: 100, received: 50 },
+      { ...dl, size: 300, received: 50 },
+    ]),
   ).toEqual({ active: 3, percent: 25, unknown: 1 });
 });
 
 test("extended console scopes role membership, permission changes, email and custom status updates", async () => {
   const grants = ["access-permissions", "manage-user-status", "send-mail", "ban-user"];
   const actions: Array<Record<string, unknown>> = [];
-  let added = false,
-    created = false;
+  let added = false;
+  let created = false;
   const app = await desktop({
     network: {
       ...routes,
       [v1 + "me"]: { body: { ...user, roles: ["manager"] } },
-      [v1 + "permissions.listAll"]: { body: { update: grants.map((_id) => ({ _id, roles: ["manager"] })) } },
-      [v1 + "roles.list"]: { body: { roles: [{ _id: "owner", name: "Owner", scope: "Subscriptions" }] } },
+      [v1 + "permissions.listAll"]: {
+        body: { update: grants.map((_id) => ({ _id, roles: ["manager"] })) },
+      },
+      [v1 + "roles.list"]: {
+        body: { roles: [{ _id: "owner", name: "Owner", scope: "Subscriptions" }] },
+      },
       [v1 + "roles.getUsersInRole?*"]: () => ({
         body: { users: added ? [{ _id: "b", username: "bob" }] : [], total: added ? 1 : 0 },
       }),
@@ -7041,7 +7613,9 @@ test("extended console scopes role membership, permission changes, email and cus
         return { body: { success: true } };
       },
       [v1 + "custom-user-status.list?*"]: () => ({
-        body: { statuses: created ? [{ _id: "busy", name: "Review", statusType: "busy" }] : [] },
+        body: {
+          statuses: created ? [{ _id: "busy", name: "Review", statusType: "busy" }] : [],
+        },
       }),
       ["POST " + v1 + "custom-user-status.create"]: (req) => {
         actions.push(JSON.parse(req.body!));
@@ -7100,14 +7674,18 @@ test("extended console maintains quick replies and inserts them in a live chat w
       [v1 + "me"]: { body: { ...user, roles: ["agent"] } },
       [v1 + "permissions.listAll"]: {
         body: {
-          update: ["view-canned-responses", "save-canned-responses", "view-l-room"].map((_id) => ({
-            _id,
-            roles: ["agent"],
-          })),
+          update: ["view-canned-responses", "save-canned-responses", "view-l-room"].map(
+            (_id) => ({
+              _id,
+              roles: ["agent"],
+            }),
+          ),
         },
       },
       [v1 + "licenses.info"]: {
-        body: { license: { hasValidLicense: true, activeModules: ["canned-responses"], tags: [] } },
+        body: {
+          license: { hasValidLicense: true, activeModules: ["canned-responses"], tags: [] },
+        },
       },
       [v1 + "livechat/inquiries.queuedForUser?*"]: { body: { inquiries: [] } },
       [v1 + "rooms.get"]: { body: { update: [{ _id: "one", t: "l", name: "visitor" }] } },
@@ -7143,12 +7721,15 @@ test("extended console navigation persists and startup can retry retained offlin
   const app = await desktop({
     storage: {
       sessions: JSON.stringify({
-        sessions: [{ base: "https://chat.example.org/tenant", uid: "me", token: "fixture-only" }],
+        sessions: [
+          { base: "https://chat.example.org/tenant", uid: "me", token: "fixture-only" },
+        ],
       }),
     },
     network: {
       ...routes,
-      [v1 + "me"]: () => (reachable ? { body: user } : { status: 503, body: { success: false } }),
+      [v1 + "me"]: () =>
+        reachable ? { body: user } : { status: 503, body: { success: false } },
     },
   });
   await app.waitFor("id:retry-accounts");
@@ -7186,7 +7767,9 @@ test("sidebar folders support local sorting, moving rooms, rename and delete wit
   await app.type("id:custom-group-name", "Home");
   await app.press("id:custom-group-save");
   await app.drag("id:custom-group-Home", "id:custom-group-Work", { hold: 680 });
-  await app.waitUntil(() => JSON.parse(app.storage().sessions).sessions[0].groups[0].name === "Home");
+  await app.waitUntil(
+    () => JSON.parse(app.storage().sessions).sessions[0].groups[0].name === "Home",
+  );
   await app.press("id:group-rename-Work");
   await app.clear("id:custom-group-name");
   await app.type("id:custom-group-name", "Project");
@@ -7194,7 +7777,9 @@ test("sidebar folders support local sorting, moving rooms, rename and delete wit
   await app.press("id:settings-close");
   await app.waitFor("id:sidebar-group-Project");
   await app.drag("id:room-one", "id:sidebar-group-Project", { hold: 680 });
-  await app.waitUntil(() => JSON.parse(app.storage().sessions).sessions[0].groups[1].roomIds.includes("one"));
+  await app.waitUntil(() =>
+    JSON.parse(app.storage().sessions).sessions[0].groups[1].roomIds.includes("one"),
+  );
   const reboot = await desktop({ storage: app.storage(), network: routes });
   await reboot.waitFor("id:sidebar-group-Project");
   await reboot.press("id:sidebar-group-Project");
@@ -7207,6 +7792,7 @@ test("sidebar folders support local sorting, moving rooms, rename and delete wit
   await reboot.waitFor("id:room-one");
   expect(reboot.shows("id:sidebar-group-Project")).toBe(false);
 });
+
 test("sidebar folders never include banned or invited memberships and display a safe same-site icon", async () => {
   const app = await signedIn({
     network: {
@@ -7246,6 +7832,7 @@ test("sidebar folders never include banned or invited memberships and display a 
   const icon = app.requests().find((r) => r.url.endsWith("/brand.gif"));
   expect(JSON.stringify(icon?.headers)).not.toContain("fixture-only");
 });
+
 test("sidebar folders guard cross-site invitations and accept direct room names only after membership refresh", async () => {
   let joined = false;
   const app = await signedIn({
@@ -7291,7 +7878,9 @@ test("batch quotes and forwards follow the timeline and retry only failed destin
       [v1 + "rooms.get"]: {
         body: { update: ["one", "three", "four"].map((_id) => ({ _id, t: "c", name: _id })) },
       },
-      [v1 + "subscriptions.get"]: { body: { update: ["one", "three", "four"].map((rid) => ({ rid })) } },
+      [v1 + "subscriptions.get"]: {
+        body: { update: ["one", "three", "four"].map((rid) => ({ rid })) },
+      },
       [v1 + "rooms.history?*"]: {
         body: {
           messages: ["a", "b", "c"].map((_id, i) => ({
@@ -7306,8 +7895,9 @@ test("batch quotes and forwards follow the timeline and retry only failed destin
       ["POST " + v1 + "chat.sendMessage"]: (req) => {
         const { message } = JSON.parse(req.body!);
         sent.push(message);
-        if (message.rid === "four" && sent.filter((m) => m.rid === "four").length === 1)
+        if (message.rid === "four" && sent.filter((m) => m.rid === "four").length === 1) {
           return { status: 403, body: { errorType: "error-not-allowed" } };
+        }
         return { body: { message: { ...message, ts: 500, u: user } } };
       },
     },
@@ -7366,7 +7956,9 @@ async function restoredWorkspaceNavigation(rawKeys: boolean) {
         const id = sessions.find((s) => Object.values(req.headers).includes(s.uid))!.uid;
         fetched.push(id);
         return {
-          body: { messages: [{ _id: "item" + id, rid: "one", msg: "owner " + id, ts: 100, u: user }] },
+          body: {
+            messages: [{ _id: "item" + id, rid: "one", msg: "owner " + id, ts: 100, u: user }],
+          },
         };
       },
     },
@@ -7401,6 +7993,7 @@ async function restoredWorkspaceNavigation(rawKeys: boolean) {
   await app.waitUntil(() => !app.shows("id:tab-c"));
   expect(app.shows("id:tab-b")).toBe(true);
 }
+
 test("restored accounts load history on first activation and maintain keyboard workspace navigation", () =>
   restoredWorkspaceNavigation(false));
 test("restored accounts navigate focusable tabs with arrows and Home", () =>
@@ -7418,7 +8011,9 @@ test("an upload with a lost receipt is reconciled by file ID without sending a s
         return { error: "offline" };
       },
       [v1 + "rooms.history?*"]: () => {
-        if (!commits) return routes[v1 + "rooms.history?*"];
+        if (!commits) {
+          return routes[v1 + "rooms.history?*"];
+        }
         probes++;
         return {
           body: {
@@ -7487,7 +8082,17 @@ test("long thread positions restore by reply and pixel independently from the ma
     ...routes,
     [v1 + "rooms.history?*"]: {
       body: {
-        messages: [{ _id: "thread", rid: "one", ts: 100, msg: "Open thread", tcount: 40, tlm: 600, u: user }],
+        messages: [
+          {
+            _id: "thread",
+            rid: "one",
+            ts: 100,
+            msg: "Open thread",
+            tcount: 40,
+            tlm: 600,
+            u: user,
+          },
+        ],
       },
     },
     [v1 + "chat.getThreadMessages?*"]: (req) => {
@@ -7522,7 +8127,9 @@ test("custom emoji aliases render inline and in reactions, and media tools obey 
     network: {
       ...routes,
       [v1 + "me"]: { body: { ...user, roles: ["editor"] } },
-      [v1 + "permissions.listAll"]: { body: { update: [{ _id: "manage-emoji", roles: ["editor"] }] } },
+      [v1 + "permissions.listAll"]: {
+        body: { update: [{ _id: "manage-emoji", roles: ["editor"] }] },
+      },
       [v1 + "emoji-custom.list"]: () => ({
         body: {
           emojis: {
@@ -7614,7 +8221,9 @@ test("OAuth configuration validates callbacks and withholds credentials until re
   expect(received).toHaveLength(0);
   await app.press("id:oauth-confirm");
   await app.waitFor("id:oauth-reveal");
-  expect(received).toEqual([{ name: "New", active: false, redirectUri: "http://chat.intra/callback" }]);
+  expect(received).toEqual([
+    { name: "New", active: false, redirectUri: "http://chat.intra/callback" },
+  ]);
   expect(app.texts()).not.toContain("reveal-once");
   await app.press("id:oauth-reveal");
   expect(app.texts()).toContain("reveal-once");
@@ -7632,9 +8241,11 @@ test("support transcripts schedule or cancel email for active chats and request 
       [v1 + "me"]: { body: { ...user, roles: ["livechat-agent"] } },
       [v1 + "permissions.listAll"]: {
         body: {
-          update: ["view-l-room", "send-omnichannel-chat-transcript", "request-pdf-transcript"].map(
-            (_id) => ({ _id, roles: ["livechat-agent"] }),
-          ),
+          update: [
+            "view-l-room",
+            "send-omnichannel-chat-transcript",
+            "request-pdf-transcript",
+          ].map((_id) => ({ _id, roles: ["livechat-agent"] })),
         },
       },
       [v1 + "licenses.info"]: enterpriseLicense,
@@ -7721,8 +8332,8 @@ test("signing back into a removed workspace ignores the old logout and keeps new
 });
 
 test("service settings isolate secrets, test only saved endpoints and refuse stale edits", async () => {
-  let value = "https://hooks.example.test/service",
-    tests = 0;
+  let value = "https://hooks.example.test/service";
+  let tests = 0;
   const saves: object[] = [];
   const app = await signedIn({
     clock: {},
@@ -7777,7 +8388,9 @@ test("service settings isolate secrets, test only saved endpoints and refuse sta
   await app.press("id:config-save");
   await app.press("id:config-confirm");
   await app.waitUntil(() => app.enabled("id:config-test"));
-  expect(saves).toEqual([{ LivechatWebhookUrl: "http://support.intra/hook", LivechatSecretToken: "" }]);
+  expect(saves).toEqual([
+    { LivechatWebhookUrl: "http://support.intra/hook", LivechatSecretToken: "" },
+  ]);
   await app.press("id:config-test");
   expect(tests).toBe(0);
   await app.press("id:config-confirm");
@@ -7813,7 +8426,11 @@ test("local reset requires confirmation and is consumed once before loading sess
   expect(JSON.stringify(app.storage())).toContain("unpublished");
   const reset = await desktop({
     clock: {},
-    storage: { ...app.storage(), "transfer:v1:corrupt": "{", "resetOnNextStart:v1": "confirmed" },
+    storage: {
+      ...app.storage(),
+      "transfer:v1:corrupt": "{",
+      "resetOnNextStart:v1": "confirmed",
+    },
     network: routes,
   });
   await reset.waitFor("id:server");
@@ -7829,13 +8446,15 @@ test("local reset requires confirmation and is consumed once before loading sess
 });
 
 test("automatic session recovery is bounded, retains credentials and lets the user resume manually", async () => {
-  let attempts = 0,
-    offline = true;
+  let attempts = 0;
+  let offline = true;
   const app = await desktop({
     clock: {},
     storage: {
       sessions: JSON.stringify({
-        sessions: [{ base: "https://chat.example.org/tenant", uid: "me", token: "remember-this" }],
+        sessions: [
+          { base: "https://chat.example.org/tenant", uid: "me", token: "remember-this" },
+        ],
       }),
     },
     network: {
@@ -7913,12 +8532,16 @@ test("new accounts read effective settings and save only intentional changes, wi
   await app.press("id:server-prefs-save");
   await app.waitFor("id:server-prefs-synced");
   const save = writes[1].featuresPreview as { name: string; value: boolean }[];
-  expect(save.filter((s) => s.value).map((s) => s.name)).toEqual(["aiSearch", "sidebarRail", "future"]);
+  expect(save.filter((s) => s.value).map((s) => s.name)).toEqual([
+    "aiSearch",
+    "sidebarRail",
+    "future",
+  ]);
 });
 
 test("AI options request supported fields, validate weights and handle confirmation challenges without persisting proof", async () => {
-  let changed = 0,
-    attempts = 0;
+  let changed = 0;
+  let attempts = 0;
   const app = await signedIn({
     clock: {},
     network: {
@@ -7940,8 +8563,12 @@ test("AI options request supported fields, validate weights and handle confirmat
       },
       ["POST " + v1 + "settings"]: (req) => {
         attempts++;
-        if (!Object.values(req.headers).includes("012398"))
-          return { status: 401, body: { errorType: "totp-required", details: { method: "totp" } } };
+        if (!Object.values(req.headers).includes("012398")) {
+          return {
+            status: 401,
+            body: { errorType: "totp-required", details: { method: "totp" } },
+          };
+        }
         changed = JSON.parse(req.body!).settings[0].value;
         return { body: { success: true } };
       },
@@ -7988,8 +8615,15 @@ test("service monitor stops polling on navigation and reports validate samples a
       [v1 + "livechat/inquiries.list?*"]: () => ({ body: { total: ++polls } }),
       [v1 + "livechat/rooms?*"]: (req) => {
         const args = new URL(req.url).searchParams;
-        if (args.has("open")) return { body: { total: 2, rooms: [] } };
-        return { body: { rooms: [{ _id: "chat1", name: args.get("departmentId") || "all" }], total: 1 } };
+        if (args.has("open")) {
+          return { body: { total: 2, rooms: [] } };
+        }
+        return {
+          body: {
+            rooms: [{ _id: "chat1", name: args.get("departmentId") || "all" }],
+            total: 1,
+          },
+        };
       },
       [v1 + "livechat/analytics/dashboards/conversation-totalizers?*"]: {
         body: {
@@ -8021,15 +8655,17 @@ test("service monitor stops polling on navigation and reports validate samples a
 test("rich tables, task lists and scrollable code preserve the original source", () => {
   const markup = "| A | B |\n|---|---|\n| 3 | *4* |\n\n- [x] alpha\n- [ ] beta";
   const blocks = displayMessage(markup).blocks;
-  const table = blocks.find((b) => b.type === "table"),
-    list = blocks.find((b) => b.type === "list");
+  const table = blocks.find((b) => b.type === "table");
+  const list = blocks.find((b) => b.type === "list");
   expect(table?.head).toHaveLength(2);
   expect(table?.rows?.length).toBe(1);
   expect(list?.items.map((i) => i.checked)).toEqual([true, false]);
   const code = "```js\n- [ ] inside code\n" + "x".repeat(150) + "\n```\n";
   const codeBlock = displayMessage(code).blocks[0];
   expect(codeBlock.type === "codeBlock" && !codeBlock.wrap).toBe(true);
-  expect(taskUpdate(code + markup, 1, true)).toBe(code + markup.replace("[ ] beta", "[x] beta"));
+  expect(taskUpdate(code + markup, 1, true)).toBe(
+    code + markup.replace("[ ] beta", "[x] beta"),
+  );
   expect(taskUpdate(markup, 0, true)).toBe(undefined);
   expect(messageSource(messageDocument("first\nsecond"))).toBe("first\nsecond");
 });
@@ -8067,9 +8703,18 @@ test("native card actions keep drafts, confirm sends, reject unsafe links and re
                       msg_processing_type: "respondWithQuotedMessage",
                       msgId: "source",
                     },
-                    { type: "button", text: "Send", msg_in_chat_window: true, msg: "confirm this" },
+                    {
+                      type: "button",
+                      text: "Send",
+                      msg_in_chat_window: true,
+                      msg: "confirm this",
+                    },
                     { type: "button", text: "Untrusted", url: "javascript:alert(1)" },
-                    { type: "button", text: "Embedded", url: "https://user:password@example.org" },
+                    {
+                      type: "button",
+                      text: "Embedded",
+                      url: "https://user:password@example.org",
+                    },
                   ],
                 },
               ],
@@ -8108,8 +8753,9 @@ test("temporary login links are site bound, restore destinations and never persi
     link.replace("/tenant/", "/else/"),
     link.replace("example.org", "example.net"),
     link + "&expires=1000000000",
-  ])
+  ]) {
     expect(parseLoginLink(bad, site)).toBe(undefined);
+  }
   const parsed = parseLoginLink(link, site)!;
   const sent: unknown[] = [];
   const originalFetch = globalThis.fetch;
@@ -8125,8 +8771,9 @@ test("temporary login links are site bound, restore destinations and never persi
     );
     Reflect.set(globalThis, "fetch", async (url: string, init?: RequestInit) => {
       if (url === v1 + "login") {
-        if (init?.method !== "POST" || typeof init.body !== "string")
+        if (init?.method !== "POST" || typeof init.body !== "string") {
           throw new Error("Expected a JSON login request");
+        }
         sent.push(JSON.parse(init.body));
         return Response.json({ data: { userId: user._id, authToken: "restored" } });
       }
@@ -8211,7 +8858,11 @@ test("threads preserve pasted lines and distinguish submission from Shift+Enter 
     network: {
       ...routes,
       [v1 + "rooms.history?*"]: {
-        body: { messages: [{ _id: "post", rid: "one", ts: 100, u: user, msg: "Root", tcount: 1, tlm: 105 }] },
+        body: {
+          messages: [
+            { _id: "post", rid: "one", ts: 100, u: user, msg: "Root", tcount: 1, tlm: 105 },
+          ],
+        },
       },
       [v1 + "chat.getThreadMessages?*"]: { body: { messages: [], total: 0 } },
       ["POST " + v1 + "chat.sendMessage"]: (req) => {
@@ -8260,7 +8911,9 @@ test("thread receipts wait for the visible last page and retry a late subscripti
       }),
       [v1 + "rooms.history?*"]: {
         body: {
-          messages: [{ _id: "parent", rid: "one", ts: 100, u: user, msg: "Root", tcount: 36, tlm: 535 }],
+          messages: [
+            { _id: "parent", rid: "one", ts: 100, u: user, msg: "Root", tcount: 36, tlm: 535 },
+          ],
         },
       },
       [v1 + "chat.getThreadMessages?*"]: (req) => {
@@ -8313,9 +8966,9 @@ test("OAuth consent binds the registered application, interaction and callback t
       state: "one-off",
     });
   const valid = callback + "?code=short-lived&state=one-off";
-  let redirect = valid,
-    posts = 0,
-    active = true;
+  let redirect = valid;
+  let posts = 0;
+  let active = true;
   const app = await signedIn({
     clock: {},
     network: {
@@ -8423,10 +9076,14 @@ test("support policies preserve department membership, restrict tag scope, confi
       },
     },
     [v1 + "licenses.info"]: enterpriseLicense,
-    [v1 + "livechat/monitors?*"]: { body: { monitors: [{ _id: "super", username: "sam" }], total: 1 } },
+    [v1 + "livechat/monitors?*"]: {
+      body: { monitors: [{ _id: "super", username: "sam" }], total: 1 },
+    },
     [v1 + "livechat/units?*"]: {
       body: {
-        units: [{ _id: "u", name: "Ops", visibility: "private", numMonitors: 1, numDepartments: 2 }],
+        units: [
+          { _id: "u", name: "Ops", visibility: "private", numMonitors: 1, numDepartments: 2 },
+        ],
         total: 1,
       },
     },
@@ -8434,7 +9091,10 @@ test("support policies preserve department membership, restrict tag scope, confi
       body: { monitors: [{ _id: "join", monitorId: "super", username: "sam" }] },
     },
     [v1 + "livechat/units/u/departments?*"]: (req) => ({
-      body: { departments: [{ _id: req.url.endsWith("offset=0") ? "east" : "west" }], total: 2 },
+      body: {
+        departments: [{ _id: req.url.endsWith("offset=0") ? "east" : "west" }],
+        total: 2,
+      },
     }),
     [v1 + "livechat/tags?*"]: { body: { tags: [], total: 0 } },
     [v1 + "livechat/sla?*"]: { body: { sla: [], total: 0 } },
@@ -8502,7 +9162,10 @@ test("support policies preserve department membership, restrict tag scope, confi
   expect(saves[4]).toEqual({ username: "sam" });
   const basic = await signedIn({
     clock: {},
-    network: { ...network, [v1 + "licenses.info"]: { body: { license: { activeModules: [] } } } },
+    network: {
+      ...network,
+      [v1 + "licenses.info"]: { body: { license: { activeModules: [] } } },
+    },
   });
   await preferences(basic);
   await basic.press("id:settings-admin");
@@ -8525,7 +9188,10 @@ test("support policies apply to queued inquiries and require a scoped tag before
       [v1 + "me"]: { body: { ...user, roles: ["livechat-agent"] } },
       [v1 + "permissions.listAll"]: {
         body: {
-          update: ["view-l-room", "close-livechat-room"].map((_id) => ({ _id, roles: ["livechat-agent"] })),
+          update: ["view-l-room", "close-livechat-room"].map((_id) => ({
+            _id,
+            roles: ["livechat-agent"],
+          })),
         },
       },
       [v1 + "licenses.info"]: enterpriseLicense,
@@ -8534,10 +9200,19 @@ test("support policies apply to queued inquiries and require a scoped tag before
       },
       [v1 + "subscriptions.get"]: { body: { update: [{ rid: "lc", t: "l" }] } },
       [v1 + "livechat/department/east"]: {
-        body: { department: { _id: "east", requestTagBeforeClosingChat: true, chatClosingTags: ["Closed"] } },
+        body: {
+          department: {
+            _id: "east",
+            requestTagBeforeClosingChat: true,
+            chatClosingTags: ["Closed"],
+          },
+        },
       },
       [v1 + "livechat/tags?*"]: (req) => ({
-        body: { tags: req.url.includes("department=east") ? [{ _id: "a", name: "Resolved" }] : [], total: 1 },
+        body: {
+          tags: req.url.includes("department=east") ? [{ _id: "a", name: "Resolved" }] : [],
+          total: 1,
+        },
       }),
       [v1 + "livechat/sla?*"]: {
         body: { sla: [{ _id: "gold", name: "Gold", dueTimeInMinutes: 10 }], total: 1 },
@@ -8638,8 +9313,8 @@ test("closing local find, settings, downloads and logs restores the editor selec
 });
 
 test("cache clearing is account-scoped and pending writes cannot undo a confirmed clear", async () => {
-  const prefix = "rocket-chat-nsh.cache.v1.",
-    key = prefix + "https://chat.example.org/tenant|me";
+  const prefix = "rocket-chat-nsh.cache.v1.";
+  const key = prefix + "https://chat.example.org/tenant|me";
   const other = prefix + "https://chat.example.org/tenant|another";
   const app = await signedIn({ clock: {}, storage: { [other]: "unrelated" }, network: routes });
   await app.type("id:composer", "retain me");
@@ -8817,7 +9492,12 @@ test("integration edits never re-use a webhook token or mail password after a de
     imap: { server: "replacement.example.test", password: "new-inbox-secret" },
     smtp: { password: "old-inbox-secret" },
   });
-  for (const secret of ["old-inbox-secret", "new-inbox-secret", "old-hook-secret", "new-hook-secret"]) {
+  for (const secret of [
+    "old-inbox-secret",
+    "new-inbox-secret",
+    "old-hook-secret",
+    "new-hook-secret",
+  ]) {
     expect(app.texts().join(" ")).not.toContain(secret);
     expect(JSON.stringify(app.storage())).not.toContain(secret);
   }
@@ -8873,15 +9553,17 @@ test("desktop policy locks individual choices without overwriting personal prefe
 
 test("desktop preferences survive busy files, cross-device rename and failed writes with explicit retry", async () => {
   const disk = new Map<string, string>();
-  let failure = "EROFS",
-    renames = 0;
+  let failure = "EROFS";
+  let renames = 0;
   const modules = {
     process: { "default.dataDir": "/virtual/app", "default.env": {} },
     "fs/promises": {
       mkdir: () => {},
       readFile: (path: string) => disk.get(path) ?? "null",
       writeFile: (path: string, body: string) => {
-        if (failure === "EROFS" || failure === "ENOSPC") throw new Error(failure);
+        if (failure === "EROFS" || failure === "ENOSPC") {
+          throw new Error(failure);
+        }
         disk.set(path, body);
       },
       unlink: (path: string) => {
@@ -8889,7 +9571,9 @@ test("desktop preferences survive busy files, cross-device rename and failed wri
       },
       rename: (from: string, to: string) => {
         renames++;
-        if (failure) throw Object.assign(new Error(failure), { code: failure });
+        if (failure) {
+          throw Object.assign(new Error(failure), { code: failure });
+        }
         disk.set(to, disk.get(from)!);
         disk.delete(from);
       },
@@ -8917,17 +9601,25 @@ test("desktop preferences survive busy files, cross-device rename and failed wri
   const restarted = await desktop({ modules, clock: {}, storage: { appearance: "dark" } });
   await restarted.waitFor("id:theme-light");
   await restarted.setColorScheme("light");
-  expect(restarted.viewStyle("id:root")!.backgroundColor).toBe(app.viewStyle("id:root")!.backgroundColor);
+  expect(restarted.viewStyle("id:root")!.backgroundColor).toBe(
+    app.viewStyle("id:root")!.backgroundColor,
+  );
 });
 
 test("desktop preferences retry migrations at the last successful version", async () => {
   const old = JSON.stringify({ x: 10, y: 20, width: 850, height: 650, maximized: true });
-  const data: Record<string, string> = { sidebarExtended: "1", windowPlacement: old, unrelated: "keep" };
+  const data: Record<string, string> = {
+    sidebarExtended: "1",
+    windowPlacement: old,
+    unrelated: "keep",
+  };
   let fail = true;
   const store = {
     getItem: async (k: string) => data[k] ?? null,
     setItem: async (k: string, v: string) => {
-      if (fail && k === "windowPlacement:v1") throw new Error("disk full");
+      if (fail && k === "windowPlacement:v1") {
+        throw new Error("disk full");
+      }
       data[k] = v;
     },
   };
@@ -8956,15 +9648,17 @@ test("desktop preferences retry migrations at the last successful version", asyn
 test("desktop preferences fall back only on rename failures and keep the previous generation", async () => {
   for (const code of ["EBUSY", "EXDEV", "EACCES", "EPERM", "UNKNOWN"]) {
     const disk = new Map<string, string>();
-    let attempts = 0,
-      fail = false;
+    let attempts = 0;
+    let fail = false;
     const io = {
       async mkdir() {},
       async readFile(path: string) {
         return disk.get(path) ?? "null";
       },
       async writeFile(path: string, data: string) {
-        if (fail) throw new Error("ENOSPC");
+        if (fail) {
+          throw new Error("ENOSPC");
+        }
         disk.set(path, data);
       },
       async unlink(path: string) {
@@ -8987,7 +9681,9 @@ test("desktop preferences fall back only on rename failures and keep the previou
       failed = true;
     }
     expect(failed).toBe(true);
-    expect((await preferenceFiles("/private", io).restore()).data).toEqual({ appearance: "dark" });
+    expect((await preferenceFiles("/private", io).restore()).data).toEqual({
+      appearance: "dark",
+    });
     disk.set("/private/desktop-preferences-0.json", "{");
     expect(await preferenceFiles("/private", io).restore()).toEqual({
       data: { appearance: "light" },
@@ -9005,14 +9701,23 @@ test("document window keeps only the newest request, restores and clears closed 
     ts: 100 + i,
     u: user,
     file: { _id: id, name: id + ".txt", type: "text/plain", size: 40 },
-    attachments: [{ type: "file", title: id + ".txt", title_link: "/file-upload/" + id + "/" + id + ".txt" }],
+    attachments: [
+      {
+        type: "file",
+        title: id + ".txt",
+        title_link: "/file-upload/" + id + "/" + id + ".txt",
+      },
+    ],
   }));
   const app = await signedIn({
     clock: {},
     network: {
       ...routes,
       [v1 + "rooms.history?*"]: { body: { messages: files } },
-      "https://chat.example.org/tenant/file-upload/slow/slow.txt": { delay: 2500, body: "previous contents" },
+      "https://chat.example.org/tenant/file-upload/slow/slow.txt": {
+        delay: 2500,
+        body: "previous contents",
+      },
       "https://chat.example.org/tenant/file-upload/latest/latest.txt": { body: "new contents" },
     },
   });
@@ -9072,7 +9777,9 @@ test("explicit quit drains the active account once and removes the tray after no
               ts: 100,
               u: user,
               file: { _id: "snd", name: "audio.mp3", type: "audio/mpeg", size: 8 },
-              attachments: [{ type: "file", title: "audio.mp3", title_link: "/file-upload/snd/audio.mp3" }],
+              attachments: [
+                { type: "file", title: "audio.mp3", title_link: "/file-upload/snd/audio.mp3" },
+              ],
             },
           ],
         },
@@ -9085,7 +9792,11 @@ test("explicit quit drains the active account once and removes the tray after no
     modules: {
       ...(hostPlatform === "linux"
         ? {
-            process: { "default.dataDir": privateDir, "default.env": {}, "default.cacheDir": privateDir },
+            process: {
+              "default.dataDir": privateDir,
+              "default.env": {},
+              "default.cacheDir": privateDir,
+            },
             "fs/promises": {
               readFile: () => "null",
               mkdir: () => {},
@@ -9131,15 +9842,21 @@ test("distributors control the feed and store identifiers cannot redirect to arb
   const build = { canUpdate: true };
   expect(resolveUpdates(build, source).kind).toBe("direct");
   expect(resolveUpdates({ canUpdate: false }, source).kind).toBe("disabled");
-  expect(resolveUpdates(build, { url: "https://updates.example/manifest" }).kind).toBe("disabled");
-  expect(resolveUpdates(build, { url: "http://updates.example/manifest", publicKey: "key" }).kind).toBe(
+  expect(resolveUpdates(build, { url: "https://updates.example/manifest" }).kind).toBe(
     "disabled",
   );
-  expect(resolveUpdates(build, { url: "https://updates.example/manifest", publicKey: "key" })).toEqual({
+  expect(
+    resolveUpdates(build, { url: "http://updates.example/manifest", publicKey: "key" }).kind,
+  ).toBe("disabled");
+  expect(
+    resolveUpdates(build, { url: "https://updates.example/manifest", publicKey: "key" }),
+  ).toEqual({
     kind: "enterprise",
     origin: "https://updates.example",
   });
-  expect(enterpriseRelease("https://updates.example.bad/app", "https://updates.example")).toBe("");
+  expect(enterpriseRelease("https://updates.example.bad/app", "https://updates.example")).toBe(
+    "",
+  );
   expect(enterpriseRelease("https://updates.example/app", "https://updates.example")).toBe(
     "https://updates.example/app",
   );
@@ -9153,7 +9870,9 @@ test("distributors control the feed and store identifiers cannot redirect to arb
       kind: "store",
       url: expected,
     });
-    expect(resolveUpdates({ ...build, store: { type, id: "../../?bad" } }, source).kind).toBe("disabled");
+    expect(resolveUpdates({ ...build, store: { type, id: "../../?bad" } }, source).kind).toBe(
+      "disabled",
+    );
   }
 });
 
@@ -9192,7 +9911,9 @@ test("room calendar preserves chat and cancels the separate Outlook prompt witho
         body: {
           ...user,
           settings: {
-            calendar: { outlook: { Enabled: true, Exchange_Url: "https://mail.example.test/sub/EWS" } },
+            calendar: {
+              outlook: { Enabled: true, Exchange_Url: "https://mail.example.test/sub/EWS" },
+            },
           },
         },
       },
@@ -9381,9 +10102,17 @@ test("keyring unlock restores only the missing account and a failed logout clean
         "default.platform": "linux",
         "default.env": { DBUS_SESSION_BUS_ADDRESS: "test" },
         "default.run": (_: string, args: string[]) => {
-          if (args.at(-1) === other) return { code: 0, stdout: "old-credential", stderr: "" };
-          if (!unlocked) return { code: 2, stdout: "", stderr: "locked" };
-          return { code: 0, stdout: args[0] === "lookup" ? "temporary-test-value\n" : "", stderr: "" };
+          if (args.at(-1) === other) {
+            return { code: 0, stdout: "old-credential", stderr: "" };
+          }
+          if (!unlocked) {
+            return { code: 2, stdout: "", stderr: "locked" };
+          }
+          return {
+            code: 0,
+            stdout: args[0] === "lookup" ? "temporary-test-value\n" : "",
+            stderr: "",
+          };
         },
       },
       "fs/promises": { readFile: () => "null" },
@@ -9412,7 +10141,9 @@ test("keyring unlock restores only the missing account and a failed logout clean
   await app.press("id:logout");
   await app.waitUntil(() => !!JSON.parse(app.storage().sessions).removing?.length);
   const loggedOut = app.storage();
-  expect(JSON.parse(loggedOut.sessions).sessions.map((s: { uid: string }) => s.uid)).toEqual(["user2"]);
+  expect(JSON.parse(loggedOut.sessions).sessions.map((s: { uid: string }) => s.uid)).toEqual([
+    "user2",
+  ]);
   unlocked = true;
   const restarted = await desktop({ ...options, storage: loggedOut });
   await restarted.waitFor("id:composer");
@@ -9432,17 +10163,31 @@ test("history pagination overlaps the cursor millisecond and advances past a rep
       [v1 + "rooms.history?*"]: (req) => {
         const params = new URL(req.url).searchParams;
         const before = params.get("previous");
-        if (!before)
-          return { body: { messages: [same, item("latest-message", 1001)], cursor: { previous: "1000" } } };
+        if (!before) {
+          return {
+            body: {
+              messages: [same, item("latest-message", 1001)],
+              cursor: { previous: "1000" },
+            },
+          };
+        }
         cursors.push(before + "/" + params.get("count"));
-        if (before === "1001")
-          return { body: { messages: [same, item("missing-twin", 1000)], cursor: { previous: "1000" } } };
+        if (before === "1001") {
+          return {
+            body: {
+              messages: [same, item("missing-twin", 1000)],
+              cursor: { previous: "1000" },
+            },
+          };
+        }
         return { body: { messages: [item("prior-message", 900)] } };
       },
     },
   });
   await app.waitFor("id:message-boundary");
-  if (app.shows("id:older")) await app.press("id:older");
+  if (app.shows("id:older")) {
+    await app.press("id:older");
+  }
   await app.waitFor("id:message-prior-message");
   expect(app.texts().filter((t) => t === "boundary")).toHaveLength(1);
   expect(app.texts()).toContain("missing-twin");
@@ -9457,7 +10202,13 @@ test("PDF preview keeps Save As available without Poppler and enforces the confi
     ts: 100 + i,
     u: user,
     file: { _id: id, name: id + ".pdf", type: "application/pdf", size: i ? 2097152 : 200 },
-    attachments: [{ type: "file", title: id + ".pdf", title_link: "/file-upload/" + id + "/" + id + ".pdf" }],
+    attachments: [
+      {
+        type: "file",
+        title: id + ".pdf",
+        title_link: "/file-upload/" + id + "/" + id + ".pdf",
+      },
+    ],
   }));
   const app = await signedIn({
     clock: {},
@@ -9483,7 +10234,9 @@ test("phone shortcuts release the registered binding on clear and disable", asyn
   const app = await signedIn({
     platform: "linux", // View.onKeyDown is simulated here. Registration is verified separately.
     clock: {},
-    storage: { "phonePreferences:v1": JSON.stringify({ enabled: true, shortcut: "mod+shift+j" }) },
+    storage: {
+      "phonePreferences:v1": JSON.stringify({ enabled: true, shortcut: "mod+shift+j" }),
+    },
     modules: {
       "nsh/desktop": {
         "GlobalShortcut.register": () => true,
@@ -9519,8 +10272,9 @@ test("enterprise login binds OAuth to the initiating path and account, requires 
       ["POST " + v1 + "login"]: (req) => {
         const payload = JSON.parse(req.body!);
         sent.push(payload);
-        if (!payload.totp)
+        if (!payload.totp) {
           return { status: 401, body: { error: "totp-required", details: { method: "totp" } } };
+        }
         return { body: { data: { userId: "me", authToken: "fixture-only" } } };
       },
     },
@@ -9529,15 +10283,19 @@ test("enterprise login binds OAuth to the initiating path and account, requires 
   await app.submit("id:server");
   await app.waitFor("id:sso-company");
   await app.press("id:sso-company");
-  expect(app.openedUrls()).toEqual(["https://chat.example.org/tenant/oauth/company?loginClient=desktop"]);
-  const link = "rocketchat://auth?host=https%3A%2F%2Fchat.example.org&token=callback-test&userId=me";
+  expect(app.openedUrls()).toEqual([
+    "https://chat.example.org/tenant/oauth/company?loginClient=desktop",
+  ]);
+  const link =
+    "rocketchat://auth?host=https%3A%2F%2Fchat.example.org&token=callback-test&userId=me";
   for (const invalid of [
     link.replace(".org", ".org%2Fother"),
     link.replace("chat.example.org", "wrong.test"),
     link + "&userId=me",
     link + "&type=saml",
-  ])
+  ]) {
     await app.openWithUrl(invalid);
+  }
   expect(sent).toHaveLength(0);
   await app.openWithUrl(link);
   await app.waitFor("id:sso-code");
@@ -9556,6 +10314,7 @@ test("enterprise login binds OAuth to the initiating path and account, requires 
   expect(JSON.stringify(app.storage())).not.toContain("callback-test");
   expect(JSON.stringify(app.storage())).not.toContain("one-time-backup");
 });
+
 test("enterprise login cancels SAML callbacks and keeps CAS separate from OAuth", async () => {
   const sent: unknown[] = [];
   const app = await desktop({
@@ -9602,33 +10361,45 @@ test("enterprise login cancels SAML callbacks and keeps CAS separate from OAuth"
   const current = callback(app.openedUrls()[2]);
   await app.openWithUrl(current);
   await app.waitFor("id:sso-account");
-  expect(sent[1]).toEqual({ saml: true, credentialToken: current.split("credentialToken=")[1] });
+  expect(sent[1]).toEqual({
+    saml: true,
+    credentialToken: current.split("credentialToken=")[1],
+  });
   await app.press("id:sso-continue");
   await app.waitFor("text:Welcome");
 });
+
 test("enterprise login refuses a mismatched account before loading any private data", async () => {
   const app = await desktop({
     clock: {},
-    network: { ...routes, [v1 + "settings.oauth"]: { body: { services: [{ name: "github" }] } } },
+    network: {
+      ...routes,
+      [v1 + "settings.oauth"]: { body: { services: [{ name: "github" }] } },
+    },
   });
   await app.type("id:server", "https://chat.example.org/tenant");
   await app.submit("id:server");
   await app.waitFor("id:sso-github");
   await app.press("id:sso-github");
-  await app.openWithUrl("rocketchat://auth?host=chat.example.org&token=not-mine&userId=someone");
+  await app.openWithUrl(
+    "rocketchat://auth?host=chat.example.org&token=not-mine&userId=someone",
+  );
   await app.waitFor("text:" + zh.error.account);
   expect(app.requests().some((r) => r.url === v1 + "me")).toBe(false);
   expect(app.storage().sessions).toBe(undefined);
   await app.wait(300001);
   expect(app.shows("id:sso-dialog")).toBe(false);
 });
+
 test("enterprise room approval waits for membership, suppresses preview and allows reapplying", async () => {
   let attempts = 0;
   const app = await signedIn({
     clock: {},
     network: {
       ...routes,
-      [v1 + "directory?*"]: { body: { result: [{ _id: "limited", name: "Restricted", t: "c" }] } },
+      [v1 + "directory?*"]: {
+        body: { result: [{ _id: "limited", name: "Restricted", t: "c" }] },
+      },
       [v1 + "rooms.get"]: () => ({
         body: {
           update: [
@@ -9638,7 +10409,12 @@ test("enterprise room approval waits for membership, suppresses preview and allo
         },
       }),
       [v1 + "subscriptions.get"]: () => ({
-        body: { update: [{ rid: "one" }, { rid: "limited", status: attempts === 3 ? "JOINED" : "PENDING" }] },
+        body: {
+          update: [
+            { rid: "one" },
+            { rid: "limited", status: attempts === 3 ? "JOINED" : "PENDING" },
+          ],
+        },
       }),
       ["POST " + v1 + "channels.join"]: () =>
         ++attempts === 2
@@ -9687,7 +10463,9 @@ test("native tools keep location opt-in and external applications confirmable pe
   await app.type("id:location-lon", "116.1");
   await app.press("id:location-send");
   await app.waitFor("id:message-pin");
-  expect(messages).toEqual([{ rid: "one", location: { type: "Point", coordinates: [116.1, 39.9] } }]);
+  expect(messages).toEqual([
+    { rid: "one", location: { type: "Point", coordinates: [116.1, 39.9] } },
+  ]);
   expect(app.value("id:composer")).toBe("still editing");
   const link = "text:geo:39.9,116.1";
   await app.press(link);
@@ -9706,6 +10484,7 @@ test("native tools keep location opt-in and external applications confirmable pe
   await app.press(link);
   await app.waitFor("id:link-confirm");
 });
+
 test("native tools show call history for the active identity, filter missed calls and prefill without dialing", async () => {
   const record = {
     _id: "record",
@@ -9732,7 +10511,9 @@ test("native tools show call history for the active identity, filter missed call
   await app.press("id:calls-missed");
   await app.waitFor("id:call-record");
   expect(
-    app.requests().some((r) => r.url.includes("state=not-answered") && r.url.includes("direction=inbound")),
+    app
+      .requests()
+      .some((r) => r.url.includes("state=not-answered") && r.url.includes("direction=inbound")),
   ).toBe(true);
   await app.press("id:call-record");
   await app.waitFor("id:call-dial");
@@ -9741,25 +10522,32 @@ test("native tools show call history for the active identity, filter missed call
   expect(app.value("id:phone-number")).toBe("+44201000");
   expect(app.openedUrls()).toEqual([]);
 });
+
 async function editPrivateAccess(revoke: boolean) {
   const grants = ["edit-room-abac-attributes"];
-  let removed = false,
-    interrupted = false,
-    recovered = false,
-    changes = 0;
+  let removed = false;
+  let interrupted = false;
+  let recovered = false;
+  let changes = 0;
   const app = await signedIn({
     clock: {},
     network: {
       ...routes,
       [v1 + "me"]: { body: { ...user, roles: ["operator"] } },
-      [v1 + "permissions.listAll"]: { body: { update: grants.map((_id) => ({ _id, roles: ["operator"] })) } },
-      [v1 + "settings.public?*"]: { body: { settings: [{ _id: "ABAC_Enabled", value: true }] } },
+      [v1 + "permissions.listAll"]: {
+        body: { update: grants.map((_id) => ({ _id, roles: ["operator"] })) },
+      },
+      [v1 + "settings.public?*"]: {
+        body: { settings: [{ _id: "ABAC_Enabled", value: true }] },
+      },
       [v1 + "rooms.get"]: () => {
         if (changes && !revoke && !interrupted) {
           interrupted = true;
           return { status: 503, body: { success: false } };
         }
-        if (interrupted) recovered = true;
+        if (interrupted) {
+          recovered = true;
+        }
         return {
           body: {
             update: removed
@@ -9784,7 +10572,9 @@ async function editPrivateAccess(revoke: boolean) {
           checked: 1,
           count: 1,
           editor: revoke ? "nonCompliant" : "compliant",
-          members: [{ _id: "me", name: "Editor", verdict: revoke ? "nonCompliant" : "compliant" }],
+          members: [
+            { _id: "me", name: "Editor", verdict: revoke ? "nonCompliant" : "compliant" },
+          ],
         },
       },
       ["POST " + v1 + "abac/rooms/one/attributes"]: (req) => {
@@ -9809,8 +10599,9 @@ async function editPrivateAccess(revoke: boolean) {
   expect(app.texts().includes(zh.access.self)).toBe(revoke);
   expect(changes).toBe(0);
   await app.press("id:access-apply");
-  if (revoke) await app.waitUntil(() => !app.shows("id:room-one"));
-  else {
+  if (revoke) {
+    await app.waitUntil(() => !app.shows("id:room-one"));
+  } else {
     await app.waitUntil(() => interrupted);
     await app.clock!.runFor(1000);
     await app.waitUntil(() => recovered);
@@ -9818,15 +10609,18 @@ async function editPrivateAccess(revoke: boolean) {
   expect(changes).toBe(1);
   return app;
 }
+
 test("native tools recheck member access after a private room attribute edit and purge revoked history", async () => {
   const app = await editPrivateAccess(true);
   expect(app.texts()).not.toContain("Welcome");
 });
+
 test("native tools keep the draft when the membership refresh fails after an access edit", async () => {
   const app = await editPrivateAccess(false);
   expect(app.shows("id:room-one")).toBe(true);
   expect(app.value("id:composer")).toBe("keep this draft");
 });
+
 test("native tools manage attribute definitions with scope and license checks", async () => {
   const admin = { ...user, roles: ["operator"] };
   let attempts = 0;
@@ -9839,14 +10633,19 @@ test("native tools manage attribute definitions with scope and license checks", 
   const network: NonNullable<OpenOptions["network"]> = {
     ...routes,
     [v1 + "me"]: { body: admin },
-    [v1 + "permissions.listAll"]: { body: { update: gates.map((_id) => ({ _id, roles: ["operator"] })) } },
+    [v1 + "permissions.listAll"]: {
+      body: { update: gates.map((_id) => ({ _id, roles: ["operator"] })) },
+    },
     [v1 + "settings.public?*"]: { body: { settings: [{ _id: "ABAC_Enabled", value: true }] } },
     [v1 + "licenses.info"]: { body: { license: { activeModules: ["abac"] } } },
     [v1 + "abac/attributes?*"]: {
       body: { total: 1, attributes: [{ _id: "a1", key: "site", values: ["A", "B"] }] },
     },
     [v1 + "abac/rooms?*"]: {
-      body: { total: 1, rooms: [{ _id: "private", name: "Private", abacAttributesRedacted: true }] },
+      body: {
+        total: 1,
+        rooms: [{ _id: "private", name: "Private", abacAttributesRedacted: true }],
+      },
     },
     [v1 + "abac/attributes/a1"]: { body: { _id: "a1", key: "site", values: ["A", "B"] } },
     [v1 + "abac/attributes/site/is-in-use"]: { body: { inUse: true } },
@@ -9874,7 +10673,10 @@ test("native tools manage attribute definitions with scope and license checks", 
   expect(app.shows("id:admin-privacy")).toBe(false);
   const basic = await signedIn({
     clock: {},
-    network: { ...network, [v1 + "licenses.info"]: { body: { license: { activeModules: [] } } } },
+    network: {
+      ...network,
+      [v1 + "licenses.info"]: { body: { license: { activeModules: [] } } },
+    },
   });
   await preferences(basic);
   await basic.press("id:settings-admin");
@@ -9905,8 +10707,11 @@ test("native tools resume the deployment wizard, review before saving, and hide 
         const changes = JSON.parse(req.body!).settings;
         writes.push(changes);
         for (const edit of changes) {
-          if (edit._id === "Show_Setup_Wizard") status = edit.value;
-          else fields.find((f) => f._id === edit._id)!.value = edit.value;
+          if (edit._id === "Show_Setup_Wizard") {
+            status = edit.value;
+          } else {
+            fields.find((f) => f._id === edit._id)!.value = edit.value;
+          }
         }
         return { body: { success: true } };
       },
@@ -9933,6 +10738,7 @@ test("native tools resume the deployment wizard, review before saving, and hide 
     [{ _id: "Show_Setup_Wizard", value: "completed" }],
   ]);
 });
+
 test("native tools keep server identity options private and correctly prefer LDAP over legacy Crowd", async () => {
   for (const ldap of [true, false]) {
     let payload: unknown;
@@ -9959,7 +10765,9 @@ test("native tools keep server identity options private and correctly prefer LDA
     });
     await app.type("id:server", "https://chat.example.org/tenant");
     await app.submit("id:server");
-    if (ldap) await app.waitFor("text:" + zh.login.ldap);
+    if (ldap) {
+      await app.waitFor("text:" + zh.login.ldap);
+    }
     expect(app.shows("id:sso-providers")).toBe(false);
     await app.type("id:username", "someone");
     await app.type("id:password", "fixture-password");
@@ -9973,6 +10781,7 @@ test("native tools keep server identity options private and correctly prefer LDA
     expect(JSON.stringify(app.storage())).not.toContain("fixture-password");
   }
 });
+
 test("native tools reject a duplicate first administrator when deployment changes during registration", async () => {
   let wizard = "pending";
   const app = await desktop({
@@ -10000,7 +10809,8 @@ test("native tools reject a duplicate first administrator when deployment change
 });
 
 test("desktop extensions open native app forms and deliver the current draft and form state once", async () => {
-  const events: { type: string; rid: string; payload: { message?: string; view?: unknown } }[] = [];
+  const events: { type: string; rid: string; payload: { message?: string; view?: unknown } }[] =
+    [];
   const app = await signedIn({
     network: {
       ...routes,
@@ -10026,7 +10836,9 @@ test("desktop extensions open native app forms and deliver the current draft and
         const value = JSON.parse(req.body!);
         events.push(value);
         const info = { appId: "forms", triggerId: value.triggerId };
-        if (value.type === "viewSubmit") return { body: { ...info, type: "modal.close", viewId: "form" } };
+        if (value.type === "viewSubmit") {
+          return { body: { ...info, type: "modal.close", viewId: "form" } };
+        }
         return {
           body: {
             ...info,
@@ -10081,8 +10893,16 @@ test("desktop extensions filter disabled components and support returning to the
       [base + "apps/externalComponents"]: {
         body: {
           externalComponents: [
-            { appId: "tool", name: "Workspace handbook", url: "https://tools.example.org/docs" },
-            { appId: "blocked", name: "Private", url: "https://tools.example.org/?token=secret" },
+            {
+              appId: "tool",
+              name: "Workspace handbook",
+              url: "https://tools.example.org/docs",
+            },
+            {
+              appId: "blocked",
+              name: "Private",
+              url: "https://tools.example.org/?token=secret",
+            },
           ],
         },
       },
@@ -10107,11 +10927,16 @@ test("desktop extensions scope customer tools to the agent and current guest roo
     network: {
       ...routes,
       [v1 + "me"]: { body: { ...user, roles: ["livechat-agent"] } },
-      [v1 + "permissions.listAll"]: { body: { update: [{ _id: "view-l-room", roles: ["livechat-agent"] }] } },
+      [v1 + "permissions.listAll"]: {
+        body: { update: [{ _id: "view-l-room", roles: ["livechat-agent"] }] },
+      },
       [v1 + "settings.public?*"]: {
         body: {
           settings: [
-            { _id: "Omnichannel_External_Frame_URL", value: "https://support.example.org/console" },
+            {
+              _id: "Omnichannel_External_Frame_URL",
+              value: "https://support.example.org/console",
+            },
             { _id: "Omnichannel_External_Frame_Enabled", value: true },
           ],
         },
@@ -10149,7 +10974,9 @@ test("desktop extensions validate conference links and leave the active conversa
       [v1 + "video-conference.info?callId=abc"]: {
         body: { _id: "abc", rid: "one", title: "Daily standup", status: 1 },
       },
-      [v1 + "video-conference.info?callId=other"]: { body: { _id: "other", rid: "not-a-member", status: 1 } },
+      [v1 + "video-conference.info?callId=other"]: {
+        body: { _id: "other", rid: "not-a-member", status: 1 },
+      },
     },
   });
   await app.type("id:composer", "Draft to preserve");
@@ -10187,7 +11014,9 @@ test("desktop extensions expand a local group into editable mentions and expose 
         },
       },
       [v1 + "subscriptions.get"]: {
-        body: { update: [{ rid: "one" }, { rid: "dm1", name: "ada" }, { rid: "dm2", name: "bob" }] },
+        body: {
+          update: [{ rid: "one" }, { rid: "dm1", name: "ada" }, { rid: "dm2", name: "bob" }],
+        },
       },
     },
   });
@@ -10210,7 +11039,9 @@ test("desktop extensions ask before an official support lookup and reject unsign
   const app = await signedIn({
     network: {
       ...routes,
-      [v1 + "settings.public?*"]: { body: { settings: [{ _id: "uniqueID", value: "workspace-id" }] } },
+      [v1 + "settings.public?*"]: {
+        body: { settings: [{ _id: "uniqueID", value: "workspace-id" }] },
+      },
       [official + "?*"]: { body: { signed: "invalid" } },
     },
   });
@@ -10221,16 +11052,20 @@ test("desktop extensions ask before an official support lookup and reject unsign
   await app.waitFor("id:diag-official-support");
   await app.press("id:diag-official-support");
   await app.waitFor("id:diag-cancel-support");
-  expect(app.texts().some((text) => text.includes("workspace-id") && text.includes("chat.example.org"))).toBe(
-    true,
-  );
+  expect(
+    app
+      .texts()
+      .some((text) => text.includes("workspace-id") && text.includes("chat.example.org")),
+  ).toBe(true);
   await app.press("id:diag-cancel-support");
   expect(requests().length).toBe(0);
   await app.press("id:diag-official-support");
   await app.press("id:diag-confirm-support");
   await app.waitFor("text:" + zh.supportCycle.failed);
   expect(requests().length).toBe(1);
-  expect(requests()[0].url).toBe(official + "?domain=chat.example.org&uniqueId=workspace-id&source=desktop");
+  expect(requests()[0].url).toBe(
+    official + "?domain=chat.example.org&uniqueId=workspace-id&source=desktop",
+  );
   expect(JSON.stringify(requests()[0])).not.toContain("fixture-only");
   expect(app.storage()["server-support:v1:https://chat.example.org/tenant"]).toBe(undefined);
 });
@@ -10238,7 +11073,9 @@ test("desktop extensions ask before an official support lookup and reject unsign
 test("phone shortcuts use the host keymap and release a saved shortcut when disabled", async () => {
   const actions: string[] = [];
   const app = await signedIn({
-    storage: { "phonePreferences:v1": JSON.stringify({ enabled: true, shortcut: "mod+shift+j" }) },
+    storage: {
+      "phonePreferences:v1": JSON.stringify({ enabled: true, shortcut: "mod+shift+j" }),
+    },
     modules: {
       "nsh/desktop": {
         "GlobalShortcut.register": (key: string) => {
@@ -10260,9 +11097,9 @@ test("phone shortcuts use the host keymap and release a saved shortcut when disa
 });
 
 test("business hours validate local times, preserve closed days and detect concurrent changes", async () => {
-  let revision = 1,
-    zone = "UTC",
-    saves = 0;
+  let revision = 1;
+  let zone = "UTC";
+  let saves = 0;
   let hours = [{ day: "Monday", open: true, start: "08:00", finish: "17:00" }];
   const app = await signedIn({
     clock: {},
@@ -10286,7 +11123,11 @@ test("business hours validate local times, preserve closed days and detect concu
             active: true,
             name: "",
             timezone: { name: zone },
-            workHours: hours.map((d) => ({ ...d, start: { time: d.start }, finish: { time: d.finish } })),
+            workHours: hours.map((d) => ({
+              ...d,
+              start: { time: d.start },
+              finish: { time: d.finish },
+            })),
           },
         },
       }),
@@ -10323,6 +11164,7 @@ test("business hours validate local times, preserve closed days and detect concu
   await app.waitFor("text:" + zh.error.hoursChanged);
   expect(saves).toBe(1);
 });
+
 test("server log polling hides credentials, stops on missing routes and respects view-logs", async () => {
   let reads = 0;
   const app = await signedIn({
@@ -10330,7 +11172,9 @@ test("server log polling hides credentials, stops on missing routes and respects
     network: {
       ...routes,
       [v1 + "me"]: { body: { ...user, roles: ["reader"] } },
-      [v1 + "permissions.listAll"]: { body: { update: [{ _id: "view-logs", roles: ["reader"] }] } },
+      [v1 + "permissions.listAll"]: {
+        body: { update: [{ _id: "view-logs", roles: ["reader"] }] },
+      },
       [v1 + "stdout.queue"]: () =>
         ++reads <= 3
           ? {
@@ -10377,7 +11221,9 @@ test("cancelled SAML challenges cannot resume after retry, second factor, logout
       ["POST " + v1 + "login"]: (req) => {
         count++;
         const body = JSON.parse(req.body!);
-        if (!body.totp) return { status: 401, body: { error: "totp-required", details: { method: "totp" } } };
+        if (!body.totp) {
+          return { status: 401, body: { error: "totp-required", details: { method: "totp" } } };
+        }
         return { body: { data: { userId: who._id, authToken: "test-session-" + count } } };
       },
       [v1 + "me"]: () => ({ body: who }),
@@ -10390,6 +11236,7 @@ test("cancelled SAML challenges cannot resume after retry, second factor, logout
     await app.submit("id:server");
     await app.waitFor("id:sso-saml");
   }
+
   async function callback() {
     await app.press("id:sso-saml");
     return (
@@ -10397,6 +11244,7 @@ test("cancelled SAML challenges cannot resume after retry, second factor, logout
       new URL(app.openedUrls().at(-1)!).pathname.split("/").pop()
     );
   }
+
   async function complete(url: string) {
     await app.openWithUrl(url);
     await app.waitFor("id:sso-code");
@@ -10489,4 +11337,77 @@ test("security 2FA controls stay compact on one row and user card reuses cached 
   expect(app.shows("id:user-card >> text:" + zh.userCard.loading)).toBe(false);
   expect(profileRequests).toBe(1);
   await app.press("id:user-card-close");
+});
+
+test("E2E-22: cold-start scheduled conference link returns to original workspace after leave and restart", async () => {
+  const secondBase = "https://second.example.org/api/v1/";
+  const secondRoutes: OpenOptions["network"] = {
+    ...routes,
+    [secondBase + "me"]: {
+      body: { _id: "me2", username: "second", name: "Second User", status: "online" },
+    },
+    [secondBase + "rooms.get"]: {
+      body: { update: [{ _id: "r2", name: "SecondRoom", t: "c" }] },
+    },
+    [secondBase + "subscriptions.get"]: {
+      body: { update: [{ rid: "r2", name: "SecondRoom", t: "c" }] },
+    },
+    [secondBase + "settings.public?*"]: { body: { settings: [] } },
+    [secondBase + "permissions.listAll"]: { body: { update: [] } },
+    [secondBase + "rooms.history?*"]: { body: { messages: [] } },
+    [secondBase + "video-conference.info?callId=sched-22"]: {
+      body: {
+        _id: "sched-22",
+        rid: "r2",
+        title: "Weekly Sync",
+        providerName: "jitsi",
+        status: 1,
+      },
+    },
+    ["POST " + secondBase + "video-conference.join"]: {
+      body: { url: "https://meet.second.example.org/sched-22", providerName: "jitsi" },
+    },
+    [secondBase + "video-conference.callConfig?callId=sched-22"]: {
+      body: { providerName: "jitsi" },
+    },
+    ["POST " + secondBase + "video-conference.leave"]: {
+      body: { success: true },
+    },
+  };
+
+  const initial = await signedIn({ network: secondRoutes });
+  const seed = initial.storage();
+  const parsed = JSON.parse(seed.sessions) as {
+    sessions: Record<string, unknown>[];
+    active: string;
+  };
+  parsed.sessions.push({
+    base: "https://second.example.org",
+    uid: "me2",
+    token: "tok2",
+    username: "second",
+    name: "Second User",
+    roomId: "r2",
+  });
+  parsed.active = "https://chat.example.org/tenant|me";
+  const twoWorkspaceStorage = { ...seed, sessions: JSON.stringify(parsed) };
+
+  const launched = await desktop({ storage: twoWorkspaceStorage, network: secondRoutes });
+  await launched.openWithUrl(
+    "rocketchat://conference?host=second.example.org&path=conference%2Fsched-22%3Fscheduled%3Dtrue",
+  );
+  await launched.waitFor("id:meeting-preflight");
+  await launched.waitFor("id:meeting-join");
+  await launched.press("id:meeting-join");
+  await launched.waitFor("id:meeting-active-stage");
+  await launched.press("id:meeting-leave");
+  await launched.waitUntil(() => !launched.shows("id:meeting-preflight"));
+  await launched.waitFor("text:Lobby");
+
+  const savedAfter = JSON.parse(launched.storage().sessions) as { active?: string };
+  expect(savedAfter.active).toBe("https://chat.example.org/tenant|me");
+
+  const restarted = await desktop({ storage: launched.storage(), network: secondRoutes });
+  await restarted.waitFor("text:Lobby");
+  expect(restarted.texts()).toContain("Lobby");
 });

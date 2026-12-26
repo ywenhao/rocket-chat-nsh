@@ -1,5 +1,16 @@
 import { localStamp } from "./language";
-import { AudioPlayer, Image, cleanup, computed, effect, Picker, signal, Text, untracked, View } from "nsh";
+import {
+  AudioPlayer,
+  Image,
+  cleanup,
+  computed,
+  effect,
+  Picker,
+  signal,
+  Text,
+  untracked,
+  View,
+} from "nsh";
 import { t } from "nsh/i18n";
 import { emailAddresses } from "./export";
 import { DateField } from "./ExportPanel";
@@ -31,16 +42,19 @@ import { AccessAdmin } from "./AccessPanel";
 import { SetupPanel } from "./SetupPanel";
 import { SiteOptions } from "./SiteOptions";
 import { OAuthPanel, TranscriptPanel } from "./SiteTools";
+
 function timestamp(value?: string) {
-  if (!value || !Number.isFinite(Date.parse(value))) return "";
+  if (!value || !Number.isFinite(Date.parse(value))) {
+    return "";
+  }
   return localStamp(value);
 }
 
 function DevicePanel(p: { w: Workspace }) {
-  const task = useTask(),
-    api = p.w.client.management;
-  const filter = signal(""),
-    confirm = signal("");
+  const task = useTask();
+  const api = p.w.client.management;
+  const filter = signal("");
+  const confirm = signal("");
   const devices = signal<Awaited<ReturnType<ManagementApi["sessions"]>>["items"]>([]);
   const more = signal(false);
   let query = "";
@@ -62,7 +76,9 @@ function DevicePanel(p: { w: Workspace }) {
   }
   const canRevoke = () => p.w.sitePermission("logout-device-management");
   function revoke(id: string) {
-    if (task.busy() || !canRevoke() || confirm() !== id) return;
+    if (task.busy() || !canRevoke() || confirm() !== id) {
+      return;
+    }
     void task.run(
       (cancel) => api.revokeSession(id, cancel),
       () => search(),
@@ -91,7 +107,9 @@ function DevicePanel(p: { w: Workspace }) {
         {(device) => (
           <View style={card()}>
             <Text style={body()}>
-              {[device().username, device().device, timestamp(device().login)].filter(Boolean).join(" · ")}
+              {[device().username, device().device, timestamp(device().login)]
+                .filter(Boolean)
+                .join(" · ")}
             </Text>
             <If when={canRevoke() && !device().current}>
               <View style={row}>
@@ -110,7 +128,11 @@ function DevicePanel(p: { w: Workspace }) {
                     label={t("security.confirm")}
                     action={() => revoke(device().id)}
                   />
-                  <Action disabled={task.busy()} label={t("message.cancel")} action={() => confirm.set("")} />
+                  <Action
+                    disabled={task.busy()}
+                    label={t("message.cancel")}
+                    action={() => confirm.set("")}
+                  />
                 </If>
               </View>
             </If>
@@ -132,17 +154,18 @@ function today() {
     String(now.getDate()).padStart(2, "0"),
   ].join("-");
 }
+
 function AuditPanel(p: { w: Workspace; mode: AuditMode }) {
   const task = useTask();
-  const from = signal(today()),
-    to = signal(today()),
-    user = signal(""),
-    room = signal(""),
-    term = signal("");
-  const rows = signal<AuditResult[]>([]),
-    more = signal(false),
-    expanded = signal(""),
-    searched = signal(false);
+  const from = signal(today());
+  const to = signal(today());
+  const user = signal("");
+  const room = signal("");
+  const term = signal("");
+  const rows = signal<AuditResult[]>([]);
+  const more = signal(false);
+  const expanded = signal("");
+  const searched = signal(false);
   const limit = signal(50);
   let query: AuditQuery;
   function reset() {
@@ -158,6 +181,7 @@ function AuditPanel(p: { w: Workspace; mode: AuditMode }) {
     searched.set(false);
     limit.set(50);
   }
+
   function search(append = false) {
     if (!append) {
       rows.set([]);
@@ -165,7 +189,14 @@ function AuditPanel(p: { w: Workspace; mode: AuditMode }) {
       expanded.set("");
       searched.set(true);
       limit.set(50);
-      query = { mode: p.mode, from: from(), to: to(), room: room(), user: user(), term: term() };
+      query = {
+        mode: p.mode,
+        from: from(),
+        to: to(),
+        room: room(),
+        user: user(),
+        term: term(),
+      };
     }
     const prev = rows();
     void task.run(
@@ -227,7 +258,9 @@ function AuditPanel(p: { w: Workspace; mode: AuditMode }) {
           <View style={card()}>
             <View style={row}>
               <Text style={{ ...body(), flex: 1, minWidth: 120 }}>
-                {[timestamp(item().date), item().actor, item().title].filter(Boolean).join(" · ")}
+                {[timestamp(item().date), item().actor, item().title]
+                  .filter(Boolean)
+                  .join(" · ")}
               </Text>
               <Action
                 id={"audit-expand-" + item().id}
@@ -246,7 +279,9 @@ function AuditPanel(p: { w: Workspace; mode: AuditMode }) {
           label={t("room.loadMore")}
           disabled={task.busy()}
           action={() => {
-            if (limit() >= rows().length) search(true);
+            if (limit() >= rows().length) {
+              search(true);
+            }
             limit.set(limit() + 50);
           }}
         />
@@ -259,18 +294,18 @@ function ImportPanel(p: { w: Workspace }) {
   const api = p.w.client.management;
   const history = signal<ImportOperation[]>([]);
   const op = signal<ImportOperation | null>(null);
-  const importers = signal<{ key: string; name: string }[]>([]),
-    key = signal("");
+  const importers = signal<{ key: string; name: string }[]>([]);
+  const key = signal("");
   const staged = signal<File | null>(null);
-  const choices = signal<ImportRow[]>([]),
-    messages = signal(0),
-    confirm = signal(false),
-    ready = signal(false);
-  const progress = signal(""),
-    limit = signal(40),
-    query = signal("");
-  const task = useTask(),
-    historyTask = useTask();
+  const choices = signal<ImportRow[]>([]);
+  const messages = signal(0);
+  const confirm = signal(false);
+  const ready = signal(false);
+  const progress = signal("");
+  const limit = signal(40);
+  const query = signal("");
+  const task = useTask();
+  const historyTask = useTask();
   const canRun = () => p.w.sitePermission("run-import");
   const canView = () => p.w.sitePermission("view-import-operations");
   const active = () => {
@@ -279,34 +314,46 @@ function ImportPanel(p: { w: Workspace }) {
   };
   const selected = computed(() => choices().filter((entry) => entry.selected).length);
   const visible = computed(() =>
-    choices().filter((entry) => entry.label.toLowerCase().includes(query().trim().toLowerCase())),
+    choices().filter((entry) =>
+      entry.label.toLowerCase().includes(query().trim().toLowerCase()),
+    ),
   );
   let timer: number | undefined;
   cleanup(() => clearTimeout(timer));
   function showHistory() {
-    if (canView())
+    if (canView()) {
       void historyTask.run(
         (cancel) => api.history(cancel),
         (data) => history.set(data),
       );
+    }
   }
+
   function refresh() {
     clearTimeout(timer);
     confirm.set(false);
     ready.set(false);
     choices.set([]);
     progress.set("");
-    if (!canRun()) return;
+    if (!canRun()) {
+      return;
+    }
     void task.run(
       async (cancel) => {
         const current = await api.currentImport(cancel);
-        if (!current || finishedImport(current)) return { current, tools: await api.importers(cancel) };
-        const preview = ["importer_file_loaded", "importer_user_selection"].includes(current.status)
+        if (!current || finishedImport(current)) {
+          return { current, tools: await api.importers(cancel) };
+        }
+        const preview = ["importer_file_loaded", "importer_user_selection"].includes(
+          current.status,
+        )
           ? await api.preview(cancel)
           : null;
         if (preview) {
           const check = await api.currentImport(cancel);
-          if (current._id !== check?._id) throw new RequestError(409, "error.importChanged");
+          if (current._id !== check?._id) {
+            throw new RequestError(409, "error.importChanged");
+          }
           return { current: check, preview };
         }
         return { current, progress: await api.importProgress(cancel) };
@@ -326,17 +373,27 @@ function ImportPanel(p: { w: Workspace }) {
           ready.set(true);
         } else {
           const info = data.progress;
-          if (info)
-            progress.set(info.step + " · " + (info.count?.completed ?? 0) + " / " + (info.count?.total ?? 0));
+          if (info) {
+            progress.set(
+              info.step +
+                " · " +
+                (info.count?.completed ?? 0) +
+                " / " +
+                (info.count?.total ?? 0),
+            );
+          }
           timer = setTimeout(refresh, 3500);
         }
       },
     );
   }
+
   function upload() {
-    const file = staged(),
-      importer = key();
-    if (!canRun() || !file || !importer || task.busy() || active()) return;
+    const file = staged();
+    const importer = key();
+    if (!canRun() || !file || !importer || task.busy() || active()) {
+      return;
+    }
     void task.run(
       (cancel) => api.uploadImport(file, importer, cancel),
       () => {
@@ -345,24 +402,33 @@ function ImportPanel(p: { w: Workspace }) {
       },
     );
   }
+
   function start() {
     const current = op();
-    if (!canRun() || !confirm() || !current || !active() || !selected() || task.busy()) return;
+    if (!canRun() || !confirm() || !current || !active() || !selected() || task.busy()) {
+      return;
+    }
     confirm.set(false);
     void task.run((cancel) => api.startImport(current._id, choices(), cancel), refresh);
   }
+
   function chooseFile() {
     void task.run(
       async () => {
         const [item] = await Picker.pickFiles({ maxSize: importFileLimit });
-        if (item && !item.file) throw new RequestError(0, "error.fileRead");
+        if (item && !item.file) {
+          throw new RequestError(0, "error.fileRead");
+        }
         return item?.file || null;
       },
       (file) => staged.set(file),
     );
   }
-  if (canRun()) refresh();
-  else showHistory();
+  if (canRun()) {
+    refresh();
+  } else {
+    showHistory();
+  }
   return (
     <View style={{ gap: 8 }}>
       <View style={row}>
@@ -416,7 +482,11 @@ function ImportPanel(p: { w: Workspace }) {
       </If>
       <If when={canRun() && ready() && active()}>
         <Text style={body()}>
-          {t("admin.importSummary", { selected: selected(), total: choices().length, messages: messages() })}
+          {t("admin.importSummary", {
+            selected: selected(),
+            total: choices().length,
+            messages: messages(),
+          })}
         </Text>
         <View style={row}>
           <Field id="import-filter" value={query} label={t("directory.search")} />
@@ -509,8 +579,8 @@ function ImportPanel(p: { w: Workspace }) {
 
 export function ManagementPanel(p: { w: Workspace; license: SubscriptionInfo | null }) {
   const api = p.w.client.management;
-  const task = useTask(),
-    registration = signal<{ id: string; registered: boolean } | null>(null);
+  const task = useTask();
+  const registration = signal<{ id: string; registered: boolean } | null>(null);
   const view = signal<
     | "imports"
     | "devices"
@@ -535,33 +605,43 @@ export function ManagementPanel(p: { w: Workspace; license: SubscriptionInfo | n
     | null
   >(null);
   const snippets = () =>
-    p.w.sitePermission("view-canned-responses") && !!p.license?.activeModules.includes("canned-responses");
-  const canImport = () => p.w.sitePermission("run-import") || p.w.sitePermission("view-import-operations");
-  const canAudit = () => !!p.license?.activeModules.includes("auditing") && p.w.sitePermission("can-audit");
+    p.w.sitePermission("view-canned-responses") &&
+    !!p.license?.activeModules.includes("canned-responses");
+  const canImport = () =>
+    p.w.sitePermission("run-import") || p.w.sitePermission("view-import-operations");
+  const canAudit = () =>
+    !!p.license?.activeModules.includes("auditing") && p.w.sitePermission("can-audit");
   const canCheck = () =>
     !!p.license?.activeModules.includes("auditing") && p.w.sitePermission("can-audit-log");
   const canManageDevices = () =>
-    !!p.license?.activeModules.includes("device-management") && p.w.sitePermission("view-device-management");
+    !!p.license?.activeModules.includes("device-management") &&
+    p.w.sitePermission("view-device-management");
   const canRegister = () => p.w.sitePermission("manage-cloud");
   const canAccess = () =>
     !!p.license?.activeModules.includes("abac") &&
     (p.w.accessAdmin("definitions") || p.w.accessAdmin("rooms"));
   const canDeploy = () =>
     p.w.setupPending() && p.w.isAdmin() && p.w.sitePermission("edit-privileged-setting");
-  if (canDeploy()) view.set("deployment");
+  if (canDeploy()) {
+    view.set("deployment");
+  }
   effect(() => {
-    if (view() === "deployment" && !canDeploy()) view.set(null);
+    if (view() === "deployment" && !canDeploy()) {
+      view.set(null);
+    }
   });
   const canPrivacy = () =>
     p.w.sitePermission("view-privileged-setting") &&
-    !!p.license?.activeModules.some((x) => x === "contact-id-verification" || x === "livechat-enterprise");
+    !!p.license?.activeModules.some(
+      (x) => x === "contact-id-verification" || x === "livechat-enterprise",
+    );
   effect(() => {
-    if (canRegister())
+    if (canRegister()) {
       void task.run(
         (cancel) => api.registration(cancel),
         (info) => registration.set(info),
       );
-    else {
+    } else {
       task.clear();
       registration.set(null);
     }
@@ -578,7 +658,12 @@ export function ManagementPanel(p: { w: Workspace; license: SubscriptionInfo | n
           />
         </If>
         <If when={canDeploy()}>
-          <Action primary id="admin-setup" label={t("deploy.title")} action={() => view.set("deployment")} />
+          <Action
+            primary
+            id="admin-setup"
+            label={t("deploy.title")}
+            action={() => view.set("deployment")}
+          />
         </If>
         <If when={canPrivacy()}>
           <Action
@@ -628,7 +713,9 @@ export function ManagementPanel(p: { w: Workspace; license: SubscriptionInfo | n
             action={() => view.set("usage")}
           />
         </If>
-        <If when={serviceAccess(p.w, !!p.license?.activeModules.includes("livechat-enterprise"))}>
+        <If
+          when={serviceAccess(p.w, !!p.license?.activeModules.includes("livechat-enterprise"))}
+        >
           <Action
             id="admin-service"
             label={t("admin.serviceAdmin")}
@@ -809,7 +896,10 @@ export function ManagementPanel(p: { w: Workspace; license: SubscriptionInfo | n
           serviceAccess(p.w, !!p.license?.activeModules.includes("livechat-enterprise"))
         }
       >
-        <ServiceAdmin w={p.w} licensed={!!p.license?.activeModules.includes("livechat-enterprise")} />
+        <ServiceAdmin
+          w={p.w}
+          licensed={!!p.license?.activeModules.includes("livechat-enterprise")}
+        />
       </If>
       <Each of={["incoming", "outgoing"] as const}>
         {(kind) => (
@@ -859,20 +949,20 @@ export function ManagementPanel(p: { w: Workspace; license: SubscriptionInfo | n
 }
 
 export function VisitorPanel(p: { w: Workspace; licensed: boolean; close: () => void }) {
-  const task = useTask(),
-    profile = useTask(),
-    change = useTask();
+  const task = useTask();
+  const profile = useTask();
+  const change = useTask();
   const api = p.w.client.management;
   const tab = signal<"visitors" | "chats" | null>(null);
-  const chats = signal<Consultation[]>([]),
-    visitors = signal<{ id: string; name: string }[]>([]);
+  const chats = signal<Consultation[]>([]);
+  const visitors = signal<{ id: string; name: string }[]>([]);
   const visitor = signal<Awaited<ReturnType<ManagementApi["visitor"]>> | null>(null);
-  const more = signal(false),
-    term = signal(""),
-    agent = signal(""),
-    department = signal(""),
-    closed = signal(false),
-    held = signal(false);
+  const more = signal(false);
+  const term = signal("");
+  const agent = signal("");
+  const department = signal("");
+  const closed = signal(false);
+  const held = signal(false);
   const manager = () => p.w.allowed("view-livechat-rooms", undefined, p.w.isAdmin());
   const current = () => {
     const room = p.w.room();
@@ -883,10 +973,13 @@ export function VisitorPanel(p: { w: Workspace; licensed: boolean; close: () => 
     profile.clear();
     visitor.set(null);
   }
+
   function load(append = false, repeat = false) {
-    if (!tab()) return;
+    if (!tab()) {
+      return;
+    }
     if (!append) {
-      if (!repeat)
+      if (!repeat) {
         filters = {
           term: term(),
           agent: agent(),
@@ -894,6 +987,7 @@ export function VisitorPanel(p: { w: Workspace; licensed: boolean; close: () => 
           held: !closed() && held(),
           closed: closed(),
         };
+      }
       clearContact();
       chats.set([]);
       visitors.set([]);
@@ -920,31 +1014,42 @@ export function VisitorPanel(p: { w: Workspace; licensed: boolean; close: () => 
       );
     }
   }
+
   function switchTo(next: "visitors" | "chats" | null) {
-    if (change.busy()) return;
+    if (change.busy()) {
+      return;
+    }
     tab.set(next);
     task.clear();
     clearContact();
     chats.set([]);
     visitors.set([]);
     more.set(false);
-    if (next) load();
+    if (next) {
+      load();
+    }
   }
+
   function inspect(id?: string) {
     clearContact();
-    if (id)
+    if (id) {
       void profile.run(
         (cancel) => api.visitor(id, cancel),
         (info) => visitor.set(info),
       );
+    }
   }
+
   function open(id: string) {
-    if (change.busy()) return;
+    if (change.busy()) {
+      return;
+    }
     void change.run(
       async (cancel) => {
         await p.w.refreshRooms();
-        if (cancel.aborted || !p.w.rooms().some((room) => room.livechat && room.id === id))
+        if (cancel.aborted || !p.w.rooms().some((room) => room.livechat && room.id === id)) {
           throw new RequestError(403, "error.forbidden");
+        }
         return id;
       },
       (rid) => {
@@ -960,15 +1065,20 @@ export function VisitorPanel(p: { w: Workspace; licensed: boolean; close: () => 
     (p.w.rooms().some((room) => room.livechat && room.id === r.id) ||
       p.w.allowed("on-hold-others-livechat-room"));
   function hold(r: Consultation) {
-    if (change.busy() || !canHold(r)) return;
+    if (change.busy() || !canHold(r)) {
+      return;
+    }
     void change.run(
       async (cancel) => {
         await api.hold(r.id, !r.onHold, cancel);
-        if (!cancel.aborted) await p.w.refreshRooms();
+        if (!cancel.aborted) {
+          await p.w.refreshRooms();
+        }
       },
       () => load(false, true),
     );
   }
+
   function Card(q: { chat: Consultation; active?: boolean }) {
     return (
       <View style={card()}>
@@ -985,7 +1095,10 @@ export function VisitorPanel(p: { w: Workspace; licensed: boolean; close: () => 
           )}
         </Text>
         <Text style={note()}>
-          {t("admin.chatInfo", { department: q.chat.department || "—", agent: q.chat.agent || "—" })}
+          {t("admin.chatInfo", {
+            department: q.chat.department || "—",
+            agent: q.chat.agent || "—",
+          })}
         </Text>
         <View style={row}>
           <If when={q.chat.visitorId}>
@@ -1063,10 +1176,20 @@ export function VisitorPanel(p: { w: Workspace; licensed: boolean; close: () => 
       <Feedback task={change} />
       <If when={tab()}>
         <View style={row}>
-          <Field id="omni-term" label={t("directory.search")} value={term} submit={() => load()} />
+          <Field
+            id="omni-term"
+            label={t("directory.search")}
+            value={term}
+            submit={() => load()}
+          />
           <If when={tab() === "chats"}>
             <If when={manager()}>
-              <Field id="omni-agent" label={t("admin.agent")} value={agent} submit={() => load()} />
+              <Field
+                id="omni-agent"
+                label={t("admin.agent")}
+                value={agent}
+                submit={() => load()}
+              />
             </If>
             <Field
               id="omni-department"
@@ -1117,7 +1240,11 @@ export function VisitorPanel(p: { w: Workspace; licensed: boolean; close: () => 
         {(v) => (
           <View style={row}>
             <Text style={{ ...body(), flex: 1 }}>{v().name}</Text>
-            <Action id={"visitor-info-" + v().id} label={t("admin.detail")} action={() => inspect(v().id)} />
+            <Action
+              id={"visitor-info-" + v().id}
+              label={t("admin.detail")}
+              action={() => inspect(v().id)}
+            />
           </View>
         )}
       </Each>
@@ -1125,7 +1252,12 @@ export function VisitorPanel(p: { w: Workspace; licensed: boolean; close: () => 
         {(r) => <Card chat={r()} />}
       </Each>
       <If when={more()}>
-        <Action id="omni-next" disabled={task.busy()} label={t("room.loadMore")} action={() => load(true)} />
+        <Action
+          id="omni-next"
+          disabled={task.busy()}
+          label={t("room.loadMore")}
+          action={() => load(true)}
+        />
       </If>
     </View>
   );
@@ -1133,12 +1265,12 @@ export function VisitorPanel(p: { w: Workspace; licensed: boolean; close: () => 
 
 function MailPanel(p: { w: Workspace }) {
   const task = useTask();
-  const sender = signal(p.w.me.profile.email),
-    to = signal(""),
-    subject = signal(""),
-    text = signal("");
-  const preview = signal<AdminMail | null>(null),
-    sent = signal(false);
+  const sender = signal(p.w.me.profile.email);
+  const to = signal("");
+  const subject = signal("");
+  const text = signal("");
+  const preview = signal<AdminMail | null>(null);
+  const sent = signal(false);
   const valid = computed(() => {
     const recipients = [
       ...new Set(
@@ -1156,8 +1288,9 @@ function MailPanel(p: { w: Workspace }) {
       !subject().trim() ||
       !text().trim() ||
       /[\r\n]/.test(subject())
-    )
+    ) {
       return null;
+    }
     return {
       from: from[0],
       recipients,
@@ -1167,7 +1300,9 @@ function MailPanel(p: { w: Workspace }) {
   });
   function send() {
     const message = preview();
-    if (task.busy() || !message || !p.w.sitePermission("send-mail")) return;
+    if (task.busy() || !message || !p.w.sitePermission("send-mail")) {
+      return;
+    }
     void task.run(
       (cancel) => p.w.client.management.mail(message, cancel),
       () => {
@@ -1208,8 +1343,18 @@ function MailPanel(p: { w: Workspace }) {
             <Text style={{ ...body(), fontWeight: 700 }}>{message().subject}</Text>
             <Text style={body()}>{message().body}</Text>
             <View style={row}>
-              <Action id="mail-send" primary label={t("export.send")} disabled={task.busy()} action={send} />
-              <Action label={t("admin.back")} disabled={task.busy()} action={() => preview.set(null)} />
+              <Action
+                id="mail-send"
+                primary
+                label={t("export.send")}
+                disabled={task.busy()}
+                action={send}
+              />
+              <Action
+                label={t("admin.back")}
+                disabled={task.busy()}
+                action={() => preview.set(null)}
+              />
             </View>
           </View>
         )}
@@ -1221,30 +1366,37 @@ function MailPanel(p: { w: Workspace }) {
     </View>
   );
 }
+
 function StatusPanel(p: { w: Workspace }) {
   const task = useTask();
-  const id = signal(""),
-    name = signal(""),
-    status = signal<Presence>("online"),
-    confirm = signal("");
+  const id = signal("");
+  const name = signal("");
+  const status = signal<Presence>("online");
+  const confirm = signal("");
   function refresh() {
     void task.run(
       () => p.w.client.customStatuses(),
       (list) => p.w.customStatuses.set(list),
     );
   }
+
   function reset() {
     id.set("");
     name.set("");
     status.set("online");
     confirm.set("");
   }
+
   function save(remove = false) {
-    if (task.busy() || !p.w.sitePermission("manage-user-status")) return;
+    if (task.busy() || !p.w.sitePermission("manage-user-status")) {
+      return;
+    }
     const api = p.w.client.management;
     void task.run(
       (cancel) =>
-        remove ? api.removeStatus(confirm(), cancel) : api.saveStatus(id(), name(), status(), cancel),
+        remove
+          ? api.removeStatus(confirm(), cancel)
+          : api.saveStatus(id(), name(), status(), cancel),
       () => {
         reset();
         refresh();
@@ -1255,7 +1407,12 @@ function StatusPanel(p: { w: Workspace }) {
   return (
     <View style={{ gap: 8 }}>
       <View style={row}>
-        <Field id="status-admin-name" value={name} label={t("admin.applyStatus")} disabled={task.busy()} />
+        <Field
+          id="status-admin-name"
+          value={name}
+          label={t("admin.applyStatus")}
+          disabled={task.busy()}
+        />
         <Each of={presences}>
           {(mode) => (
             <Action
@@ -1311,7 +1468,11 @@ function StatusPanel(p: { w: Workspace }) {
                   disabled={task.busy()}
                   action={() => save(true)}
                 />
-                <Action label={t("message.cancel")} disabled={task.busy()} action={() => confirm.set("")} />
+                <Action
+                  label={t("message.cancel")}
+                  disabled={task.busy()}
+                  action={() => confirm.set("")}
+                />
               </If>
             </View>
           </View>
@@ -1322,19 +1483,21 @@ function StatusPanel(p: { w: Workspace }) {
 }
 
 function SnippetPanel(p: { w: Workspace }) {
-  const task = useTask(),
-    query = signal(""),
-    shortcut = signal(""),
-    text = signal(""),
-    department = signal("");
-  const scope = signal<NonNullable<CannedResponseItem["scope"]>>("user"),
-    editing = signal<CannedResponseItem | null>(null);
-  const results = signal<CannedResponseItem[]>([]),
-    remove = signal("");
+  const task = useTask();
+  const query = signal("");
+  const shortcut = signal("");
+  const text = signal("");
+  const department = signal("");
+  const scope = signal<NonNullable<CannedResponseItem["scope"]>>("user");
+  const editing = signal<CannedResponseItem | null>(null);
+  const results = signal<CannedResponseItem[]>([]);
+  const remove = signal("");
   const canSave = () => p.w.sitePermission("save-canned-responses");
   const canDelete = () => p.w.sitePermission("remove-canned-responses");
   function load() {
-    if (task.busy()) return;
+    if (task.busy()) {
+      return;
+    }
     results.set([]);
     remove.set("");
     void task.run(
@@ -1342,6 +1505,7 @@ function SnippetPanel(p: { w: Workspace }) {
       (data) => results.set(data),
     );
   }
+
   function edit(item: CannedResponseItem | null) {
     editing.set(item);
     shortcut.set(item?.shortcut || "");
@@ -1350,8 +1514,11 @@ function SnippetPanel(p: { w: Workspace }) {
     department.set(item?.departmentId || "");
     remove.set("");
   }
+
   function save(deleting = false) {
-    if (task.busy() || (deleting ? !canDelete() : !canSave())) return;
+    if (task.busy() || (deleting ? !canDelete() : !canSave())) {
+      return;
+    }
     const api = p.w.client.management;
     const next = {
       id: editing()?.id || "",
@@ -1363,8 +1530,11 @@ function SnippetPanel(p: { w: Workspace }) {
     };
     void task.run(
       async (cancel) => {
-        if (deleting) await api.removeCanned(remove(), cancel);
-        else await api.saveCanned(next, cancel);
+        if (deleting) {
+          await api.removeCanned(remove(), cancel);
+        } else {
+          await api.saveCanned(next, cancel);
+        }
         return p.w.client.cannedResponses(query(), "", cancel);
       },
       (items) => {
@@ -1389,8 +1559,18 @@ function SnippetPanel(p: { w: Workspace }) {
       <Text style={note()}>{t("admin.snippetHint")}</Text>
       <If when={canSave()}>
         <View style={row}>
-          <Field id="snippet-shortcut" label={t("admin.snippet")} value={shortcut} disabled={task.busy()} />
-          <Field id="snippet-text" label={t("admin.snippetText")} value={text} disabled={task.busy()} />
+          <Field
+            id="snippet-shortcut"
+            label={t("admin.snippet")}
+            value={shortcut}
+            disabled={task.busy()}
+          />
+          <Field
+            id="snippet-text"
+            label={t("admin.snippetText")}
+            value={text}
+            disabled={task.busy()}
+          />
         </View>
         <View style={row}>
           <Each of={["user", "department", "global"] as const}>
@@ -1425,7 +1605,11 @@ function SnippetPanel(p: { w: Workspace }) {
             action={() => save()}
           />
           <If when={editing()}>
-            <Action label={t("message.cancel")} disabled={task.busy()} action={() => edit(null)} />
+            <Action
+              label={t("message.cancel")}
+              disabled={task.busy()}
+              action={() => edit(null)}
+            />
           </If>
         </View>
       </If>
@@ -1438,7 +1622,11 @@ function SnippetPanel(p: { w: Workspace }) {
             </Text>
             <View style={row}>
               <If when={canSave()}>
-                <Action label={t("admin.edit")} disabled={task.busy()} action={() => edit(item())} />
+                <Action
+                  label={t("admin.edit")}
+                  disabled={task.busy()}
+                  action={() => edit(item())}
+                />
               </If>
               <If when={canDelete()}>
                 <Action
@@ -1455,7 +1643,11 @@ function SnippetPanel(p: { w: Workspace }) {
                     disabled={task.busy()}
                     action={() => save(true)}
                   />
-                  <Action label={t("message.cancel")} disabled={task.busy()} action={() => remove.set("")} />
+                  <Action
+                    label={t("message.cancel")}
+                    disabled={task.busy()}
+                    action={() => remove.set("")}
+                  />
                 </If>
               </If>
             </View>
@@ -1467,21 +1659,27 @@ function SnippetPanel(p: { w: Workspace }) {
 }
 
 function RolePanel(p: { w: Workspace }) {
-  const task = useTask(),
-    api = p.w.client.management;
-  const roles = signal<Role[]>([]),
-    selected = signal<Role | null>(null),
-    filter = signal("");
-  const room = signal(""),
-    username = signal(""),
-    term = signal(""),
-    showPermissions = signal(false);
-  const users = signal<{ _id: string; username: string }[]>([]),
-    more = signal(false);
-  const confirmation = signal<{ kind: "role" | "permission"; target: string; grant: boolean } | null>(null);
+  const task = useTask();
+  const api = p.w.client.management;
+  const roles = signal<Role[]>([]);
+  const selected = signal<Role | null>(null);
+  const filter = signal("");
+  const room = signal("");
+  const username = signal("");
+  const term = signal("");
+  const showPermissions = signal(false);
+  const users = signal<{ _id: string; username: string }[]>([]);
+  const more = signal(false);
+  const confirmation = signal<{
+    kind: "role" | "permission";
+    target: string;
+    grant: boolean;
+  } | null>(null);
   const grants = () => p.w.permissions()?.grants;
   const entries = computed(() =>
-    [...(grants()?.keys() ?? [])].filter((key) => key.includes(term().trim().toLowerCase())).sort(),
+    [...(grants()?.keys() ?? [])]
+      .filter((key) => key.includes(term().trim().toLowerCase()))
+      .sort(),
   );
   const visibleRoles = computed(() =>
     roles().filter((role) =>
@@ -1494,7 +1692,9 @@ function RolePanel(p: { w: Workspace }) {
   function load(append = false) {
     const role = selected();
     confirmation.set(null);
-    if (!role || scopeMissing()) return;
+    if (!role || scopeMissing()) {
+      return;
+    }
     const previous = append ? users() : [];
     if (!append) {
       more.set(false);
@@ -1508,6 +1708,7 @@ function RolePanel(p: { w: Workspace }) {
       },
     );
   }
+
   function choose(role: Role | null) {
     task.clear();
     selected.set(role);
@@ -1519,7 +1720,9 @@ function RolePanel(p: { w: Workspace }) {
     username.set("");
     limit.set(25);
     room.set(role?.scope === "Subscriptions" ? p.w.selected() : "");
-    if (role) load();
+    if (role) {
+      load();
+    }
   }
   effect(() => {
     room();
@@ -1530,10 +1733,12 @@ function RolePanel(p: { w: Workspace }) {
     });
   });
   function confirm() {
-    const action = confirmation(),
-      role = selected(),
-      rid = scope();
-    if (!action || !role || task.busy() || !p.w.sitePermission("access-permissions")) return;
+    const action = confirmation();
+    const role = selected();
+    const rid = scope();
+    if (!action || !role || task.busy() || !p.w.sitePermission("access-permissions")) {
+      return;
+    }
     confirmation.set(null);
     void task.run(
       async (cancel) => {
@@ -1542,13 +1747,19 @@ function RolePanel(p: { w: Workspace }) {
         } else {
           await api.changeRole(role, action.target, rid, action.grant, cancel);
         }
-        if (cancel.aborted) return;
+        if (cancel.aborted) {
+          return;
+        }
         await p.w.refreshAccess();
-        if (rid && !cancel.aborted) await p.w.refreshMembership(rid);
+        if (rid && !cancel.aborted) {
+          await p.w.refreshMembership(rid);
+        }
       },
       () => {
         username.set("");
-        if (action.kind === "role" && p.w.sitePermission("access-permissions")) load();
+        if (action.kind === "role" && p.w.sitePermission("access-permissions")) {
+          load();
+        }
       },
     );
   }
@@ -1580,7 +1791,11 @@ function RolePanel(p: { w: Workspace }) {
         {(role) => (
           <View style={{ gap: 8 }}>
             <View style={row}>
-              <Action label={t("admin.back")} disabled={task.busy()} action={() => choose(null)} />
+              <Action
+                label={t("admin.back")}
+                disabled={task.busy()}
+                action={() => choose(null)}
+              />
               <Text style={{ ...body(), flex: 1 }}>
                 {role().name} ·{" "}
                 {role().scope === "Users"
@@ -1615,7 +1830,11 @@ function RolePanel(p: { w: Workspace }) {
                   <Text style={body()}>
                     {t("admin.permissionChange", {
                       action: t(action().grant ? "admin.grant" : "admin.deny"),
-                      target: [role()._id, action().target, action().kind === "role" ? scope() : ""]
+                      target: [
+                        role()._id,
+                        action().target,
+                        action().kind === "role" ? scope() : "",
+                      ]
                         .filter(Boolean)
                         .join(" · "),
                     })}
@@ -1649,13 +1868,20 @@ function RolePanel(p: { w: Workspace }) {
                     action={() => load()}
                   />
                 </If>
-                <Field id="role-user" value={username} label={t("admin.actor")} disabled={task.busy()} />
+                <Field
+                  id="role-user"
+                  value={username}
+                  label={t("admin.actor")}
+                  disabled={task.busy()}
+                />
                 <Action
                   id="role-grant"
                   primary
                   label={t("admin.grantRole")}
                   disabled={task.busy() || !username().trim() || scopeMissing()}
-                  action={() => confirmation.set({ kind: "role", target: username().trim(), grant: true })}
+                  action={() =>
+                    confirmation.set({ kind: "role", target: username().trim(), grant: true })
+                  }
                 />
               </View>
               <Each of={users()} key={(user) => user._id}>
@@ -1666,13 +1892,23 @@ function RolePanel(p: { w: Workspace }) {
                       id={"role-remove-" + user().username}
                       disabled={task.busy()}
                       label={t("admin.revokeRole")}
-                      action={() => confirmation.set({ kind: "role", target: user().username, grant: false })}
+                      action={() =>
+                        confirmation.set({
+                          kind: "role",
+                          target: user().username,
+                          grant: false,
+                        })
+                      }
                     />
                   </View>
                 )}
               </Each>
               <If when={more()}>
-                <Action label={t("room.loadMore")} disabled={task.busy()} action={() => load(true)} />
+                <Action
+                  label={t("room.loadMore")}
+                  disabled={task.busy()}
+                  action={() => load(true)}
+                />
               </If>
             </If>
             <If when={showPermissions()}>
@@ -1691,7 +1927,9 @@ function RolePanel(p: { w: Workspace }) {
                         id={"permission-" + key()}
                         disabled={task.busy()}
                         label={t(has() ? "admin.deny" : "admin.grant")}
-                        action={() => confirmation.set({ kind: "permission", target: key(), grant: !has() })}
+                        action={() =>
+                          confirmation.set({ kind: "permission", target: key(), grant: !has() })
+                        }
                       />
                     </View>
                   );
@@ -1709,20 +1947,20 @@ function RolePanel(p: { w: Workspace }) {
 }
 
 function AssetPanel(p: { w: Workspace; kind: AssetKind }) {
-  const emoji = p.kind === "emoji",
-    task = useTask(),
-    api = p.w.client.management;
-  const name = signal(""),
-    id = signal(""),
-    aliases = signal(""),
-    query = signal(""),
-    filter = signal("");
-  const file = signal<File | null>(null),
-    assets = signal<SiteAsset[]>([]),
-    total = signal(0),
-    confirm = signal<SiteAsset | null>(null);
-  const shown = signal(30),
-    playing = signal("");
+  const emoji = p.kind === "emoji";
+  const task = useTask();
+  const api = p.w.client.management;
+  const name = signal("");
+  const id = signal("");
+  const aliases = signal("");
+  const query = signal("");
+  const filter = signal("");
+  const file = signal<File | null>(null);
+  const assets = signal<SiteAsset[]>([]);
+  const total = signal(0);
+  const confirm = signal<SiteAsset | null>(null);
+  const shown = signal(30);
+  const playing = signal("");
   const canChange = () => p.w.sitePermission(emoji ? "manage-emoji" : "manage-sounds");
   let player: AudioPlayer | undefined;
   function stop() {
@@ -1735,10 +1973,14 @@ function AssetPanel(p: { w: Workspace; kind: AssetKind }) {
   function preview(sound: SiteAsset) {
     const playingSame = playing() === sound.id;
     stop();
-    if (playingSame || !canChange()) return;
+    if (playingSame || !canChange()) {
+      return;
+    }
     task.error.set(null);
     try {
-      if (!/^[a-zA-Z0-9_-]+$/.test(sound.id) || !/^(mp3|wav)$/i.test(sound.extension)) throw new Error();
+      if (!/^[a-zA-Z0-9_-]+$/.test(sound.id) || !/^(mp3|wav)$/i.test(sound.extension)) {
+        throw new Error();
+      }
       const path =
         "/custom-sounds/" +
         sound.id +
@@ -1750,12 +1992,16 @@ function AssetPanel(p: { w: Workspace; kind: AssetKind }) {
       player = current;
       playing.set(sound.id);
       const failed = () => {
-        if (player !== current) return;
+        if (player !== current) {
+          return;
+        }
         stop();
         task.error.set({ key: "error.soundPreview" });
       };
       current.on("end", () => {
-        if (player === current) stop();
+        if (player === current) {
+          stop();
+        }
       });
       current.on("error", failed);
       void current.play().catch(failed);
@@ -1764,6 +2010,7 @@ function AssetPanel(p: { w: Workspace; kind: AssetKind }) {
       task.error.set({ key: "error.soundPreview" });
     }
   }
+
   function edit(item?: SiteAsset) {
     stop();
     confirm.set(null);
@@ -1772,8 +2019,11 @@ function AssetPanel(p: { w: Workspace; kind: AssetKind }) {
     id.set(item?.id ?? "");
     file.set(null);
   }
+
   function refresh(more = false) {
-    if (!canChange()) return;
+    if (!canChange()) {
+      return;
+    }
     if (!more) {
       filter.set(query().trim());
       shown.set(30);
@@ -1790,7 +2040,10 @@ function AssetPanel(p: { w: Workspace; kind: AssetKind }) {
           p.w.customEmojis.set(list);
           const needle = filter().toLowerCase();
           const found = list
-            .filter((a) => a.id && [a.name, ...a.aliases].some((v) => v.toLowerCase().includes(needle)))
+            .filter(
+              (a) =>
+                a.id && [a.name, ...a.aliases].some((v) => v.toLowerCase().includes(needle)),
+            )
             .map((a) => ({ ...a, id: a.id! }));
           assets.set(found);
           total.set(found.length);
@@ -1807,26 +2060,40 @@ function AssetPanel(p: { w: Workspace; kind: AssetKind }) {
       );
     }
   }
+
   function choose() {
     void task.run(
       async () => {
         const [entry] = await Picker.pickFiles({ maxSize: (emoji ? 16 : 5) * 1024 * 1024 });
-        if (!entry) return;
-        if (!entry.file) throw new RequestError(0, "error.fileRead");
+        if (!entry) {
+          return;
+        }
+        if (!entry.file) {
+          throw new RequestError(0, "error.fileRead");
+        }
         validateAsset(p.kind, entry.file);
         return entry.file;
       },
       (f) => {
-        if (!f) return;
+        if (!f) {
+          return;
+        }
         file.set(f);
-        if (!name().trim()) name.set(f.name.replace(/\.[^.]+$/, ""));
+        if (!name().trim()) {
+          name.set(f.name.replace(/\.[^.]+$/, ""));
+        }
       },
     );
   }
+
   function save(remove = false) {
-    if (!canChange() || task.busy()) return;
+    if (!canChange() || task.busy()) {
+      return;
+    }
     const target = confirm();
-    if (remove && !target) return;
+    if (remove && !target) {
+      return;
+    }
     stop();
     void task.run(
       (cancel) =>
@@ -1845,7 +2112,12 @@ function AssetPanel(p: { w: Workspace; kind: AssetKind }) {
       <View style={card()}>
         <Text style={note()}>{t(emoji ? "admin.emojiHint" : "admin.soundHint")}</Text>
         <View style={row}>
-          <Field id="asset-name" value={name} disabled={task.busy()} label={t("admin.assetName")} />
+          <Field
+            id="asset-name"
+            value={name}
+            disabled={task.busy()}
+            label={t("admin.assetName")}
+          />
           <If when={emoji}>
             <Field
               id="asset-aliases"
@@ -1856,7 +2128,12 @@ function AssetPanel(p: { w: Workspace; kind: AssetKind }) {
           </If>
         </View>
         <View style={row}>
-          <Action id="asset-file" label={t("admin.assetFile")} disabled={task.busy()} action={choose} />
+          <Action
+            id="asset-file"
+            label={t("admin.assetFile")}
+            disabled={task.busy()}
+            action={choose}
+          />
           <If when={file()}>
             {(f) => <Text style={{ ...note(), flex: 1, numberOfLines: 1 }}>{f().name}</Text>}
           </If>
@@ -1884,7 +2161,9 @@ function AssetPanel(p: { w: Workspace; kind: AssetKind }) {
           value={query}
           disabled={task.busy()}
           submit={() => {
-            if (!task.busy()) refresh();
+            if (!task.busy()) {
+              refresh();
+            }
           }}
         />
         <Action
@@ -1913,7 +2192,9 @@ function AssetPanel(p: { w: Workspace; kind: AssetKind }) {
                   style={{ width: 24, height: 24, objectFit: "contain" }}
                 />
               </If>
-              <Text style={{ ...body(), flex: 1 }}>{[item().name, ...item().aliases].join(" · ")}</Text>
+              <Text style={{ ...body(), flex: 1 }}>
+                {[item().name, ...item().aliases].join(" · ")}
+              </Text>
               <If when={!emoji}>
                 <Action
                   id={"asset-play-" + item().name}
@@ -1944,7 +2225,11 @@ function AssetPanel(p: { w: Workspace; kind: AssetKind }) {
                   disabled={task.busy()}
                   action={() => save(true)}
                 />
-                <Action label={t("message.cancel")} disabled={task.busy()} action={() => confirm.set(null)} />
+                <Action
+                  label={t("message.cancel")}
+                  disabled={task.busy()}
+                  action={() => confirm.set(null)}
+                />
               </View>
             </If>
           </View>
@@ -1963,26 +2248,36 @@ function AssetPanel(p: { w: Workspace; kind: AssetKind }) {
 }
 
 function ServerLogs(p: { w: Workspace }) {
-  const task = useTask(),
-    lines = signal<string[] | null>([]),
-    follow = signal(false);
-  let timer: number | undefined,
-    closed = false;
+  const task = useTask();
+  const lines = signal<string[] | null>([]);
+  const follow = signal(false);
+  let timer: number | undefined;
+  let closed = false;
   function stop() {
     clearTimeout(timer);
     follow.set(false);
   }
+
   async function refresh() {
-    if (closed || task.busy() || !p.w.sitePermission("view-logs")) return;
+    if (closed || task.busy() || !p.w.sitePermission("view-logs")) {
+      return;
+    }
     clearTimeout(timer);
     await task.run(
       (cancel) => p.w.client.management.serverLogs(cancel),
       (result) => lines.set(result),
     );
-    if (closed) return;
-    if (task.error()) lines.set([]);
-    if (!lines() || task.error() || !p.w.sitePermission("view-logs")) stop();
-    else if (follow()) timer = setTimeout(() => void refresh(), 5000);
+    if (closed) {
+      return;
+    }
+    if (task.error()) {
+      lines.set([]);
+    }
+    if (!lines() || task.error() || !p.w.sitePermission("view-logs")) {
+      stop();
+    } else if (follow()) {
+      timer = setTimeout(() => void refresh(), 5000);
+    }
   }
   cleanup(() => {
     closed = true;
@@ -2005,8 +2300,9 @@ function ServerLogs(p: { w: Workspace }) {
             primary={follow()}
             disabled={task.busy() && !follow()}
             action={() => {
-              if (follow()) stop();
-              else {
+              if (follow()) {
+                stop();
+              } else {
                 follow.set(true);
                 void refresh();
               }

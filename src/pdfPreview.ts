@@ -4,7 +4,9 @@ import { logEvent } from "./logger";
 import { webLink } from "./richText";
 import { RequestError } from "./protocol";
 
-const directory = process.dataDir ? (process.cacheDir ?? process.dataDir) + "/document-preview" : "";
+const directory = process.dataDir
+  ? (process.cacheDir ?? process.dataDir) + "/document-preview"
+  : "";
 let cleaning: Promise<void> | undefined;
 const active = new Set<Promise<unknown>>();
 export async function flushPreviews() {
@@ -14,45 +16,66 @@ export async function flushPreviews() {
 // Poppler can keep its file handles open briefly after cancellation on Windows.
 async function removePreview(path: string) {
   for (const delay of [0, 40, 160, 400]) {
-    if (delay) await new Promise<void>((done) => setTimeout(done, delay));
+    if (delay) {
+      await new Promise<void>((done) => setTimeout(done, delay));
+    }
     try {
       await unlink(path);
       return;
     } catch (e) {
-      if ((e as { code?: string }).code === "ENOENT") return;
+      if ((e as { code?: string }).code === "ENOENT") {
+        return;
+      }
     }
   }
   logEvent("error", "files", "Could not remove temporary document preview");
 }
+
 export function cleanPreviews() {
-  if (!directory) return;
+  if (!directory) {
+    return;
+  }
   cleaning ??= readdir(directory)
     .then(async (names) => {
-      for (const name of names)
-        if (/^preview-[0-9a-f-]{36}\.(?:pdf|png)$/.test(name)) await removePreview(directory + "/" + name);
+      for (const name of names) {
+        if (/^preview-[0-9a-f-]{36}\.(?:pdf|png)$/.test(name)) {
+          await removePreview(directory + "/" + name);
+        }
+      }
     })
     .catch(() => {});
   return cleaning;
 }
+
 export function pdfLinks(raw: string) {
   const links = new Map<number, string[]>();
   for (const line of raw.split("\n")) {
     const result = /^\s*(\d+)\s+\S+\s+(https?:\/\/\S+)\s*$/i.exec(line);
-    if (!result || !webLink(result[2]) || /\.pdf(?:$|[?#])/i.test(result[2]) || result[2].length > 2048)
+    if (
+      !result ||
+      !webLink(result[2]) ||
+      /\.pdf(?:$|[?#])/i.test(result[2]) ||
+      result[2].length > 2048
+    ) {
       continue;
+    }
     const page = Number(result[1]);
     const list = links.get(page) ?? [];
-    if (list.length < 12 && !list.includes(result[2])) list.push(result[2]);
+    if (list.length < 12 && !list.includes(result[2])) {
+      list.push(result[2]);
+    }
     links.set(page, list);
   }
   return links;
 }
+
 export interface PdfPage {
   page: number;
   pages: number;
   src: string;
   links: string[];
 }
+
 class PdfToolError extends Error {}
 
 function command(name: "pdfinfo" | "pdftoppm", args: string[], signal: AbortSignal) {
@@ -63,14 +86,20 @@ function command(name: "pdfinfo" | "pdftoppm", args: string[], signal: AbortSign
       proc = process.spawn(name, args, { timeoutMs: 15000 });
     } catch (e) {
       const code = (e as { code?: string })?.code;
-      reject(code === "ENOENT" || code === "ERR_ACCESS_DENIED" ? new PdfToolError() : new Error("PDF"));
+      reject(
+        code === "ENOENT" || code === "ERR_ACCESS_DENIED"
+          ? new PdfToolError()
+          : new Error("PDF"),
+      );
       return;
     }
     const stop = () => proc.kill();
     signal.addEventListener("abort", stop);
     let text = "";
     proc.on("stdout", (chunk) => {
-      if (text.length < 128000) text += chunk;
+      if (text.length < 128000) {
+        text += chunk;
+      }
     });
     proc.on("exit", (result) => {
       signal.removeEventListener("abort", stop);
@@ -94,25 +123,41 @@ async function render(
   signal: AbortSignal,
   knownPages?: number,
 ): Promise<PdfPage> {
-  if (!directory) throw new RequestError(0, "error.pdfTools");
-  if (new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") throw new RequestError(0, "error.pdfInvalid");
+  if (!directory) {
+    throw new RequestError(0, "error.pdfTools");
+  }
+  if (new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") {
+    throw new RequestError(0, "error.pdfInvalid");
+  }
   await cleanPreviews();
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const prefix = directory + "/preview-" + crypto.randomUUID();
-  const input = prefix + ".pdf",
-    output = prefix + ".png";
+  const input = prefix + ".pdf";
+  const output = prefix + ".png";
   try {
     signal.throwIfAborted();
     await writeFile(input, bytes);
     const pages =
-      knownPages ?? Number((await command("pdfinfo", [input], signal)).match(/^Pages:\s*(\d+)/m)?.[1]);
-    if (!Number.isSafeInteger(pages) || !Number.isSafeInteger(page) || page < 1 || page > pages)
+      knownPages ??
+      Number((await command("pdfinfo", [input], signal)).match(/^Pages:\s*(\d+)/m)?.[1]);
+    if (
+      !Number.isSafeInteger(pages) ||
+      !Number.isSafeInteger(page) ||
+      page < 1 ||
+      page > pages
+    ) {
       throw new Error();
+    }
     const single = ["-f", String(page), "-l", String(page)];
-    await command("pdftoppm", [...single, "-scale-to", "1536", "-singlefile", "-png", input, prefix], signal);
+    await command(
+      "pdftoppm",
+      [...single, "-scale-to", "1536", "-singlefile", "-png", input, prefix],
+      signal,
+    );
     const png = await readFile(output);
-    if (png.length < 24 || png[0] !== 137 || png[1] !== 80 || png[2] !== 78 || png[3] !== 71)
+    if (png.length < 24 || png[0] !== 137 || png[1] !== 80 || png[2] !== 78 || png[3] !== 71) {
       throw new Error();
+    }
     const urls = await command("pdfinfo", [...single, "-url", input], signal).catch(() => "");
     signal.throwIfAborted();
     return {
@@ -122,12 +167,21 @@ async function render(
       links: pdfLinks(urls).get(page) ?? [],
     };
   } catch (e) {
-    throw new RequestError(0, e instanceof PdfToolError ? "error.pdfTools" : "error.pdfInvalid");
+    throw new RequestError(
+      0,
+      e instanceof PdfToolError ? "error.pdfTools" : "error.pdfInvalid",
+    );
   } finally {
     await Promise.all([input, output].map(removePreview));
   }
 }
-export function renderPdf(bytes: Uint8Array, page: number, signal: AbortSignal, knownPages?: number) {
+
+export function renderPdf(
+  bytes: Uint8Array,
+  page: number,
+  signal: AbortSignal,
+  knownPages?: number,
+) {
   const task = render(bytes, page, signal, knownPages);
   active.add(task);
   return task.finally(() => active.delete(task));

@@ -103,10 +103,17 @@ export function PanelShell(p: {
         }}
       >
         <If when={p.icon}>{(icon) => <Icon name={icon()} size={17} color={c().ink} />}</If>
-        <Text style={{ flex: 1, fontSize: 15, fontWeight: 700, color: c().ink, numberOfLines: 1 }}>
+        <Text
+          style={{ flex: 1, fontSize: 15, fontWeight: 700, color: c().ink, numberOfLines: 1 }}
+        >
           {p.title}
         </Text>
-        <Tool id={p.testID + "-close"} label={t("message.cancel")} icon="close" action={p.close} />
+        <Tool
+          id={p.testID + "-close"}
+          label={t("message.cancel")}
+          icon="close"
+          action={p.close}
+        />
       </View>
       {p.children}
     </View>
@@ -148,8 +155,9 @@ export function TeamInfoPanel(p: {
       unavailable() ||
       (action === "leave" && !canLeave()) ||
       (action === "archive" && (p.w.accessChanging() || !p.w.canEditRoom(p.room)))
-    )
+    ) {
       return;
+    }
     busy.set(true);
     try {
       const done =
@@ -158,28 +166,47 @@ export function TeamInfoPanel(p: {
           : action === "leave"
             ? await p.w.leaveRoom(p.room)
             : await p.w.archiveRoom(p.room, true);
-      if (alive && done) p.close();
+      if (alive && done) {
+        p.close();
+      }
     } finally {
-      if (alive) busy.set(false);
+      if (alive) {
+        busy.set(false);
+      }
     }
   }
 
   async function openLink(value: string) {
     const url = webLink(value);
-    if (!url) return;
+    if (!url) {
+      return;
+    }
     const result = await openUrl(url).catch(() => ({ opened: false }));
-    if (alive && !result.opened) p.w.error.set({ key: "error.openLink" });
+    if (alive && !result.opened) {
+      p.w.error.set({ key: "error.openLink" });
+    }
   }
 
   return (
-    <PanelShell testID="team-info-panel" title={t("room.teamInfo")} icon="info" top={p.top} close={p.close}>
+    <PanelShell
+      testID="team-info-panel"
+      title={t("room.teamInfo")}
+      icon="info"
+      top={p.top}
+      close={p.close}
+    >
       <Scroll
         testID="team-info-scroll"
         style={{ flex: 1, minHeight: 0 }}
         contentStyle={{ padding: 18, gap: 18 }}
       >
         <View testID="team-info-avatar" style={{ alignItems: "center" }}>
-          <Avatar name={p.room.name} src={p.w.roomAvatarOf(p.room)} size={avatarSize()} square />
+          <Avatar
+            name={p.room.name}
+            src={p.w.roomAvatarOf(p.room)}
+            size={avatarSize()}
+            square
+          />
         </View>
         <View style={{ flexDirection: "row", gap: 8 }}>
           <Each of={["hide", "leave"] as const}>
@@ -193,8 +220,11 @@ export function TeamInfoPanel(p: {
                   accessibilityLabel={label()}
                   disabled={unavailable() || (!hide() && !canLeave())}
                   onPress={() => {
-                    if (hide()) void mutate("hide");
-                    else confirming.set("leave");
+                    if (hide()) {
+                      void mutate("hide");
+                    } else {
+                      confirming.set("leave");
+                    }
                   }}
                   style={{
                     flex: 1,
@@ -222,9 +252,13 @@ export function TeamInfoPanel(p: {
           {(action) => {
             const archive = () => action() === "archive";
             return (
-              <View style={{ gap: 8, padding: 10, borderRadius: 6, backgroundColor: c().panel }}>
+              <View
+                style={{ gap: 8, padding: 10, borderRadius: 6, backgroundColor: c().panel }}
+              >
                 <Text style={{ color: c().text, fontSize: 13 }}>
-                  {t(archive() ? "room.confirmArchive" : "rooms.confirmLeave", { name: p.room.name })}
+                  {t(archive() ? "room.confirmArchive" : "rooms.confirmLeave", {
+                    name: p.room.name,
+                  })}
                 </Text>
                 <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
                   <Action
@@ -237,7 +271,8 @@ export function TeamInfoPanel(p: {
                     id={archive() ? "team-info-confirm-archive" : "team-info-confirm-leave"}
                     primary
                     disabled={
-                      unavailable() || (archive() && (p.w.accessChanging() || !p.w.canEditRoom(p.room)))
+                      unavailable() ||
+                      (archive() && (p.w.accessChanging() || !p.w.canEditRoom(p.room)))
                     }
                     label={t(archive() ? "room.archive" : "rooms.leave")}
                     action={() => void mutate(action())}
@@ -259,7 +294,9 @@ export function TeamInfoPanel(p: {
         <Each of={details()} key={(item) => item.key}>
           {(item) => (
             <View style={{ gap: 5 }}>
-              <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>{item().label}</Text>
+              <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>
+                {item().label}
+              </Text>
               <TextView
                 testID={"team-info-" + item().key}
                 document={displayMessage(item().text ?? "", { linkBareUrls: true })}
@@ -277,7 +314,9 @@ export function TeamInfoPanel(p: {
         </Each>
         <If when={p.room.teamId}>
           <View style={{ alignItems: "flex-start", gap: 5 }}>
-            <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>{t("extra.teamChannels")}</Text>
+            <Text style={{ fontSize: 13, fontWeight: 600, color: c().ink }}>
+              {t("extra.teamChannels")}
+            </Text>
             <Action
               id="team-info-view-channels"
               label={t("rooms.viewChannels")}
@@ -338,7 +377,14 @@ function MessageCard(p: {
           square
         />
         <Text
-          style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 600, color: c().ink, numberOfLines: 1 }}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            fontSize: 13,
+            fontWeight: 600,
+            color: c().ink,
+            numberOfLines: 1,
+          }}
         >
           {author()}
         </Text>
@@ -347,9 +393,13 @@ function MessageCard(p: {
         <Text style={{ fontSize: 12, color: c().muted, numberOfLines: 1 }}>{p.roomName}</Text>
       </If>
       <Text style={{ fontSize: 13, color: c().text, numberOfLines: 4 }}>
-        {p.message.placeholder ? t(p.message.placeholder) : p.message.text || p.message.attachment || ""}
+        {p.message.placeholder
+          ? t(p.message.placeholder)
+          : p.message.text || p.message.attachment || ""}
       </Text>
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 6, flexWrap: "wrap" }}>
+      <View
+        style={{ flexDirection: "row", justifyContent: "flex-end", gap: 6, flexWrap: "wrap" }}
+      >
         <Action
           id={p.testIDPrefix + "-jump-" + p.message.id}
           label={t("room.jump")}
@@ -383,7 +433,8 @@ export function MembersPanel(p: {
     p.room.section !== "direct" && !p.room.livechat && p.w.allowed(name, p.room, legacy);
   const anyRoom = () => (p.room.private ? "p" : "c");
   const canInvite = () =>
-    roomGrant("add-user-to-joined-room") || roomGrant("add-user-to-any-" + anyRoom() + "-room", false);
+    roomGrant("add-user-to-joined-room") ||
+    roomGrant("add-user-to-any-" + anyRoom() + "-room", false);
   const canKick = () =>
     roomGrant("remove-user") || roomGrant("kick-user-from-any-" + anyRoom() + "-room", false);
   const canMute = () => roomGrant("mute-user");
@@ -401,40 +452,60 @@ export function MembersPanel(p: {
 
   async function inviteByUsername() {
     const target = inviteQuery().trim().replace(/^@/, "");
-    if (!target || inviting() || !canInvite()) return;
+    if (!target || inviting() || !canInvite()) {
+      return;
+    }
     inviting.set(true);
     error.set(null);
     try {
       const info = await p.w.client.userInfo(target);
-      if (!alive || !canInvite()) return;
+      if (!alive || !canInvite()) {
+        return;
+      }
       await p.w.client.inviteUser(p.room, info.id);
-      if (p.room.encrypted) void p.w.shareRoomKeyWithMissingMembers(p.room.id);
+      if (p.room.encrypted) {
+        void p.w.shareRoomKeyWithMissingMembers(p.room.id);
+      }
       if (alive) {
         inviteQuery.set("");
         void fetchPage(true);
       }
     } catch (e) {
-      if (alive) error.set(reason(e));
+      if (alive) {
+        error.set(reason(e));
+      }
     } finally {
-      if (alive) inviting.set(false);
+      if (alive) {
+        inviting.set(false);
+      }
     }
   }
 
   async function moderate(action: () => Promise<unknown>) {
-    if (moderating()) return;
+    if (moderating()) {
+      return;
+    }
     moderating.set(true);
     error.set(null);
     try {
       await action();
-      if (!alive) return;
+      if (!alive) {
+        return;
+      }
       confirmBan.set("");
       transfer.set("");
       await p.w.refreshMembership(p.room.id);
-      if (alive) await fetchPage(true);
+      if (alive) {
+        await fetchPage(true);
+      }
     } catch (e) {
-      if (alive) error.set(reason(e));
+      if (alive) {
+        error.set(reason(e));
+      }
     } finally {
-      if (alive) moderating.set(false);
+      if (alive) {
+        moderating.set(false);
+      }
     }
   }
 
@@ -447,7 +518,9 @@ export function MembersPanel(p: {
       const res = banned()
         ? await p.w.client.bannedUsers(p.room.id, offset)
         : await p.w.client.roomMembers(p.room, filter(), offset);
-      if (!alive || req !== requestId) return;
+      if (!alive || req !== requestId) {
+        return;
+      }
       if (reset) {
         members.set(res.members);
       } else {
@@ -456,9 +529,13 @@ export function MembersPanel(p: {
       }
       hasMore.set(res.hasMore);
     } catch (e) {
-      if (alive && req === requestId) error.set(reason(e));
+      if (alive && req === requestId) {
+        error.set(reason(e));
+      }
     } finally {
-      if (alive && req === requestId) loading.set(false);
+      if (alive && req === requestId) {
+        loading.set(false);
+      }
     }
   }
 
@@ -484,7 +561,9 @@ export function MembersPanel(p: {
 
   return (
     <PanelShell testID="members-panel" title={t("room.members")} close={p.close}>
-      <View style={{ padding: 10, gap: 8, borderBottomWidth: 1, borderBottomColor: c().border }}>
+      <View
+        style={{ padding: 10, gap: 8, borderBottomWidth: 1, borderBottomColor: c().border }}
+      >
         <If when={canBan()}>
           <Action
             id="members-banned"
@@ -581,13 +660,28 @@ export function MembersPanel(p: {
                   size={32}
                   square
                   presence={{
-                    status: p.w.peerPresenceByUsername(member().username)?.status ?? member().status,
+                    status:
+                      p.w.peerPresenceByUsername(member().username)?.status ?? member().status,
                     backgroundColor: c().paper,
                   }}
                 />
                 <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                    <Text style={{ fontSize: 14, fontWeight: 600, color: c().ink, numberOfLines: 1 }}>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 6,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 14,
+                        fontWeight: 600,
+                        color: c().ink,
+                        numberOfLines: 1,
+                      }}
+                    >
                       {member().name}
                     </Text>
                     <If when={member().id === p.w.me.id}>
@@ -608,7 +702,9 @@ export function MembersPanel(p: {
                     </If>
                   </View>
                   <Text style={{ fontSize: 12, color: c().muted, numberOfLines: 1 }}>
-                    {"@" + member().username + (member().statusText ? " · " + member().statusText : "")}
+                    {"@" +
+                      member().username +
+                      (member().statusText ? " · " + member().statusText : "")}
                   </Text>
                 </View>
               </View>
@@ -642,7 +738,9 @@ export function MembersPanel(p: {
                       label={t("security.confirm")}
                       disabled={moderating()}
                       action={() =>
-                        void moderate(() => p.w.client.setBanned(p.room.id, member().id, !banned()))
+                        void moderate(() =>
+                          p.w.client.setBanned(p.room.id, member().id, !banned()),
+                        )
                       }
                     />
                     <Action label={t("message.cancel")} action={() => confirmBan.set("")} />
@@ -757,7 +855,12 @@ export function MembersPanel(p: {
                           label={t(isLeader() ? "members.removeLeader" : "members.makeLeader")}
                           action={() =>
                             void moderate(() =>
-                              p.w.client.setMemberRole(p.room, member().id, "leader", !isLeader()),
+                              p.w.client.setMemberRole(
+                                p.room,
+                                member().id,
+                                "leader",
+                                !isLeader(),
+                              ),
                             )
                           }
                         />
@@ -769,7 +872,12 @@ export function MembersPanel(p: {
                           label={t(isMod() ? "extra.removeMod" : "extra.makeMod")}
                           action={() =>
                             void moderate(() =>
-                              p.w.client.setMemberRole(p.room, member().id, "moderator", !isMod()),
+                              p.w.client.setMemberRole(
+                                p.room,
+                                member().id,
+                                "moderator",
+                                !isMod(),
+                              ),
                             )
                           }
                         />
@@ -781,7 +889,12 @@ export function MembersPanel(p: {
                           label={t(isOwner() ? "extra.removeOwner" : "extra.makeOwner")}
                           action={() =>
                             void moderate(() =>
-                              p.w.client.setMemberRole(p.room, member().id, "owner", !isOwner()),
+                              p.w.client.setMemberRole(
+                                p.room,
+                                member().id,
+                                "owner",
+                                !isOwner(),
+                              ),
                             )
                           }
                         />
@@ -805,7 +918,9 @@ export function MembersPanel(p: {
                           disabled={moderating()}
                           id={"member-kick-" + member().username}
                           label={t("members.kick")}
-                          action={() => void moderate(() => p.w.client.kickUser(p.room, member().id))}
+                          action={() =>
+                            void moderate(() => p.w.client.kickUser(p.room, member().id))
+                          }
                         />
                       </If>
                     </View>
@@ -816,13 +931,21 @@ export function MembersPanel(p: {
           )}
         </Each>
         <If when={!loading() && members().length === 0 && !error()}>
-          <Text style={{ fontSize: 13, color: c().muted, padding: 12 }}>{t("room.noMembers")}</Text>
+          <Text style={{ fontSize: 13, color: c().muted, padding: 12 }}>
+            {t("room.noMembers")}
+          </Text>
         </If>
         <If when={hasMore() && !loading()}>
-          <Action id="members-more" label={t("room.loadMore")} action={() => void fetchPage(false)} />
+          <Action
+            id="members-more"
+            label={t("room.loadMore")}
+            action={() => void fetchPage(false)}
+          />
         </If>
         <If when={loading()}>
-          <Text style={{ fontSize: 12, color: c().muted, padding: 8 }}>{t("room.loading")}</Text>
+          <Text style={{ fontSize: 12, color: c().muted, padding: 8 }}>
+            {t("room.loading")}
+          </Text>
         </If>
       </Scroll>
     </PanelShell>
@@ -845,11 +968,17 @@ export function PinnedPanel(p: {
     error.set(null);
     try {
       const items = await p.w.client.pinnedMessages(p.room.id);
-      if (alive) list.set(items);
+      if (alive) {
+        list.set(items);
+      }
     } catch (e) {
-      if (alive) error.set(reason(e));
+      if (alive) {
+        error.set(reason(e));
+      }
     } finally {
-      if (alive) loading.set(false);
+      if (alive) {
+        loading.set(false);
+      }
     }
   }
 
@@ -884,10 +1013,14 @@ export function PinnedPanel(p: {
           )}
         </Each>
         <If when={!loading() && list().length === 0 && !error()}>
-          <Text style={{ fontSize: 13, color: c().muted, padding: 12 }}>{t("room.noPinned")}</Text>
+          <Text style={{ fontSize: 13, color: c().muted, padding: 12 }}>
+            {t("room.noPinned")}
+          </Text>
         </If>
         <If when={loading()}>
-          <Text style={{ fontSize: 12, color: c().muted, padding: 8 }}>{t("room.loading")}</Text>
+          <Text style={{ fontSize: 12, color: c().muted, padding: 8 }}>
+            {t("room.loading")}
+          </Text>
         </If>
       </Scroll>
     </PanelShell>
@@ -910,11 +1043,17 @@ export function StarredPanel(p: {
     error.set(null);
     try {
       const items = await p.w.client.starredMessages(p.room.id);
-      if (alive) list.set(items);
+      if (alive) {
+        list.set(items);
+      }
     } catch (e) {
-      if (alive) error.set(reason(e));
+      if (alive) {
+        error.set(reason(e));
+      }
     } finally {
-      if (alive) loading.set(false);
+      if (alive) {
+        loading.set(false);
+      }
     }
   }
 
@@ -953,10 +1092,14 @@ export function StarredPanel(p: {
           )}
         </Each>
         <If when={!loading() && list().length === 0 && !error()}>
-          <Text style={{ fontSize: 13, color: c().muted, padding: 12 }}>{t("room.noStarred")}</Text>
+          <Text style={{ fontSize: 13, color: c().muted, padding: 12 }}>
+            {t("room.noStarred")}
+          </Text>
         </If>
         <If when={loading()}>
-          <Text style={{ fontSize: 12, color: c().muted, padding: 8 }}>{t("room.loading")}</Text>
+          <Text style={{ fontSize: 12, color: c().muted, padding: 8 }}>
+            {t("room.loading")}
+          </Text>
         </If>
       </Scroll>
     </PanelShell>
@@ -980,13 +1123,25 @@ export function ServerSearchPanel(p: {
   const filteredQuery = computed(() => {
     const terms = [query().trim()];
     const username = author().trim().replace(/^@/, "");
-    if (username) terms.push("from:" + username);
-    if (date()) terms.push("on:" + date().split("-").reverse().join("/"));
+    if (username) {
+      terms.push("from:" + username);
+    }
+    if (date()) {
+      terms.push("on:" + date().split("-").reverse().join("/"));
+    }
     const file = filename().trim();
-    if (file) terms.push('file-title:"' + file + '"');
-    if (kind() === "link") terms.push("has:link");
-    if (kind() === "pinned") terms.push("is:pinned");
-    if (kind() === "starred") terms.push("has:star");
+    if (file) {
+      terms.push('file-title:"' + file + '"');
+    }
+    if (kind() === "link") {
+      terms.push("has:link");
+    }
+    if (kind() === "pinned") {
+      terms.push("is:pinned");
+    }
+    if (kind() === "starred") {
+      terms.push("has:star");
+    }
     return terms.join(" ").trim();
   });
   const invalidFilter = computed(
@@ -1012,16 +1167,24 @@ export function ServerSearchPanel(p: {
   let deletions: MessageDeletion[] = [];
   function applyRemoval(list: Message[], deletion: MessageDeletion) {
     return list.flatMap((message) => {
-      if (!deletion.matches(message)) return [message];
-      if (!deletion.filesOnly || filename().trim() || !message.text.trim()) return [];
+      if (!deletion.matches(message)) {
+        return [message];
+      }
+      if (!deletion.filesOnly || filename().trim() || !message.text.trim()) {
+        return [];
+      }
       return [withoutAttachments(message)];
     });
   }
   effect(() => {
     const deletion = p.w.lastDeletion();
-    if (!deletion) return;
+    if (!deletion) {
+      return;
+    }
     deletions.push(deletion);
-    if (deletions.length > 128) deletions.shift();
+    if (deletions.length > 128) {
+      deletions.shift();
+    }
     untracked(() => results.update((list) => applyRemoval(list, deletion)));
   });
   const loading = signal(false);
@@ -1061,7 +1224,9 @@ export function ServerSearchPanel(p: {
     discovery = connection
       ?.messageSearchProvider(controller.signal)
       .then((settings) => {
-        if (!controller.signal.aborted) provider.set(settings);
+        if (!controller.signal.aborted) {
+          provider.set(settings);
+        }
       })
       .catch(() => {
         // Older deployments may only expose the room-scoped REST endpoint.
@@ -1089,8 +1254,9 @@ export function ServerSearchPanel(p: {
     const expired = p.w.status() === "expired";
     untracked(() => {
       invalidate();
-      if (text && !invalid && !expired && (!all || !offline))
+      if (text && !invalid && !expired && (!all || !offline)) {
         debounce = setTimeout(() => void run(true), 300);
+      }
     });
   });
   cleanup(() => {
@@ -1102,7 +1268,9 @@ export function ServerSearchPanel(p: {
   async function run(reset: boolean) {
     clearTimeout(debounce);
     const q = filteredQuery();
-    if (!alive || !q || invalidFilter() || unavailable() || loading()) return;
+    if (!alive || !q || invalidFilter() || unavailable() || loading()) {
+      return;
+    }
     if (reset) {
       invalidate();
       resultList?.scrollToOffset({ offset: 0, animated: false });
@@ -1112,17 +1280,24 @@ export function ServerSearchPanel(p: {
     const signal = controller.signal;
     const rid = p.room.id;
     const local = p.w.cachedOffline();
-    const current = () => alive && !signal.aborted && local === p.w.cachedOffline() && !unavailable();
+    const current = () =>
+      alive && !signal.aborted && local === p.w.cachedOffline() && !unavailable();
     loading.set(true);
     error.set(null);
     try {
-      if (discovery) await discovery;
-      if (!current()) return;
+      if (discovery) {
+        await discovery;
+      }
+      if (!current()) {
+        return;
+      }
       const settings = provider();
       const all = useGlobal();
       const limit = offset + (settings?.pageSize ?? 25);
       const connection = p.w.messageSearch;
-      if ((all || settings) && !connection) throw new RequestError(0, "error.network");
+      if ((all || settings) && !connection) {
+        throw new RequestError(0, "error.network");
+      }
       // DDP takes a growing limit. REST and the offline archive take a page offset.
       const page = local
         ? await p.w.searchOffline(rid, {
@@ -1136,7 +1311,9 @@ export function ServerSearchPanel(p: {
         : settings && connection
           ? await connection.searchMessages(rid, q, limit, all, signal)
           : await p.w.client.searchMessages(rid, q, offset, 25, signal);
-      if (!current() || all !== useGlobal() || settings !== provider()) return;
+      if (!current() || all !== useGlobal() || settings !== provider()) {
+        return;
+      }
       const merged = new Map((settings ? [] : hits()).map((m) => [m.id, m]));
       for (const message of page.messages) {
         if (
@@ -1144,18 +1321,23 @@ export function ServerSearchPanel(p: {
           rooms().has(message.rid) &&
           message.systemType !== "rm" &&
           message.placeholder !== "message.encrypted"
-        )
+        ) {
           merged.set(message.id, message);
+        }
       }
       const next = settings ? page.messages.length : offset + page.messages.length;
       hasMore.set(
-        page.hasMore && next > offset && (settings !== null || !offset || merged.size > hits().length),
+        page.hasMore &&
+          next > offset &&
+          (settings !== null || !offset || merged.size > hits().length),
       );
       offset = next;
       results.set(deletions.reduce(applyRemoval, [...merged.values()]));
       searched.set(true);
     } catch (e) {
-      if (!current()) return;
+      if (!current()) {
+        return;
+      }
       if (e instanceof RequestError && (e.key === "error.forbidden" || e.status === 404)) {
         results.set([]);
         hasMore.set(false);
@@ -1253,7 +1435,9 @@ export function ServerSearchPanel(p: {
         </Switch>
       </If>
       <If when={showFilters()}>
-        <View style={{ padding: 10, gap: 8, borderBottomColor: c().border, borderBottomWidth: 1 }}>
+        <View
+          style={{ padding: 10, gap: 8, borderBottomColor: c().border, borderBottomWidth: 1 }}
+        >
           <View style={{ flexDirection: "row", gap: 8 }}>
             <Input
               testID={panelId + "-author"}
@@ -1331,7 +1515,9 @@ export function ServerSearchPanel(p: {
               <Text style={{ fontSize: 13, color: c().accent }}>{noticeText(error())}</Text>
             </If>
             <If when={searched() && !loading() && hits().length === 0 && !error()}>
-              <Text style={{ fontSize: 13, color: c().muted, padding: 12 }}>{t("room.noMatches")}</Text>
+              <Text style={{ fontSize: 13, color: c().muted, padding: 12 }}>
+                {t("room.noMatches")}
+              </Text>
             </If>
             <If when={hasMore() && !loading()}>
               <Action
@@ -1342,7 +1528,9 @@ export function ServerSearchPanel(p: {
               />
             </If>
             <If when={loading()}>
-              <Text style={{ fontSize: 12, color: c().muted, padding: 8 }}>{t("export.searching")}</Text>
+              <Text style={{ fontSize: 12, color: c().muted, padding: 8 }}>
+                {t("export.searching")}
+              </Text>
             </If>
           </View>
         }
@@ -1354,7 +1542,9 @@ export function ServerSearchPanel(p: {
             roomName={useGlobal() ? rooms().get(m().rid)?.name : undefined}
             testIDPrefix="search-hit"
             onJump={(m) => {
-              if (rooms().has(m.rid)) p.onJump(m);
+              if (rooms().has(m.rid)) {
+                p.onJump(m);
+              }
             }}
           />
         )}
@@ -1373,18 +1563,27 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
   const blockedOverride = signal<boolean | null>(null);
   const ignored = () => {
     const ov = ignoredOverride();
-    if (ov !== null) return ov;
+    if (ov !== null) {
+      return ov;
+    }
     const uid = info()?.id;
     return !!uid && !!p.w.room()?.ignoredUsers?.includes(uid);
   };
   const blocked = () => {
     const ov = blockedOverride();
-    if (ov !== null) return ov;
+    if (ov !== null) {
+      return ov;
+    }
     const activeRoom = p.w.room();
-    return activeRoom?.section === "direct" && activeRoom.username === p.username && !!activeRoom.blocked;
+    return (
+      activeRoom?.section === "direct" &&
+      activeRoom.username === p.username &&
+      !!activeRoom.blocked
+    );
   };
   const copiedUsername = signal(false);
   const error = signal<Notice | null>(null);
+  const callError = signal("");
   let copyTimer: number | undefined;
   let alive = true;
   useMountDismiss(p.close, 20);
@@ -1393,14 +1592,20 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
     void p.w
       .getUserProfile(p.username)
       .then((data) => {
-        if (!alive) return;
+        if (!alive) {
+          return;
+        }
         info.set(data);
       })
       .catch((e: unknown) => {
-        if (alive) error.set(reason(e));
+        if (alive) {
+          error.set(reason(e));
+        }
       })
       .finally(() => {
-        if (alive) loading.set(false);
+        if (alive) {
+          loading.set(false);
+        }
       });
   }
 
@@ -1410,15 +1615,23 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
   });
 
   async function startDm() {
-    if (startingDm()) return;
+    if (startingDm()) {
+      return;
+    }
     startingDm.set(true);
     try {
       await p.w.openDirectWith(p.username);
-      if (alive) p.close();
+      if (alive) {
+        p.close();
+      }
     } catch (e) {
-      if (alive) error.set(reason(e));
+      if (alive) {
+        error.set(reason(e));
+      }
     } finally {
-      if (alive) startingDm.set(false);
+      if (alive) {
+        startingDm.set(false);
+      }
     }
   }
 
@@ -1432,7 +1645,9 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
       animation="none"
       accessibilityLabel={t("userCard.title")}
       onOpenChange={({ open }) => {
-        if (!open) p.close();
+        if (!open) {
+          p.close();
+        }
       }}
       backdropStyle={backdrop}
       style={{
@@ -1456,7 +1671,9 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
           borderBottomColor: c().border,
         }}
       >
-        <Text style={{ flex: 1, fontSize: 16, fontWeight: 700, color: c().ink }}>{t("userCard.title")}</Text>
+        <Text style={{ flex: 1, fontSize: 16, fontWeight: 700, color: c().ink }}>
+          {t("userCard.title")}
+        </Text>
         <Tool id="user-card-close" label={t("message.cancel")} icon="close" action={p.close} />
       </View>
       <View style={{ padding: 18, gap: 12, minHeight: 168 }}>
@@ -1466,24 +1683,45 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
         <If when={error()}>
           <Text style={{ fontSize: 13, color: c().accent }}>{noticeText(error())}</Text>
         </If>
+        <If when={callError()}>
+          <Text testID="user-card-call-error" style={{ fontSize: 13, color: c().accent }}>
+            {callError()}
+          </Text>
+        </If>
         <If when={info()}>
           {(u) => (
             <View style={{ gap: 12 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
                 <Avatar name={u().name} src={p.w.avatarOf(u().username)} size={54} square />
                 <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                  <Text style={{ fontSize: 16, fontWeight: 700, color: c().ink, numberOfLines: 1 }}>
+                  <Text
+                    style={{ fontSize: 16, fontWeight: 700, color: c().ink, numberOfLines: 1 }}
+                  >
                     {u().name}
                   </Text>
                   <Text style={{ fontSize: 13, color: c().muted, numberOfLines: 1 }}>
                     {"@" + u().username + (u().nickname ? " · " + u().nickname : "")}
                   </Text>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingTop: 2 }}>
-                    <PresenceDot status={p.w.peerPresenceByUsername(u().username)?.status ?? u().status} />
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 6,
+                      paddingTop: 2,
+                    }}
+                  >
+                    <PresenceDot
+                      status={p.w.peerPresenceByUsername(u().username)?.status ?? u().status}
+                    />
                     <Text style={{ fontSize: 12, color: c().text, numberOfLines: 1 }}>
-                      {t(`presence.${p.w.peerPresenceByUsername(u().username)?.status ?? u().status}`) +
-                        ((p.w.peerPresenceByUsername(u().username)?.statusText ?? u().statusText)
-                          ? " · " + (p.w.peerPresenceByUsername(u().username)?.statusText ?? u().statusText)
+                      {t(
+                        `presence.${p.w.peerPresenceByUsername(u().username)?.status ?? u().status}`,
+                      ) +
+                        ((p.w.peerPresenceByUsername(u().username)?.statusText ??
+                        u().statusText)
+                          ? " · " +
+                            (p.w.peerPresenceByUsername(u().username)?.statusText ??
+                              u().statusText)
                           : "")}
                     </Text>
                   </View>
@@ -1503,7 +1741,9 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
                           borderColor: c().border,
                         }}
                       >
-                        <Text style={{ fontSize: 11, fontWeight: 600, color: c().muted }}>{role()}</Text>
+                        <Text style={{ fontSize: 11, fontWeight: 600, color: c().muted }}>
+                          {role()}
+                        </Text>
                       </View>
                     )}
                   </Each>
@@ -1515,7 +1755,10 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
               <If when={u().utcOffset !== undefined || u().email}>
                 <View style={{ gap: 4 }}>
                   <If when={u().utcOffset !== undefined}>
-                    <Text testID="user-card-localtime" style={{ fontSize: 12, color: c().muted }}>
+                    <Text
+                      testID="user-card-localtime"
+                      style={{ fontSize: 12, color: c().muted }}
+                    >
                       {t("userCard.localTime", { time: userLocalTime(u().utcOffset!) })}
                     </Text>
                   </If>
@@ -1538,11 +1781,15 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
                   label={copiedUsername() ? t("message.copied") : t("userCard.copyUsername")}
                   action={() => {
                     void Clipboard.writeText("@" + u().username).then((status) => {
-                      if (!alive || status === "failed") return;
+                      if (!alive || status === "failed") {
+                        return;
+                      }
                       copiedUsername.set(true);
                       clearTimeout(copyTimer);
                       copyTimer = setTimeout(() => {
-                        if (alive) copiedUsername.set(false);
+                        if (alive) {
+                          copiedUsername.set(false);
+                        }
                       }, 1200);
                     });
                   }}
@@ -1555,47 +1802,94 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
                         disabled={busyAction()}
                         label={t(ignored() ? "userCard.unignore" : "userCard.ignore")}
                         action={() => {
-                          if (busyAction()) return;
+                          if (busyAction()) {
+                            return;
+                          }
                           busyAction.set(true);
                           const next = !ignored();
                           void p.w.client
                             .ignoreUser(room().id, u().id, next)
                             .then(() => {
-                              if (alive) ignoredOverride.set(next);
+                              if (alive) {
+                                ignoredOverride.set(next);
+                              }
                               void p.w.refreshRooms();
                             })
                             .catch((e: unknown) => {
-                              if (alive) error.set(reason(e));
+                              if (alive) {
+                                error.set(reason(e));
+                              }
                             })
                             .finally(() => {
-                              if (alive) busyAction.set(false);
+                              if (alive) {
+                                busyAction.set(false);
+                              }
                             });
                         }}
                       />
                     )}
                   </If>
-                  <If when={p.w.room()?.section === "direct" && p.w.room()?.username === u().username}>
+                  <If
+                    when={
+                      p.w.room()?.section === "direct" && p.w.room()?.username === u().username
+                    }
+                  >
                     <Action
                       id="user-card-block"
                       disabled={busyAction()}
                       label={t(blocked() ? "userCard.unblock" : "userCard.block")}
                       action={() => {
                         const activeRoom = p.w.room();
-                        if (!activeRoom || busyAction()) return;
+                        if (!activeRoom || busyAction()) {
+                          return;
+                        }
                         busyAction.set(true);
                         const next = !blocked();
                         void p.w.client
                           .blockUser(activeRoom.id, u().id, next)
                           .then(() => {
-                            if (alive) blockedOverride.set(next);
+                            if (alive) {
+                              blockedOverride.set(next);
+                            }
                             void p.w.refreshRooms();
                           })
                           .catch((e: unknown) => {
-                            if (alive) error.set(reason(e));
+                            if (alive) {
+                              error.set(reason(e));
+                            }
                           })
                           .finally(() => {
-                            if (alive) busyAction.set(false);
+                            if (alive) {
+                              busyAction.set(false);
+                            }
                           });
+                      }}
+                    />
+                  </If>
+                  <If when={p.w.mediaCall.canCallInternal()}>
+                    <Action
+                      id="user-card-voice-call"
+                      disabled={busyAction()}
+                      label={t("voice.call")}
+                      action={() => {
+                        callError.set("");
+                        const res = p.w.mediaCall.dial({
+                          type: "user",
+                          id: u().id,
+                          displayName: u().name || "@" + u().username,
+                          username: u().username,
+                        });
+                        if (res.ok) {
+                          p.close();
+                        } else {
+                          const key =
+                            res.reason === "pending-incoming-call"
+                              ? "voice.blockedByIncoming"
+                              : res.reason === "busy"
+                                ? "voice.busy"
+                                : "error.forbidden";
+                          callError.set(t(key));
+                        }
                       }}
                     />
                   </If>
@@ -1619,13 +1913,18 @@ export function UserCardDialog(p: { w: Workspace; username: string; close: () =>
 export function ForwardDialog(p: { w: Workspace; message: Message; close: () => void }) {
   const filter = signal("");
   const chosen = signal<string[]>([]);
-  const selecting = signal(false),
-    messages = signal(new Set([p.message.id]));
+  const selecting = signal(false);
+  const messages = signal(new Set([p.message.id]));
   const items = computed(() =>
     p.w
       .items()
       .filter(
-        (m) => m.rid === p.message.rid && !m.systemType && !m.placeholder && !m.encryptedRaw && !m.decrypted,
+        (m) =>
+          m.rid === p.message.rid &&
+          !m.systemType &&
+          !m.placeholder &&
+          !m.encryptedRaw &&
+          !m.decrypted,
       ),
   );
   const selected = computed(() => items().filter((m) => messages().has(m.id)));
@@ -1660,8 +1959,9 @@ export function ForwardDialog(p: { w: Workspace; message: Message; close: () => 
         sentTo().includes(r.id) ||
         r.encrypted ||
         !canPostInRoom(p.w.me, r, p.w.permissions())
-      )
+      ) {
         return false;
+      }
       return !q || r.name.toLowerCase().includes(q);
     });
   });
@@ -1672,23 +1972,39 @@ export function ForwardDialog(p: { w: Workspace; message: Message; close: () => 
 
   async function submit() {
     const ids = chosen();
-    if (!ids.length || sending() || limited() || !selected().length || selected().length !== messages().size)
+    if (
+      !ids.length ||
+      sending() ||
+      limited() ||
+      !selected().length ||
+      selected().length !== messages().size
+    ) {
       return;
+    }
     sending.set(true);
     status.set("");
     try {
       const sent = await p.w.forwardMessages(selected(), ids, idsByRoom, () => alive);
-      if (!alive) return;
-      if (sent.length === ids.length) p.close();
-      else {
+      if (!alive) {
+        return;
+      }
+      if (sent.length === ids.length) {
+        p.close();
+      } else {
         sentTo.update((list) => [...list, ...sent]);
         chosen.set(ids.filter((id) => !sent.includes(id)));
-        status.set(t("forward.partial", { sent: sent.length, failed: ids.length - sent.length }));
+        status.set(
+          t("forward.partial", { sent: sent.length, failed: ids.length - sent.length }),
+        );
       }
     } catch (e) {
-      if (alive) status.set(noticeText(reason(e)));
+      if (alive) {
+        status.set(noticeText(reason(e)));
+      }
     } finally {
-      if (alive) sending.set(false);
+      if (alive) {
+        sending.set(false);
+      }
     }
   }
 
@@ -1701,7 +2017,9 @@ export function ForwardDialog(p: { w: Workspace; message: Message; close: () => 
       animation="none"
       accessibilityLabel={t("forward.title")}
       onOpenChange={({ open }) => {
-        if (!open) p.close();
+        if (!open) {
+          p.close();
+        }
       }}
       backdropStyle={backdrop}
       style={{
@@ -1726,7 +2044,9 @@ export function ForwardDialog(p: { w: Workspace; message: Message; close: () => 
           borderBottomColor: c().border,
         }}
       >
-        <Text style={{ flex: 1, fontSize: 16, fontWeight: 700, color: c().ink }}>{t("forward.title")}</Text>
+        <Text style={{ flex: 1, fontSize: 16, fontWeight: 700, color: c().ink }}>
+          {t("forward.title")}
+        </Text>
         <Tool id="forward-close" label={t("message.cancel")} icon="close" action={p.close} />
       </View>
       <View style={{ flex: 1, minHeight: 0, padding: 14, gap: 10 }}>
@@ -1742,7 +2062,10 @@ export function ForwardDialog(p: { w: Workspace; message: Message; close: () => 
           <Text style={{ fontSize: 13, color: c().text, numberOfLines: 2 }}>
             {selected().length === 1
               ? selected()[0].text || selected()[0].attachment || ""
-              : t("forward.preview", { count: selected().length, room: p.w.room()?.name || "" })}
+              : t("forward.preview", {
+                  count: selected().length,
+                  room: p.w.room()?.name || "",
+                })}
           </Text>
         </View>
         <View style={{ flexDirection: "row", gap: 5, flexWrap: "wrap" }}>
@@ -1778,9 +2101,13 @@ export function ForwardDialog(p: { w: Workspace; message: Message; close: () => 
                     backgroundColor: messages().has(item().id) ? c().tint : c().panel,
                   }}
                   onPress={() => {
-                    if (sending()) return;
+                    if (sending()) {
+                      return;
+                    }
                     const set = new Set(messages());
-                    if (!set.delete(item().id)) set.add(item().id);
+                    if (!set.delete(item().id)) {
+                      set.add(item().id);
+                    }
                     messages.set(set);
                     idsByRoom.clear();
                   }}
@@ -1861,7 +2188,9 @@ export function ForwardDialog(p: { w: Workspace; message: Message; close: () => 
               }}
             </Each>
             <If when={targets().length === 0}>
-              <Text style={{ fontSize: 13, color: c().muted, padding: 10 }}>{t("forward.empty")}</Text>
+              <Text style={{ fontSize: 13, color: c().muted, padding: 10 }}>
+                {t("forward.empty")}
+              </Text>
             </If>
           </Scroll>
           <If when={status()}>

@@ -2,7 +2,7 @@
 
 [English](README.md) · [功能清单与验证记录](TODO.md) · [桌面端 CI](.github/workflows/ci.yml)
 
-这是一个非官方 [Rocket.Chat](https://www.rocket.chat/) 桌面客户端。工作区标签、会话列表、聊天记录和输入框都使用 [Native Shell](https://github.com/longbridge/nsh) 原生控件。客户端用 TypeScript 通过 REST 和 WebSocket（DDP）直连服务器，无需嵌入网页。应用代码只用 TS 和 TSX，没有自编写的 Rust 模块。
+这是一个非官方 [Rocket.Chat](https://www.rocket.chat/) 桌面客户端。工作区标签、会话列表、聊天记录和输入框都使用 [Native Shell](https://github.com/longbridge/nsh) 原生控件。客户端用 TypeScript 通过 REST 和 WebSocket（DDP）直连服务器，无需嵌入网页。应用核心代码使用 TS 和 TSX，并随包附带独立的纯 Rust 原生伴随程序 [`rc-native`](native/rc-native) 处理企业 TLS/mTLS/代理、WebRTC/LiveKit 音视频通话与无 GJS 屏幕采集。
 
 **v1.0 之前处于全力开发阶段。** 功能和交互以官方 Rocket.Chat 客户端为准，协议和数据格式以对应版本的官方服务端为准。项目不要求向下兼容 Rocket Chat NSH 的旧版本。
 
@@ -12,6 +12,20 @@
 </picture>
 
 [查看亮色界面](docs/light.png) · [查看暗色界面](docs/dark.png)
+
+## 与官方桌面端对比
+
+基于官方 [Rocket.Chat Desktop 4.20.0](https://github.com/RocketChat/Rocket.Chat.Electron/releases/tag/4.20.0) 与本项目（基于 NSH 0.11.0；发布包大小取自 GitHub Releases `v0.3.14` 实测值并标注 `v0.3.15` 内置 `rc-native` 后的体积变化，内存取自 Linux KDE 系统监视器同工作区实测）：
+
+| 对比项                    | 官方 Rocket.Chat Desktop (`4.20.0`)             | Rocket Chat NSH (`0.3.x`)                                                                         | 差值 / 降低幅度                       |
+| ------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| **技术栈**                | Electron + Chromium + React Web 应用            | Native Shell（NSH 0.11.0，GTK4 / AppKit / Win32 原生 UI）+ QuickJS + TS/TSX + 纯 Rust `rc-native` | 无需内嵌 Chromium / WebView           |
+| **Linux x64 包大小**      | `134.7 MiB`（`.tar.gz`；`.AppImage` 143.2 MiB） | `25.3 MiB`（`v0.3.14`；`v0.3.15` 含 `rc-native` 约 `25.1–29 MiB`）                                | **小约 78%–81%**（减少 ~106–109 MiB） |
+| **macOS arm64 包大小**    | `223.5 MiB`（`.zip`；`.dmg` 231.7 MiB）         | `19.5 MiB`（`v0.3.14`；`v0.3.15` 含 `rc-native` 约 `22–23 MiB`）                                  | **小约 90%–91%**（减少 ~200–204 MiB） |
+| **macOS x64 包大小**      | `223.5 MiB`（`.zip`；`.dmg` 231.7 MiB）         | `26.9 MiB`（`v0.3.14`；`v0.3.15` 含 `rc-native` 约 `30 MiB`）                                     | **小约 86%–88%**（减少 ~193–197 MiB） |
+| **Windows x64 包大小**    | `113.7 MiB`（`.exe`；`.msi` 124.8 MiB）         | `21.9 MiB`（`v0.3.14` `.zip`；`v0.3.15` 含 `rc-native` 约 `25 MiB`）                              | **小约 78%–81%**（减少 ~89–92 MiB）   |
+| **日常运存占用（Linux）** | `881.3 MiB`（主进程 + 渲染进程合计）            | `182.1 MiB`（实测 `182–209 MiB RSS`，私有匿名内存 `92–106 MiB`）                                  | **低约 76%–79%**（减少 ~670–699 MiB） |
+| **长时 / 多工作区运存**   | 最高约 `1.6 GiB`（`~1,638 MiB`）                | `~182–215 MiB`（600 轮切站/切房/预览压测峰值 `215.1 MiB RSS`）                                    | **低约 87%–89%**（减少 ~1.4 GiB）     |
 
 ## 开始使用
 
@@ -139,14 +153,15 @@ Linux 录制需要支持 PulseAudio 和 V4L2 的 FFmpeg，设备枚举和语音�
 
 - 已安装的应用可以在房间和消息菜单、房间和线程输入框添加操作。输入框会在提交前展示要发给应用的草稿。NSH 原生渲染按钮、文本输入框和固定选项。遇到无法识别的必填控件会阻止提交。加密房间不显示这些操作。
 - 在**更多 → 工作区工具**中选择组件，检查目标地址后可用系统浏览器打开。坐席进入客服会话后，可确认将坐席和咨询编号传给站点指定的外部工具。客户端不传递 Rocket.Chat 登录令牌，外部工具可能需要单独登录。
-- 从会议记录、`rocketchat://conference` 预约链接或来电提醒进入**会前检查**。客户端向对应站点核对会议和房间，多路来电分别停止提醒。语音通话、视频通话和远端屏幕共享计划通过独立的 `nshm` 原生扩展接入，尚未实现。[原生媒体扩展方案](TODO.md#原生媒体扩展方案)
-- Linux 可在**偏好设置**或**会前检查**测试设备和预览屏幕。选择来源后只读取本机一帧，关闭即清除。[屏幕预览依赖](#linux-上的-gjs-运行依赖)
+- 从会议记录、`rocketchat://conference` 预约链接或来电提醒进入**会前检查与原生会议界面**。客户端通过 `rc-native` 原生接入 LiveKit / WebRTC 音视频、静音/摄像头/设备切换、远端视频与屏幕渲染以及本地屏幕/窗口共享，并支持工作区内部语音和已启用的 SIP 呼叫（含多设备 `signedContractId` 同步、来电防打断、按键音 DTMF、网络切换 ICE 重建与离线挂断资源回收）。[会议与媒体实现](TODO.md#原生媒体扩展方案)
+- Linux、macOS 和 Windows 可在**偏好设置**或**会前检查**测试设备与预览/共享屏幕。Linux 屏幕与窗口采集已通过 `rc-native`（X11 `x11rb` / Wayland XDG ScreenCast 门户）实现，不再依赖 GJS；关闭来源、停止共享、隐藏窗口或离会后自动释放采集资源。
+- 在**偏好设置 → 设备与连接测试**中可通过 `rc-native` 逐站检查证书主体、签发者、有效期与 SHA-256 指纹，按站点固定受信任证书、按主机筛选或移除信任、标记撤销，并为单个工作区独立配置客户端证书（mTLS PEM/PKCS#12）与 HTTP/HTTPS 代理认证，不同工作区严格隔离。
 
 ## PDF、日历和电话链接
 
 - **文档预览**可以在独立原生窗口中翻阅 PDF。系统需提供 Poppler 的 `pdfinfo` 和 `pdftoppm` 命令，每次渲染后清理临时文件。文本和 Markdown 最多显示前 512 KiB。文档预览上限（`documentLimit`）可设为 1–8 MiB，默认 8 MiB。缺少 Poppler 或文件超过预览上限时，仍可用**另存为**保存原件。
 - 打开房间的**更多 → 日历**可切换日期、查看日程详情并返回聊天。工作区或账号提供 Exchange Web Services（EWS）地址时，可选择**连接 Outlook**。请先核对地址再填写 Exchange 凭据。同步会将本地时区当天的日程写入当前 Rocket.Chat 账号，按外部事件编号增量更新，结果不完整时停止删除。需要支持 NTLM 的 curl，HTTPS 使用系统证书库。同步周期（`calendarMinutes`）可设为 1–60 分钟，默认 60 分钟。管理员可以锁定上述两个数值。记住 Exchange 凭据需要 Linux 系统密钥环。
-- 在**偏好设置**启用**电话链接**后，可手动输入号码、接收链接，或主动从剪贴板预填，也可设置全局快捷键。Linux 安装版可为 `tel:` 和 `callto:` 单独注册入口，默认应用由用户在系统设置中选择。选择工作区只决定打开哪个站点，确认后才把号码交给系统 SIP 应用，通话账号由该应用决定。Windows 和 macOS 暂不自动注册这两个协议。
+- 在**偏好设置**启用**电话链接**后，可手动输入号码、接收链接，或主动从剪贴板预填，也可设置全局快捷键。启用/停用时会按平台自动注册或撤销 `tel:` 与 `callto:` 协议（Linux 用户桌面入口、Windows HKCU 注册表与能力项、macOS LaunchServices 诊断与默认应用引导），并在**协议诊断**中核对当前系统默认处理程序。确认拨号后可在已启用的工作区发起原生 SIP 呼叫，或交给系统 SIP 应用。
 - **偏好设置 → 通话记录**可筛选来电、去电和未接来电，记录详情可打开可用的联系人资料。启用电话链接后可在当前工作区预填号码，确认后才交给系统 SIP 应用。
 
 ## 数据和兼容性
@@ -269,14 +284,13 @@ env -u GTK_IM_MODULE GDK_BACKEND=wayland ./RocketChatNSH
 
 GJS 是 Rocket Chat NSH 在 Linux 上的可选运行依赖。日常开发、无界面测试、构建和打包无需安装。Linux 压缩包在使用下列功能时调用系统里的 `/usr/bin/gjs`。Windows 和 macOS 无需 GJS。[GJS 官方说明](https://gjs.guide/about/) · [进程执行许可](nsh.json)
 
-| 功能                 | Linux 上通过 GJS 实现的部分                                                                                                                                                                                         | NSH 0.11.0 的接口与升级时的核对项                                                                                                              |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| 系统通知里的房间头像 | 用 GdkPixbuf 解码并缩放头像，通过会话总线传递 `image-data`。[通知桥接](src/desktopAlerts.ts)                                                                                                                        | `Notifications.show()` 支持标题、正文和声音选项。升级时核对 Linux 是否支持给单条通知指定图片。                                                 |
-| 从系统通知快捷回复   | 点击**快捷回复**后打开原生输入框，绑定原账号、房间、线程和消息。[通知路由](src/notifications.ts)                                                                                                                    | `Notifications.on("press")` 可识别点击的是哪条通知。升级时核对是否支持自定义操作按钮，以及回调能否区分通知和所选操作。                         |
-| 用户关闭系统通知     | 收到 `NotificationClosed` 后清除该通知保存的跳转目标。[通知桥接](src/desktopAlerts.ts)                                                                                                                              | `Notifications.close(id)` 可由程序主动移除通知。升级时核对是否提供用户关闭事件并返回对应的通知 ID。                                            |
-| 本地预览屏幕或窗口   | 用 GStreamer 采集一帧。Wayland 走桌面 ScreenCast 门户和 PipeWire。X11 用 `xrandr`、`xprop` 列出来源，用 GStreamer 的 `ximagesrc` 采集。预览还需要 GStreamer 的 app、视频转换及 JPEG 插件。[屏幕采集](src/screen.ts) | 按 [NSH #7722](https://github.com/longbridge/nsh/issues/7722#issuecomment-8022209653) 的建议，计划用独立 `nshm` 处理来源选择、单帧采集与取消。 |
+| 功能                 | Linux 上通过 GJS 实现的部分                                                                      | NSH 0.11.0 的接口与升级时的核对项                                                                                      |
+| -------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| 系统通知里的房间头像 | 用 GdkPixbuf 解码并缩放头像，通过会话总线传递 `image-data`。[通知桥接](src/desktopAlerts.ts)     | `Notifications.show()` 支持标题、正文和声音选项。升级时核对 Linux 是否支持给单条通知指定图片。                         |
+| 从系统通知快捷回复   | 点击**快捷回复**后打开原生输入框，绑定原账号、房间、线程和消息。[通知路由](src/notifications.ts) | `Notifications.on("press")` 可识别点击的是哪条通知。升级时核对是否支持自定义操作按钮，以及回调能否区分通知和所选操作。 |
+| 用户关闭系统通知     | 收到 `NotificationClosed` 后清除该通知保存的跳转目标。[通知桥接](src/desktopAlerts.ts)           | `Notifications.close(id)` 可由程序主动移除通知。升级时核对是否提供用户关闭事件并返回对应的通知 ID。                    |
 
-三个通知功能共用会话 D-Bus 连接、GdkPixbuf 和支持操作按钮的通知服务。桥接不可用时回退到 NSH 普通通知，点击仍可进入对应会话。缺少采集依赖时，屏幕预览会提示失败。[通知回退](src/notifications.ts) · [预览处理](src/Meeting.tsx)
+三个通知功能共用会话 D-Bus 连接、GdkPixbuf 和支持操作按钮的通知服务。桥接不可用时回退到 NSH 普通通知，点击仍可进入对应会话。Linux 屏幕预览与共享已迁移至独立纯 Rust 伴随程序 [`rc-native`](native/rc-native)，不再依赖 GJS。[通知回退](src/notifications.ts) · [屏幕采集](src/screen.ts)
 
 上游已经合入[操作按钮](https://github.com/longbridge/nsh/pull/7798)和[通知图标](https://github.com/longbridge/nsh/pull/7834)。升级稳定版时核对 `Notifications.show` 的 `actions`、`icon` 和 `press.action`，并单独验证用户关闭通知的事件。在此之前保留 GJS 回退路径。
 

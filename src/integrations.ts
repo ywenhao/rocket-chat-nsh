@@ -39,6 +39,7 @@ type Hook = Summary & {
   runOnEdits?: boolean;
   _createdBy?: { _id?: string };
 };
+
 export interface HookData {
   name: string;
   username: string;
@@ -49,12 +50,14 @@ export interface HookData {
   triggerWords: string[];
   targetRoom: string;
 }
+
 export interface HookView extends HookData {
   id: string;
   updated?: string;
   owner?: string;
   protected: boolean;
 }
+
 function hookView(item: Hook): HookView {
   return {
     id: item._id,
@@ -71,19 +74,27 @@ function hookView(item: Hook): HookView {
     targetRoom: item.targetRoom ?? "",
   };
 }
+
 export function validHook(type: HookType, form: HookData) {
-  if (!form.name.trim() || !form.username.trim() || !outgoingEvents.includes(form.event)) return false;
+  if (!form.name.trim() || !form.username.trim() || !outgoingEvents.includes(form.event)) {
+    return false;
+  }
   const destination = (text: string) => /^[#@][^\s,]+$/.test(text.trim());
   if (type === "incoming" || usesChannel(form.event)) {
-    if (!form.channel.split(",").every(destination)) return false;
+    if (!form.channel.split(",").every(destination)) {
+      return false;
+    }
   }
-  if (type === "incoming") return true;
+  if (type === "incoming") {
+    return true;
+  }
   return (
     form.urls.length > 0 &&
     form.urls.every((url) => !!webLink(url) && !/[\\#]/.test(url)) &&
     (form.event !== "userCreated" || destination(form.targetRoom))
   );
 }
+
 export interface MailServer {
   username: string;
   server: string;
@@ -92,6 +103,7 @@ export interface MailServer {
   password: string;
   maxRetries?: number;
 }
+
 export interface InboxData {
   name: string;
   email: string;
@@ -102,6 +114,7 @@ export interface InboxData {
   smtp: MailServer;
   imap: MailServer;
 }
+
 export interface Inbox extends InboxData, Summary {}
 function safeInbox(item: Inbox): Inbox {
   const server = (value: MailServer) => ({
@@ -124,16 +137,23 @@ function safeInbox(item: Inbox): Inbox {
     imap: { ...server(item.imap), maxRetries: item.imap.maxRetries ?? 5 },
   };
 }
+
 function sameTarget(a: MailServer, b: MailServer) {
-  return a.server === b.server && a.port === b.port && a.secure === b.secure && a.username === b.username;
+  return (
+    a.server === b.server &&
+    a.port === b.port &&
+    a.secure === b.secure &&
+    a.username === b.username
+  );
 }
+
 export function validInbox(data: InboxData, previous: Inbox | null) {
   return (
     !!data.name.trim() &&
     /^[^@\s]+@[^@\s]+$/.test(data.email) &&
     ["imap", "smtp"].every((name) => {
-      const key = name as "imap" | "smtp",
-        server = data[key];
+      const key = name as "imap" | "smtp";
+      const server = data[key];
       return (
         !!server.username.trim() &&
         !!server.server &&
@@ -146,11 +166,15 @@ export function validInbox(data: InboxData, previous: Inbox | null) {
     })
   );
 }
+
 function forbidden(): never {
   throw new RequestError(403, "error.forbidden");
 }
+
 function segment(id: string) {
-  if (!id || id === "." || id === "..") return forbidden();
+  if (!id || id === "." || id === "..") {
+    return forbidden();
+  }
   return encodeURIComponent(id);
 }
 
@@ -169,6 +193,7 @@ export class IntegrationApi {
       total: typeof result.total === "number" ? result.total : offset + raw.length,
     };
   }
+
   async saveHook(
     type: HookType,
     previous: HookView | null,
@@ -176,7 +201,9 @@ export class IntegrationApi {
     newToken: string,
     cancel: AbortSignal,
   ) {
-    if (!validHook(type, data) || previous?.protected) return forbidden();
+    if (!validHook(type, data) || previous?.protected) {
+      return forbidden();
+    }
     const incoming = type === "incoming";
     let old: Hook | undefined;
     if (previous) {
@@ -191,8 +218,9 @@ export class IntegrationApi {
         !old ||
         old.type !== "webhook-" + type ||
         JSON.stringify(hookView(old)) !== JSON.stringify(previous)
-      )
+      ) {
         return false;
+      }
     }
     const common = {
       type: "webhook-" + type,
@@ -208,7 +236,9 @@ export class IntegrationApi {
     // server response can supply the existing token for unchanged URLs.
     const keep = old && JSON.stringify(old.urls) === JSON.stringify(data.urls);
     const token = newToken.trim() || (keep ? old?.token : undefined);
-    if (!incoming && !token) return forbidden();
+    if (!incoming && !token) {
+      return forbidden();
+    }
     const payload = incoming
       ? common
       : {
@@ -243,13 +273,17 @@ export class IntegrationApi {
       saved.type !== common.type ||
       saved.name !== data.name ||
       (old && saved._id !== old._id)
-    )
+    ) {
       throw new RequestError(0, "error.invalidResponse");
+    }
     return {
       path:
-        incoming && !old && saved.token ? "/hooks/" + segment(saved._id) + "/" + segment(saved.token) : "",
+        incoming && !old && saved.token
+          ? "/hooks/" + segment(saved._id) + "/" + segment(saved.token)
+          : "",
     };
   }
+
   async inboxes(offset: number, cancel: AbortSignal) {
     const result = await this.request<{ emailInboxes?: Inbox[]; total?: number }>(
       "email-inbox.list?count=30&offset=" + offset,
@@ -262,25 +296,40 @@ export class IntegrationApi {
       total: typeof result.total === "number" ? result.total : offset + raw.length,
     };
   }
+
   async saveInbox(previous: Inbox | null, data: InboxData, cancel: AbortSignal) {
-    if (!validInbox(data, previous)) return forbidden();
+    if (!validInbox(data, previous)) {
+      return forbidden();
+    }
     const body = { ...data, ...(previous ? { _id: previous._id } : {}) };
     if (previous) {
-      const latest = await this.request<Inbox>("email-inbox/" + segment(previous._id), undefined, cancel);
-      if (JSON.stringify(safeInbox(latest)) !== JSON.stringify(previous)) return false;
+      const latest = await this.request<Inbox>(
+        "email-inbox/" + segment(previous._id),
+        undefined,
+        cancel,
+      );
+      if (JSON.stringify(safeInbox(latest)) !== JSON.stringify(previous)) {
+        return false;
+      }
       for (const key of ["smtp", "imap"] as const) {
         const next = data[key];
         if (!next.password) {
           const existing = latest[key];
-          if (!sameTarget(next, existing) || !existing.password || /^[*•]+$/.test(existing.password))
+          if (
+            !sameTarget(next, existing) ||
+            !existing.password ||
+            /^[*•]+$/.test(existing.password)
+          ) {
             return forbidden();
+          }
           body[key] = { ...next, password: existing.password };
         }
       }
     }
     const result = await this.request<{ _id: string }>("email-inbox", body, cancel);
-    if (!result?._id || (previous && result._id !== previous._id))
+    if (!result?._id || (previous && result._id !== previous._id)) {
       throw new RequestError(0, "error.invalidResponse");
+    }
     return true;
   }
 }

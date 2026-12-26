@@ -63,7 +63,10 @@ function Field(p: {
   );
 }
 
-type AvatarDraft = { type: "file"; file: File; preview: string } | { type: "url" } | { type: "reset" };
+type AvatarDraft =
+  | { type: "file"; file: File; preview: string }
+  | { type: "url" }
+  | { type: "reset" };
 
 function AvatarEditor(p: { w: Workspace; busy: boolean; setBusy: (value: boolean) => void }) {
   const w = p.w;
@@ -74,7 +77,9 @@ function AvatarEditor(p: { w: Workspace; busy: boolean; setBusy: (value: boolean
   const locked = () => w.policy().AllowUserAvatarChange === false || w.status() === "expired";
   const preview = () => {
     const next = draft();
-    if (next?.type === "file") return next.preview;
+    if (next?.type === "file") {
+      return next.preview;
+    }
     return next?.type === "reset" ? "" : w.avatar();
   };
   let active = true;
@@ -87,44 +92,74 @@ function AvatarEditor(p: { w: Workspace; busy: boolean; setBusy: (value: boolean
     saved.set(false);
     error.set(null);
   }
+
   async function pick() {
-    if (locked() || p.busy) return;
+    if (locked() || p.busy) {
+      return;
+    }
     p.setBusy(true);
     error.set(null);
     saved.set(false);
     try {
       const [item] = await Picker.pickFiles({
-        filters: [{ name: t("account.photo"), extensions: ["png", "jpg", "jpeg", "gif", "webp"] }],
+        filters: [
+          { name: t("account.photo"), extensions: ["png", "jpg", "jpeg", "gif", "webp"] },
+        ],
         maxSize: maxAvatarSize,
       });
-      if (!item || !active) return;
-      if (!item.file) throw new RequestError(0, "error.avatarFile");
+      if (!item || !active) {
+        return;
+      }
+      if (!item.file) {
+        throw new RequestError(0, "error.avatarFile");
+      }
       const image = await avatarData(item.file);
-      if (active) stage({ type: "file", file: item.file, preview: image });
+      if (active) {
+        stage({ type: "file", file: item.file, preview: image });
+      }
     } catch (e) {
-      if (active) error.set(e instanceof RequestError ? reason(e) : { key: "error.fileRead" });
+      if (active) {
+        error.set(e instanceof RequestError ? reason(e) : { key: "error.fileRead" });
+      }
     } finally {
-      if (active) p.setBusy(false);
+      if (active) {
+        p.setBusy(false);
+      }
     }
   }
+
   async function apply() {
     const next = draft();
-    if (locked() || p.busy || !next) return;
+    if (locked() || p.busy || !next) {
+      return;
+    }
     p.setBusy(true);
     error.set(null);
     try {
-      await w.client.setAvatar(next.type === "file" ? next.file : next.type === "url" ? url().trim() : null);
-      if (active) stage(null);
+      await w.client.setAvatar(
+        next.type === "file" ? next.file : next.type === "url" ? url().trim() : null,
+      );
+      if (active) {
+        stage(null);
+      }
       try {
         await w.refreshProfile(true);
-        if (active) saved.set(true);
+        if (active) {
+          saved.set(true);
+        }
       } catch {
-        if (active) error.set({ key: "error.profileRefresh" });
+        if (active) {
+          error.set({ key: "error.profileRefresh" });
+        }
       }
     } catch (e) {
-      if (active) error.set(reason(e));
+      if (active) {
+        error.set(reason(e));
+      }
     } finally {
-      if (active) p.setBusy(false);
+      if (active) {
+        p.setBusy(false);
+      }
     }
   }
   return (
@@ -132,7 +167,9 @@ function AvatarEditor(p: { w: Workspace; busy: boolean; setBusy: (value: boolean
       <View style={{ ...row, gap: 15 }}>
         <Avatar name={w.me.name} size={64} src={preview()} />
         <View style={{ flex: 1, gap: 4 }}>
-          <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>{t("account.photo")}</Text>
+          <Text style={{ fontSize: 13, fontWeight: 600, color: c().text }}>
+            {t("account.photo")}
+          </Text>
           <View style={row}>
             <Action
               id="avatar-pick"
@@ -207,7 +244,9 @@ function TwoFactorSection(p: {
   toggleEmail: (enable: boolean) => void;
 }) {
   const enabled = signal(p.w.me.totpEnabled === true);
-  const operation = signal<"start" | "verify" | "regenerate" | "disable" | "remaining" | null>(null);
+  const operation = signal<"start" | "verify" | "regenerate" | "disable" | "remaining" | null>(
+    null,
+  );
   const secret = signal("");
   const token = signal("");
   const challenge = signal<VerificationMethod | null>(null);
@@ -233,46 +272,71 @@ function TwoFactorSection(p: {
 
   async function submit() {
     const mode = operation();
-    if (!mode || busy()) return;
-    if ((mode === "disable" || mode === "verify" || mode === "regenerate") && !token().trim()) return;
+    if (!mode || busy()) {
+      return;
+    }
+    if ((mode === "disable" || mode === "verify" || mode === "regenerate") && !token().trim()) {
+      return;
+    }
     const method = challenge();
     const verification = method
       ? { method, code: method === "password" ? proof() : proof().trim() }
       : undefined;
-    if (method && !verification?.code) return;
+    if (method && !verification?.code) {
+      return;
+    }
     busy.set(true);
     notice.set(null);
     try {
       if (mode === "start") {
         const key = await p.w.client.beginTotp(verification);
-        if (!alive) return;
+        if (!alive) {
+          return;
+        }
         secret.set(key);
         operation.set("verify");
       } else if (mode === "remaining") {
         const count = await p.w.client.totpCodesRemaining();
-        if (!alive) return;
+        if (!alive) {
+          return;
+        }
         remaining.set(count);
         operation.set(null);
       } else if (mode === "disable") {
         await p.w.client.disableTotp(token());
-        if (!alive) return;
+        if (!alive) {
+          return;
+        }
         enabled.set(false);
         remaining.set(null);
         reset();
       } else {
-        const recovery = await p.w.client.confirmTotp(token(), mode === "regenerate", verification);
-        if (!alive) return;
+        const recovery = await p.w.client.confirmTotp(
+          token(),
+          mode === "regenerate",
+          verification,
+        );
+        if (!alive) {
+          return;
+        }
         enabled.set(true);
         reset();
         codes.set(recovery);
         remaining.set(recovery.length);
       }
       challenge.set(null);
-      if (mode === "disable" || mode === "verify") void p.w.refreshProfile().catch(() => {});
+      if (mode === "disable" || mode === "verify") {
+        void p.w.refreshProfile().catch(() => {});
+      }
     } catch (e) {
-      if (!alive) return;
-      if (e instanceof RequestError && e.challenge) challenge.set(e.challenge);
-      else if (mode === "start" || mode === "remaining") operation.set(null);
+      if (!alive) {
+        return;
+      }
+      if (e instanceof RequestError && e.challenge) {
+        challenge.set(e.challenge);
+      } else if (mode === "start" || mode === "remaining") {
+        operation.set(null);
+      }
       notice.set(reason(e));
     } finally {
       proof.set("");
@@ -300,7 +364,9 @@ function TwoFactorSection(p: {
 
   return (
     <View style={{ gap: 10 }}>
-      <Text style={{ color: c().ink, fontWeight: 600, fontSize: 13 }}>{t("security.twoFactor")}</Text>
+      <Text style={{ color: c().ink, fontWeight: 600, fontSize: 13 }}>
+        {t("security.twoFactor")}
+      </Text>
       <If when={!totpFlow() && (!p.allowTotp || !enabled())}>
         <View style={{ ...row, flexWrap: "wrap", gap: 8 }}>
           <If when={p.allowTotp && !enabled()}>
@@ -352,7 +418,10 @@ function TwoFactorSection(p: {
         <View style={{ gap: 8, padding: 12, borderRadius: 8, backgroundColor: c().panel }}>
           <If when={!!secret()}>
             <Text style={hint()}>{t("security.enterSecret")}</Text>
-            <View selectable style={{ backgroundColor: c().paper, borderRadius: 6, padding: 10 }}>
+            <View
+              selectable
+              style={{ backgroundColor: c().paper, borderRadius: 6, padding: 10 }}
+            >
               <Text testID="totp-secret" style={{ fontSize: 14, color: c().ink }}>
                 {secret()}
               </Text>
@@ -400,16 +469,26 @@ function TwoFactorSection(p: {
                 primary
                 label={t("security.confirm")}
                 disabled={
-                  busy() || (operation() !== "start" && !token().trim()) || (!!challenge() && !proof())
+                  busy() ||
+                  (operation() !== "start" && !token().trim()) ||
+                  (!!challenge() && !proof())
                 }
                 action={() => void submit()}
               />
-              <Action id="totp-cancel" label={t("message.cancel")} action={reset} disabled={busy()} />
+              <Action
+                id="totp-cancel"
+                label={t("message.cancel")}
+                action={reset}
+                disabled={busy()}
+              />
             </View>
           </If>
           <If when={codes().length > 0}>
             <Text style={hint()}>{t("security.keepCodes")}</Text>
-            <View selectable style={{ backgroundColor: c().paper, borderRadius: 6, padding: 10 }}>
+            <View
+              selectable
+              style={{ backgroundColor: c().paper, borderRadius: 6, padding: 10 }}
+            >
               <Text testID="totp-codes" style={{ fontSize: 14, color: c().ink }}>
                 {codes().join("\n")}
               </Text>
@@ -465,21 +544,35 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
     const data: Partial<Profile> = {};
     for (const key of fields) {
       const value = edits()[key]?.trim();
-      if (value !== undefined && !readonly(key) && value !== w.me.profile[key].trim()) data[key] = value;
+      if (value !== undefined && !readonly(key) && value !== w.me.profile[key].trim()) {
+        data[key] = value;
+      }
     }
     return data;
   });
   const invalid = computed((): ErrorKey | null => {
     if (p.security) {
-      if (password().length > 256) return "error.passwordLength";
-      if (confirm() && confirm() !== password()) return "error.passwordMismatch";
+      if (password().length > 256) {
+        return "error.passwordLength";
+      }
+      if (confirm() && confirm() !== password()) {
+        return "error.passwordMismatch";
+      }
       return null;
     }
     const data = changes();
-    if (data.name === "" && w.policy().RequireNameForSignUp) return "error.name";
-    if (data.username === "") return "error.username";
-    if (data.email !== undefined && !/^[^\s@]+@[^\s@]+$/.test(data.email)) return "error.email";
-    if ((data.nickname?.length ?? 0) > 120 || (data.bio?.length ?? 0) > 260) return "error.profileLength";
+    if (data.name === "" && w.policy().RequireNameForSignUp) {
+      return "error.name";
+    }
+    if (data.username === "") {
+      return "error.username";
+    }
+    if (data.email !== undefined && !/^[^\s@]+@[^\s@]+$/.test(data.email)) {
+      return "error.email";
+    }
+    if ((data.nickname?.length ?? 0) > 120 || (data.bio?.length ?? 0) > 260) {
+      return "error.profileLength";
+    }
     return null;
   });
   const disabled = () =>
@@ -494,13 +587,17 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
     saved.set(false);
     error.set(null);
   }
+
   function cancelVerification() {
     method.set(null);
     code.set("");
     edited();
   }
+
   async function save() {
-    if (disabled()) return;
+    if (disabled()) {
+      return;
+    }
     const verification = method();
     const data = p.security ? { newPassword: password() } : changes();
     busy.set(true);
@@ -508,7 +605,9 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
     try {
       if (!p.security) {
         await w.recheckProfilePolicy();
-        if (!active) return;
+        if (!active) {
+          return;
+        }
         const changed = fields.filter((key) => key in data);
         if (locked() || changed.some(readonly)) {
           cancelVerification();
@@ -517,7 +616,8 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
         }
         const stale = changed.filter(
           (key) =>
-            original.get(key) !== w.me.profile[key] && edits()[key]?.trim() !== w.me.profile[key].trim(),
+            original.get(key) !== w.me.profile[key] &&
+            edits()[key]?.trim() !== w.me.profile[key].trim(),
         );
         if (stale.length) {
           cancelVerification();
@@ -531,12 +631,13 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
           ? { method: verification, code: verification === "password" ? code() : code().trim() }
           : undefined,
       );
-      if (active)
+      if (active) {
         batch(() => {
           password.set("");
           confirm.set("");
           cancelVerification();
         });
+      }
       if (!p.security) {
         try {
           await w.refreshProfile();
@@ -546,17 +647,27 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
             edits.set({});
           }
         } catch {
-          if (active) error.set({ key: "error.profileRefresh" });
+          if (active) {
+            error.set({ key: "error.profileRefresh" });
+          }
           return;
         }
       }
-      if (active) saved.set(true);
+      if (active) {
+        saved.set(true);
+      }
     } catch (e) {
-      if (!active) return;
+      if (!active) {
+        return;
+      }
       if (e instanceof RequestError && e.challenge) {
         method.set(e.challenge);
-        if (e.key === "error.verification") error.set(reason(e));
-      } else error.set(reason(e));
+        if (e.key === "error.verification") {
+          error.set(reason(e));
+        }
+      } else {
+        error.set(reason(e));
+      }
     } finally {
       if (active) {
         code.set("");
@@ -572,7 +683,9 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
       value={edits()[key] ?? w.me.profile[key]}
       change={(value) => {
         edited();
-        if (!original.has(key)) original.set(key, w.me.profile[key]);
+        if (!original.has(key)) {
+          original.set(key, w.me.profile[key]);
+        }
         edits.update((prev) => ({ ...prev, [key]: value }));
       }}
       locked={busy() || readonly(key)}
@@ -592,35 +705,53 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
   });
 
   async function loadSessions(force = false) {
-    if (!force && secBusy()) return;
+    if (!force && secBusy()) {
+      return;
+    }
     secBusy.set(true);
     secNotice.set(null);
     try {
       const list = await w.client.listSessions();
-      if (active) sessions.set(list);
+      if (active) {
+        sessions.set(list);
+      }
     } catch (e) {
-      if (active) secNotice.set(reason(e));
+      if (active) {
+        secNotice.set(reason(e));
+      }
     } finally {
-      if (active) secBusy.set(false);
+      if (active) {
+        secBusy.set(false);
+      }
     }
   }
 
   async function loadPats(force = false) {
-    if (!force && secBusy()) return;
+    if (!force && secBusy()) {
+      return;
+    }
     secBusy.set(true);
     secNotice.set(null);
     try {
       const list = await w.client.listPATs();
-      if (active) pats.set(list);
+      if (active) {
+        pats.set(list);
+      }
     } catch (e) {
-      if (active) secNotice.set(reason(e));
+      if (active) {
+        secNotice.set(reason(e));
+      }
     } finally {
-      if (active) secBusy.set(false);
+      if (active) {
+        secBusy.set(false);
+      }
     }
   }
 
   async function createPat() {
-    if (!patName().trim() || secBusy()) return;
+    if (!patName().trim() || secBusy()) {
+      return;
+    }
     secBusy.set(true);
     secNotice.set(null);
     generatedPat.set("");
@@ -632,9 +763,13 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
         await loadPats(true);
       }
     } catch (e) {
-      if (active) secNotice.set(reason(e));
+      if (active) {
+        secNotice.set(reason(e));
+      }
     } finally {
-      if (active) secBusy.set(false);
+      if (active) {
+        secBusy.set(false);
+      }
     }
   }
 
@@ -682,7 +817,9 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
                 id="profile-keep-local"
                 label={t("account.keepLocal")}
                 action={() => {
-                  for (const key of conflicts()) original.set(key, w.me.profile[key]);
+                  for (const key of conflicts()) {
+                    original.set(key, w.me.profile[key]);
+                  }
                   conflicts.set([]);
                 }}
               />
@@ -723,7 +860,9 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
           <View style={{ height: 1, backgroundColor: c().border, marginVertical: 2 }} />
           <View style={{ gap: 10 }}>
             <View style={row}>
-              <Text style={{ color: c().ink, fontWeight: 600, fontSize: 13, flex: 1 }}>{t("e2e.title")}</Text>
+              <Text style={{ color: c().ink, fontWeight: 600, fontSize: 13, flex: 1 }}>
+                {t("e2e.title")}
+              </Text>
               <Text style={hint()}>{t("e2e.status", { state: w.e2e.state() })}</Text>
             </View>
             <View style={{ ...row, flexWrap: "wrap", gap: 8 }}>
@@ -734,32 +873,46 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
                   label={t(w.e2e.state() === "uninitialized" ? "e2e.initialize" : "e2e.unlock")}
                   action={() => {
                     void w.syncE2EState().then(() => {
-                      if (active) showE2E.set(true);
+                      if (active) {
+                        showE2E.set(true);
+                      }
                     });
                   }}
                 />
               </If>
               <If when={w.e2e.isReady()}>
-                <Action id="security-e2e-lock" label={t("e2e.lock")} action={() => w.lockE2E()} />
+                <Action
+                  id="security-e2e-lock"
+                  label={t("e2e.lock")}
+                  action={() => w.lockE2E()}
+                />
               </If>
               <Action
                 id="security-e2e-reset"
                 label={t("e2e.reset")}
                 disabled={secBusy()}
                 action={() => {
-                  if (secBusy()) return;
+                  if (secBusy()) {
+                    return;
+                  }
                   secBusy.set(true);
                   secNotice.set(null);
                   void w
                     .resetE2E()
                     .then(() => {
-                      if (active) secInfo.set(t("e2e.resetDone"));
+                      if (active) {
+                        secInfo.set(t("e2e.resetDone"));
+                      }
                     })
                     .catch((e: unknown) => {
-                      if (active) secNotice.set(reason(e));
+                      if (active) {
+                        secNotice.set(reason(e));
+                      }
                     })
                     .finally(() => {
-                      if (active) secBusy.set(false);
+                      if (active) {
+                        secBusy.set(false);
+                      }
                     });
                 }}
               />
@@ -774,20 +927,29 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
             }
             emailBusy={secBusy()}
             toggleEmail={(enable) => {
-              if (secBusy()) return;
+              if (secBusy()) {
+                return;
+              }
               secBusy.set(true);
               secNotice.set(null);
               void w.client
                 .toggleEmail2FA(enable)
                 .then(() => {
-                  if (active)
-                    secInfo.set(t(enable ? "security.email2faEnabled" : "security.email2faDisabled"));
+                  if (active) {
+                    secInfo.set(
+                      t(enable ? "security.email2faEnabled" : "security.email2faDisabled"),
+                    );
+                  }
                 })
                 .catch((e: unknown) => {
-                  if (active) secNotice.set(reason(e));
+                  if (active) {
+                    secNotice.set(reason(e));
+                  }
                 })
                 .finally(() => {
-                  if (active) secBusy.set(false);
+                  if (active) {
+                    secBusy.set(false);
+                  }
                 });
             }}
           />
@@ -829,17 +991,23 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
                             disabled={secBusy()}
                             label={t("security.revoke")}
                             action={() => {
-                              if (secBusy()) return;
+                              if (secBusy()) {
+                                return;
+                              }
                               secBusy.set(true);
                               secNotice.set(null);
                               void w.client
                                 .logoutSession(dev().id)
                                 .then(() => (active ? loadSessions(true) : undefined))
                                 .catch((e: unknown) => {
-                                  if (active) secNotice.set(reason(e));
+                                  if (active) {
+                                    secNotice.set(reason(e));
+                                  }
                                 })
                                 .finally(() => {
-                                  if (active) secBusy.set(false);
+                                  if (active) {
+                                    secBusy.set(false);
+                                  }
                                 });
                             }}
                           />
@@ -894,11 +1062,17 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
               />
             </View>
             <If when={generatedPat()}>
-              <View selectable style={{ ...row, padding: 8, borderRadius: 6, backgroundColor: c().info }}>
+              <View
+                selectable
+                style={{ ...row, padding: 8, borderRadius: 6, backgroundColor: c().info }}
+              >
                 <Text style={{ flex: 1, fontSize: 12, color: c().infoText, numberOfLines: 2 }}>
                   {generatedPat()}
                 </Text>
-                <Action label={t("message.copy")} action={() => void Clipboard.writeText(generatedPat())} />
+                <Action
+                  label={t("message.copy")}
+                  action={() => void Clipboard.writeText(generatedPat())}
+                />
               </View>
             </If>
             <If when={pats()}>
@@ -906,7 +1080,14 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
                 <View style={{ gap: 6 }}>
                   <Each of={list()} key={(tk) => tk.name}>
                     {(tk) => (
-                      <View style={{ ...row, padding: 8, borderRadius: 6, backgroundColor: c().panel }}>
+                      <View
+                        style={{
+                          ...row,
+                          padding: 8,
+                          borderRadius: 6,
+                          backgroundColor: c().panel,
+                        }}
+                      >
                         <Text style={{ flex: 1, fontSize: 13, color: c().ink }}>
                           {tk().name} {tk().lastTokenPart ? `(…${tk().lastTokenPart})` : ""}
                         </Text>
@@ -914,17 +1095,23 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
                           disabled={secBusy()}
                           label={t("security.revoke")}
                           action={() => {
-                            if (secBusy()) return;
+                            if (secBusy()) {
+                              return;
+                            }
                             secBusy.set(true);
                             secNotice.set(null);
                             void w.client
                               .removePAT(tk().name)
                               .then(() => (active ? loadPats(true) : undefined))
                               .catch((e: unknown) => {
-                                if (active) secNotice.set(reason(e));
+                                if (active) {
+                                  secNotice.set(reason(e));
+                                }
                               })
                               .finally(() => {
-                                if (active) secBusy.set(false);
+                                if (active) {
+                                  secBusy.set(false);
+                                }
                               });
                           }}
                         />

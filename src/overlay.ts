@@ -12,6 +12,7 @@ const dialogActive = signal(false);
 function syncDialogs() {
   dialogActive.set(stack.some((entry) => entry.priority >= 20));
 }
+
 function remove(entry: DismissEntry) {
   const index = stack.indexOf(entry);
   if (index >= 0) {
@@ -28,12 +29,16 @@ function remove(entry: DismissEntry) {
  */
 export function useDismiss(active: () => boolean, onDismiss: () => void, priority = 20) {
   effect(() => {
-    if (!active()) return;
+    if (!active()) {
+      return;
+    }
     const entry: DismissEntry = {
       id: ++nextId,
       priority,
       dismiss: () => {
-        if (!active()) return false;
+        if (!active()) {
+          return false;
+        }
         onDismiss();
         return true;
       },
@@ -69,9 +74,13 @@ export function dismissTopOverlay(): boolean {
         bestIdx = i;
       }
     }
-    if (bestIdx < 0) return false;
+    if (bestIdx < 0) {
+      return false;
+    }
     const entry = stack[bestIdx];
-    if (entry.dismiss()) return true;
+    if (entry.dismiss()) {
+      return true;
+    }
     remove(entry);
   }
   return false;

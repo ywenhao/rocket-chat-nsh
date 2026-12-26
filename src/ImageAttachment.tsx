@@ -52,12 +52,16 @@ export function FileIcon(p: { file: File }) {
     const file = p.file;
     const type = imageType(file.type);
     src.set("");
-    if (!type || file.size > maxAttachmentBytes) return;
+    if (!type || file.size > maxAttachmentBytes) {
+      return;
+    }
     let current = true;
     void file
       .arrayBuffer()
       .then((bytes) => {
-        if (current) src.set("data:" + type + ";base64," + Buffer.from(bytes).toString("base64"));
+        if (current) {
+          src.set("data:" + type + ";base64," + Buffer.from(bytes).toString("base64"));
+        }
       })
       .catch(() => {});
     return () => {
@@ -70,7 +74,13 @@ export function FileIcon(p: { file: File }) {
         testID="file-preview"
         src={src()}
         onError={() => src.set("")}
-        style={{ width: 42, height: 42, marginVertical: 5, borderRadius: 5, objectFit: "cover" }}
+        style={{
+          width: 42,
+          height: 42,
+          marginVertical: 5,
+          borderRadius: 5,
+          objectFit: "cover",
+        }}
       />
     </If>
   );
@@ -87,7 +97,13 @@ function LoadButton(p: { retry?: boolean; load: () => void }) {
       accessibilityLabel={label()}
       tooltip={<Tip text={label()} />}
       onPress={p.load}
-      style={{ ...fill, alignItems: "center", justifyContent: "center", gap: 6, cursor: "pointer" }}
+      style={{
+        ...fill,
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 6,
+        cursor: "pointer",
+      }}
       hoverStyle={{ backgroundColor: c().hover }}
     >
       <Icon name={p.retry ? "refresh" : "image"} size={26} color={c().muted} />
@@ -109,18 +125,26 @@ function ImageRequest(p: {
   const state = signal<"loading" | "ready" | "failed">("loading");
   cleanup(() => abort.abort());
   const fail = () => {
-    if (!abort.signal.aborted) state.set("failed");
+    if (!abort.signal.aborted) {
+      state.set("failed");
+    }
   };
   void p.client
     .image(p.image.url, abort.signal)
     .then((data) => {
-      if (!abort.signal.aborted) src.set(data);
+      if (!abort.signal.aborted) {
+        src.set(data);
+      }
     })
     .catch(fail);
   return (
     <If when={state() !== "failed"} else={<LoadButton retry load={p.retry} />}>
       <If when={state() === "loading" && p.image.preview}>
-        <Image testID="image-preview" src={p.image.preview} style={{ ...fill, objectFit: "cover" }} />
+        <Image
+          testID="image-preview"
+          src={p.image.preview}
+          style={{ ...fill, objectFit: "cover" }}
+        />
       </If>
       <If when={state() === "loading" && !p.image.preview}>
         <ShimmerBox style={{ ...fill, backgroundColor: c().hover }} />
@@ -184,8 +208,16 @@ function ImageRequest(p: {
   );
 }
 
-export function clampImagePan(x: number, y: number, zoom: number, width: number, height: number) {
-  if (zoom <= 1) return { x: 0, y: 0 };
+export function clampImagePan(
+  x: number,
+  y: number,
+  zoom: number,
+  width: number,
+  height: number,
+) {
+  if (zoom <= 1) {
+    return { x: 0, y: 0 };
+  }
   const maxX = Math.max(0, (width * (zoom - 1)) / 2);
   const maxY = Math.max(0, (height * (zoom - 1)) / 2);
   return {
@@ -194,7 +226,10 @@ export function clampImagePan(x: number, y: number, zoom: number, width: number,
   };
 }
 
-export function imagePanCursor(zoom: number, dragging: boolean): "default" | "grab" | "grabbing" {
+export function imagePanCursor(
+  zoom: number,
+  dragging: boolean,
+): "default" | "grab" | "grabbing" {
   return zoom > 1 ? (dragging ? "grabbing" : "grab") : "default";
 }
 
@@ -227,12 +262,14 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
     const h = stageSize.height > 0 ? stageSize.height : Math.max(0, windowSize().height - 76);
     return clampImagePan(x, y, z, w, h);
   }
+
   function resetView() {
     zoom.set(1);
     panX.set(0);
     panY.set(0);
     dragging.set(false);
   }
+
   function updateZoom(next: number) {
     const clamped = Math.max(0.5, Math.min(2.5, Number(next.toFixed(2))));
     zoom.set(clamped);
@@ -251,12 +288,16 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
     onMoveShouldSetPanResponder: () => zoom() > 1,
     onPanResponderTerminationRequest: () => false,
     onPanResponderGrant: () => {
-      if (zoom() <= 1) return;
+      if (zoom() <= 1) {
+        return;
+      }
       panOrigin = { x: panX(), y: panY() };
       dragging.set(true);
     },
     onPanResponderMove: (_e, g) => {
-      if (zoom() <= 1) return;
+      if (zoom() <= 1) {
+        return;
+      }
       const next = clampPan(panOrigin.x + g.dx, panOrigin.y + g.dy);
       panX.set(next.x);
       panY.set(next.y);
@@ -271,7 +312,9 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
   const gallery = () => {
     const all: AttachmentImage[] = [];
     for (const m of p.w.items()) {
-      for (const img of m.images ?? []) all.push(img);
+      for (const img of m.images ?? []) {
+        all.push(img);
+      }
     }
     return all;
   };
@@ -279,7 +322,9 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
   const lightboxIndex = () => {
     const all = gallery();
     const idx = activeIndex();
-    if (idx >= 0 && idx < all.length && all[idx].url === lightboxUrl()) return idx;
+    if (idx >= 0 && idx < all.length && all[idx].url === lightboxUrl()) {
+      return idx;
+    }
     const url = lightboxUrl();
     return url ? all.findIndex((i) => i.url === url) : -1;
   };
@@ -317,16 +362,22 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
     stepAbort?.abort();
     saveAbort?.abort();
   });
-  const auto = computed(() => p.w.me.preferences?.autoImageLoad ?? p.w.policy().autoImageLoad ?? true);
+  const auto = computed(
+    () => p.w.me.preferences?.autoImageLoad ?? p.w.policy().autoImageLoad ?? true,
+  );
   const load = () => attempt.update((v) => v + 1);
 
   async function stepLightbox(delta: -1 | 1) {
     const all = gallery();
-    if (all.length < 2) return;
+    if (all.length < 2) {
+      return;
+    }
     const cur = lightboxIndex();
     const nextIdx = cur < 0 ? 0 : (cur + delta + all.length) % all.length;
     const target = all[nextIdx];
-    if (!target) return;
+    if (!target) {
+      return;
+    }
     stepAbort?.abort();
     const controller = new AbortController();
     stepAbort = controller;
@@ -340,17 +391,31 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
     imageCopied.set(false);
     try {
       const nextSrc = await p.w.client.image(target.url, controller.signal);
-      if (alive && !controller.signal.aborted && lightboxUrl() === target.url && activeIndex() === nextIdx)
+      if (
+        alive &&
+        !controller.signal.aborted &&
+        lightboxUrl() === target.url &&
+        activeIndex() === nextIdx
+      ) {
         lightbox.set(nextSrc);
+      }
     } catch (e) {
-      if (alive && !controller.signal.aborted && lightboxUrl() === target.url && activeIndex() === nextIdx)
+      if (
+        alive &&
+        !controller.signal.aborted &&
+        lightboxUrl() === target.url &&
+        activeIndex() === nextIdx
+      ) {
         saveError.set(reason(e));
+      }
     }
   }
 
   async function copyCurrentImage() {
     const src = lightbox();
-    if (!src) return;
+    if (!src) {
+      return;
+    }
     saveError.set(null);
     try {
       await Clipboard.writeImage(src);
@@ -358,16 +423,22 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
         imageCopied.set(true);
         clearTimeout(copyTimer);
         copyTimer = setTimeout(() => {
-          if (alive) imageCopied.set(false);
+          if (alive) {
+            imageCopied.set(false);
+          }
         }, 1500);
       }
     } catch (e) {
-      if (alive) saveError.set(reason(e));
+      if (alive) {
+        saveError.set(reason(e));
+      }
     }
   }
 
   async function downloadImage(image: AttachmentImage) {
-    if (saveAbort) return;
+    if (saveAbort) {
+      return;
+    }
     const controller = new AbortController();
     saveAbort = controller;
     if (alive) {
@@ -377,7 +448,8 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
     }
     const name = image.title || "image.png";
     const link = image.downloadUrl;
-    const source = typeof link === "string" && imageURL(p.w.client.base, link) ? link : image.url;
+    const source =
+      typeof link === "string" && imageURL(p.w.client.base, link) ? link : image.url;
     try {
       const path = await downloadToFile(
         {
@@ -389,25 +461,35 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
           retry: () => void downloadImage(image),
         },
         controller.signal,
-        (progress, path) => p.w.client.saveFile(source, path, controller.signal, progress, image.size),
+        (progress, path) =>
+          p.w.client.saveFile(source, path, controller.signal, progress, image.size),
       );
-      if (path && alive && lightboxUrl() === image.url) savedPath.set(path);
+      if (path && alive && lightboxUrl() === image.url) {
+        savedPath.set(path);
+      }
     } catch (e) {
       const err = reason(e);
       if (alive && !controller.signal.aborted) {
-        if (lightboxUrl() === image.url) saveError.set(err);
-        else p.w.error.set(err);
+        if (lightboxUrl() === image.url) {
+          saveError.set(err);
+        } else {
+          p.w.error.set(err);
+        }
       }
     } finally {
       saveAbort = undefined;
-      if (alive) saving.set(false);
+      if (alive) {
+        saving.set(false);
+      }
     }
   }
 
   function openSaved(path: string, reveal: boolean) {
     saveError.set(null);
     void (reveal ? revealPath(path) : openPath(path)).catch((e: unknown) => {
-      if (alive) saveError.set(reason(e));
+      if (alive) {
+        saveError.set(reason(e));
+      }
     });
   }
 
@@ -437,7 +519,9 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
           </Text>
           <If when={formatBytes(p.image.size)}>
             {(size) => (
-              <Text style={{ color: c().muted, fontSize: 13, flexShrink: 0 }}>{"(" + size() + ")"}</Text>
+              <Text style={{ color: c().muted, fontSize: 13, flexShrink: 0 }}>
+                {"(" + size() + ")"}
+              </Text>
             )}
           </If>
           <View style={{ rotate: open() ? "90deg" : "0deg", ...springTransform() }}>
@@ -475,7 +559,14 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
         >
           <If when={auto() || attempt() > 0} else={<LoadButton load={load} />}>
             <Each of={[attempt()]} key={(id) => id}>
-              {() => <ImageRequest client={p.w.client} image={p.image} retry={load} preview={openLightbox} />}
+              {() => (
+                <ImageRequest
+                  client={p.w.client}
+                  image={p.image}
+                  retry={load}
+                  preview={openLightbox}
+                />
+              )}
             </Each>
           </If>
         </View>
@@ -490,7 +581,9 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
               animation="none"
               accessibilityLabel={p.image.title || t("message.attachment")}
               onOpenChange={({ open: next }) => {
-                if (!next) closeLightbox();
+                if (!next) {
+                  closeLightbox();
+                }
               }}
               backdropStyle={backdrop}
               style={{
@@ -516,7 +609,13 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
               >
                 <View
                   desktop={{ windowDrag: true }}
-                  style={{ flexDirection: "row", alignItems: "center", flex: 1, minWidth: 0, height: 35 }}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    flex: 1,
+                    minWidth: 0,
+                    height: 35,
+                  }}
                 >
                   <Text
                     style={{
@@ -567,7 +666,11 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
                       testID="image-zoom-reset"
                       accessibilityLabel={t("extra.resetZoom")}
                       tooltip={<Tip text={t("extra.resetZoom")} placement="bottom" />}
-                      focusVisibleStyle={{ outlineWidth: 2, outlineColor: c().accent, outlineOffset: -3 }}
+                      focusVisibleStyle={{
+                        outlineWidth: 2,
+                        outlineColor: c().accent,
+                        outlineOffset: -3,
+                      }}
                       onPress={resetView}
                       style={{
                         width: 35,
@@ -594,7 +697,9 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
                     disabled={zoom() <= 0.5}
                     action={() => updateZoom(zoom() - 0.25)}
                   />
-                  <Text style={{ fontSize: 12, color: c().muted }}>{Math.round(zoom() * 100)}%</Text>
+                  <Text style={{ fontSize: 12, color: c().muted }}>
+                    {Math.round(zoom() * 100)}%
+                  </Text>
                   <Action
                     id="image-zoom-in"
                     label="+"
@@ -694,7 +799,9 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
                       numberOfLines: 1,
                     }}
                   >
-                    {saveError() ? noticeText(saveError()) : t("file.saved", { path: savedPath() })}
+                    {saveError()
+                      ? noticeText(saveError())
+                      : t("file.saved", { path: savedPath() })}
                   </Text>
                   <If when={savedPath()}>
                     <Action
@@ -739,10 +846,13 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
   });
   const canDownload = () => !!imageURL(p.w.client.base, p.file.url);
   const canPreview = () => canDownload() && isPreviewableDocument(p.file);
-  const isMedia = () => canDownload() && (isAudioAttachment(p.file) || isVideoAttachment(p.file));
+  const isMedia = () =>
+    canDownload() && (isAudioAttachment(p.file) || isVideoAttachment(p.file));
 
   async function download() {
-    if (downloadInFlight || !canDownload()) return;
+    if (downloadInFlight || !canDownload()) {
+      return;
+    }
     downloadInFlight = true;
     abort?.abort();
     const controller = new AbortController();
@@ -766,31 +876,46 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
           retry: () => void download(),
         },
         controller.signal,
-        (progress, path) => p.w.client.saveFile(source, path, controller.signal, progress, p.file.size),
+        (progress, path) =>
+          p.w.client.saveFile(source, path, controller.signal, progress, p.file.size),
       );
-      if (path && alive && abort === controller) saved.set(path);
+      if (path && alive && abort === controller) {
+        saved.set(path);
+      }
     } catch (e) {
       const err = reason(e);
-      if (alive && abort === controller && !controller.signal.aborted) error.set(err);
+      if (alive && abort === controller && !controller.signal.aborted) {
+        error.set(err);
+      }
     } finally {
-      if (abort === controller) downloadInFlight = false;
-      if (alive && abort === controller) downloading.set(false);
+      if (abort === controller) {
+        downloadInFlight = false;
+      }
+      if (alive && abort === controller) {
+        downloading.set(false);
+      }
     }
   }
 
   async function copyPath() {
-    if (!saved() || (await Clipboard.writeText(saved())) === "failed" || !alive) return;
+    if (!saved() || (await Clipboard.writeText(saved())) === "failed" || !alive) {
+      return;
+    }
     copied.set(true);
     clearTimeout(timer);
     timer = setTimeout(() => {
-      if (alive) copied.set(false);
+      if (alive) {
+        copied.set(false);
+      }
     }, 1200);
   }
 
   function openSaved(path: string, reveal: boolean) {
     error.set(null);
     void (reveal ? revealPath(path) : openPath(path)).catch((e: unknown) => {
-      if (alive) error.set(reason(e));
+      if (alive) {
+        error.set(reason(e));
+      }
     });
   }
 
@@ -823,7 +948,11 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
           </If>
         </View>
         <If when={canPreview()}>
-          <Action id="file-preview-doc" label={t("doc.preview")} action={() => openDocument(p.w, p.file)} />
+          <Action
+            id="file-preview-doc"
+            label={t("doc.preview")}
+            action={() => openDocument(p.w, p.file)}
+          />
         </If>
         <If when={canDownload()}>
           <If
@@ -859,9 +988,19 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
           <Text style={{ fontSize: 12, color: c().muted, numberOfLines: 1 }}>
             {t("file.saved", { path: saved() })}
           </Text>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-            <Action id="file-open" label={t("file.open")} action={() => openSaved(saved(), false)} />
-            <Action id="file-reveal" label={t("file.reveal")} action={() => openSaved(saved(), true)} />
+          <View
+            style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}
+          >
+            <Action
+              id="file-open"
+              label={t("file.open")}
+              action={() => openSaved(saved(), false)}
+            />
+            <Action
+              id="file-reveal"
+              label={t("file.reveal")}
+              action={() => openSaved(saved(), true)}
+            />
             <Action
               id="file-copy-path"
               label={t(copied() ? "message.copied" : "export.copy")}
@@ -878,10 +1017,10 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
 }
 
 export function SealedAttachment(p: { w: Workspace; rid: string; file: SealedFile }) {
-  const busy = signal(false),
-    saved = signal(false),
-    error = signal<Notice | null>(null),
-    preview = signal("");
+  const busy = signal(false);
+  const saved = signal(false);
+  const error = signal<Notice | null>(null);
+  const preview = signal("");
   const allowed = () => p.w.canOpenSealed(p.rid, p.file);
   let request: AbortController | undefined;
   function clear() {
@@ -893,24 +1032,30 @@ export function SealedAttachment(p: { w: Workspace; rid: string; file: SealedFil
   }
   let previous: SealedFile | undefined;
   effect(() => {
-    if (!allowed() || previous !== p.file) clear();
+    if (!allowed() || previous !== p.file) {
+      clear();
+    }
     previous = p.file;
   });
   cleanup(clear);
   async function show(download: boolean) {
-    if (!allowed() || busy()) return;
+    if (!allowed() || busy()) {
+      return;
+    }
     if (!download && preview()) {
       clear();
       return;
     }
-    const file = p.file,
-      rid = p.rid;
+    const file = p.file;
+    const rid = p.rid;
     if (!download && isPreviewableDocument(file)) {
       openDocument(p.w, file);
       return;
     }
     const type = imageType(file.type);
-    if (!download && !type) return;
+    if (!download && !type) {
+      return;
+    }
     const controller = new AbortController();
     request = controller;
     const valid = () => !controller.signal.aborted && allowed() && p.file === file;
@@ -920,29 +1065,45 @@ export function SealedAttachment(p: { w: Workspace; rid: string; file: SealedFil
     let plain: Uint8Array | undefined;
     const load = async () => {
       plain = await p.w.downloadSealed(rid, file, controller.signal);
-      if (!valid()) throw new Error();
+      if (!valid()) {
+        throw new Error();
+      }
       return plain;
     };
     try {
       if (download) {
         const path = await saveAttachment(file.title, load, controller.signal);
-        if (valid() && path) saved.set(true);
+        if (valid() && path) {
+          saved.set(true);
+        }
       } else {
         const bytes = await load();
-        if (valid()) preview.set("data:" + type + ";base64," + Buffer.from(bytes).toString("base64"));
+        if (valid()) {
+          preview.set("data:" + type + ";base64," + Buffer.from(bytes).toString("base64"));
+        }
       }
     } catch (e) {
-      if (valid()) error.set(reason(e));
+      if (valid()) {
+        error.set(reason(e));
+      }
     } finally {
       plain?.fill(0);
-      if (request === controller) busy.set(false);
+      if (request === controller) {
+        busy.set(false);
+      }
     }
   }
   return (
     <If when={allowed()}>
       <View
         testID={"sealed-" + p.file.fileId}
-        style={{ gap: 6, maxWidth: 460, padding: 8, backgroundColor: c().panel, borderRadius: 8 }}
+        style={{
+          gap: 6,
+          maxWidth: 460,
+          padding: 8,
+          backgroundColor: c().panel,
+          borderRadius: 8,
+        }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
           <Icon name="lock" size={15} color={c().muted} />

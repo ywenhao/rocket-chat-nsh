@@ -22,6 +22,8 @@ import { t } from "nsh/i18n";
 import { AccountMenu, type AccountPage } from "./src/AccountMenu";
 import { flushAccountData } from "./src/accountStorage";
 import { clearWorkspaceCache } from "./src/cache";
+import { clearWorkspaceNetworkConfig, restoreEnterpriseNetwork } from "./src/certificates";
+import { conference } from "./src/conference";
 import { extractDeepLinkFromArgs, parseDeepLink, type DeepLinkTarget } from "./src/deeplink";
 import {
   initDesktopPreferences,
@@ -45,7 +47,12 @@ import {
   hasUnsavedPreferences,
   retryPreferences,
 } from "./src/preferences";
-import { flushDownloadHistory, hydrateDownloads, stopDownloads, forgetDownloads } from "./src/downloads";
+import {
+  flushDownloadHistory,
+  hydrateDownloads,
+  stopDownloads,
+  forgetDownloads,
+} from "./src/downloads";
 import { clearWorkspaceDrafts } from "./src/drafts";
 import { AdminConsoleDialog, DirectoryDialog } from "./src/EnterprisePanels";
 import { setupIdle } from "./src/idle";
@@ -72,9 +79,12 @@ import { clearDatabase } from "./src/offline";
 import { clearPartials, flushTransfers } from "./src/transfers";
 import { cleanPreviews, flushPreviews } from "./src/pdfPreview";
 import { cleanPlaybackFiles, stopMedia } from "./src/MediaAttachment";
+import { setGlobalIncomingPredicate } from "./src/mediaCall";
 import { meeting, openMeeting, MeetingPanel } from "./src/Meeting";
+import { stopNativeBridge } from "./src/nativeBridge";
 import { screenQueue } from "./src/screen";
 import { QuickReply } from "./src/QuickReply";
+import { VoiceCallBar } from "./src/VoiceCallPanel";
 import { setupNotifications } from "./src/notifications";
 import { dismissTopOverlay, hasOpenDialog, useDismiss } from "./src/overlay";
 import { reason, RequestError, type Message, type SpotlightResult } from "./src/protocol";
@@ -101,7 +111,12 @@ function App() {
   const theme = useAppearance();
   const started = Date.now();
   setupLogHistory();
-  const preferencesReady = Promise.all([initDesktopPreferences(), selectLanguage.ready, theme.ready]);
+  const preferencesReady = Promise.all([
+    initDesktopPreferences(),
+    selectLanguage.ready,
+    theme.ready,
+    restoreEnterpriseNetwork(),
+  ]);
   setupWindowPlacement();
   hydrateDownloads();
   void cleanPlaybackFiles();
@@ -112,7 +127,9 @@ function App() {
   const current = signal<Workspace | null>(null);
   effect(() => {
     const minutes = calendarMinutes();
-    for (const w of spaces()) w.calendar.setPeriod(minutes);
+    for (const w of spaces()) {
+      w.calendar.setPeriod(minutes);
+    }
   });
   const restoring = signal(true);
   const restoreError = signal(false);
@@ -120,7 +137,9 @@ function App() {
   const lockedAccounts = signal(false);
   effect(() => {
     const p = externalPrompt();
-    if (p && (current() !== p.w || p.w.status() === "expired")) externalPrompt.set(null);
+    if (p && (current() !== p.w || p.w.status() === "expired")) {
+      externalPrompt.set(null);
+    }
   });
   const adding = signal(false);
   const loginInitial = signal("");
@@ -137,15 +156,22 @@ function App() {
     roomDialogTab.set(tab);
     creatingRoom.set(true);
   }
+
   function openDiscussionPanel() {
     const active = current();
-    if (!active) return;
+    if (!active) {
+      return;
+    }
     showHome.set(false);
     if (!active.room() && active.rooms().length) {
       const plain = active.rooms().find((r) => !r.encrypted);
-      if (plain) active.select(plain.id);
+      if (plain) {
+        active.select(plain.id);
+      }
     }
-    if (!active.room() || active.room()?.encrypted) return;
+    if (!active.room() || active.room()?.encrypted) {
+      return;
+    }
     roomTool.set("discussions");
   }
   const showDownloads = signal(false);
@@ -179,28 +205,48 @@ function App() {
       adding.set(false);
     });
   }
+
   function dismiss() {
-    if (dismissTopOverlay()) return true;
-    if (pendingDeepLink()) pendingDeepLink.set(null);
-    else if (showDiagnostics()) showDiagnostics.set(false);
-    else if (showDownloads()) showDownloads.set(false);
-    else if (dirProfile()) dirProfile.set(null);
-    else if (showAdmin()) showAdmin.set(false);
-    else if (showDirectory()) showDirectory.set(false);
-    else if (page()) page.set(null);
-    else if (creatingRoom()) creatingRoom.set(false);
-    else if (account()) account.set(false);
-    else if (roomTool()) roomTool.set(null);
-    else if (showHome()) showHome.set(false);
-    else if (adding() && current()) cancelLogin();
-    else return false;
+    if (dismissTopOverlay()) {
+      return true;
+    }
+    if (pendingDeepLink()) {
+      pendingDeepLink.set(null);
+    } else if (showDiagnostics()) {
+      showDiagnostics.set(false);
+    } else if (showDownloads()) {
+      showDownloads.set(false);
+    } else if (dirProfile()) {
+      dirProfile.set(null);
+    } else if (showAdmin()) {
+      showAdmin.set(false);
+    } else if (showDirectory()) {
+      showDirectory.set(false);
+    } else if (page()) {
+      page.set(null);
+    } else if (creatingRoom()) {
+      creatingRoom.set(false);
+    } else if (account()) {
+      account.set(false);
+    } else if (roomTool()) {
+      roomTool.set(null);
+    } else if (showHome()) {
+      showHome.set(false);
+    } else if (adding() && current()) {
+      cancelLogin();
+    } else {
+      return false;
+    }
     return true;
   }
+
   function navigate(next: AccountPage) {
     batch(() => {
       account.set(false);
       page.set(next);
-      if (next === "custom") current()?.statusError.set(null);
+      if (next === "custom") {
+        current()?.statusError.set(null);
+      }
     });
   }
   const clock = signal(Date.now());
@@ -223,13 +269,18 @@ function App() {
   const showSidebar = signal<boolean | null>(null);
   let compact = narrow();
   effect(() => {
-    if (compact !== narrow()) showSidebar.set(null);
+    if (compact !== narrow()) {
+      showSidebar.set(null);
+    }
     compact = narrow();
   });
-  const compactExport = () => roomTool() !== null && roomTool() !== "more" && windowSize().width < 925;
+  const compactExport = () =>
+    roomTool() !== null && roomTool() !== "more" && windowSize().width < 925;
   const visible = () => !compactExport() && (showSidebar() ?? !narrow());
   function revealSidebar() {
-    if (compactExport()) roomTool.set(null);
+    if (compactExport()) {
+      roomTool.set(null);
+    }
     showSidebar.set(true);
   }
   let search: InputRef | undefined;
@@ -239,9 +290,13 @@ function App() {
   let spotlightRequest = 0;
   const rooms = computed(() => {
     const active = current();
-    if (!active) return [];
+    if (!active) {
+      return [];
+    }
     const q = query().trim().toLowerCase().replace(/^[@#]/, "");
-    if (!q) return active.rooms();
+    if (!q) {
+      return active.rooms();
+    }
     return active
       .rooms()
       .filter(
@@ -255,13 +310,12 @@ function App() {
     groupSidebarRooms(rooms(), current()?.groups(), !!query().trim()).flatMap((g) => g.rooms),
   );
   const searchTargets = computed(() => {
-    const out: { key: string; kind: "room" | "user" | "sroom"; value: string }[] = orderedRooms().map(
-      (r) => ({
+    const out: { key: string; kind: "room" | "user" | "sroom"; value: string }[] =
+      orderedRooms().map((r) => ({
         key: "room:" + r.id,
         kind: "room",
         value: r.id,
-      }),
-    );
+      }));
     if (query().trim()) {
       for (const u of spotlight().users) {
         out.push({ key: "user:" + u.username, kind: "user", value: u.username });
@@ -274,7 +328,9 @@ function App() {
   });
   const highlightedSearchKey = computed(() => {
     const list = searchTargets();
-    if (!list.length) return "";
+    if (!list.length) {
+      return "";
+    }
     const idx = Math.max(0, Math.min(searchIndex(), list.length - 1));
     return list[idx]?.key ?? "";
   });
@@ -285,12 +341,16 @@ function App() {
     clearTimeout(spotlightTimer);
     const req = ++spotlightRequest;
     spotlight.set({ users: [], rooms: [] });
-    if (!active || q.length < 2 || active.cachedOffline()) return;
+    if (!active || q.length < 2 || active.cachedOffline()) {
+      return;
+    }
     spotlightTimer = setTimeout(() => {
       void active.client
         .spotlight(q)
         .then((res) => {
-          if (!mounted || req !== spotlightRequest || current() !== active) return;
+          if (!mounted || req !== spotlightRequest || current() !== active) {
+            return;
+          }
           const existingIds = new Set(active.rooms().map((r) => r.id));
           const existingPeers = new Set(
             active
@@ -308,48 +368,71 @@ function App() {
           });
         })
         .catch(() => {
-          if (mounted && req === spotlightRequest) spotlight.set({ users: [], rooms: [] });
+          if (mounted && req === spotlightRequest) {
+            spotlight.set({ users: [], rooms: [] });
+          }
         });
     }, 220);
   });
   cleanup(() => clearTimeout(spotlightTimer));
   function openSpotlightUser(username: string) {
     const active = current();
-    if (!active) return;
+    if (!active) {
+      return;
+    }
     query.set("");
     spotlight.set({ users: [], rooms: [] });
     void active.createDirect([username]).then(
       (id) => {
-        if (id && mounted && current() === active) choose(id);
+        if (id && mounted && current() === active) {
+          choose(id);
+        }
       },
       (e: unknown) => {
-        if (mounted && current() === active) active.error.set(reason(e));
+        if (mounted && current() === active) {
+          active.error.set(reason(e));
+        }
       },
     );
   }
+
   function openSpotlightRoom(roomId: string) {
     const active = current();
-    if (!active) return;
+    if (!active) {
+      return;
+    }
     query.set("");
     spotlight.set({ users: [], rooms: [] });
     void active.joinChannel(roomId).then(
       (id) => {
-        if (id && mounted && current() === active) choose(id);
+        if (id && mounted && current() === active) {
+          choose(id);
+        }
       },
       (e: unknown) => {
-        if (mounted && current() === active) active.error.set(reason(e));
+        if (mounted && current() === active) {
+          active.error.set(reason(e));
+        }
       },
     );
   }
+
   function submitSearch() {
     const list = searchTargets();
     const idx = Math.max(0, Math.min(searchIndex(), list.length - 1));
     const target = list[idx];
-    if (!target) return;
-    if (target.kind === "room") choose(target.value);
-    else if (target.kind === "user") openSpotlightUser(target.value);
-    else openSpotlightRoom(target.value);
+    if (!target) {
+      return;
+    }
+    if (target.kind === "room") {
+      choose(target.value);
+    } else if (target.kind === "user") {
+      openSpotlightUser(target.value);
+    } else {
+      openSpotlightRoom(target.value);
+    }
   }
+
   function handleSearchKeyDown(e: { key: string }) {
     const total = searchTargets().length;
     if (e.key === "ArrowDown" && total > 0) {
@@ -361,17 +444,41 @@ function App() {
 
   let retained: SavedSession[] = [];
   let launchLink: DeepLinkTarget | null = null;
-  const expiredAccount = signal<{ base: string; uid: string; username: string; roomId?: string } | null>(
-    null,
-  );
+  let scheduledReturnKey: string | undefined;
+  let lastRawDeepLink = "";
+  let lastRawDeepLinkAt = 0;
+  function dispatchDeepLink(target: DeepLinkTarget, confirmed = false) {
+    const now = Date.now();
+    if (
+      !confirmed &&
+      target.rawUrl &&
+      target.rawUrl === lastRawDeepLink &&
+      now - lastRawDeepLinkAt < 500
+    ) {
+      return;
+    }
+    lastRawDeepLink = target.rawUrl;
+    lastRawDeepLinkAt = now;
+    handleDeepLink(target, confirmed);
+  }
+  const expiredAccount = signal<{
+    base: string;
+    uid: string;
+    username: string;
+    roomId?: string;
+  } | null>(null);
   let mounted = true;
   function saveState() {
-    if (restoring()) return;
+    if (restoring()) {
+      return;
+    }
     const active: SavedSession[] = [];
     const seen = new Set<string>();
     for (const w of spaces()) {
       const record = w.sessionRecord();
-      if (!record) continue;
+      if (!record) {
+        continue;
+      }
       const key = record.base + "|" + record.uid;
       seen.add(key);
       record.notifications = notifications.savedTargets(w.key);
@@ -379,34 +486,59 @@ function App() {
     }
     for (const item of retained) {
       const key = item.base + "|" + item.uid;
-      if (!seen.has(key)) active.push(item);
+      if (!seen.has(key)) {
+        active.push(item);
+      }
     }
-    return persistSessions(active, current()?.key).then(
+    const persistedActiveKey =
+      scheduledReturnKey && active.some((s) => s.base + "|" + s.uid === scheduledReturnKey)
+        ? scheduledReturnKey
+        : current()?.key;
+    return persistSessions(active, persistedActiveKey).then(
       () => {
-        if (mounted && warning()?.key === "error.saveCredential") warning.set(null);
+        if (mounted && warning()?.key === "error.saveCredential") {
+          warning.set(null);
+        }
       },
       (error: unknown) => {
-        if (mounted)
-          warning.set({ key: error instanceof KeyringError ? "error.saveCredential" : "error.saveLocal" });
+        if (mounted) {
+          warning.set({
+            key: error instanceof KeyringError ? "error.saveCredential" : "error.saveLocal",
+          });
+        }
       },
     );
   }
+
   async function saveBeforeRestart() {
     await Promise.all([saveState(), ...spaces().map((workspace) => workspace.flushDrafts())]);
-    const [, , saved] = await Promise.all([flushLogHistory(), flushAccountData(), flushPreferences()]);
-    if (!saved) throw new Error(t("error.saveLocal"));
+    const [, , saved] = await Promise.all([
+      flushLogHistory(),
+      flushAccountData(),
+      flushPreferences(),
+    ]);
+    if (!saved) {
+      throw new Error(t("error.saveLocal"));
+    }
   }
   const idle = setupIdle(spaces);
   const hooks: WorkspaceHooks = {
-    onRing: (workspace, event) => notifications.onRing(workspace, event),
+    onRing: (workspace, event) => {
+      conference.handleRingSignal(workspace, event);
+      notifications.onRing(workspace, event);
+    },
     onNotification: (workspace, item) => {
       void notifications.notify(workspace, item).then((shown) => {
-        if (shown) requestWindowAttention();
+        if (shown) {
+          requestWindowAttention();
+        }
       });
     },
     onSessionChange: () => saveState(),
     onExpired: (workspace) => {
-      if (!mounted || !spaces().includes(workspace)) return;
+      if (!mounted || !spaces().includes(workspace)) {
+        return;
+      }
       const active = current() === workspace && !adding();
       expiredAccount.set({
         base: workspace.client.base,
@@ -416,15 +548,22 @@ function App() {
       });
       removeWorkspace(workspace);
       warning.set({ key: "error.sessionExpired" });
-      if (active) openLogin(workspace.client.base);
+      if (active) {
+        openLogin(workspace.client.base);
+      }
     },
     onDismissNotifications: (workspace, rid, ids, keepThreads) => {
-      if (spaces().includes(workspace)) notifications.clearRoom(workspace.key, rid, ids, keepThreads);
+      if (spaces().includes(workspace)) {
+        notifications.clearRoom(workspace.key, rid, ids, keepThreads);
+      }
     },
     onManualStatusChange: (workspace) => idle.noteManualStatus(workspace.key),
   };
 
   function activate(workspace: Workspace | null, persist = true) {
+    if (persist) {
+      scheduledReturnKey = undefined;
+    }
     batch(() => {
       showHome.set(false);
       roomTool.set(workspace?.activeThread() ? "threads" : null);
@@ -445,13 +584,19 @@ function App() {
       showSidebar.set(null);
     });
     workspace?.activateHistory();
-    if (persist && workspace) void saveState();
+    if (persist && workspace) {
+      void saveState();
+    }
   }
+
   function add(workspace: Workspace) {
     workspace.attachHooks(hooks);
+    workspace.mediaCall.attachAttention(requestWindowAttention);
     const previous = expiredAccount();
     if (previous?.base === workspace.client.base && previous.uid === workspace.me.id) {
-      if (previous.roomId) workspace.select(previous.roomId, false);
+      if (previous.roomId) {
+        workspace.select(previous.roomId, false);
+      }
       expiredAccount.set(null);
       warning.set(null);
     }
@@ -461,40 +606,62 @@ function App() {
     if (old) {
       notifications.clearWorkspace(old.key);
       old.close();
-      if (old.client.credentials()?.token !== workspace.client.credentials()?.token)
+      if (old.client.credentials()?.token !== workspace.client.credentials()?.token) {
         void old.client.logout().catch(() => {});
+      }
     }
     spaces.update((list) => [...list.filter((w) => w !== old), workspace]);
     activate(workspace);
     const invite = waitingInvitation;
     waitingInvitation = null;
-    if (invite?.action === "conference" && invite.base === workspace.client.base && invite.callId)
+    if (
+      invite?.action === "conference" &&
+      invite.base === workspace.client.base &&
+      invite.callId
+    ) {
       openMeeting(workspace, invite.callId, invite.rid);
-    if (invite?.base === workspace.client.base && invite.invitation)
+    }
+    if (invite?.base === workspace.client.base && invite.invitation) {
       openCreateRoom("browse", invite.invitation);
+    }
     void notifications.ensurePermission();
   }
   const accountCleanups = new Set<Promise<unknown>>();
-  function trackCleanup(request: Promise<unknown>, failure: Notice = { key: "error.saveCredential" }) {
+  function trackCleanup(
+    request: Promise<unknown>,
+    failure: Notice = { key: "error.saveCredential" },
+  ) {
     accountCleanups.add(request);
     void request
       .then(
         (ok) => {
-          if (mounted && ok === false) warning.set(failure);
+          if (mounted && ok === false) {
+            warning.set(failure);
+          }
         },
         () => {
-          if (mounted) warning.set(failure);
+          if (mounted) {
+            warning.set(failure);
+          }
         },
       )
       .finally(() => accountCleanups.delete(request));
   }
+
   function clearAccountFiles(key: string) {
     forgetDownloads(key);
     trackCleanup(clearPartials(key), { key: "error.saveLocal" });
     trackCleanup(forgetLinks(key), { key: "error.saveLocal" });
   }
+
   function removeWorkspace(w: Workspace) {
-    if (!spaces().includes(w)) return;
+    if (!spaces().includes(w)) {
+      return;
+    }
+    if (conference.workspace() === w) {
+      void conference.leave(false);
+    }
+    clearWorkspaceNetworkConfig(w.client.base, w.key);
     trackCleanup(w.calendar.clear());
     w.close();
     clearAccountFiles(w.key);
@@ -508,25 +675,36 @@ function App() {
     forgetSession(w.key);
     const remaining = spaces().filter((other) => other !== w);
     spaces.set(remaining);
-    if (current() === w) activate(remaining[0] ?? null, false);
+    if (current() === w) {
+      activate(remaining[0] ?? null, false);
+    }
     void saveState();
-    if (w.status() !== "expired") void w.client.logout().catch(() => warning.set({ key: "error.logout" }));
+    if (w.status() !== "expired") {
+      void w.client.logout().catch(() => warning.set({ key: "error.logout" }));
+    }
   }
+
   function logout() {
     const w = current();
-    if (w) removeWorkspace(w);
+    if (w) {
+      removeWorkspace(w);
+    }
   }
+
   function moveWorkspace(w: Workspace, delta: number) {
     const list = spaces().slice();
     const idx = list.indexOf(w);
     const next = idx + delta;
-    if (idx < 0 || next < 0 || next >= list.length || !delta) return;
+    if (idx < 0 || next < 0 || next >= list.length || !delta) {
+      return;
+    }
     animateLayout();
     list.splice(idx, 1);
     list.splice(next, 0, w);
     spaces.set(list);
     void saveState();
   }
+
   function handleDeepLink(target: DeepLinkTarget, confirmed = false) {
     if (target.kind === "auth") {
       if (signingIn()) {
@@ -543,8 +721,9 @@ function App() {
     tray.show();
     const candidates = spaces().filter((w) => w.client.base === target.base);
     const active = current();
-    if (active && candidates.includes(active))
+    if (active && candidates.includes(active)) {
       candidates.sort((a, b) => Number(b === active) - Number(a === active));
+    }
     if (target.kind === "invite" && target.invitation && candidates.length) {
       activate(candidates[0]);
       openCreateRoom("browse", target.invitation);
@@ -552,8 +731,19 @@ function App() {
     }
     if (target.action === "conference" && target.callId && candidates.length) {
       const w = candidates[0];
-      activate(w);
-      openMeeting(w, target.callId, target.rid);
+      const previousKey = scheduledReturnKey ?? current()?.key ?? preferredAccount;
+      const returnKey = previousKey && previousKey !== w.key ? previousKey : undefined;
+      if (returnKey) {
+        scheduledReturnKey = returnKey;
+      }
+      // Scheduled conference links must not overwrite the saved primary workspace (`E2E-22`).
+      batch(() => {
+        activate(w, false);
+        openMeeting(w, target.callId!, target.rid, {
+          fromScheduledLink: true,
+          returnWorkspaceKey: returnKey,
+        });
+      });
       return;
     }
     const slug = target.roomPath?.split("/").pop()?.toLowerCase();
@@ -569,7 +759,9 @@ function App() {
         batch(() => {
           activate(workspace);
           choose(room.id);
-          if (target.msgId) searchHit.set({ rid: room.id, id: target.msgId });
+          if (target.msgId) {
+            searchHit.set({ rid: room.id, id: target.msgId });
+          }
         });
         return;
       }
@@ -583,35 +775,49 @@ function App() {
       return;
     }
     openLogin(target.base);
-    if (target.kind === "invite" || target.action === "conference") waitingInvitation = target;
+    if (target.kind === "invite" || target.action === "conference") {
+      waitingInvitation = target;
+    }
   }
+
   function choose(id?: string) {
     const active = current();
-    if (!id || !active) return;
+    if (!id || !active) {
+      return;
+    }
     showHome.set(false);
     roomTool.set(null);
     searchHit.set(null);
     active.select(id);
     query.set("");
-    if (narrow()) showSidebar.set(false);
+    if (narrow()) {
+      showSidebar.set(false);
+    }
   }
+
   function openSearchHit(message: Message) {
     const room = current()
       ?.rooms()
       .find((r) => r.id === message.rid);
-    if (!room || room.encrypted) return;
+    if (!room || room.encrypted) {
+      return;
+    }
     batch(() => {
       choose(room.id);
       searchHit.set(message);
     });
   }
+
   function go(by: number) {
     const active = current();
     const list = rooms();
-    if (!active || !list.length) return;
+    if (!active || !list.length) {
+      return;
+    }
     const index = list.findIndex((r) => r.id === active.selected());
     choose(list[(index + by + list.length) % list.length]?.id);
   }
+
   function openLogin(initial = "") {
     waitingInvitation = null;
     batch(() => {
@@ -629,7 +835,9 @@ function App() {
     });
   }
   const tray = setupTray(spaces, current, dismiss);
-  if (isAvailable) void indexDesktopLinks().catch(() => {});
+  if (isAvailable) {
+    void indexDesktopLinks().catch(() => {});
+  }
   const phone = setupPhone(
     spaces,
     restoring,
@@ -641,7 +849,15 @@ function App() {
     },
     pendingAccounts,
   );
-  if (isAvailable) Application.launch().args.some(phone.handle);
+  if (isAvailable) {
+    const launchArgs = Application.launch().args;
+    if (!launchArgs.some(phone.handle)) {
+      const bootLink = extractDeepLinkFromArgs(launchArgs);
+      if (bootLink) {
+        dispatchDeepLink(bootLink);
+      }
+    }
+  }
   const notifications = setupNotifications({
     spaces,
     active: current,
@@ -651,7 +867,9 @@ function App() {
     saveTargets: () => void saveState(),
     openTarget: (target) => {
       const workspace = spaces().find((w) => w.key === target.workspaceKey);
-      if (!workspace) return;
+      if (!workspace) {
+        return;
+      }
       tray.show();
       batch(() => {
         activate(workspace);
@@ -666,39 +884,82 @@ function App() {
       });
     },
   });
+  setGlobalIncomingPredicate(
+    () =>
+      spaces().some((w) => w.mediaCall.hasPendingIncoming()) ||
+      notifications.calls().length > 0,
+  );
+  cleanup(() => setGlobalIncomingPredicate(null));
+  const activeConference = computed(() => {
+    const s = conference.state();
+    if (!s || s.phase === "error" || s.phase === "ended") {
+      return null;
+    }
+    return s;
+  });
   effect(() => {
     const m = meeting();
-    if (m && (current() !== m.w || signingIn())) meeting.set(null);
+    if (m && (current() !== m.w || signingIn())) {
+      meeting.set(null);
+    }
+  });
+  effect(() => {
+    const conf = activeConference();
+    const m = meeting();
+    if (!conf && !m && scheduledReturnKey && !restoring()) {
+      const returnKey = scheduledReturnKey;
+      scheduledReturnKey = undefined;
+      const origin = spaces().find((w) => w.key === returnKey);
+      if (origin && current() !== origin) {
+        activate(origin, false);
+      }
+    }
   });
   const retryingAccounts = signal(false);
   let retryTimer: number | undefined;
   let failures = 0;
   let preferredAccount: string | undefined;
   function resumeWorkspaces() {
-    if (!mounted || retryingAccounts()) return;
+    if (!mounted || retryingAccounts()) {
+      return;
+    }
     clearTimeout(retryTimer);
     const retry = retained.length > 0 && !lockedAccounts();
     retryingAccounts.set(true);
-    if (!current()) restoring.set(true);
+    if (!current()) {
+      restoring.set(true);
+    }
     restoreError.set(false);
     const attempt = Date.now();
     const timeout = setTimeout(() => {
-      if (mounted && restoring()) logEvent("warn", "app", "Workspace restoration is taking over 15 seconds");
+      if (mounted && restoring()) {
+        logEvent("warn", "app", "Workspace restoration is taking over 15 seconds");
+      }
     }, 15000);
     void preferencesReady
       .then<SessionStore>(() =>
-        retry ? { sessions: [...retained], active: current()?.key ?? preferredAccount } : loadSessions(),
+        retry
+          ? { sessions: [...retained], active: current()?.key ?? preferredAccount }
+          : loadSessions(),
       )
       .then(async (store) => {
         preferredAccount = store.active;
         logEvent(
           "info",
           "app",
-          "Read " + store.sessions.length + " saved sessions in " + (Date.now() - attempt) + " ms",
+          "Read " +
+            store.sessions.length +
+            " saved sessions in " +
+            (Date.now() - attempt) +
+            " ms",
         );
         const connected = new Set(spaces().map((w) => w.key));
-        store.sessions = store.sessions.filter((saved) => !connected.has(saved.base + "|" + saved.uid));
-        if (!mounted) return;
+        store.sessions = store.sessions.filter(
+          (saved) => !connected.has(saved.base + "|" + saved.uid),
+        );
+        if (!mounted) {
+          return;
+        }
         lockedAccounts.set(!!store.locked);
         if (!store.sessions.length) {
           pendingAccounts.set(!!store.locked);
@@ -717,13 +978,19 @@ function App() {
           store.sessions.map((item) => Workspace.resume(item, hooks, true)),
         );
         if (!mounted) {
-          for (const res of results) if (res.status === "fulfilled") res.value.close();
+          for (const res of results) {
+            if (res.status === "fulfilled") {
+              res.value.close();
+            }
+          }
           return;
         }
         results.forEach((res, index) => {
           const saved = store.sessions[index];
           if (retry && !retained.includes(saved)) {
-            if (res.status === "fulfilled") res.value.close();
+            if (res.status === "fulfilled") {
+              res.value.close();
+            }
             return;
           }
           if (res.status === "fulfilled" && res.value.status() !== "expired") {
@@ -743,7 +1010,9 @@ function App() {
               username: saved.username,
               roomId: saved.roomId,
             });
-          } else keep.push(saved);
+          } else {
+            keep.push(saved);
+          }
         });
         retained = keep;
         pendingAccounts.set(keep.length > 0 || !!store.locked);
@@ -754,28 +1023,44 @@ function App() {
             "network",
             "Temporary workspace failures: " + keep.length + " (attempt " + failures + ")",
           );
-          if (failures <= 2)
+          if (failures <= 2) {
             retryTimer = setTimeout(
               () => {
-                if (mounted && retained.length && pendingAccounts() && !adding() && network().kind !== "none")
+                if (
+                  mounted &&
+                  retained.length &&
+                  pendingAccounts() &&
+                  !adding() &&
+                  network().kind !== "none"
+                ) {
                   resumeWorkspaces();
+                }
               },
               failures === 1 ? 3000 : 10000,
             );
-          else
+          } else {
             logEvent(
               "warn",
               "app",
               "Automatic account restoration paused until explicit retry or a network change",
             );
-        } else failures = 0;
+          }
+        } else {
+          failures = 0;
+        }
         const existing = new Set(spaces().map((w) => w.key));
         const added: Workspace[] = [];
         for (const w of restored) {
-          if (existing.has(w.key)) w.close();
-          else {
-            const saved = store.sessions.find((s) => s.uid === w.me.id && s.base === w.client.base);
-            if (saved?.mailUnsubscribed) w.mailUnsubscribed.set(saved.mailUnsubscribed);
+          if (existing.has(w.key)) {
+            w.close();
+          } else {
+            w.mediaCall.attachAttention(requestWindowAttention);
+            const saved = store.sessions.find(
+              (s) => s.uid === w.me.id && s.base === w.client.base,
+            );
+            if (saved?.mailUnsubscribed) {
+              w.mailUnsubscribed.set(saved.mailUnsubscribed);
+            }
             notifications.restore(w, saved?.notifications ?? []);
             added.push(w);
           }
@@ -791,23 +1076,34 @@ function App() {
           }
           if (expired) {
             warning.set({ key: "error.sessionExpired" });
-            if (!current() && !adding()) loginInitial.set(expiredAccount()?.base ?? "");
+            if (!current() && !adding()) {
+              loginInitial.set(expiredAccount()?.base ?? "");
+            }
           }
           restoring.set(false);
           notifications.finishRestore();
         });
-        if (expired || connected.size || store.migrate) void saveState();
+        if (expired || connected.size || store.migrate) {
+          void saveState();
+        }
       })
       .catch(() => {
-        if (!mounted) return;
-        if (current()) warning.set({ key: "error.restoreFailed" });
-        else restoreError.set(true);
+        if (!mounted) {
+          return;
+        }
+        if (current()) {
+          warning.set({ key: "error.restoreFailed" });
+        } else {
+          restoreError.set(true);
+        }
         logEvent("error", "app", "Could not read saved sessions");
       })
       .finally(() => {
         clearTimeout(timeout);
         retryingAccounts.set(false);
-        if (!mounted || restoreError()) return;
+        if (!mounted || restoreError()) {
+          return;
+        }
         logEvent(
           "info",
           "app",
@@ -826,8 +1122,12 @@ function App() {
 
   effect(() => {
     const active = current();
-    if (!active) return;
-    if (!tray.inForeground() || signingIn() || page()) active.activity.stopTyping();
+    if (!active) {
+      return;
+    }
+    if (!tray.inForeground() || signingIn() || page()) {
+      active.activity.stopTyping();
+    }
   });
   const secondaryWindowFocused = () => {
     const win = focusedWindow();
@@ -837,7 +1137,9 @@ function App() {
     keymap.bind(
       "mod+k",
       () => {
-        if (signingIn() || modalOpen() || secondaryWindowFocused()) return;
+        if (signingIn() || modalOpen() || secondaryWindowFocused()) {
+          return;
+        }
         account.set(false);
         revealSidebar();
         search?.focus();
@@ -850,9 +1152,17 @@ function App() {
       keymap.bind(
         direction > 0 ? "ctrl+tab" : "ctrl+shift+tab",
         () => {
-          const list = spaces(),
-            active = current();
-          if (!active || list.length < 2 || signingIn() || modalOpen() || secondaryWindowFocused()) return;
+          const list = spaces();
+          const active = current();
+          if (
+            !active ||
+            list.length < 2 ||
+            signingIn() ||
+            modalOpen() ||
+            secondaryWindowFocused()
+          ) {
+            return;
+          }
           activate(list[(list.indexOf(active) + direction + list.length) % list.length]);
         },
         { when: "always", overFocused: true },
@@ -869,7 +1179,9 @@ function App() {
       })),
     addWorkspace: () => openLogin(),
     openPreferences: () => {
-      if (current() && !signingIn()) navigate("preferences");
+      if (current() && !signingIn()) {
+        navigate("preferences");
+      }
     },
     openDownloads: () => showDownloads.set(true),
     openDiagnostics: () => {
@@ -881,39 +1193,59 @@ function App() {
       showDiagnostics.set(true);
     },
     openDirectory: () => {
-      if (current() && !signingIn()) showDirectory.set(true);
+      if (current() && !signingIn()) {
+        showDirectory.set(true);
+      }
     },
     canOpenDirectory: () => !!current() && !signingIn(),
     quit: requestQuit,
   });
   const stopUrlScheme = UrlScheme.on("open", ({ url }) => {
-    if (!mounted || phone.handle(url)) return;
+    if (!mounted || phone.handle(url)) {
+      return;
+    }
     const target = parseDeepLink(url);
-    if (target) handleDeepLink(target);
+    if (target) {
+      dispatchDeepLink(target);
+    }
   });
   const stopSecondInstance = isAvailable
     ? Application.on("secondInstance", ({ args }) => {
-        if (!mounted) return;
+        if (!mounted) {
+          return;
+        }
         tray.show();
-        if (args.some(phone.handle)) return;
+        if (args.some(phone.handle)) {
+          return;
+        }
         const target = extractDeepLinkFromArgs(args);
-        if (target) handleDeepLink(target);
+        if (target) {
+          dispatchDeepLink(target);
+        }
       })
     : () => {};
   let shuttingDown: Promise<void> | undefined;
   function requestQuit() {
-    if (shuttingDown) return;
+    if (shuttingDown) {
+      return;
+    }
     void shutdown().then(() => Application.quit());
   }
+
   function shutdown() {
-    if (shuttingDown) return shuttingDown;
+    if (shuttingDown) {
+      return shuttingDown;
+    }
     mounted = false;
     clearTimeout(retryTimer);
-    while (reconnectTimers.length) clearTimeout(reconnectTimers.pop());
+    while (reconnectTimers.length) {
+      clearTimeout(reconnectTimers.pop());
+    }
     closeDocument();
     const media = stopMedia();
     const phoneStop = phone.stop();
     notifications.stop();
+    conference.dispose();
     meeting.set(null);
     screenQueue.cancel();
     idle.stop();
@@ -921,7 +1253,10 @@ function App() {
     const downloads = stopDownloads();
     const save = saveBeforeRestart();
     const caches = spaces().flatMap((w) => [w.flushSnapshot(), w.calendar.close()]);
-    for (const workspace of spaces()) workspace.close();
+    for (const workspace of spaces()) {
+      workspace.close();
+    }
+    stopNativeBridge();
     shuttingDown = Promise.allSettled([
       save,
       downloads,
@@ -946,11 +1281,15 @@ function App() {
   let lastWake = wakeCount();
   const reconnectTimers: number[] = [];
   const staggerReconnect = (reasonTag: string) => {
-    while (reconnectTimers.length) clearTimeout(reconnectTimers.pop());
+    while (reconnectTimers.length) {
+      clearTimeout(reconnectTimers.pop());
+    }
     const list = spaces();
     list.forEach((w, idx) => {
       const timer = setTimeout(() => {
-        if (!mounted) return;
+        if (!mounted) {
+          return;
+        }
         logEvent("info", "network", `Staggered reconnect (${reasonTag})`, w.client.base);
         w.reconnect();
       }, idx * 250);
@@ -980,20 +1319,28 @@ function App() {
 
   cleanup(() => {
     clearTimeout(retryTimer);
-    while (reconnectTimers.length) clearTimeout(reconnectTimers.pop());
+    while (reconnectTimers.length) {
+      clearTimeout(reconnectTimers.pop());
+    }
     stopUrlScheme();
     stopSecondInstance();
     stopQuitRequest();
     stopQuit();
     mounted = false;
-    for (const w of spaces()) w.close();
+    for (const w of spaces()) {
+      w.close();
+    }
   });
 
   const dismissAlert = () => {
     const active = current();
-    if (warning()) warning.set(null);
-    else if (active?.statusError()) active.statusError.set(null);
-    else active?.error.set(null);
+    if (warning()) {
+      warning.set(null);
+    } else if (active?.statusError()) {
+      active.statusError.set(null);
+    } else {
+      active?.error.set(null);
+    }
   };
 
   return (
@@ -1002,7 +1349,11 @@ function App() {
       onWheel={dismissTip}
       onMouseMove={idle.touch}
       onMouseUp={idle.touch}
-      style={{ width: windowSize().width, height: windowSize().height, backgroundColor: c().paper }}
+      style={{
+        width: windowSize().width,
+        height: windowSize().height,
+        backgroundColor: c().paper,
+      }}
     >
       <DocumentWindow workspaces={spaces()} />
       <TabStrip
@@ -1011,8 +1362,9 @@ function App() {
         activate={(w) => activate(w)}
         adding={signingIn()}
         add={() => {
-          if (adding()) cancelLogin();
-          else {
+          if (adding()) {
+            cancelLogin();
+          } else {
             openLogin();
           }
         }}
@@ -1036,7 +1388,11 @@ function App() {
             {t(restoreError() ? "error.restoreFailed" : "login.signingIn")}
           </Text>
           <If when={restoreError()}>
-            <Action id="retry-initialization" label={t("login.retryRestore")} action={resumeWorkspaces} />
+            <Action
+              id="retry-initialization"
+              label={t("login.retryRestore")}
+              action={resumeWorkspaces}
+            />
           </If>
         </View>
       </If>
@@ -1054,14 +1410,16 @@ function App() {
           >
             <Text style={{ fontSize: 13, color: c().ink, flex: 1, numberOfLines: 3 }}>
               {info().text ||
-                (info().expired ? t("supportCycle.expired") : t("supportCycle.days", { days: info().days }))}
+                (info().expired
+                  ? t("supportCycle.expired")
+                  : t("supportCycle.days", { days: info().days }))}
             </Text>
             <Action
               label={t("supportCycle.details")}
               action={() =>
-                void openWeb(info().link || "https://docs.rocket.chat/docs/version-durability").catch(
-                  () => {},
-                )
+                void openWeb(
+                  info().link || "https://docs.rocket.chat/docs/version-durability",
+                ).catch(() => {})
               }
             />
             <Action
@@ -1081,10 +1439,17 @@ function App() {
             paddingHorizontal: 12,
           }}
         >
-          <Text accessibilityLiveRegion="polite" style={{ fontSize: 13, color: c().ink, flex: 1 }}>
+          <Text
+            accessibilityLiveRegion="polite"
+            style={{ fontSize: 13, color: c().ink, flex: 1 }}
+          >
             {t("error.saveLocal")}
           </Text>
-          <Action id="app-retry-preferences" label={t("prefs.retrySave")} action={retryPreferences} />
+          <Action
+            id="app-retry-preferences"
+            label={t("prefs.retrySave")}
+            action={retryPreferences}
+          />
         </View>
       </If>
       <If when={pendingAccounts() && !restoring() && !retryingAccounts()}>
@@ -1117,7 +1482,13 @@ function App() {
           />
           <If
             when={!current()}
-            else={<Tool icon="close" label={t("nav.closeAlert")} action={() => pendingAccounts.set(false)} />}
+            else={
+              <Tool
+                icon="close"
+                label={t("nav.closeAlert")}
+                action={() => pendingAccounts.set(false)}
+              />
+            }
           >
             <Action
               id="restore-login"
@@ -1140,7 +1511,10 @@ function App() {
               paddingHorizontal: 12,
             }}
           >
-            <Text style={{ flex: 1, color: c().accent, fontSize: 13 }} accessibilityLiveRegion="polite">
+            <Text
+              style={{ flex: 1, color: c().accent, fontSize: 13 }}
+              accessibilityLiveRegion="polite"
+            >
               {noticeText(warning())}
             </Text>
             <Tool icon="close" label={t("nav.closeAlert")} action={() => warning.set(null)} />
@@ -1150,7 +1524,9 @@ function App() {
           theme={theme}
           selectLanguage={selectLanguage}
           initial={loginInitial()}
-          initialUsername={expiredAccount()?.base === loginInitial() ? expiredAccount()?.username : undefined}
+          initialUsername={
+            expiredAccount()?.base === loginInitial() ? expiredAccount()?.username : undefined
+          }
           cancel={current() ? cancelLogin : undefined}
           connected={(w) => {
             loginInitial.set("");
@@ -1164,13 +1540,18 @@ function App() {
             <Toolbar
               toggle={() => {
                 animateLayout();
-                if (visible()) showSidebar.set(false);
-                else revealSidebar();
+                if (visible()) {
+                  showSidebar.set(false);
+                } else {
+                  revealSidebar();
+                }
               }}
               query={query()}
               change={(value) => {
                 query.set(value);
-                if (value) revealSidebar();
+                if (value) {
+                  revealSidebar();
+                }
               }}
               open={submitSearch}
               onSearchKeyDown={handleSearchKeyDown}
@@ -1211,7 +1592,9 @@ function App() {
                 page={page()!}
                 login={() => openLogin(active().client.base)}
                 discardHistories={() => {
-                  for (const w of spaces()) w.discardCachedHistory();
+                  for (const w of spaces()) {
+                    w.discardCachedHistory();
+                  }
                 }}
                 navigate={navigate}
                 close={() => page.set(null)}
@@ -1244,7 +1627,13 @@ function App() {
               />
             </If>
             <If when={dirProfile()}>
-              {(u) => <UserCardDialog w={active()} username={u()} close={() => dirProfile.set(null)} />}
+              {(u) => (
+                <UserCardDialog
+                  w={active()}
+                  username={u()}
+                  close={() => dirProfile.set(null)}
+                />
+              )}
             </If>
             <If when={showAdmin()}>
               <AdminConsoleDialog w={active()} close={() => showAdmin.set(false)} />
@@ -1288,7 +1677,9 @@ function App() {
                       gap: 6,
                     }}
                   >
-                    <Text style={{ flex: 1, fontSize: 13, color: c().ink }}>{t("deploy.resume")}</Text>
+                    <Text style={{ flex: 1, fontSize: 13, color: c().ink }}>
+                      {t("deploy.resume")}
+                    </Text>
                     <Action
                       id="continue-deployment"
                       label={t("deploy.title")}
@@ -1296,6 +1687,95 @@ function App() {
                     />
                   </View>
                 </If>
+                <If
+                  when={
+                    activeConference() && meeting()?.id !== activeConference()?.callId
+                      ? activeConference()
+                      : null
+                  }
+                >
+                  {(activeConf) => (
+                    <View
+                      testID="active-conference-bar"
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 8,
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        backgroundColor: c().tint,
+                        borderBottomWidth: 1,
+                        borderBottomColor: c().border,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          flex: 1,
+                          fontSize: 13,
+                          fontWeight: 600,
+                          color: c().ink,
+                          numberOfLines: 1,
+                        }}
+                      >
+                        {(conference.workspace()?.displayName() ?? "") +
+                          " · " +
+                          (activeConf().title || activeConf().callId) +
+                          (activeConf().screenShare
+                            ? " · " +
+                              t("share.sharingSource", {
+                                name: activeConf().screenShare!.source.name,
+                              })
+                            : "")}
+                      </Text>
+                      <Action
+                        id="conference-return"
+                        primary
+                        label={t("call.return")}
+                        action={() => {
+                          const confW = conference.workspace();
+                          if (confW) {
+                            batch(() => {
+                              activate(confW, false);
+                              openMeeting(confW, activeConf().callId, activeConf().rid, {
+                                fromScheduledLink: !!scheduledReturnKey,
+                                returnWorkspaceKey: scheduledReturnKey,
+                              });
+                            });
+                          }
+                        }}
+                      />
+                      <If when={activeConf().screenShare}>
+                        <Action
+                          id="conference-bar-stop-share"
+                          label={t("share.stop")}
+                          action={() => void conference.stopScreenShare()}
+                        />
+                      </If>
+                      <Action
+                        id="conference-bar-leave"
+                        label={t("call.leave")}
+                        action={() => {
+                          const returnKey = scheduledReturnKey;
+                          scheduledReturnKey = undefined;
+                          void conference.leave(true).then(() => {
+                            if (mounted && returnKey) {
+                              const origin = spaces().find((w) => w.key === returnKey);
+                              if (origin) {
+                                activate(origin, false);
+                              }
+                            }
+                          });
+                        }}
+                      />
+                    </View>
+                  )}
+                </If>
+                <Each
+                  of={spaces().filter((w) => !!w.mediaCall.activeCall())}
+                  key={(w) => w.key}
+                >
+                  {(w) => <VoiceCallBar w={w()} session={w().mediaCall.activeCall()!} />}
+                </Each>
                 <If when={notifications.calls().length}>
                   <View style={{ padding: 8, backgroundColor: c().tint, gap: 4 }}>
                     <Text style={{ fontWeight: 600, fontSize: 13, color: c().ink }}>
@@ -1303,11 +1783,15 @@ function App() {
                     </Text>
                     <Each
                       of={notifications.calls()}
-                      key={(item) => JSON.stringify([item.w.key, item.call.callId, item.call.rid])}
+                      key={(item) =>
+                        JSON.stringify([item.w.key, item.call.callId, item.call.rid])
+                      }
                     >
                       {(item) => (
                         <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
-                          <Text style={{ fontSize: 13, color: c().ink, flex: 1, numberOfLines: 1 }}>
+                          <Text
+                            style={{ fontSize: 13, color: c().ink, flex: 1, numberOfLines: 1 }}
+                          >
                             {item().w.displayName() +
                               " · @" +
                               item().w.me.profile.username +
@@ -1316,6 +1800,18 @@ function App() {
                                 .w.rooms()
                                 .find((r) => r.id === item().call.rid)?.name}
                           </Text>
+                          <Action
+                            id={"accept-" + item().call.callId}
+                            primary
+                            label={t("voice.accept")}
+                            action={() => {
+                              const { w, call } = item();
+                              activate(w);
+                              notifications.ringing.clear(w, call.rid, call.callId);
+                              openMeeting(w, call.callId, call.rid);
+                              void conference.acceptIncoming(w, call).catch(() => {});
+                            }}
+                          />
                           <Action
                             id={"review-" + item().call.callId}
                             label={t("desk.review")}
@@ -1327,10 +1823,13 @@ function App() {
                             }}
                           />
                           <Action
+                            id={"dismiss-" + item().call.callId}
                             label={t("desk.dismiss")}
-                            action={() =>
-                              notifications.ringing.clear(item().w, item().call.rid, item().call.callId)
-                            }
+                            action={() => {
+                              const { w, call } = item();
+                              notifications.ringing.clear(w, call.rid, call.callId);
+                              void conference.declineIncoming(w, call);
+                            }}
                           />
                         </View>
                       )}
@@ -1352,7 +1851,9 @@ function App() {
                     >
                       {alertText()}
                     </Text>
-                    <If when={warning()?.key === "error.sessionExpired" ? expiredAccount() : null}>
+                    <If
+                      when={warning()?.key === "error.sessionExpired" ? expiredAccount() : null}
+                    >
                       {(expired) => (
                         <Action
                           id="alert-sign-in"
@@ -1364,7 +1865,8 @@ function App() {
                     <If
                       when={
                         !warning() &&
-                        (active().error()?.key === "error.network" || active().error()?.key === "error.http")
+                        (active().error()?.key === "error.network" ||
+                          active().error()?.key === "error.http")
                       }
                     >
                       <Action
@@ -1397,7 +1899,9 @@ function App() {
                   />
                 </If>
                 <If when={!showHome() && !active().room()}>
-                  <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 14 }}>
+                  <View
+                    style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 14 }}
+                  >
                     <Text style={{ color: c().muted }}>{t("nav.empty")}</Text>
                     <Action
                       id="empty-directory"
@@ -1405,7 +1909,11 @@ function App() {
                       label={t("directory.title")}
                       action={() => showDirectory.set(true)}
                     />
-                    <Action id="empty-dm" label={t("createNew.direct")} action={() => openCreateRoom("dm")} />
+                    <Action
+                      id="empty-dm"
+                      label={t("createNew.direct")}
+                      action={() => openCreateRoom("dm")}
+                    />
                     <Action
                       id="empty-channel"
                       label={t("createNew.channel")}
@@ -1439,14 +1947,36 @@ function App() {
         )}
       </If>
       <Each of={meeting() ? [meeting()!] : []} key={(m) => JSON.stringify([m.w.key, m.id])}>
-        {(item) => <MeetingPanel item={item()} />}
+        {(item) => (
+          <MeetingPanel
+            item={item()}
+            onClosed={(closed) => {
+              if (closed.fromScheduledLink && !conference.state()) {
+                const returnKey = closed.returnWorkspaceKey ?? scheduledReturnKey;
+                scheduledReturnKey = undefined;
+                if (returnKey) {
+                  const origin = spaces().find((w) => w.key === returnKey);
+                  if (origin) {
+                    activate(origin, false);
+                  }
+                }
+              }
+            }}
+          />
+        )}
       </Each>
       <If when={notifications.reply()}>
         {(item) => <QuickReply current={item()} close={() => notifications.reply.set(null)} />}
       </If>
       <If when={externalPrompt()}>{(target) => <ExternalPrompt target={target()} />}</If>
       <If when={phone.target()}>
-        <PhoneDialog phone={phone} />
+        <PhoneDialog
+          phone={phone}
+          hasPendingIncoming={() =>
+            spaces().some((w) => w.mediaCall.hasPendingIncoming()) ||
+            notifications.calls().length > 0
+          }
+        />
       </If>
       <If when={showDownloads()}>
         <DownloadsDialog
@@ -1481,6 +2011,7 @@ function App() {
     </View>
   );
 }
+
 function RootApp() {
   return (
     <ErrorBoundary
@@ -1500,7 +2031,9 @@ function RootApp() {
               gap: 12,
             }}
           >
-            <Text style={{ fontSize: 16, fontWeight: 700, color: c().ink }}>{t("extra.crashTitle")}</Text>
+            <Text style={{ fontSize: 16, fontWeight: 700, color: c().ink }}>
+              {t("extra.crashTitle")}
+            </Text>
             <Text style={{ fontSize: 12, color: c().muted }}>{msg}</Text>
             <View style={{ flexDirection: "row", gap: 8 }}>
               <Action
@@ -1518,9 +2051,10 @@ function RootApp() {
     </ErrorBoundary>
   );
 }
+
 function Bootstrap() {
-  const ready = signal(false),
-    error = signal(false);
+  const ready = signal(false);
+  const error = signal(false);
   const prepare = () => {
     error.set(false);
     void prepareLocalStore(parsePlacement, async () => {

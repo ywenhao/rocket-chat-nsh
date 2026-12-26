@@ -22,17 +22,20 @@ export interface DepartmentSettings {
   requestTagBeforeClosingChat?: boolean;
   chatClosingTags?: string[];
 }
+
 export interface Department extends DepartmentSettings {
   _id: string;
   _updatedAt?: string;
   archived?: boolean;
   parentId?: string;
 }
+
 export interface DepartmentMember {
   agentId: string;
   username: string;
   name?: string;
 }
+
 export interface ServiceField {
   _id: string;
   label: string;
@@ -46,6 +49,7 @@ export interface ServiceField {
   defaultValue?: string;
   public?: boolean;
 }
+
 export interface SupportRule {
   _id?: string;
   name: string;
@@ -53,8 +57,12 @@ export interface SupportRule {
   enabled: boolean;
   runOnce: boolean;
   conditions: { name: string; value: string | null }[];
-  actions: { name: string; params?: { sender?: string; msg?: string; name?: string; serviceUrl?: string } }[];
+  actions: {
+    name: string;
+    params?: { sender?: string; msg?: string; name?: string; serviceUrl?: string };
+  }[];
 }
+
 export interface AgentUser {
   _id: string;
   username: string;
@@ -62,6 +70,7 @@ export interface AgentUser {
   status?: string;
   statusLivechat?: string;
 }
+
 export interface SiteStatistics {
   createdAt: string;
   totalUsers: number;
@@ -70,6 +79,7 @@ export interface SiteStatistics {
   totalRooms: number;
   totalMessages: number;
 }
+
 export type SettingValue = string | number | boolean;
 export interface SettingItem {
   _id: string;
@@ -78,13 +88,17 @@ export interface SettingItem {
   readonly?: boolean;
   type?: string;
 }
+
 export function dateSpan(from: string, to: string) {
-  if (!from || !to || !validDates(from, to)) throw new RequestError(400, "error.invalidResponse");
+  if (!from || !to || !validDates(from, to)) {
+    throw new RequestError(400, "error.invalidResponse");
+  }
   return {
     start: new Date(from + "T00:00:00").toISOString(),
     end: new Date(to + "T23:59:59.999").toISOString(),
   };
 }
+
 export type AssetKind = "emoji" | "sound";
 export interface SiteAsset {
   id: string;
@@ -93,23 +107,31 @@ export interface SiteAsset {
   extension: string;
   version?: string;
 }
+
 export function validateAsset(kind: AssetKind, file: File) {
   const allowed = kind === "emoji" ? /\.(gif|png|jpe?g|webp)$/i : /\.(wav|mp3)$/i;
-  if (!file.size || !allowed.test(file.name)) throw new RequestError(0, "error.fileType");
-  if (file.size > (kind === "sound" ? 5 : 16) * 1024 * 1024) throw new RequestError(0, "error.tooLarge");
+  if (!file.size || !allowed.test(file.name)) {
+    throw new RequestError(0, "error.fileType");
+  }
+  if (file.size > (kind === "sound" ? 5 : 16) * 1024 * 1024) {
+    throw new RequestError(0, "error.tooLarge");
+  }
 }
+
 export interface Role {
   _id: string;
   name: string;
   scope: "Users" | "Subscriptions";
   description?: string;
 }
+
 export interface AdminMail {
   from: string;
   recipients: string[];
   subject: string;
   body: string;
 }
+
 export interface ImportOperation {
   _id: string;
   importerKey: string;
@@ -118,6 +140,7 @@ export interface ImportOperation {
   valid: boolean;
   count?: { total?: number; completed?: number; error?: number };
 }
+
 export type ImportKind = "users" | "channels" | "contacts";
 export interface ImportRow {
   kind: ImportKind;
@@ -126,6 +149,7 @@ export interface ImportRow {
   selected: boolean;
   conflict?: boolean;
 }
+
 interface ImportPreview {
   waiting?: boolean;
   message_count: number;
@@ -148,9 +172,11 @@ export function importSelection(rows: ImportRow[]) {
   };
   return { users: group("users"), channels: group("channels"), contacts: group("contacts") };
 }
+
 export function finishedImport(op: ImportOperation) {
   return (
-    !op.valid || ["importer_done", "importer_import_failed", "importer_import_cancelled"].includes(op.status)
+    !op.valid ||
+    ["importer_done", "importer_import_failed", "importer_import_cancelled"].includes(op.status)
   );
 }
 
@@ -163,6 +189,7 @@ export interface AuditQuery {
   user: string;
   term: string;
 }
+
 export interface AuditResult {
   id: string;
   date: string;
@@ -170,6 +197,7 @@ export interface AuditResult {
   title: string;
   detail: string;
 }
+
 type Author = { username?: string; name?: string; type?: string };
 interface AuditEvent {
   _id: string;
@@ -177,6 +205,7 @@ interface AuditEvent {
   actor: Author;
   data: { key: string; value: unknown }[];
 }
+
 interface AuditAccess {
   _id: string;
   ts: string;
@@ -191,6 +220,7 @@ interface AuditAccess {
     msg?: string;
   };
 }
+
 interface Visitor {
   _id: string;
   name?: string;
@@ -199,6 +229,7 @@ interface Visitor {
   visitorEmails?: { address: string }[];
   phone?: { phoneNumber: string }[];
 }
+
 export interface OAuthApp {
   id: string;
   name: string;
@@ -206,6 +237,7 @@ export interface OAuthApp {
   redirectUri: string;
   clientId: string;
 }
+
 export function callbackAddresses(input: string) {
   const parts = input
     .split(/[,，\n]/u)
@@ -214,7 +246,9 @@ export function callbackAddresses(input: string) {
   const valid =
     parts.length > 0 &&
     parts.every((part) => {
-      if (!/^https?:\/\//i.test(part) || /[\s#\\]/.test(part)) return false;
+      if (!/^https?:\/\//i.test(part) || /[\s#\\]/.test(part)) {
+        return false;
+      }
       try {
         const u = new URL(part);
         return !!u.hostname && !u.username && !u.password;
@@ -224,6 +258,7 @@ export function callbackAddresses(input: string) {
     });
   return valid ? [...new Set(parts)].join(",") : "";
 }
+
 export interface Consultation {
   closed?: boolean;
   requested?: boolean;
@@ -235,6 +270,7 @@ export interface Consultation {
   department?: string;
   onHold: boolean;
 }
+
 interface ChatRoom {
   open?: boolean;
   transcriptRequest?: object;
@@ -248,6 +284,7 @@ interface ChatRoom {
   servedBy?: Author;
   onHold?: boolean;
 }
+
 interface DeviceSession {
   sessionId: string;
   loginAt?: string;
@@ -255,15 +292,18 @@ interface DeviceSession {
   device?: { name?: string; os?: { name?: string; version?: string } };
   _user?: Author;
 }
+
 export interface SubscriptionInfo {
   activeModules: string[];
   tags: { name: string }[];
   hasValidLicense: boolean;
   trial?: boolean;
 }
+
 function who(u?: Author) {
   return u?.username || u?.name || u?.type || "";
 }
+
 export function safeSetting(id: string, value: unknown, type?: string) {
   if (
     /(password|secret|token|key|credential|passphrase|certificate|webhook|smtp|ldap_bind|oauth|saml|private|signature|authorization|cookie|url|dsn)/i.test(
@@ -272,17 +312,20 @@ export function safeSetting(id: string, value: unknown, type?: string) {
     type === "password" ||
     type === "code" ||
     (typeof value === "object" && value !== null)
-  )
+  ) {
     return "••••";
+  }
   return typeof value === "string"
     ? value.slice(0, 500)
     : typeof value === "number" || typeof value === "boolean"
       ? String(value)
       : "";
 }
+
 function visitName(v: Visitor) {
   return v.name || v.fname || v.username || v._id;
 }
+
 export const importFileLimit = 32 * 1024 * 1024;
 
 export const weekdays = [
@@ -303,8 +346,14 @@ interface ServiceHours {
   active: boolean;
   timezone: { name: string };
   departments?: { _id: string }[];
-  workHours: { day: HoursDay; open: boolean; start: { time: string }; finish: { time: string } }[];
+  workHours: {
+    day: HoursDay;
+    open: boolean;
+    start: { time: string };
+    finish: { time: string };
+  }[];
 }
+
 export interface Schedule {
   id: string;
   revision?: string;
@@ -314,6 +363,7 @@ export interface Schedule {
   departments: string;
   days: { day: HoursDay; open: boolean; start: string; finish: string }[];
 }
+
 const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 export function scheduleStatus(value: Schedule, now = new Date()) {
   if (
@@ -326,8 +376,9 @@ export function scheduleStatus(value: Schedule, now = new Date()) {
         !clockPattern.test(d.finish) ||
         (d.open && d.start >= d.finish),
     )
-  )
+  ) {
     return null;
+  }
   try {
     const parts = new Intl.DateTimeFormat("en-GB", {
       timeZone: value.timezone,
@@ -339,14 +390,19 @@ export function scheduleStatus(value: Schedule, now = new Date()) {
     const part = (name: string) => parts.find((p) => p.type === name)?.value;
     const row = value.days.find((d) => d.day === part("weekday"));
     const time = part("hour") + ":" + part("minute");
-    if (!row || !clockPattern.test(time)) return null;
+    if (!row || !clockPattern.test(time)) {
+      return null;
+    }
     return value.active && row.open && row.start <= time && time < row.finish;
   } catch {
     return null;
   }
 }
+
 export function schedulePayload(s: Schedule) {
-  if (!s.id || scheduleStatus(s) === null) throw new RequestError(400, "error.hoursUnsupported");
+  if (!s.id || scheduleStatus(s) === null) {
+    throw new RequestError(400, "error.hoursUnsupported");
+  }
   return {
     _id: s.id,
     name: s.name,
@@ -383,11 +439,16 @@ export class ManagementApi {
       !b.timezone?.name ||
       !Array.isArray(b.workHours) ||
       b.workHours.some(
-        (h) => !weekdays.includes(h.day) || typeof h.open !== "boolean" || !h.start?.time || !h.finish?.time,
+        (h) =>
+          !weekdays.includes(h.day) ||
+          typeof h.open !== "boolean" ||
+          !h.start?.time ||
+          !h.finish?.time,
       ) ||
       new Set(b.workHours.map((h) => h.day)).size !== b.workHours.length
-    )
+    ) {
       throw new RequestError(400, "error.hoursUnsupported");
+    }
     return {
       id: b._id,
       revision: b._updatedAt,
@@ -406,17 +467,25 @@ export class ManagementApi {
       }),
     };
   }
+
   async saveBusinessHours(old: Schedule, next: Schedule, cancel: AbortSignal) {
     const data = schedulePayload(next);
     const current = await this.businessHours(cancel);
-    if (cancel.aborted || next.id !== old.id || JSON.stringify(current) !== JSON.stringify(old))
+    if (
+      cancel.aborted ||
+      next.id !== old.id ||
+      JSON.stringify(current) !== JSON.stringify(old)
+    ) {
       throw new RequestError(409, "error.hoursChanged");
+    }
     await this.request("livechat/business-hours.save", data, cancel);
     const saved = await this.businessHours(cancel);
-    if (JSON.stringify(schedulePayload(saved)) !== JSON.stringify(data))
+    if (JSON.stringify(schedulePayload(saved)) !== JSON.stringify(data)) {
       throw new RequestError(409, "error.hoursChanged");
+    }
     return saved;
   }
+
   async serverLogs(cancel: AbortSignal) {
     try {
       const { queue } = await this.request<{ queue: { string: string; ts: string }[] }>(
@@ -424,11 +493,15 @@ export class ManagementApi {
         undefined,
         cancel,
       );
-      if (!Array.isArray(queue)) return null;
+      if (!Array.isArray(queue)) {
+        return null;
+      }
       return queue
         .slice(-100)
         .flatMap((item) => {
-          if (typeof item?.string !== "string") return [];
+          if (typeof item?.string !== "string") {
+            return [];
+          }
           const time = Date.parse(item.ts);
           return [
             (Number.isFinite(time) ? new Date(time).toISOString() + " " : "") +
@@ -438,14 +511,18 @@ export class ManagementApi {
         })
         .reverse();
     } catch (e) {
-      if (e instanceof RequestError && [404, 405, 410].includes(e.status)) return null;
+      if (e instanceof RequestError && [404, 405, 410].includes(e.status)) {
+        return null;
+      }
       throw e;
     }
   }
 
   async sounds(offset: number, query: string, cancel: AbortSignal) {
     const params = new URLSearchParams({ offset: String(offset), count: "30" });
-    if (query.trim()) params.set("name", query.trim());
+    if (query.trim()) {
+      params.set("name", query.trim());
+    }
     const { sounds, total } = await this.request<{
       sounds: { _id: string; name: string; extension: string; random?: number }[];
       total: number;
@@ -472,9 +549,13 @@ export class ManagementApi {
     file: File | null,
     cancel: AbortSignal,
   ) {
-    if (!name.trim() || (!file && !id)) throw new RequestError(0, "error.fileRead");
+    if (!name.trim() || (!file && !id)) {
+      throw new RequestError(0, "error.fileRead");
+    }
     const data = new FormData();
-    if (id) data.append("_id", id);
+    if (id) {
+      data.append("_id", id);
+    }
     data.append("name", name.trim());
     if (kind === "emoji") {
       const names = [
@@ -489,8 +570,9 @@ export class ManagementApi {
       if (
         names.includes(trimmedName) ||
         [trimmedName, ...names].some((value) => /[\s,:><&"'()\\/]/.test(value))
-      )
+      ) {
         throw new RequestError(400, "error.emojiName");
+      }
       data.append("aliases", names.join(","));
     }
     if (file) {
@@ -502,7 +584,9 @@ export class ManagementApi {
   }
 
   deleteAsset(kind: AssetKind, id: string, cancel: AbortSignal) {
-    if (!id) throw new RequestError(400, "error.forbidden");
+    if (!id) {
+      throw new RequestError(400, "error.forbidden");
+    }
     return kind === "emoji"
       ? this.request("emoji-custom.delete", { emojiId: id }, cancel)
       : this.request("custom-sounds.delete", { _id: id }, cancel);
@@ -518,7 +602,9 @@ export class ManagementApi {
         active: boolean;
       }[];
     }>("oauth-apps.list", undefined, cancel);
-    if (!Array.isArray(oauthApps)) return [];
+    if (!Array.isArray(oauthApps)) {
+      return [];
+    }
     return oauthApps
       .filter((app) => app?._id && app.name)
       .map((app) => ({
@@ -526,29 +612,35 @@ export class ManagementApi {
         name: app.name,
         active: app.active === true,
         clientId: app.clientId,
-        redirectUri: Array.isArray(app.redirectUri) ? app.redirectUri.join(",") : app.redirectUri,
+        redirectUri: Array.isArray(app.redirectUri)
+          ? app.redirectUri.join(",")
+          : app.redirectUri,
       }));
   }
+
   async saveOAuth(app: OAuthApp, cancel: AbortSignal) {
     const values = {
       name: app.name.trim(),
       active: app.active,
       redirectUri: callbackAddresses(app.redirectUri),
     };
-    if (!values.name || !values.redirectUri) throw new RequestError(400, "error.callback");
+    if (!values.name || !values.redirectUri) {
+      throw new RequestError(400, "error.callback");
+    }
     if (app.id) {
       await this.request("oauth-apps.update", { ...values, appId: app.id }, cancel);
       return;
     }
-    const { application } = await this.request<{ application: { clientId: string; clientSecret: string } }>(
-      "oauth-apps.create",
-      values,
-      cancel,
-    );
+    const { application } = await this.request<{
+      application: { clientId: string; clientSecret: string };
+    }>("oauth-apps.create", values, cancel);
     return { clientId: application.clientId, secret: application.clientSecret };
   }
+
   removeOAuth(appId: string, cancel: AbortSignal) {
-    if (!appId) throw new RequestError(400, "error.invalidResponse");
+    if (!appId) {
+      throw new RequestError(400, "error.invalidResponse");
+    }
     return this.request("oauth-apps.delete", { appId }, cancel);
   }
   transcript(
@@ -558,10 +650,15 @@ export class ManagementApi {
     details?: { email: string; subject: string },
   ) {
     const rid = encodeURIComponent(id);
-    if (action === "pdf") return this.request("omnichannel/" + rid + "/request-transcript", {}, cancel);
-    if (action === "cancel") return this.request("livechat/transcript/" + rid, undefined, cancel, "DELETE");
-    if (!details?.subject.trim() || !details.email.trim())
+    if (action === "pdf") {
+      return this.request("omnichannel/" + rid + "/request-transcript", {}, cancel);
+    }
+    if (action === "cancel") {
+      return this.request("livechat/transcript/" + rid, undefined, cancel, "DELETE");
+    }
+    if (!details?.subject.trim() || !details.email.trim()) {
       throw new RequestError(400, "error.invalidResponse");
+    }
     return this.request("livechat/transcript/" + rid, details, cancel);
   }
 
@@ -571,24 +668,29 @@ export class ManagementApi {
     const seen = new Set<string>();
     let offset = 0;
     for (;;) {
-      if (cancel.aborted) return [];
+      if (cancel.aborted) {
+        return [];
+      }
       const params = new URLSearchParams({
         count: "50",
         offset: String(offset),
         sort: JSON.stringify({ createdAt: -1 }),
       });
-      const { statistics, total } = await this.request<{ statistics: SiteStatistics[]; total: number }>(
-        "statistics.list?" + params.toString(),
-        undefined,
-        cancel,
-      );
-      if (!statistics?.length) break;
+      const { statistics, total } = await this.request<{
+        statistics: SiteStatistics[];
+        total: number;
+      }>("statistics.list?" + params.toString(), undefined, cancel);
+      if (!statistics?.length) {
+        break;
+      }
       const previous = seen.size;
       for (const s of statistics) {
-        if (!s.createdAt || seen.has(s.createdAt)) continue;
+        if (!s.createdAt || seen.has(s.createdAt)) {
+          continue;
+        }
         seen.add(s.createdAt);
         const time = Date.parse(s.createdAt);
-        if (time >= Date.parse(span.start) && time <= Date.parse(span.end))
+        if (time >= Date.parse(span.start) && time <= Date.parse(span.end)) {
           result.push({
             createdAt: s.createdAt,
             totalUsers: s.totalUsers,
@@ -597,17 +699,20 @@ export class ManagementApi {
             totalRooms: s.totalRooms,
             totalMessages: s.totalMessages,
           });
+        }
       }
       offset += statistics.length;
       if (
         offset >= total ||
         previous === seen.size ||
         Date.parse(statistics.at(-1)!.createdAt) < Date.parse(span.start)
-      )
+      ) {
         break;
+      }
     }
     return result;
   }
+
   async serviceReports(from: string, to: string, department: string, cancel: AbortSignal) {
     const span = dateSpan(from, to);
     const params = new URLSearchParams(span);
@@ -628,7 +733,9 @@ export class ManagementApi {
         cancel,
       ),
     ]);
-    const counts = Object.fromEntries(summary.totalizers.map((t) => [t.title, Number(t.value)]));
+    const counts = Object.fromEntries(
+      summary.totalizers.map((t) => [t.title, Number(t.value)]),
+    );
     const items = sample.rooms.map((r) => ({
       id: r._id,
       name: r.fname || r.name || r._id,
@@ -637,6 +744,7 @@ export class ManagementApi {
     }));
     return { counts, items, matched: sample.total, from, to, department };
   }
+
   async liveTotals(cancel: AbortSignal) {
     const [queued, active, closed] = await Promise.all(
       [
@@ -645,10 +753,17 @@ export class ManagementApi {
         "livechat/rooms?open=false&count=1",
       ].map((path) => this.request<{ total: number }>(path, undefined, cancel)),
     );
-    if (![queued, active, closed].every((d) => Number.isSafeInteger(d.total)))
+    if (![queued, active, closed].every((d) => Number.isSafeInteger(d.total))) {
       throw new RequestError(400, "error.invalidResponse");
-    return { queued: queued.total, active: active.total, closed: closed.total, time: Date.now() };
+    }
+    return {
+      queued: queued.total,
+      active: active.total,
+      closed: closed.total,
+      time: Date.now(),
+    };
   }
+
   async operators(
     role: "agent" | "manager",
     term: string,
@@ -657,46 +772,75 @@ export class ManagementApi {
     cancel: AbortSignal,
   ) {
     const params = new URLSearchParams({ count: "30", offset: String(offset) });
-    if (term.trim()) params.set("text", term.trim());
-    if (role === "agent" && available) params.set("onlyAvailable", "true");
+    if (term.trim()) {
+      params.set("text", term.trim());
+    }
+    if (role === "agent" && available) {
+      params.set("onlyAvailable", "true");
+    }
     return this.request<{ users: AgentUser[]; total: number }>(
       "livechat/users/" + role + "?" + params.toString(),
       undefined,
       cancel,
     );
   }
-  assignOperator(role: "agent" | "manager", name: string, remove: boolean, cancel: AbortSignal) {
-    if (!name.trim()) throw new RequestError(400, "error.username");
+  assignOperator(
+    role: "agent" | "manager",
+    name: string,
+    remove: boolean,
+    cancel: AbortSignal,
+  ) {
+    if (!name.trim()) {
+      throw new RequestError(400, "error.username");
+    }
     return remove
-      ? this.request("livechat/users/" + role + "/" + encodeURIComponent(name), undefined, cancel, "DELETE")
+      ? this.request(
+          "livechat/users/" + role + "/" + encodeURIComponent(name),
+          undefined,
+          cancel,
+          "DELETE",
+        )
       : this.request("livechat/users/" + role, { username: name.trim() }, cancel);
   }
+
   departments(term: string, archived: boolean, offset: number, cancel: AbortSignal) {
     const params = new URLSearchParams({ count: "30", offset: String(offset) });
-    if (term.trim()) params.set("text", term.trim());
+    if (term.trim()) {
+      params.set("text", term.trim());
+    }
     return this.request<{ departments: Department[]; total: number }>(
-      (archived ? "livechat/departments/archived?" : "livechat/department?") + params.toString(),
+      (archived ? "livechat/departments/archived?" : "livechat/department?") +
+        params.toString(),
       undefined,
       cancel,
     );
   }
+
   async department(id: string, cancel: AbortSignal) {
     const result = await this.request<{ department: Department }>(
       "livechat/department/" + encodeURIComponent(id),
       undefined,
       cancel,
     );
-    if (!result.department || result.department._id !== id) throw new RequestError(404, "error.forbidden");
+    if (!result.department || result.department._id !== id) {
+      throw new RequestError(404, "error.forbidden");
+    }
     return result.department;
   }
-  async saveDepartment(previous: Department | null, input: DepartmentSettings, cancel: AbortSignal) {
+
+  async saveDepartment(
+    previous: Department | null,
+    input: DepartmentSettings,
+    cancel: AbortSignal,
+  ) {
     const department = { ...input, name: input.name.trim(), email: input.email.trim() };
     if (
       !department.name ||
       !/^[^\s@]+@[^\s@]+$/.test(department.email) ||
       (department.requestTagBeforeClosingChat && !department.chatClosingTags?.length)
-    )
+    ) {
       throw new RequestError(400, "error.invalidResponse");
+    }
     if (previous) {
       const latest = await this.department(previous._id, cancel);
       if (
@@ -707,11 +851,15 @@ export class ManagementApi {
             JSON.stringify(previous[key as keyof DepartmentSettings]) !==
             JSON.stringify(latest[key as keyof DepartmentSettings]),
         )
-      )
+      ) {
         return false;
+      }
       await this.request(
         "livechat/department/" + encodeURIComponent(previous._id),
-        { department, ...(latest.parentId ? { departmentUnit: { _id: latest.parentId } } : {}) },
+        {
+          department,
+          ...(latest.parentId ? { departmentUnit: { _id: latest.parentId } } : {}),
+        },
         cancel,
         "PUT",
       );
@@ -721,11 +869,14 @@ export class ManagementApi {
         undefined,
         cancel,
       );
-      if (!limit.isDepartmentCreationAvailable) throw new RequestError(403, "error.forbidden");
+      if (!limit.isDepartmentCreationAvailable) {
+        throw new RequestError(403, "error.forbidden");
+      }
       await this.request("livechat/department", { department }, cancel);
     }
     return true;
   }
+
   archiveDepartment(id: string, archive: boolean, cancel: AbortSignal) {
     return this.request(
       "livechat/department/" + encodeURIComponent(id) + (archive ? "/archive" : "/unarchive"),
@@ -733,6 +884,7 @@ export class ManagementApi {
       cancel,
     );
   }
+
   departmentMembers(id: string, offset: number, cancel: AbortSignal) {
     return this.request<{ agents: DepartmentMember[]; total: number }>(
       "livechat/department/" + encodeURIComponent(id) + "/agents?count=30&offset=" + offset,
@@ -740,15 +892,23 @@ export class ManagementApi {
       cancel,
     );
   }
-  changeDepartmentMember(id: string, member: DepartmentMember, remove: boolean, cancel: AbortSignal) {
+  changeDepartmentMember(
+    id: string,
+    member: DepartmentMember,
+    remove: boolean,
+    cancel: AbortSignal,
+  ) {
     const change = { agentId: member.agentId, username: member.username };
-    if (!change.agentId || !change.username) throw new RequestError(400, "error.username");
+    if (!change.agentId || !change.username) {
+      throw new RequestError(400, "error.username");
+    }
     return this.request(
       "livechat/department/" + encodeURIComponent(id) + "/agents",
       { upsert: remove ? [] : [change], remove: remove ? [change] : [] },
       cancel,
     );
   }
+
   serviceFields(offset: number, cancel: AbortSignal) {
     return this.request<{ customFields: ServiceField[]; total: number }>(
       "livechat/custom-fields?count=30&offset=" + offset,
@@ -756,10 +916,23 @@ export class ManagementApi {
       cancel,
     );
   }
+
   storeField(field: ServiceField, create: boolean, cancel: AbortSignal) {
-    const { _id, label, type, scope, visibility, required, options, searchable, regexp, defaultValue } =
-      field;
-    if (!/^[0-9a-z_-]+$/i.test(_id) || !label.trim()) throw new RequestError(400, "error.invalidResponse");
+    const {
+      _id,
+      label,
+      type,
+      scope,
+      visibility,
+      required,
+      options,
+      searchable,
+      regexp,
+      defaultValue,
+    } = field;
+    if (!/^[0-9a-z_-]+$/i.test(_id) || !label.trim()) {
+      throw new RequestError(400, "error.invalidResponse");
+    }
     return this.request(
       "livechat/custom-fields.save",
       {
@@ -781,9 +954,11 @@ export class ManagementApi {
       cancel,
     );
   }
+
   removeField(customFieldId: string, cancel: AbortSignal) {
     return this.request("livechat/custom-fields.delete", { customFieldId }, cancel);
   }
+
   rules(offset: number, cancel: AbortSignal) {
     return this.request<{ triggers: SupportRule[]; total: number }>(
       "livechat/triggers?count=30&offset=" + offset,
@@ -791,6 +966,7 @@ export class ManagementApi {
       cancel,
     );
   }
+
   storeRule(rule: SupportRule, cancel: AbortSignal) {
     const { _id, name, description, enabled, runOnce, conditions, actions } = rule;
     return this.request(
@@ -799,19 +975,37 @@ export class ManagementApi {
       cancel,
     );
   }
+
   removeRule(id: string, cancel: AbortSignal) {
-    return this.request("livechat/triggers/" + encodeURIComponent(id), undefined, cancel, "DELETE");
+    return this.request(
+      "livechat/triggers/" + encodeURIComponent(id),
+      undefined,
+      cancel,
+      "DELETE",
+    );
   }
+
   async serviceSettings(webhook: boolean, cancel: AbortSignal) {
     const result = webhook
-      ? (await this.request<{ settings: SettingItem[] }>("livechat/integrations.settings", undefined, cancel))
-          .settings
-      : (await this.request<{ appearance: SettingItem[] }>("livechat/appearance", undefined, cancel))
-          .appearance;
+      ? (
+          await this.request<{ settings: SettingItem[] }>(
+            "livechat/integrations.settings",
+            undefined,
+            cancel,
+          )
+        ).settings
+      : (
+          await this.request<{ appearance: SettingItem[] }>(
+            "livechat/appearance",
+            undefined,
+            cancel,
+          )
+        ).appearance;
     return result
       .filter(
         (item) =>
-          item._id === "Livechat_secret_token" || ["string", "boolean", "number"].includes(typeof item.value),
+          item._id === "Livechat_secret_token" ||
+          ["string", "boolean", "number"].includes(typeof item.value),
       )
       .map(({ _id, value, blocked, readonly }) => ({
         _id,
@@ -822,14 +1016,21 @@ export class ManagementApi {
   saveAppearance(changes: { _id: string; value: SettingValue }[], cancel: AbortSignal) {
     return this.request("livechat/appearance", changes, cancel);
   }
+
   saveServiceHooks(values: Record<string, SettingValue>, cancel: AbortSignal) {
     return this.request("omnichannel/integrations", values, cancel);
   }
+
   testServiceHooks(cancel: AbortSignal) {
     return this.request("livechat/webhook.test", {}, cancel);
   }
+
   async allowedDomains(cancel: AbortSignal) {
-    const result = await this.request<SettingItem>("settings/Livechat_AllowedDomainsList", undefined, cancel);
+    const result = await this.request<SettingItem>(
+      "settings/Livechat_AllowedDomainsList",
+      undefined,
+      cancel,
+    );
     return typeof result.value === "string" ? result.value : undefined;
   }
 
@@ -837,18 +1038,24 @@ export class ManagementApi {
     const { roles } = await this.request<{ roles: Role[] }>("roles.list", undefined, cancel);
     return roles.filter((r) => r._id && (r.scope === "Users" || r.scope === "Subscriptions"));
   }
+
   async roleMembers(role: string, roomId: string, offset: number, cancel: AbortSignal) {
     const params = new URLSearchParams({ role, count: "25", offset: String(offset) });
-    if (roomId) params.set("roomId", roomId);
+    if (roomId) {
+      params.set("roomId", roomId);
+    }
     const { users, total } = await this.request<{
       users: { _id: string; username: string }[];
       total: number;
     }>("roles.getUsersInRole?" + params.toString(), undefined, cancel);
     return { users, more: users.length > 0 && users.length + offset < total };
   }
+
   changeRole(role: Role, username: string, room: string, grant: boolean, cancel: AbortSignal) {
     const scoped = role.scope === "Subscriptions";
-    if (!username.trim() || (scoped && !room.trim())) throw new RequestError(400, "error.forbidden");
+    if (!username.trim() || (scoped && !room.trim())) {
+      throw new RequestError(400, "error.forbidden");
+    }
     return this.request(
       grant ? "roles.addUserToRole" : "roles.removeUserFromRole",
       {
@@ -859,6 +1066,7 @@ export class ManagementApi {
       cancel,
     );
   }
+
   changePermission(permissionId: string, role: string, grant: boolean, cancel: AbortSignal) {
     return this.request(
       grant ? "permissions.addRole" : "permissions.removeRole",
@@ -866,13 +1074,15 @@ export class ManagementApi {
       cancel,
     );
   }
+
   mail(data: AdminMail, cancel: AbortSignal) {
     if (
       !data.recipients.length ||
       data.recipients.some((user) => !user.trim()) ||
       !data.body.includes("[unsubscribe]")
-    )
+    ) {
       throw new RequestError(400, "error.exportRecipient");
+    }
     return this.request(
       "mailer",
       {
@@ -885,6 +1095,7 @@ export class ManagementApi {
       cancel,
     );
   }
+
   saveStatus(id: string, name: string, statusType: Presence, cancel: AbortSignal) {
     return this.request(
       "custom-user-status." + (id ? "update" : "create"),
@@ -892,13 +1103,21 @@ export class ManagementApi {
       cancel,
     );
   }
+
   removeStatus(customUserStatusId: string, cancel: AbortSignal) {
     return this.request("custom-user-status.delete", { customUserStatusId }, cancel);
   }
+
   saveCanned(entry: CannedResponseItem, cancel: AbortSignal) {
     const { id, shortcut, text, scope, departmentId, tags } = entry;
-    if (!scope || !text.trim() || !shortcut.trim() || (scope === "department" && !departmentId))
+    if (
+      !scope ||
+      !text.trim() ||
+      !shortcut.trim() ||
+      (scope === "department" && !departmentId)
+    ) {
       throw new RequestError(400, "error.forbidden");
+    }
     return this.request(
       "canned-responses",
       {
@@ -912,13 +1131,28 @@ export class ManagementApi {
       cancel,
     );
   }
+
   removeCanned(id: string, cancel: AbortSignal) {
-    if (!id || id === "." || id === "..") throw new RequestError(400, "error.forbidden");
-    return this.request("canned-responses/" + encodeURIComponent(id), undefined, cancel, "DELETE");
+    if (!id || id === "." || id === "..") {
+      throw new RequestError(400, "error.forbidden");
+    }
+    return this.request(
+      "canned-responses/" + encodeURIComponent(id),
+      undefined,
+      cancel,
+      "DELETE",
+    );
   }
+
   async license(cancel?: AbortSignal) {
-    const { license } = await this.request<{ license: SubscriptionInfo }>("licenses.info", undefined, cancel);
-    if (!Array.isArray(license?.activeModules)) throw new RequestError(0, "error.invalidResponse");
+    const { license } = await this.request<{ license: SubscriptionInfo }>(
+      "licenses.info",
+      undefined,
+      cancel,
+    );
+    if (!Array.isArray(license?.activeModules)) {
+      throw new RequestError(0, "error.invalidResponse");
+    }
     return {
       activeModules: license.activeModules,
       hasValidLicense: license.hasValidLicense,
@@ -926,21 +1160,34 @@ export class ManagementApi {
       tags: (license.tags ?? []).map(({ name }) => ({ name })),
     };
   }
+
   async registration(cancel?: AbortSignal) {
     const { registrationStatus: s } = await this.request<{
-      registrationStatus: { workspaceId?: string; uniqueId?: string; workspaceRegistered: boolean };
+      registrationStatus: {
+        workspaceId?: string;
+        uniqueId?: string;
+        workspaceRegistered: boolean;
+      };
     }>("cloud.registrationStatus", undefined, cancel);
     return { id: s.workspaceId || s.uniqueId || "", registered: s.workspaceRegistered };
   }
 
   async history(cancel?: AbortSignal) {
-    const rows = await this.request<ImportOperation[]>("getLatestImportOperations", undefined, cancel);
-    if (!Array.isArray(rows)) throw new RequestError(0, "error.invalidResponse");
+    const rows = await this.request<ImportOperation[]>(
+      "getLatestImportOperations",
+      undefined,
+      cancel,
+    );
+    if (!Array.isArray(rows)) {
+      throw new RequestError(0, "error.invalidResponse");
+    }
     return rows;
   }
+
   importers(cancel?: AbortSignal) {
     return this.request<{ key: string; name: string }[]>("importers.list", undefined, cancel);
   }
+
   async currentImport(cancel?: AbortSignal) {
     const { operation } = await this.request<{ operation?: ImportOperation }>(
       "getCurrentImportOperation",
@@ -949,6 +1196,7 @@ export class ManagementApi {
     );
     return operation;
   }
+
   importProgress(cancel?: AbortSignal) {
     return this.request<{ step: string; count: { completed: number; total: number } }>(
       "getImportProgress",
@@ -956,11 +1204,15 @@ export class ManagementApi {
       cancel,
     );
   }
+
   async uploadImport(file: File, importerKey: string, cancel: AbortSignal) {
-    if (!file.size || file.size > importFileLimit || !importerKey)
+    if (!file.size || file.size > importFileLimit || !importerKey) {
       throw new RequestError(0, "error.fileRead");
+    }
     const current = await this.currentImport(cancel);
-    if (current && !finishedImport(current)) throw new RequestError(409, "error.importChanged");
+    if (current && !finishedImport(current)) {
+      throw new RequestError(409, "error.importChanged");
+    }
     const binaryContent = Buffer.from(await file.arrayBuffer()).toString("base64");
     await this.request(
       "uploadImportFile",
@@ -973,11 +1225,15 @@ export class ManagementApi {
       cancel,
     );
   }
+
   async preview(cancel?: AbortSignal) {
     const data = await this.request<ImportPreview>("getImportFileData", undefined, cancel);
-    if (data.waiting) return null;
-    if (!Array.isArray(data.users) || !Array.isArray(data.channels))
+    if (data.waiting) {
+      return null;
+    }
+    if (!Array.isArray(data.users) || !Array.isArray(data.channels)) {
       throw new RequestError(0, "error.invalidResponse");
+    }
     const rows: ImportRow[] = [
       ...data.users.map((user): ImportRow => ({
         kind: "users",
@@ -1002,10 +1258,12 @@ export class ManagementApi {
     if (
       rows.some((row) => !row.id) ||
       new Set(rows.map((row) => row.kind + ":" + row.id)).size !== rows.length
-    )
+    ) {
       throw new RequestError(0, "error.invalidResponse");
+    }
     return { rows, messages: data.message_count };
   }
+
   async startImport(id: string, rows: ImportRow[], cancel: AbortSignal) {
     const current = await this.currentImport(cancel);
     if (
@@ -1013,28 +1271,40 @@ export class ManagementApi {
       current._id !== id ||
       current.status !== "importer_user_selection" ||
       !rows.some((row) => row.selected)
-    )
+    ) {
       throw new RequestError(409, "error.importChanged");
+    }
     return this.request("startImport", { input: importSelection(rows) }, cancel);
   }
 
   async audit(q: AuditQuery, offset: number, cancel: AbortSignal) {
-    if (!q.from || !q.to || !validDates(q.from, q.to)) throw new RequestError(400, "error.exportDates");
+    if (!q.from || !q.to || !validDates(q.from, q.to)) {
+      throw new RequestError(400, "error.exportDates");
+    }
     const start = new Date(q.from + "T00:00:00");
     const end = new Date(q.to + "T00:00:00");
     end.setDate(end.getDate() + 1);
-    const term = q.term.trim(),
-      rid = q.room.trim();
+    const term = q.term.trim();
+    const rid = q.room.trim();
     const users = q.user
       .split(/[,，\s]+/)
       .map((u) => u.replace(/^@/, ""))
       .filter(Boolean);
-    const startDate = start.toISOString(),
-      endDate = end.toISOString();
+    const startDate = start.toISOString();
+    const endDate = end.toISOString();
     if (q.mode === "messages") {
-      if (!rid && !users.length) throw new RequestError(400, "error.auditTarget");
+      if (!rid && !users.length) {
+        throw new RequestError(400, "error.auditTarget");
+      }
       const { messages } = await this.request<{
-        messages: { _id: string; rid: string; ts: string; u: Author; msg: string; t?: string }[];
+        messages: {
+          _id: string;
+          rid: string;
+          ts: string;
+          u: Author;
+          msg: string;
+          t?: string;
+        }[];
       }>(
         "audit.messages",
         {
@@ -1070,10 +1340,17 @@ export class ManagementApi {
           id: a._id,
           date: a.ts,
           actor: who(a.u),
-          title: [a.fields.room, a.fields.users?.join(", "), a.fields.rids?.join(", "), String(a.results)]
+          title: [
+            a.fields.room,
+            a.fields.users?.join(", "),
+            a.fields.rids?.join(", "),
+            String(a.results),
+          ]
             .filter(Boolean)
             .join(" · "),
-          detail: [a.fields.startDate, a.fields.endDate, a.fields.msg].filter(Boolean).join(" · "),
+          detail: [a.fields.startDate, a.fields.endDate, a.fields.msg]
+            .filter(Boolean)
+            .join(" · "),
         }));
       return { items, more: false };
     }
@@ -1083,7 +1360,9 @@ export class ManagementApi {
       count: "25",
       offset: String(offset),
     });
-    if (term) params.set("settingId", term);
+    if (term) {
+      params.set("settingId", term);
+    }
     const { events, total } = await this.request<{ events: AuditEvent[]; total: number }>(
       "audit.settings?" + params.toString(),
       undefined,
@@ -1098,32 +1377,46 @@ export class ManagementApi {
         date: event.ts,
         actor: who(event.actor),
         title,
-        detail: [field("previous"), field("current")].map((value) => safeSetting(title, value)).join(" → "),
+        detail: [field("previous"), field("current")]
+          .map((value) => safeSetting(title, value))
+          .join(" → "),
       };
     });
     return { items, more: items.length > 0 && offset + items.length < total };
   }
+
   async sessions(filter: string, offset: number, cancel: AbortSignal) {
-    const params = new URLSearchParams({ filter: filter.trim(), offset: String(offset), count: "25" });
-    const { sessions, total } = await this.request<{ sessions: DeviceSession[]; total: number }>(
-      "sessions/list.all?" + params.toString(),
-      undefined,
-      cancel,
-    );
+    const params = new URLSearchParams({
+      filter: filter.trim(),
+      offset: String(offset),
+      count: "25",
+    });
+    const { sessions, total } = await this.request<{
+      sessions: DeviceSession[];
+      total: number;
+    }>("sessions/list.all?" + params.toString(), undefined, cancel);
     const items = sessions.map((s) => ({
       id: s.sessionId,
       username: who(s._user),
       current: !!s.current,
       login: s.loginAt,
-      device: [s.device?.name, s.device?.os?.name, s.device?.os?.version].filter(Boolean).join(" "),
+      device: [s.device?.name, s.device?.os?.name, s.device?.os?.version]
+        .filter(Boolean)
+        .join(" "),
     }));
     return { items, more: items.length > 0 && offset + items.length < total };
   }
+
   revokeSession(sessionId: string, cancel: AbortSignal) {
     return this.request("sessions/logout", { sessionId }, cancel);
   }
+
   async visitors(term: string, offset: number, cancel: AbortSignal) {
-    const params = new URLSearchParams({ term: term.trim(), count: "25", offset: String(offset) });
+    const params = new URLSearchParams({
+      term: term.trim(),
+      count: "25",
+      offset: String(offset),
+    });
     const { visitors, total } = await this.request<{ visitors: Visitor[]; total: number }>(
       "livechat/visitors.search?" + params.toString(),
       undefined,
@@ -1132,13 +1425,16 @@ export class ManagementApi {
     const items = visitors.map((v) => ({ id: v._id, name: visitName(v) }));
     return { items, more: items.length > 0 && offset + items.length < total };
   }
+
   async visitor(visitorId: string, cancel: AbortSignal) {
     const { visitor: v } = await this.request<{ visitor: Visitor }>(
       "livechat/visitors.info?visitorId=" + encodeURIComponent(visitorId),
       undefined,
       cancel,
     );
-    if (v?._id !== visitorId) throw new RequestError(0, "error.invalidResponse");
+    if (v?._id !== visitorId) {
+      throw new RequestError(0, "error.invalidResponse");
+    }
     return {
       id: visitorId,
       name: visitName(v),
@@ -1146,8 +1442,15 @@ export class ManagementApi {
       phones: (v.phone || []).map((p) => p.phoneNumber),
     };
   }
+
   async chats(
-    filter: { term: string; agent: string; department: string; held: boolean; closed?: boolean },
+    filter: {
+      term: string;
+      agent: string;
+      department: string;
+      held: boolean;
+      closed?: boolean;
+    },
     offset: number,
     cancel: AbortSignal,
   ) {
@@ -1156,10 +1459,18 @@ export class ManagementApi {
       offset: String(offset),
       open: filter.closed ? "false" : "true",
     });
-    if (filter.term.trim()) params.set("roomName", filter.term.trim());
-    if (filter.agent.trim()) params.set("agents[]", filter.agent.trim());
-    if (filter.department.trim()) params.set("departmentId", filter.department.trim());
-    if (filter.held) params.set("onhold", "true");
+    if (filter.term.trim()) {
+      params.set("roomName", filter.term.trim());
+    }
+    if (filter.agent.trim()) {
+      params.set("agents[]", filter.agent.trim());
+    }
+    if (filter.department.trim()) {
+      params.set("departmentId", filter.department.trim());
+    }
+    if (filter.held) {
+      params.set("onhold", "true");
+    }
     const { rooms, total } = await this.request<{ rooms: ChatRoom[]; total: number }>(
       "livechat/rooms?" + params.toString(),
       undefined,
@@ -1178,7 +1489,12 @@ export class ManagementApi {
     }));
     return { items, more: items.length > 0 && offset + items.length < total };
   }
+
   hold(roomId: string, onHold: boolean, cancel: AbortSignal) {
-    return this.request(onHold ? "livechat/room.onHold" : "livechat/room.resumeOnHold", { roomId }, cancel);
+    return this.request(
+      onHold ? "livechat/room.onHold" : "livechat/room.resumeOnHold",
+      { roomId },
+      cancel,
+    );
   }
 }

@@ -1,7 +1,7 @@
 {
   "name": "Rocket Chat NSH",
   "id": "io.github.ywenhao.rocketchatnsh",
-  "version": "0.3.14",
+  "version": "0.3.15",
   "build": 1,
   "updater": { "github": "ywenhao/rocket-chat-nsh" },
   "icon": {
@@ -658,6 +658,8 @@
         "XDG_SESSION_TYPE"
       ],
       "execute": [
+        "asset:/rc-native",
+        "asset:/rc-native.exe",
         "/usr/bin/secret-tool",
         "/usr/bin/sqlite3",
         "/usr/bin/hunspell",
@@ -671,7 +673,9 @@
         "/usr/bin/gio",
         "/usr/bin/open",
         "/usr/bin/curl",
+        "/usr/bin/plutil",
         "curl.exe",
+        "reg.exe",
         "pdfinfo",
         "pdftoppm",
         "xdg-mime",

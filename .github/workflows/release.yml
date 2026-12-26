@@ -139,7 +139,7 @@ jobs:
             fi
           fi
           node scripts/package-linux.ts
-          for file in io.github.ywenhao.rocketchatnsh.desktop io.github.ywenhao.rocketchatnsh.png io.github.ywenhao.rocketchatnsh.metainfo.xml; do
+          for file in io.github.ywenhao.rocketchatnsh.desktop io.github.ywenhao.rocketchatnsh.png io.github.ywenhao.rocketchatnsh.metainfo.xml nsh/assets/rc-native; do
             test -s "dist/rocket-chat-nsh/$file"
             tar -tzf "dist/rocket-chat-nsh.tar.gz" "rocket-chat-nsh/$file"
           done
@@ -168,15 +168,19 @@ jobs:
               export NSH_LLD="$host_lld"
             fi
           fi
+          rustup target add aarch64-apple-darwin
           nsh package --target macos --arch arm64 --sign - --out dist
+          node scripts/build-native.ts --target aarch64-apple-darwin --stage "dist/Rocket Chat NSH.app/Contents/Resources/nsh/assets"
+          codesign --force --sign - "dist/Rocket Chat NSH.app/Contents/Resources/nsh/assets/rc-native"
+          codesign --force --sign - "dist/Rocket Chat NSH.app"
           test -s "dist/$ICON_FILE"
           lipo -archs "dist/Rocket Chat NSH.app/Contents/MacOS/RocketChatNSH" | grep -qx arm64
+          lipo -archs "dist/Rocket Chat NSH.app/Contents/Resources/nsh/assets/rc-native" | grep -qx arm64
           ditto -c -k --norsrc --noextattr --keepParent "dist/Rocket Chat NSH.app" "dist/rocket-chat-nsh-macos-arm64.zip"
           version=$(node -p 'require("./nsh.json").version')
           suffix="$version-macos-aarch64.tar.gz"
-          # Use an intermediate name on case-insensitive macOS volumes.
-          mv "dist/Rocket-Chat-NSH-$suffix" dist/updater.tar.gz
-          mv dist/updater.tar.gz "dist/rocket-chat-nsh-$suffix"
+          rm -f "dist/Rocket-Chat-NSH-$suffix" "dist/rocket-chat-nsh-$suffix"
+          COPYFILE_DISABLE=1 tar -czf "dist/rocket-chat-nsh-$suffix" -C dist "Rocket Chat NSH.app"
           node scripts/release-evidence.ts macos-arm64 dist/rocket-chat-nsh-macos-arm64.zip quality-macos-arm64.xml
           rm -rf "dist/Rocket Chat NSH.app"
           echo "archive=dist/rocket-chat-nsh-$suffix" >> "$GITHUB_OUTPUT"
@@ -192,20 +196,25 @@ jobs:
           test -x "$nsh_runtime/macos/nsh-macos-app"
           export NSH_RUNTIME="$nsh_runtime"
           nsh package --target macos --arch x86_64 --sign - --out dist
+          node scripts/build-native.ts --target x86_64-apple-darwin --stage "dist/Rocket Chat NSH.app/Contents/Resources/nsh/assets"
+          codesign --force --sign - "dist/Rocket Chat NSH.app/Contents/Resources/nsh/assets/rc-native"
+          codesign --force --sign - "dist/Rocket Chat NSH.app"
           test -s "dist/$ICON_FILE"
           lipo -archs "dist/Rocket Chat NSH.app/Contents/MacOS/RocketChatNSH" | grep -qx x86_64
+          lipo -archs "dist/Rocket Chat NSH.app/Contents/Resources/nsh/assets/rc-native" | grep -qx x86_64
           ditto -c -k --norsrc --noextattr --keepParent "dist/Rocket Chat NSH.app" "dist/rocket-chat-nsh-macos-x64.zip"
           version=$(node -p 'require("./nsh.json").version')
           suffix="$version-macos-x86_64.tar.gz"
-          # Use an intermediate name on case-insensitive macOS volumes.
-          mv "dist/Rocket-Chat-NSH-$suffix" dist/updater.tar.gz
-          mv dist/updater.tar.gz "dist/rocket-chat-nsh-$suffix"
+          rm -f "dist/Rocket-Chat-NSH-$suffix" "dist/rocket-chat-nsh-$suffix"
+          COPYFILE_DISABLE=1 tar -czf "dist/rocket-chat-nsh-$suffix" -C dist "Rocket Chat NSH.app"
           node scripts/release-evidence.ts macos-x64 dist/rocket-chat-nsh-macos-x64.zip quality-macos-x64.xml
           echo "archive=dist/rocket-chat-nsh-$suffix" >> "$GITHUB_OUTPUT"
       - name: Package Windows app
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $nshExe = (Get-Command nsh -ErrorAction Stop).Source
           $resolved = [System.IO.File]::ResolveLinkTarget($nshExe, $true)
           if ($resolved) { $nshExe = $resolved.FullName }
@@ -225,6 +234,19 @@ jobs:
             }
           }
           nsh package --target windows --out dist
+          node scripts/build-native.ts --target x86_64-pc-windows-msvc --stage "dist\Rocket Chat NSH\nsh\assets"
+          Add-Type -AssemblyName System.IO.Compression
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zipPath = (Resolve-Path "dist\Rocket Chat NSH.zip").Path
+          $helperPath = (Resolve-Path "dist\Rocket Chat NSH\nsh\assets\rc-native.exe").Path
+          $archive = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Update)
+          try {
+            $existing = $archive.GetEntry("Rocket Chat NSH/nsh/assets/rc-native.exe")
+            if ($existing) { $existing.Delete() }
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $helperPath, "Rocket Chat NSH/nsh/assets/rc-native.exe", [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+          } finally {
+            $archive.Dispose()
+          }
       - name: Verify packaged desktop icon
         if: runner.os != 'macOS'
         shell: bash

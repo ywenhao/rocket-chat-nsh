@@ -9,7 +9,9 @@ import type {
 import { reactionGlyph, shortnameToUnicode } from "./reactions";
 
 export function webLink(value: unknown): string | undefined {
-  if (typeof value !== "string" || !/^https?:\/\/[^\s]+$/i.test(value)) return;
+  if (typeof value !== "string" || !/^https?:\/\/[^\s]+$/i.test(value)) {
+    return;
+  }
   try {
     const url = new URL(value);
     return url.hostname && !url.username && !url.password ? value : undefined;
@@ -24,25 +26,38 @@ export function appLink(raw: unknown) {
     raw.length > 2048 ||
     /[\s\\\p{Cc}\p{Cf}]/u.test(raw) ||
     !/^(?:mailto|sms|geo|xmpp):[^/]/i.test(raw)
-  )
+  ) {
     return;
+  }
   try {
-    if (/[\p{Cc}\p{Cf}]/u.test(decodeURIComponent(raw))) return;
+    if (/[\p{Cc}\p{Cf}]/u.test(decodeURIComponent(raw))) {
+      return;
+    }
     const url = new URL(raw);
-    if (url.username || url.password || url.host || url.hash) return;
+    if (url.username || url.password || url.host || url.hash) {
+      return;
+    }
     if (
       url.protocol === "mailto:" &&
       (!/^[^@?]+@[^@?]+$/.test(url.pathname) ||
-        [...url.searchParams.keys()].some((k) => !["subject", "body", "cc", "bcc"].includes(k.toLowerCase())))
-    )
+        [...url.searchParams.keys()].some(
+          (k) => !["subject", "body", "cc", "bcc"].includes(k.toLowerCase()),
+        ))
+    ) {
       return;
-    if (url.protocol === "geo:" && !/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(url.pathname)) return;
-    if (url.protocol === "sms:" && !/^\+?[0-9-]+$/.test(url.pathname)) return;
+    }
+    if (url.protocol === "geo:" && !/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(url.pathname)) {
+      return;
+    }
+    if (url.protocol === "sms:" && !/^\+?[0-9-]+$/.test(url.pathname)) {
+      return;
+    }
     return raw;
   } catch {
     return;
   }
 }
+
 function text(value: string, marks: Mark[] = []): Node[] {
   return value ? [{ type: "text", text: value, marks }] : [];
 }
@@ -67,7 +82,9 @@ function inline(nodes: Inlines[], marks: Mark[] = []): Node[] {
           labels.length === 1 &&
           labels[0].type === "PLAIN_TEXT" &&
           labels[0].value.toLowerCase() === src.value.slice(7).toLowerCase();
-        if (!href && !bareMailto) throw new Error("Unsupported link");
+        if (!href && !bareMailto) {
+          throw new Error("Unsupported link");
+        }
         return inline(labels, href ? [...marks, { type: "link", attrs: { href } }] : marks);
       }
       case "MENTION_USER":
@@ -125,7 +142,9 @@ function joinLines(blocks: Node[]): Node[] {
     const last = result.at(-1);
     if (last?.type === "paragraph" && next.type === "paragraph") {
       last.content!.push({ type: "hardBreak" }, ...(next.content ?? []));
-    } else result.push(next);
+    } else {
+      result.push(next);
+    }
   }
   return result;
 }
@@ -133,7 +152,9 @@ function joinLines(blocks: Node[]): Node[] {
 export function messageDocument(source: string): Node {
   try {
     const content = parse(source, { colors: false, emoticons: false }).map(block);
-    if (content.length) return { type: "doc", content: joinLines(content) };
+    if (content.length) {
+      return { type: "doc", content: joinLines(content) };
+    }
   } catch {
     // Malformed or unsupported server content should still be readable and editable.
   }
@@ -145,7 +166,9 @@ const markers: Record<string, string> = { bold: "*", italic: "_", strike: "~", c
 function inlineSource(nodes: Node[]): string {
   return nodes
     .map((node) => {
-      if (node.type === "hardBreak") return "\n";
+      if (node.type === "hardBreak") {
+        return "\n";
+      }
       let value = node.text ?? "";
       const marks = node.marks || [];
       if (!value.trim()) {
@@ -158,20 +181,31 @@ function inlineSource(nodes: Node[]): string {
       value = value.trim();
       for (const mark of marks) {
         const marker = markers[mark.type];
-        if (marker) value = marker + value + marker;
+        if (marker) {
+          value = marker + value + marker;
+        }
       }
       const href = webLink(marks.find((m) => m.type === "link")?.attrs?.href);
-      if (href && value !== href) value = "[" + value + "](" + href + ")";
+      if (href && value !== href) {
+        value = "[" + value + "](" + href + ")";
+      }
       return leading + value + trailing;
     })
     .join("");
 }
 
 export function codeLanguage(language: unknown) {
-  if (typeof language !== "string" || !/^[\w.+#-]+$/.test(language) || language === "none") return "";
+  if (typeof language !== "string" || !/^[\w.+#-]+$/.test(language) || language === "none") {
+    return "";
+  }
+
   // Rocket.Chat's fence parser accepts the aliases, but not '+' or '#'.
-  if (language.toLowerCase() === "c++") return "cpp";
-  if (language.toLowerCase() === "c#") return "csharp";
+  if (language.toLowerCase() === "c++") {
+    return "cpp";
+  }
+  if (language.toLowerCase() === "c#") {
+    return "csharp";
+  }
   return language;
 }
 
@@ -182,13 +216,18 @@ function blockSource(node: Node): string {
       return children.map(blockSource).join("\n").replace(/^/gm, "> ");
     case "codeBlock":
       return (
-        "```" + codeLanguage(node.attrs?.language) + "\n" + children.map((n) => n.text).join("") + "\n```"
+        "```" +
+        codeLanguage(node.attrs?.language) +
+        "\n" +
+        children.map((n) => n.text).join("") +
+        "\n```"
       );
     case "orderedList":
     case "bulletList":
       return children
         .map((item, i) => {
-          const prefix = node.type === "bulletList" ? "- " : Number(node.attrs?.start ?? 1) + i + ". ";
+          const prefix =
+            node.type === "bulletList" ? "- " : Number(node.attrs?.start ?? 1) + i + ". ";
           return prefix + blockSource(item).replaceAll("\n", "\n  ");
         })
         .join("\n");
@@ -213,7 +252,9 @@ export function messageSource(doc: Node | null): string {
 // Supply structured blocks directly. Re-parsing Rocket.Chat as CommonMark
 // would turn *bold* into italic and could load images from a message.
 function displayInline(node: Node): TextViewInline {
-  if (node.type === "hardBreak") return { type: "break" };
+  if (node.type === "hardBreak") {
+    return { type: "break" };
+  }
   const value = node.text ?? "";
   const marks = node.marks ?? [];
   const hasCode = marks.some((m) => m.type === "code");
@@ -226,14 +267,21 @@ function displayInline(node: Node): TextViewInline {
         break;
       case "link": {
         const url = webLink(mark.attrs?.href);
-        if (url) span = { type: "link", url, content: [span] };
+        if (url) {
+          span = { type: "link", url, content: [span] };
+        }
         break;
       }
       case "bold":
       case "italic":
       case "strike":
         span = {
-          type: mark.type === "bold" ? "strong" : mark.type === "italic" ? "emphasis" : "strikethrough",
+          type:
+            mark.type === "bold"
+              ? "strong"
+              : mark.type === "italic"
+                ? "emphasis"
+                : "strikethrough",
           content: [span],
         };
     }
@@ -300,14 +348,18 @@ function linkifyDisplayText(value: string): TextViewInline[] {
   for (const match of value.matchAll(urls)) {
     const raw = match[0].replace(/[.,;:!?]+$/, "");
     const url = webLink(raw) ?? appLink(raw);
-    if (!url) continue;
+    if (!url) {
+      continue;
+    }
     if (match.index > offset) {
       spans.push({ type: "text", text: shortnameToUnicode(value.slice(offset, match.index)) });
     }
     spans.push({ type: "link", url, content: [{ type: "text", text: url }] });
     offset = match.index + url.length;
   }
-  if (offset < value.length) spans.push({ type: "text", text: shortnameToUnicode(value.slice(offset)) });
+  if (offset < value.length) {
+    spans.push({ type: "text", text: shortnameToUnicode(value.slice(offset)) });
+  }
   return spans;
 }
 
@@ -322,7 +374,8 @@ function displayAstInlines(
       case "PLAIN_TEXT":
         if (
           linkBareUrls ||
-          (!marks.some((m) => typeof m === "object") && /\b(?:geo|mailto|sms|xmpp):/i.test(node.value))
+          (!marks.some((m) => typeof m === "object") &&
+            /\b(?:geo|mailto|sms|xmpp):/i.test(node.value))
         ) {
           out.push(...linkifyDisplayText(node.value).map((span) => wrapMarks(span, marks)));
         } else if (node.value) {
@@ -354,7 +407,9 @@ function displayAstInlines(
         ) {
           out.push(...linkifyDisplayText(src.value).map((span) => wrapMarks(span, marks)));
         } else {
-          out.push(...displayAstInlines(children, false, href ? [...marks, { link: href }] : marks));
+          out.push(
+            ...displayAstInlines(children, false, href ? [...marks, { link: href }] : marks),
+          );
         }
         break;
       }
@@ -390,14 +445,21 @@ function displayAstInlines(
       }
       case "EMOJI": {
         const glyph = node.value ? reactionGlyph(":" + node.shortCode + ":") : node.unicode;
-        if (node.value && glyph === ":" + node.shortCode + ":")
+        if (node.value && glyph === ":" + node.shortCode + ":") {
           out.push(
             wrapMarks(
-              { type: "custom", name: "emoji", text: glyph, attributes: { value: node.shortCode } },
+              {
+                type: "custom",
+                name: "emoji",
+                text: glyph,
+                attributes: { value: node.shortCode },
+              },
               marks,
             ),
           );
-        else if (glyph) out.push(wrapMarks({ type: "text", text: glyph }, marks));
+        } else if (glyph) {
+          out.push(wrapMarks({ type: "text", text: glyph }, marks));
+        }
         break;
       }
       default:
@@ -430,7 +492,9 @@ function displayAstBlock(node: Root[number], linkBareUrls: boolean): TextViewBlo
     case "QUOTE":
       return {
         type: "blockquote",
-        children: joinDisplayParagraphs(node.value.map((block) => displayAstBlock(block, linkBareUrls))),
+        children: joinDisplayParagraphs(
+          node.value.map((block) => displayAstBlock(block, linkBareUrls)),
+        ),
       };
     case "HEADING":
       return {
@@ -461,7 +525,9 @@ function displayAstBlock(node: Root[number], linkBareUrls: boolean): TextViewBlo
     case "TABLE":
       return {
         type: "table",
-        head: node.value.header.map((cell) => ({ content: displayAstInlines(cell.value, linkBareUrls) })),
+        head: node.value.header.map((cell) => ({
+          content: displayAstInlines(cell.value, linkBareUrls),
+        })),
         rows: node.value.rows.map((row) =>
           row.value.map((cell) => ({ content: displayAstInlines(cell.value, linkBareUrls) })),
         ),
@@ -484,57 +550,82 @@ function displayAstBlock(node: Root[number], linkBareUrls: boolean): TextViewBlo
   }
 }
 
-export function displayMessage(source: string, { linkBareUrls = false } = {}): TextViewDocument {
+export function displayMessage(
+  source: string,
+  { linkBareUrls = false } = {},
+): TextViewDocument {
   try {
     const blocks = parse(source, { colors: false, emoticons: false }).map((block) =>
       displayAstBlock(block, linkBareUrls),
     );
-    if (blocks.length) return { blocks: joinDisplayParagraphs(blocks) };
+    if (blocks.length) {
+      return { blocks: joinDisplayParagraphs(blocks) };
+    }
   } catch {
     // Fall back to safe plain-text block conversion for malformed or unsupported AST nodes.
   }
   if (linkBareUrls) {
     return {
-      blocks: source.split(/\r?\n/).map((line) => ({ type: "paragraph", content: linkifyDisplayText(line) })),
+      blocks: source
+        .split(/\r?\n/)
+        .map((line) => ({ type: "paragraph", content: linkifyDisplayText(line) })),
     };
   }
   return { blocks: (messageDocument(source).content ?? []).map(displayBlock) };
 }
 
 export function taskUpdate(source: string, index: number, checked: boolean) {
-  if (!Number.isSafeInteger(index) || index < 0) return;
+  if (!Number.isSafeInteger(index) || index < 0) {
+    return;
+  }
+
   function taskStates(input: string) {
     const states: boolean[] = [];
     function read(blocks: TextViewBlock[]) {
       for (const block of blocks) {
-        if (block.type === "blockquote") read(block.children);
-        if (block.type === "list")
+        if (block.type === "blockquote") {
+          read(block.children);
+        }
+        if (block.type === "list") {
           for (const item of block.items) {
-            if (typeof item.checked === "boolean") states.push(item.checked);
+            if (typeof item.checked === "boolean") {
+              states.push(item.checked);
+            }
             read(item.children);
           }
+        }
       }
     }
     read(displayMessage(input).blocks);
     return states;
   }
   const states = taskStates(source);
-  if (states[index] === undefined || states[index] === checked) return;
-  let inCode = false,
-    count = 0;
+  if (states[index] === undefined || states[index] === checked) {
+    return;
+  }
+  let inCode = false;
+  let count = 0;
   const updated = source.replace(/^([^\r\n]*)/gm, (line) => {
     if (/^\s*(?:>\s*)*```/.test(line)) {
       inCode = !inCode;
       return line;
     }
-    if (inCode) return line;
+    if (inCode) {
+      return line;
+    }
     return line.replace(/^(\s*(?:>\s*)*-\s+\[)[ x](\])/, (full, left, right) =>
       count++ === index ? left + (checked ? "x" : " ") + right : full,
     );
   });
-  if (count !== states.length || updated === source) return;
-  const after = taskStates(updated);
-  if (after.length !== states.length || after.some((v, i) => v !== (i === index ? checked : states[i])))
+  if (count !== states.length || updated === source) {
     return;
+  }
+  const after = taskStates(updated);
+  if (
+    after.length !== states.length ||
+    after.some((v, i) => v !== (i === index ? checked : states[i]))
+  ) {
+    return;
+  }
   return updated;
 }

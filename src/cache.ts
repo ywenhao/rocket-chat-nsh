@@ -30,11 +30,17 @@ function cacheKey(workspaceKey: string) {
 }
 
 function sanitizeRoom(raw: unknown): Room | null {
-  if (!raw || typeof raw !== "object") return null;
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
   const r = raw as Partial<Room>;
-  if (typeof r.id !== "string" || !r.id || typeof r.name !== "string") return null;
+  if (typeof r.id !== "string" || !r.id || typeof r.name !== "string") {
+    return null;
+  }
   const section =
-    r.section === "teams" || r.section === "channels" || r.section === "direct" ? r.section : "channels";
+    r.section === "teams" || r.section === "channels" || r.section === "direct"
+      ? r.section
+      : "channels";
   return {
     id: r.id,
     name: r.name,
@@ -48,13 +54,20 @@ function sanitizeRoom(raw: unknown): Room | null {
     encrypted: !!r.encrypted,
     readonly: !!r.readonly,
     favorite: !!r.favorite,
-    unread: typeof r.unread === "number" && Number.isSafeInteger(r.unread) && r.unread > 0 ? r.unread : 0,
+    unread:
+      typeof r.unread === "number" && Number.isSafeInteger(r.unread) && r.unread > 0
+        ? r.unread
+        : 0,
     userMentions:
-      typeof r.userMentions === "number" && Number.isSafeInteger(r.userMentions) && r.userMentions > 0
+      typeof r.userMentions === "number" &&
+      Number.isSafeInteger(r.userMentions) &&
+      r.userMentions > 0
         ? r.userMentions
         : 0,
     groupMentions:
-      typeof r.groupMentions === "number" && Number.isSafeInteger(r.groupMentions) && r.groupMentions > 0
+      typeof r.groupMentions === "number" &&
+      Number.isSafeInteger(r.groupMentions) &&
+      r.groupMentions > 0
         ? r.groupMentions
         : 0,
     hideUnreadStatus: !!r.hideUnreadStatus,
@@ -69,12 +82,15 @@ function sanitizeRoom(raw: unknown): Room | null {
       ? r.unreadThreads.filter((id) => typeof id === "string")
       : undefined,
     alert: !!r.alert,
-    lastSeen: typeof r.lastSeen === "number" && Number.isFinite(r.lastSeen) ? r.lastSeen : undefined,
+    lastSeen:
+      typeof r.lastSeen === "number" && Number.isFinite(r.lastSeen) ? r.lastSeen : undefined,
     lastMessageTime:
       typeof r.lastMessageTime === "number" && Number.isFinite(r.lastMessageTime)
         ? r.lastMessageTime
         : undefined,
-    roles: Array.isArray(r.roles) ? r.roles.filter((x): x is string => typeof x === "string") : [],
+    roles: Array.isArray(r.roles)
+      ? r.roles.filter((x): x is string => typeof x === "string")
+      : [],
     exportable: !!r.exportable,
     avatarETag: typeof r.avatarETag === "string" && r.avatarETag ? r.avatarETag : undefined,
   };
@@ -91,10 +107,16 @@ function isEncryptedMessage(m: Partial<Message>): boolean {
 }
 
 function sanitizeMessage(raw: unknown, rid: string): Message | null {
-  if (!raw || typeof raw !== "object") return null;
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
   const m = raw as Partial<Message>;
-  if (typeof m.id !== "string" || !m.id || m.rid !== rid) return null;
-  if (isEncryptedMessage(m)) return null;
+  if (typeof m.id !== "string" || !m.id || m.rid !== rid) {
+    return null;
+  }
+  if (isEncryptedMessage(m)) {
+    return null;
+  }
   const header = {
     id: m.id,
     rid,
@@ -107,7 +129,9 @@ function sanitizeMessage(raw: unknown, rid: string): Message | null {
     tlm: typeof m.tlm === "number" ? m.tlm : undefined,
     tcount: typeof m.tcount === "number" ? m.tcount : undefined,
   };
-  if (m.systemType === "rm") return removedMessage(header, m.removedBy);
+  if (m.systemType === "rm") {
+    return removedMessage(header, m.removedBy);
+  }
   return {
     ...header,
     mentions: decodeUserMentions(m.mentions),
@@ -132,27 +156,39 @@ function sanitizeMessage(raw: unknown, rid: string): Message | null {
 }
 
 export function parseWorkspaceCache(raw: string | null): WorkspaceCache | null {
-  if (!raw) return null;
+  if (!raw) {
+    return null;
+  }
   try {
     const parsed = JSON.parse(raw) as Partial<WorkspaceCache>;
-    if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.rooms)) return null;
+    if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.rooms)) {
+      return null;
+    }
     const rooms: Room[] = [];
     const encrypted = new Set<string>();
     for (const item of parsed.rooms) {
       const clean = sanitizeRoom(item);
-      if (!clean) continue;
+      if (!clean) {
+        continue;
+      }
       rooms.push(clean);
-      if (clean.encrypted) encrypted.add(clean.id);
+      if (clean.encrypted) {
+        encrypted.add(clean.id);
+      }
     }
     const messages: Record<string, Message[]> = {};
     if (parsed.messages && typeof parsed.messages === "object") {
       for (const [rid, list] of Object.entries(parsed.messages)) {
-        if (encrypted.has(rid) || !Array.isArray(list)) continue;
+        if (encrypted.has(rid) || !Array.isArray(list)) {
+          continue;
+        }
         const cleanList = list
           .map((item) => sanitizeMessage(item, rid))
           .filter((item): item is Message => item !== null)
           .slice(-MAX_MESSAGES_PER_ROOM);
-        if (cleanList.length) messages[rid] = cleanList;
+        if (cleanList.length) {
+          messages[rid] = cleanList;
+        }
       }
     }
     const roomOrder = Array.isArray(parsed.roomOrder)
@@ -174,7 +210,9 @@ export function parseWorkspaceCache(raw: string | null): WorkspaceCache | null {
       version: 1,
       savedAt: typeof parsed.savedAt === "number" ? parsed.savedAt : 0,
       siteName:
-        typeof parsed.siteName === "string" && parsed.siteName.trim() ? parsed.siteName.trim() : undefined,
+        typeof parsed.siteName === "string" && parsed.siteName.trim()
+          ? parsed.siteName.trim()
+          : undefined,
       rooms,
       roomOrder,
       messages,
@@ -199,8 +237,12 @@ export function buildWorkspaceCache(
 
   if (existing) {
     for (const rid of existing.roomOrder) {
-      if (!validRoomIds.has(rid) || encrypted.has(rid)) continue;
-      const list = existing.messages[rid]?.filter((m) => m.rid === rid && !isEncryptedMessage(m));
+      if (!validRoomIds.has(rid) || encrypted.has(rid)) {
+        continue;
+      }
+      const list = existing.messages[rid]?.filter(
+        (m) => m.rid === rid && !isEncryptedMessage(m),
+      );
       if (list?.length) {
         messages[rid] = list.slice(-MAX_MESSAGES_PER_ROOM);
         order.push(rid);
@@ -219,16 +261,22 @@ export function buildWorkspaceCache(
     const idx = order.indexOf(activeRoom.id);
     if (clean.length) {
       messages[activeRoom.id] = clean;
-      if (idx >= 0) order.splice(idx, 1);
+      if (idx >= 0) {
+        order.splice(idx, 1);
+      }
       order.push(activeRoom.id);
     } else {
       delete messages[activeRoom.id];
-      if (idx >= 0) order.splice(idx, 1);
+      if (idx >= 0) {
+        order.splice(idx, 1);
+      }
     }
   }
   while (order.length > MAX_ROOMS_CACHED) {
     const oldest = order.shift();
-    if (oldest) delete messages[oldest];
+    if (oldest) {
+      delete messages[oldest];
+    }
   }
   const cleanSiteName = (siteName ?? existing?.siteName ?? "").trim();
   const checkpoints = Object.fromEntries(
@@ -257,7 +305,9 @@ export function serializeWorkspaceCache(cache: WorkspaceCache): string {
   let encoded = JSON.stringify(copy);
   while (encoded.length > MAX_WORKSPACE_BYTES && copy.roomOrder.length > 0) {
     const oldest = copy.roomOrder.shift();
-    if (oldest) delete copy.messages[oldest];
+    if (oldest) {
+      delete copy.messages[oldest];
+    }
     encoded = JSON.stringify(copy);
   }
   return encoded;
@@ -265,10 +315,14 @@ export function serializeWorkspaceCache(cache: WorkspaceCache): string {
 
 async function readIndex(): Promise<string[]> {
   const raw = await Storage.getItem(INDEX_KEY).catch(() => null);
-  if (!raw) return [];
+  if (!raw) {
+    return [];
+  }
   try {
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === "string")
+      : [];
   } catch {
     return [];
   }
@@ -300,7 +354,9 @@ export async function saveWorkspaceCache(
   const epoch = workspaceEpochs.get(workspaceKey) ?? 0;
   const encoded = serializeWorkspaceCache(cache);
   return enqueueCacheOp(async () => {
-    if ((workspaceEpochs.get(workspaceKey) ?? 0) !== epoch) return;
+    if ((workspaceEpochs.get(workspaceKey) ?? 0) !== epoch) {
+      return;
+    }
     await archive(
       workspaceKey,
       cache,
@@ -310,7 +366,9 @@ export async function saveWorkspaceCache(
       await Storage.setItem(cacheKey(workspaceKey), encoded);
       const index = await readIndex();
       if (!index.includes(workspaceKey)) {
-        await Storage.setItem(INDEX_KEY, JSON.stringify([...index, workspaceKey])).catch(() => {});
+        await Storage.setItem(INDEX_KEY, JSON.stringify([...index, workspaceKey])).catch(
+          () => {},
+        );
       }
     } catch {
       // Quota or storage error: keep the app running without crashing.
@@ -325,9 +383,10 @@ export async function clearWorkspaceCache(workspaceKey: string): Promise<boolean
     await Storage.removeItem(cacheKey(workspaceKey));
     const index = await readIndex();
     if (index.includes(workspaceKey)) {
-      await Storage.setItem(INDEX_KEY, JSON.stringify(index.filter((k) => k !== workspaceKey))).catch(
-        () => {},
-      );
+      await Storage.setItem(
+        INDEX_KEY,
+        JSON.stringify(index.filter((k) => k !== workspaceKey)),
+      ).catch(() => {});
     }
   }).then(
     () => true,
@@ -352,15 +411,19 @@ export async function clearAllCaches(): Promise<boolean> {
     () => false,
   );
 }
+
 export function dropLocalMessages(key: string, rid: string, ids?: Set<string>) {
   return enqueueCacheOp(async () => {
     await forgetArchived(key, rid, ids).catch(() => clearDatabase(key).catch(() => {}));
   });
 }
+
 export async function offlineHistory(key: string, rid: string, filter: OfflineQuery) {
   await cacheQueue;
   const rows = await localPage(key, rid, filter).catch(() => undefined);
-  if (!rows) return;
+  if (!rows) {
+    return;
+  }
   const items = rows
     .map((r) => sanitizeMessage(r, rid))
     .filter((m): m is Message => !!m && m.rid === rid && m.systemType !== "rm");

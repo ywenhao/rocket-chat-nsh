@@ -36,9 +36,9 @@ jobs:
 
   test:
     needs: quality
-    name: NSH Test · ${{ matrix.target }}
+    name: NSH & Native Test · ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -61,6 +61,15 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - name: Test Rust native companion (rc-native)
+        working-directory: native/rc-native
+        run: cargo test --locked
+      - name: Verify macOS ARM64 cross-compile for rc-native
+        if: runner.os == 'macOS'
+        working-directory: native/rc-native
+        run: |
+          rustup target add aarch64-apple-darwin
+          cargo check --locked --target aarch64-apple-darwin
       - run: pnpm install --frozen-lockfile --prod
       - name: Run headless tests
         run: nsh test --release

@@ -55,7 +55,8 @@ const paths = {
   discussion:
     "M4 4H15Q17 4 17 6V11Q17 13 15 13H9L5 16V13H4Q2 13 2 11V6Q2 4 4 4ZM19 9H20Q22 9 22 11V16Q22 18 20 18H19V21L15 18H11Q9 18 9 16",
   smilePlus: "M21 12A9 9 0 1 1 12 3M8 14Q12 18 16 14M9 9V10M15 9V10M18 3V9M15 6H21",
-  microphone: "M9 5A3 3 0 0 1 15 5V12A3 3 0 0 1 9 12ZM5 10V12A7 7 0 0 0 19 12V10M12 19V22M9 22H15",
+  microphone:
+    "M9 5A3 3 0 0 1 15 5V12A3 3 0 0 1 9 12ZM5 10V12A7 7 0 0 0 19 12V10M12 19V22M9 22H15",
   monitor: "M3 4H21V17H3ZM12 17V21M8 21H16",
   video: "M3 7Q3 5 5 5H14Q16 5 16 7V17Q16 19 14 19H5Q3 19 3 17ZM16 10L21 7V17L16 14Z",
   at: "M16 12A4 4 0 1 1 12 8A4 4 0 0 1 16 12V13.5A2.5 2.5 0 0 0 21 13.5V12A9 9 0 1 0 15.5 20.3",
@@ -70,9 +71,11 @@ const paths = {
   clock: "M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12ZM12 6V12L16 15",
   shield: "M12 2L21 6V11C21 16 17 20 12 22C7 20 3 16 3 11V6Z",
   leaf: "M4 18C0 8 12 2 21 3C21 13 16 23 5 20M3 22L16 9",
-  burger: "M3 9C4 1 20 1 21 9ZM3 12H21M3 15Q5 13 7 15T11 15T15 15T19 15H21M3 18H21Q21 21 18 21H6Q3 21 3 18Z",
+  burger:
+    "M3 9C4 1 20 1 21 9ZM3 12H21M3 15Q5 13 7 15T11 15T15 15T19 15H21M3 18H21Q21 21 18 21H6Q3 21 3 18Z",
   ball: "M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12ZM12 7L17 10L15 15H9L7 10ZM12 2V7M2.6 9L7 10M17 10L21.4 9M9 15L6 20M15 15L18 20",
-  airplane: "M10 10V5Q10 2 12 2Q14 2 14 5V10L21 15V17L14 15V19L17 21V22L12 21L7 22V21L10 19V15L3 17V15Z",
+  airplane:
+    "M10 10V5Q10 2 12 2Q14 2 14 5V10L21 15V17L14 15V19L17 21V22L12 21L7 22V21L10 19V15L3 17V15Z",
   bulb: "M8 18V16C8 14 5 13 5 9A7 7 0 1 1 19 9C19 13 16 14 16 16V18ZM9 21H15M12 18V11",
   percent:
     "M4 20L20 4M9 6.5A2.5 2.5 0 1 1 4 6.5A2.5 2.5 0 1 1 9 6.5M20 17.5A2.5 2.5 0 1 1 15 17.5A2.5 2.5 0 1 1 20 17.5",
@@ -114,13 +117,15 @@ const paths = {
   edit: "M4 16L16 4Q18 2 20 4Q22 6 20 8L8 20L3 21ZM14 6L18 10",
   trash: "M3 6H21M9 6V3H15V6M6 6L7 21H17L18 6M10 10V17M14 10V17",
   logout: "M10 4H4V20H10M9 12H22M17 7L22 12L17 17",
-  thread: "M4 5H17Q19 5 19 7V13Q19 15 17 15H10L6 18V15H4Q2 15 2 13V7Q2 5 4 5ZM11 19H20Q22 19 22 17V11",
+  thread:
+    "M4 5H17Q19 5 19 7V13Q19 15 17 15H10L6 18V15H4Q2 15 2 13V7Q2 5 4 5ZM11 19H20Q22 19 22 17V11",
   pin: "M9 4H15L14 10L18 13V15H6V13L10 10ZM12 15V21",
   forward: "M15 5L21 11L15 17M21 11H9Q4 11 4 16V19",
   users:
     "M15 8A4 4 0 1 1 7 8A4 4 0 1 1 15 8ZM3 20V18Q3 14 11 14Q19 14 19 18V20M17 5A3 3 0 0 1 17 11M20 14Q23 15 23 19",
   chat: "M4 16C-1 10 4 3 12 3C18 3 22 7 22 12C22 18 15 21 8 19L3 21ZM8 11V12M12 11V12M16 11V12",
 };
+
 export type Glyph = keyof typeof paths;
 
 const cornerLockBody =
@@ -138,13 +143,18 @@ export function Icon(p: { name: Glyph; color?: string; size?: number; fill?: boo
         ctx.scale(size.width / 24, size.height / 24);
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
-        ctx.lineWidth = p.name === "bold" ? 3 : p.name === "teamLock" || p.name === "hashLock" ? 1.65 : 1.8;
+        ctx.lineWidth =
+          p.name === "bold" ? 3 : p.name === "teamLock" || p.name === "hashLock" ? 1.65 : 1.8;
         ctx.strokeStyle = ctx.fillStyle = p.color ?? c().text;
         const path = new Path2D(paths[p.name]);
-        if (p.fill) ctx.fill(path);
+        if (p.fill) {
+          ctx.fill(path);
+        }
         ctx.stroke(path);
         const overlay = filledOverlays[p.name];
-        if (overlay) ctx.fill(new Path2D(overlay));
+        if (overlay) {
+          ctx.fill(new Path2D(overlay));
+        }
       }}
     />
   );
@@ -185,34 +195,46 @@ let mainTipsSuppressed = false;
 const mainPopups = new Set<() => void>();
 export function useMainPopup(active: () => boolean, close: () => void) {
   const win = isAvailable ? currentWindow() : null;
-  if (win && !win.main) return;
+  if (win && !win.main) {
+    return;
+  }
   effect(() => {
-    if (!active()) return;
+    if (!active()) {
+      return;
+    }
     mainPopups.add(close);
     return () => {
       mainPopups.delete(close);
     };
   });
 }
+
 export function dismissTip(): boolean {
-  if (!closeActiveTip) return false;
+  if (!closeActiveTip) {
+    return false;
+  }
   const close = closeActiveTip;
   closeActiveTip = undefined;
   close();
   return true;
 }
+
 export function dismissMainPopups(): boolean {
   let closed = dismissTip();
   if (mainPopups.size > 0) {
     closed = true;
-    for (const close of Array.from(mainPopups)) close();
+    for (const close of Array.from(mainPopups)) {
+      close();
+    }
   }
   return closed;
 }
+
 export function setMainTipsSuppressed(suppressed: boolean): boolean {
   mainTipsSuppressed = suppressed;
   return suppressed ? dismissMainPopups() : false;
 }
+
 export function Tip(p: {
   text: string;
   placement?: "top" | "bottom" | "left" | "right";
@@ -223,22 +245,33 @@ export function Tip(p: {
   const shown = signal(false);
   const win = isAvailable ? currentWindow() : null;
   function close() {
-    if (closeActiveTip === close) closeActiveTip = undefined;
+    if (closeActiveTip === close) {
+      closeActiveTip = undefined;
+    }
     shown.set(false);
   }
   cleanup(() => {
-    if (closeActiveTip === close) closeActiveTip = undefined;
+    if (closeActiveTip === close) {
+      closeActiveTip = undefined;
+    }
   });
   return (
     <Tooltip
       open={shown()}
       onOpenChange={({ open }) => {
         const state = win?.state();
-        if (!open || (win?.main && mainTipsSuppressed) || state?.visible === false || state?.minimized) {
+        if (
+          !open ||
+          (win?.main && mainTipsSuppressed) ||
+          state?.visible === false ||
+          state?.minimized
+        ) {
           close();
           return;
         }
-        if (closeActiveTip !== close) dismissTip();
+        if (closeActiveTip !== close) {
+          dismissTip();
+        }
         closeActiveTip = close;
         shown.set(true);
       }}
@@ -259,7 +292,9 @@ export function Tip(p: {
       }}
       startingStyle={{ opacity: 0, translate: [0, 2] }}
     >
-      <Text style={{ color: "#ffffff", fontSize: 12, lineHeight: 17, fontWeight: 500 }}>{p.text}</Text>
+      <Text style={{ color: "#ffffff", fontSize: 12, lineHeight: 17, fontWeight: 500 }}>
+        {p.text}
+      </Text>
     </Tooltip>
   );
 }
@@ -284,7 +319,11 @@ export function Tool(p: {
       role="button"
       accessibilityLabel={p.label}
       accessibilityState={p.active === undefined ? undefined : { pressed: p.active }}
-      focusVisibleStyle={{ outlineWidth: 2, outlineColor: p.rail ? "#fff" : c().accent, outlineOffset: -2 }}
+      focusVisibleStyle={{
+        outlineWidth: 2,
+        outlineColor: p.rail ? "#fff" : c().accent,
+        outlineOffset: -2,
+      }}
       tooltip={<Tip text={p.label} placement={p.tooltipPlacement} />}
       disabled={p.disabled}
       onPress={() => p.action()}
@@ -359,7 +398,8 @@ export function LanguageSwitch(p: { select: (language: Language) => void; rail?:
       <Each of={languages}>
         {(language) => {
           const active = () => locale() === language();
-          const name = () => (language() === "en" ? t("language.english") : t("language.chinese"));
+          const name = () =>
+            language() === "en" ? t("language.english") : t("language.chinese");
           return (
             <View
               role="button"
@@ -380,7 +420,11 @@ export function LanguageSwitch(p: { select: (language: Language) => void; rail?:
                 justifyContent: "center",
                 cursor: "pointer",
                 borderRadius: 7,
-                backgroundColor: active() ? (p.rail ? c().railActive : c().paper) : "transparent",
+                backgroundColor: active()
+                  ? p.rail
+                    ? c().railActive
+                    : c().paper
+                  : "transparent",
                 ...colorTransition(140),
               }}
               hoverStyle={{ backgroundColor: p.rail ? c().railHover : c().hover }}
@@ -389,7 +433,13 @@ export function LanguageSwitch(p: { select: (language: Language) => void; rail?:
                 style={{
                   fontSize: 13,
                   fontWeight: active() ? 600 : 400,
-                  color: p.rail ? (active() ? "#fff" : c().railText) : active() ? c().accent : c().text,
+                  color: p.rail
+                    ? active()
+                      ? "#fff"
+                      : c().railText
+                    : active()
+                      ? c().accent
+                      : c().text,
                 }}
               >
                 {name()}
@@ -415,7 +465,9 @@ const swatches = [
 ];
 function swatch(s: string) {
   let hash = 0;
-  for (const char of s) hash = (hash * 33 + char.charCodeAt(0)) % swatches.length;
+  for (const char of s) {
+    hash = (hash * 33 + char.charCodeAt(0)) % swatches.length;
+  }
   return swatches[hash];
 }
 
@@ -479,7 +531,10 @@ export function Avatar(p: {
   );
 }
 
-export function authorName(message: { uid?: string; author?: string }, me: { id: string; name: string }) {
+export function authorName(
+  message: { uid?: string; author?: string },
+  me: { id: string; name: string },
+) {
   return message.uid === me.id ? me.name : message.author || t("message.systemAuthor");
 }
 
@@ -503,20 +558,39 @@ export function MentionBadge(p: {
   const isHere = p.kind === "user" && p.value === "here";
   const isSpecial = isAll || isHere;
   const isSelf =
-    p.kind === "user" && !!p.selfUsername && p.value.toLowerCase() === p.selfUsername.toLowerCase();
+    p.kind === "user" &&
+    !!p.selfUsername &&
+    p.value.toLowerCase() === p.selfUsername.toLowerCase();
   const label = () =>
-    isAll ? "@all" : isHere ? "here" : p.kind === "user" ? "@" + (p.displayName || p.value) : "#" + p.value;
-  const tipText = () => (isAll ? t("mention.allTooltip") : isHere ? t("mention.hereTooltip") : label());
+    isAll
+      ? "@all"
+      : isHere
+        ? "here"
+        : p.kind === "user"
+          ? "@" + (p.displayName || p.value)
+          : "#" + p.value;
+  const tipText = () =>
+    isAll ? t("mention.allTooltip") : isHere ? t("mention.hereTooltip") : label();
   const bg = () =>
     isSpecial ? c().mentionAllBg : isSelf ? c().tint : p.kind === "user" ? c().info : c().panel;
   const fg = () =>
-    isSpecial ? c().mentionAllText : isSelf ? c().accent : p.kind === "user" ? c().infoText : c().ink;
+    isSpecial
+      ? c().mentionAllText
+      : isSelf
+        ? c().accent
+        : p.kind === "user"
+          ? c().infoText
+          : c().ink;
   return (
     <View
       testID={"mention-" + p.kind + "-" + p.value}
       role={p.onPress ? "button" : undefined}
       copyText={(p.kind === "user" ? "@" : "#") + p.value}
-      tooltip={p.showTooltip !== false ? <Tip text={tipText()} placement="top" delay={200} /> : undefined}
+      tooltip={
+        p.showTooltip !== false ? (
+          <Tip text={tipText()} placement="top" delay={200} />
+        ) : undefined
+      }
       onPress={p.onPress}
       style={{
         paddingHorizontal: 4,
@@ -527,7 +601,12 @@ export function MentionBadge(p: {
       }}
     >
       <Text
-        style={{ fontSize: 14, lineHeight: 20, fontWeight: isSpecial || isSelf ? 700 : 600, color: fg() }}
+        style={{
+          fontSize: 14,
+          lineHeight: 20,
+          fontWeight: isSpecial || isSelf ? 700 : 600,
+          color: fg(),
+        }}
       >
         {label()}
       </Text>
@@ -536,7 +615,8 @@ export function MentionBadge(p: {
 }
 
 export function RoleBadge(p: { testID?: string; label: string; roles: string[] }) {
-  const shown = () => (p.roles.length > 1 ? `${p.roles[0]} +${p.roles.length - 1}` : p.roles[0]);
+  const shown = () =>
+    p.roles.length > 1 ? `${p.roles[0]} +${p.roles.length - 1}` : p.roles[0];
   return (
     <View
       testID={p.testID}
@@ -600,7 +680,9 @@ export function Action(p: {
           trackColor={p.primary ? "#ffffff55" : c().border}
         />
       </If>
-      <Text style={{ fontSize: 14, fontWeight: 600, color: p.primary ? "#fff" : c().text }}>{p.label}</Text>
+      <Text style={{ fontSize: 14, fontWeight: 600, color: p.primary ? "#fff" : c().text }}>
+        {p.label}
+      </Text>
     </View>
   );
 }

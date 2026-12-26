@@ -18,19 +18,26 @@ function same(a: Attribute[], b: Attribute[]) {
   return JSON.stringify(assignment(a)) === JSON.stringify(assignment(b));
 }
 
-export function RoomAccess(p: { w: Workspace; room: ControlledRoom; admin?: boolean; changed?: () => void }) {
-  const task = useTask(),
-    api = p.w.client.management.access,
-    rid = p.room._id;
-  const options = signal<Attribute[]>([]),
-    required = signal<string[]>([]);
-  const original = signal<Attribute[]>([]),
-    draft = signal<Attribute[]>([]),
-    preview = signal<MemberPreview | null>(null);
-  const open = signal(false),
-    saved = signal(false);
+export function RoomAccess(p: {
+  w: Workspace;
+  room: ControlledRoom;
+  admin?: boolean;
+  changed?: () => void;
+}) {
+  const task = useTask();
+  const api = p.w.client.management.access;
+  const rid = p.room._id;
+  const options = signal<Attribute[]>([]);
+  const required = signal<string[]>([]);
+  const original = signal<Attribute[]>([]);
+  const draft = signal<Attribute[]>([]);
+  const preview = signal<MemberPreview | null>(null);
+  const open = signal(false);
+  const saved = signal(false);
   const allowed = () => {
-    if (p.admin) return p.w.accessAdmin("rooms");
+    if (p.admin) {
+      return p.w.accessAdmin("rooms");
+    }
     const room = p.w.room();
     return !!room && room.id === rid && p.w.manageAccess(room);
   };
@@ -43,7 +50,9 @@ export function RoomAccess(p: { w: Workspace; room: ControlledRoom; admin?: bool
     !preview()?.next &&
     preview()?.editor !== "inconclusive";
   function load() {
-    if (!allowed()) return;
+    if (!allowed()) {
+      return;
+    }
     open.set(true);
     preview.set(null);
     options.set([]);
@@ -53,8 +62,9 @@ export function RoomAccess(p: { w: Workspace; room: ControlledRoom; admin?: bool
     void task.run(
       async (signal) => {
         const state = p.admin ? p.room : p.w.rooms().find((r) => r.id === rid);
-        if (!state || state.abacAttributesRedacted || !assignment(state.abacAttributes ?? []))
+        if (!state || state.abacAttributesRedacted || !assignment(state.abacAttributes ?? [])) {
           throw new RequestError(403, "error.forbidden");
+        }
         const list = await api.choices(rid, signal);
         return { list, attrs: state.abacAttributes ?? [] };
       },
@@ -66,17 +76,25 @@ export function RoomAccess(p: { w: Workspace; room: ControlledRoom; admin?: bool
       },
     );
   }
+
   function toggle(key: string, v: string) {
-    if (preview() || task.busy()) return;
+    if (preview() || task.busy()) {
+      return;
+    }
     const next = draft().filter((a) => a.key !== key);
     const old = draft().find((a) => a.key === key)?.values ?? [];
     const values = old.includes(v) ? old.filter((item) => item !== v) : [...old, v];
-    if (values.length) next.push({ key, values });
+    if (values.length) {
+      next.push({ key, values });
+    }
     draft.set(next);
     saved.set(false);
   }
+
   function review() {
-    if (task.busy() || !permittedDraft()) return;
+    if (task.busy() || !permittedDraft()) {
+      return;
+    }
     const previous = preview();
     void task.run(
       (signal) => api.preview(rid, draft(), signal, previous?.next),
@@ -84,13 +102,20 @@ export function RoomAccess(p: { w: Workspace; room: ControlledRoom; admin?: bool
         preview.set(
           !previous
             ? r
-            : { ...r, editor: previous.editor ?? r.editor, members: [...previous.members, ...r.members] },
+            : {
+                ...r,
+                editor: previous.editor ?? r.editor,
+                members: [...previous.members, ...r.members],
+              },
         );
       },
     );
   }
+
   function save() {
-    if (!canSave()) return;
+    if (!canSave()) {
+      return;
+    }
     const next = draft();
     void task.run(
       async (signal) => {
@@ -100,11 +125,15 @@ export function RoomAccess(p: { w: Workspace; room: ControlledRoom; admin?: bool
           !(await p.w.refreshRooms()) ||
           signal.aborted ||
           !allowed() ||
-          (joined && !same(original(), p.w.rooms().find((r) => r.id === rid)?.abacAttributes ?? []))
-        )
+          (joined &&
+            !same(original(), p.w.rooms().find((r) => r.id === rid)?.abacAttributes ?? []))
+        ) {
           throw new RequestError(409, "error.staleSetup");
+        }
         await api.assign(rid, next, signal);
-        if (preview()?.editor === "nonCompliant" && joined) p.w.removeMembership(rid);
+        if (preview()?.editor === "nonCompliant" && joined) {
+          p.w.removeMembership(rid);
+        }
         // Re-read the subscription even if the panel was closed in flight.
         const ok = await p.w.refreshRooms();
         const current = p.w.rooms().find((r) => r.id === rid);
@@ -114,11 +143,17 @@ export function RoomAccess(p: { w: Workspace; room: ControlledRoom; admin?: bool
           p.w.invalidateAccess(rid);
           throw new RequestError(0, "error.network");
         }
-        if (current && (current.abacAttributesRedacted || !same(next, current.abacAttributes ?? [])))
+        if (
+          current &&
+          (current.abacAttributesRedacted || !same(next, current.abacAttributes ?? []))
+        ) {
           throw new RequestError(409, "error.staleSetup");
+        }
         if ((current || p.admin) && !signal.aborted && allowed()) {
           const result = await api.preview(rid, next, signal);
-          if (result.editor === "inconclusive") throw new RequestError(409, "error.staleSetup");
+          if (result.editor === "inconclusive") {
+            throw new RequestError(409, "error.staleSetup");
+          }
         }
       },
       () => {
@@ -141,7 +176,9 @@ export function RoomAccess(p: { w: Workspace; room: ControlledRoom; admin?: bool
             task.clear();
             open.set(false);
             preview.set(null);
-          } else load();
+          } else {
+            load();
+          }
         }}
       />
       <If when={saved()}>
@@ -204,10 +241,19 @@ export function RoomAccess(p: { w: Workspace; room: ControlledRoom; admin?: bool
                 )}
               </Each>
               <If when={info().next}>
-                <Action id="access-more" disabled={task.busy()} label={t("room.loadMore")} action={review} />
+                <Action
+                  id="access-more"
+                  disabled={task.busy()}
+                  label={t("room.loadMore")}
+                  action={review}
+                />
               </If>
               <View style={row}>
-                <Action label={t("login.back")} disabled={task.busy()} action={() => preview.set(null)} />
+                <Action
+                  label={t("login.back")}
+                  disabled={task.busy()}
+                  action={() => preview.set(null)}
+                />
                 <Action
                   id="access-apply"
                   label={t("admin.save")}
@@ -225,15 +271,15 @@ export function RoomAccess(p: { w: Workspace; room: ControlledRoom; admin?: bool
 }
 
 export function AccessAdmin(p: { w: Workspace }) {
-  const task = useTask(),
-    api = p.w.client.management.access;
-  const list = signal<Definition[]>([]),
-    rooms = signal<ControlledRoom[]>([]),
-    total = signal(0);
+  const task = useTask();
+  const api = p.w.client.management.access;
+  const list = signal<Definition[]>([]);
+  const rooms = signal<ControlledRoom[]>([]);
+  const total = signal(0);
   const scope = signal<string | null>(p.w.accessAdmin("definitions") ? null : "");
-  const editing = signal<Definition | undefined>(undefined),
-    key = signal(""),
-    values = signal("");
+  const editing = signal<Definition | undefined>(undefined);
+  const key = signal("");
+  const values = signal("");
   const confirm = signal<"remove" | "save" | null>(null);
   function clear() {
     editing.set(undefined);
@@ -241,8 +287,11 @@ export function AccessAdmin(p: { w: Workspace }) {
     values.set("");
     confirm.set(null);
   }
+
   function load(append = false) {
-    if (!p.w.accessAdmin("definitions")) return;
+    if (!p.w.accessAdmin("definitions")) {
+      return;
+    }
     clear();
     scope.set(null);
     rooms.set([]);
@@ -258,8 +307,11 @@ export function AccessAdmin(p: { w: Workspace }) {
       },
     );
   }
+
   function assignments(name: string, append = false) {
-    if (!p.w.accessAdmin("rooms")) return;
+    if (!p.w.accessAdmin("rooms")) {
+      return;
+    }
     scope.set(name);
     clear();
     if (!append) {
@@ -282,7 +334,9 @@ export function AccessAdmin(p: { w: Workspace }) {
   });
   function save() {
     const mode = confirm();
-    if (!mode || task.busy() || !p.w.accessAdmin("definitions") || !validAttribute(draft())) return;
+    if (!mode || task.busy() || !p.w.accessAdmin("definitions") || !validAttribute(draft())) {
+      return;
+    }
     void task.run(
       (signal) => api.save(draft(), editing(), mode === "remove", signal),
       () => {
@@ -291,8 +345,11 @@ export function AccessAdmin(p: { w: Workspace }) {
       },
     );
   }
-  if (p.w.accessAdmin("definitions")) load();
-  else assignments("");
+  if (p.w.accessAdmin("definitions")) {
+    load();
+  } else {
+    assignments("");
+  }
   return (
     <View style={{ gap: 8 }}>
       <View style={row}>
@@ -318,8 +375,18 @@ export function AccessAdmin(p: { w: Workspace }) {
       <If when={scope() === null && p.w.accessAdmin("definitions")}>
         <View style={card()}>
           <View style={row}>
-            <Field id="attribute-key" label={t("access.key")} value={key} disabled={!!confirm()} />
-            <Field id="attribute-values" label={t("access.values")} value={values} disabled={!!confirm()} />
+            <Field
+              id="attribute-key"
+              label={t("access.key")}
+              value={key}
+              disabled={!!confirm()}
+            />
+            <Field
+              id="attribute-values"
+              label={t("access.values")}
+              value={values}
+              disabled={!!confirm()}
+            />
           </View>
           <View style={row}>
             <If
@@ -405,9 +472,16 @@ export function AccessAdmin(p: { w: Workspace }) {
                 else={<Text style={note()}>{t("error.forbidden")}</Text>}
               >
                 <Each of={room().abacAttributes ?? []}>
-                  {(item) => <Text style={note()}>{item().key + " · " + item().values.join(", ")}</Text>}
+                  {(item) => (
+                    <Text style={note()}>{item().key + " · " + item().values.join(", ")}</Text>
+                  )}
                 </Each>
-                <RoomAccess w={p.w} room={room()} admin changed={() => assignments(scope() || "")} />
+                <RoomAccess
+                  w={p.w}
+                  room={room()}
+                  admin
+                  changed={() => assignments(scope() || "")}
+                />
               </If>
             </View>
           )}

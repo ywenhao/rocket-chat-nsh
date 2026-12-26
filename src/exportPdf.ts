@@ -25,12 +25,19 @@ const margin = 36;
 const bottom = height - margin - 22;
 
 function printableImage(data: string) {
-  if (data.startsWith("data:image/jpeg;base64,")) return true;
-  if (!data.startsWith("data:image/png;base64,")) return false;
+  if (data.startsWith("data:image/jpeg;base64,")) {
+    return true;
+  }
+  if (!data.startsWith("data:image/png;base64,")) {
+    return false;
+  }
+
   // PNGs expand to RGBA in the encoder. Avoid expanding a full-size camera
   // image just to print a thumbnail. Read the dimensions from IHDR first.
   const header = Buffer.from(data.slice(22, 54), "base64");
-  if (header.length < 24 || header.toString("ascii", 12, 16) !== "IHDR") return false;
+  if (header.length < 24 || header.toString("ascii", 12, 16) !== "IHDR") {
+    return false;
+  }
   const view = new DataView(header.buffer, header.byteOffset, header.byteLength);
   return view.getUint32(16) * view.getUint32(20) <= 4 * 1024 * 1024;
 }
@@ -51,7 +58,9 @@ async function drawPage(doc: PDFDocument, page: PDFPage, png: Buffer) {
   const chunks: Uint8Array[] = [];
   for (let i = 8; i + 12 <= png.length;) {
     const size = view.getUint32(i);
-    if (png.toString("ascii", i + 4, i + 8) === "IDAT") chunks.push(png.subarray(i + 8, i + 8 + size));
+    if (png.toString("ascii", i + 4, i + 8) === "IDAT") {
+      chunks.push(png.subarray(i + 8, i + 8 + size));
+    }
     i += size + 12;
   }
   let data = Buffer.concat(chunks);
@@ -59,9 +68,11 @@ async function drawPage(doc: PDFDocument, page: PDFPage, png: Buffer) {
     // Filtering acts on each channel independently. Drop just alpha, keeping
     // each row's leading predictor byte and the three filtered color bytes.
     const rows = inflateSync(data);
-    if (rows.length !== (4 * w + 1) * h) throw new Error("Unexpected canvas size");
-    let source = 0,
-      dest = 0;
+    if (rows.length !== (4 * w + 1) * h) {
+      throw new Error("Unexpected canvas size");
+    }
+    let source = 0;
+    let dest = 0;
     for (let y = 0; y < h; y++) {
       rows[dest++] = rows[source++];
       for (let x = 0; x < w; x++) {
@@ -86,7 +97,12 @@ async function drawPage(doc: PDFDocument, page: PDFPage, png: Buffer) {
     }),
   );
   const key = page.node.newXObject("Page", ref);
-  page.pushOperators(pushGraphicsState(), scale(width, height), drawObject(key), popGraphicsState());
+  page.pushOperators(
+    pushGraphicsState(),
+    scale(width, height),
+    drawObject(key),
+    popGraphicsState(),
+  );
 }
 
 export async function exportPDF(
@@ -130,10 +146,14 @@ export async function exportPDF(
     // fetching them from the workspace. ActualText preserves each original line.
     const png = await canvas.convertToBlob({ type: "image/png", scale: 2 });
     bytes += png.size;
-    if (bytes > maxDownloadBytes) throw new RequestError(0, "error.exportSize");
+    if (bytes > maxDownloadBytes) {
+      throw new RequestError(0, "error.exportSize");
+    }
     const page = doc.addPage([width, height]);
     await drawPage(doc, page, Buffer.from(await png.arrayBuffer()));
-    for (const { image, ...bounds } of pictures) page.drawImage(image, bounds);
+    for (const { image, ...bounds } of pictures) {
+      page.drawImage(image, bounds);
+    }
     for (const line of lines) {
       const text = PDFHexString.fromText(line.value);
       page.pushOperators(
@@ -143,14 +163,22 @@ export async function exportPDF(
         ]),
       );
       const length = Math.max(1, Math.round(line.width / (line.size * 0.5)));
-      page.drawText("x".repeat(length), { font, x: line.x, y: height - line.y, size: line.size, opacity: 0 });
+      page.drawText("x".repeat(length), {
+        font,
+        x: line.x,
+        y: height - line.y,
+        size: line.size,
+        opacity: 0,
+      });
       page.pushOperators(PDFOperator.of(PDFOperatorNames.EndMarkedContent));
     }
   }
 
   async function fit(space: number) {
     signal.throwIfAborted();
-    if (y + space <= bottom) return;
+    if (y + space <= bottom) {
+      return;
+    }
     await finishPage();
     startPage();
   }
@@ -159,7 +187,9 @@ export async function exportPDF(
     const size = header ? 12 : 11;
     for (const block of text.split(/\r?\n/)) {
       const chars = Array.from(block);
-      if (!chars.length) y += 15;
+      if (!chars.length) {
+        y += 15;
+      }
       for (let start = 0; start < chars.length;) {
         await fit(17);
         const ctx = canvas.getContext("2d");
@@ -170,12 +200,19 @@ export async function exportPDF(
         let hi = Math.min(chars.length - start, 256);
         while (lo < hi) {
           const n = Math.ceil((lo + hi) / 2);
-          if (ctx.measureText(chars.slice(start, start + n).join("")).width > width - margin - x) hi = n - 1;
-          else lo = n;
+          if (
+            ctx.measureText(chars.slice(start, start + n).join("")).width >
+            width - margin - x
+          ) {
+            hi = n - 1;
+          } else {
+            lo = n;
+          }
         }
         let value = chars.slice(start, start + lo).join("");
-        if (start + lo < chars.length && value.lastIndexOf(" ") > lo * 0.6)
+        if (start + lo < chars.length && value.lastIndexOf(" ") > lo * 0.6) {
           value = value.slice(0, value.lastIndexOf(" ") + 1);
+        }
         start += Array.from(value).length;
         lines.push({ value, x, y: y + size, size, width: ctx.measureText(value).width });
         ctx.fillText(value, x, y + size);
@@ -193,18 +230,26 @@ export async function exportPDF(
       message.author ||
       (message.uid === me.id ? me.name : message.uid) ||
       t("message.systemAuthor");
-    const replies = message.tcount ? "   ·   " + t("export.replies", { count: message.tcount }) : "";
+    const replies = message.tcount
+      ? "   ·   " + t("export.replies", { count: message.tcount })
+      : "";
     await paragraph(author + "     " + localStamp(message.time) + replies, x, true);
-    if (message.text) await paragraph(message.text, x);
+    if (message.text) {
+      await paragraph(message.text, x);
+    }
     for (const image of message.images ?? []) {
       try {
         const src = await client.image(image.url, signal);
         // Embed attachments directly. Offscreen canvases can finish rendering
         // before the native image loader has painted a remote attachment.
         const data = printableImage(src) ? src : image.preview;
-        if (!data || !printableImage(data)) throw new Error("No printable image");
+        if (!data || !printableImage(data)) {
+          throw new Error("No printable image");
+        }
         const imageBytes = Math.floor(data.length * 0.75);
-        if (bytes + imageBytes > maxDownloadBytes) throw new RequestError(0, "error.exportSize");
+        if (bytes + imageBytes > maxDownloadBytes) {
+          throw new RequestError(0, "error.exportSize");
+        }
         const picture = data.startsWith("data:image/png;")
           ? await doc.embedPng(data)
           : await doc.embedJpg(data);
@@ -214,16 +259,26 @@ export async function exportPDF(
         pictures.push({ image: picture, x, y: height - y - 3 - bounds.height, ...bounds });
         y += bounds.height + 8;
       } catch (error) {
-        if (signal.aborted || (error instanceof RequestError && error.key === "error.exportSize"))
+        if (
+          signal.aborted ||
+          (error instanceof RequestError && error.key === "error.exportSize")
+        ) {
           throw error;
+        }
         await paragraph(t("export.noPreview"), x);
       }
     }
     for (const a of message.attachments ?? []) {
-      if (a?.description) await paragraph(a.description, x);
-      if (a?.title) await paragraph(a.title, x);
+      if (a?.description) {
+        await paragraph(a.description, x);
+      }
+      if (a?.title) {
+        await paragraph(a.title, x);
+      }
     }
-    if (!message.attachments?.length && message.attachment) await paragraph(message.attachment, x);
+    if (!message.attachments?.length && message.attachment) {
+      await paragraph(message.attachment, x);
+    }
     y += 11;
   }
   await finishPage();

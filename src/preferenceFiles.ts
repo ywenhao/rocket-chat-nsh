@@ -10,22 +10,27 @@ function code(error: unknown) {
 // Always target the other slot. Even a short write on a volume without atomic
 // rename leaves the last committed preferences intact. No session data here.
 export function preferenceFiles(directory: string, fs = io) {
-  let generation = 0,
-    direct = false;
+  let generation = 0;
+  let direct = false;
   const base = directory + "/desktop-preferences-";
   const file = (n: number) => base + (n % 2) + ".json";
   async function remove(path: string) {
     try {
       await fs.unlink(path);
     } catch (e) {
-      if (code(e) !== "ENOENT") throw e;
+      if (code(e) !== "ENOENT") {
+        throw e;
+      }
     }
   }
+
   async function read(path: string) {
     try {
       return JSON.parse(await fs.readFile(path, "utf8")) as unknown;
     } catch (e) {
-      if (code(e) === "ENOENT") return null;
+      if (code(e) === "ENOENT") {
+        return null;
+      }
       throw e;
     }
   }
@@ -34,12 +39,17 @@ export function preferenceFiles(directory: string, fs = io) {
       return read(directory + "/overridden-settings.json");
     },
     async restore() {
-      let data: unknown,
-        damaged = false;
+      let data: unknown;
+      let damaged = false;
       for (const slot of [0, 1]) {
         try {
-          const value = (await read(file(slot))) as { revision: number; preferences: unknown } | null;
-          if (!value) continue;
+          const value = (await read(file(slot))) as {
+            revision: number;
+            preferences: unknown;
+          } | null;
+          if (!value) {
+            continue;
+          }
           if (
             !Number.isSafeInteger(value.revision) ||
             value.revision < 1 ||
@@ -63,8 +73,8 @@ export function preferenceFiles(directory: string, fs = io) {
     },
     async save(preferences: Record<string, string>) {
       const revision = generation + 1;
-      const path = file(revision),
-        temp = base + "pending";
+      const path = file(revision);
+      const temp = base + "pending";
       const content = JSON.stringify({ revision, preferences });
       await fs.mkdir(directory, { recursive: true, mode: 0o700 });
       if (!direct) {
@@ -73,15 +83,21 @@ export function preferenceFiles(directory: string, fs = io) {
           await fs.rename(temp, path);
         } catch (e) {
           await remove(temp).catch(() => {});
-          if (!recoverable.has(code(e))) throw e;
+          if (!recoverable.has(code(e))) {
+            throw e;
+          }
           await fs.writeFile(path, content);
           direct = true;
         }
-      } else await fs.writeFile(path, content);
+      } else {
+        await fs.writeFile(path, content);
+      }
       generation = revision;
     },
     async clear() {
-      for (const path of [file(0), file(1), base + "pending"]) await remove(path);
+      for (const path of [file(0), file(1), base + "pending"]) {
+        await remove(path);
+      }
     },
   };
 }

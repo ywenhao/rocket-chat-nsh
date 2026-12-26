@@ -19,9 +19,11 @@ import type { Workspace } from "./workspace";
 export function managesHooks(w: Workspace, kind: HookType, existing?: HookView | null) {
   return (
     w.sitePermission("manage-" + kind + "-integrations") ||
-    (w.sitePermission("manage-own-" + kind + "-integrations") && (!existing || existing.owner === w.me.id))
+    (w.sitePermission("manage-own-" + kind + "-integrations") &&
+      (!existing || existing.owner === w.me.id))
   );
 }
+
 function csv(input: string) {
   return [
     ...new Set(
@@ -34,26 +36,26 @@ function csv(input: string) {
 }
 
 export function HooksPanel(p: { w: Workspace; kind: HookType }) {
-  const api = p.w.client.management.integrations,
-    task = useTask(),
-    kind = p.kind,
-    incoming = kind === "incoming";
-  const items = signal<HookView[]>([]),
-    total = signal(0),
-    current = signal<HookView | null>(null);
-  const name = signal(""),
-    username = signal(incoming ? "" : p.w.me.profile.username),
-    enabled = signal(false),
-    channel = signal(""),
-    event = signal<HookData["event"]>("sendMessage"),
-    urls = signal(""),
-    token = signal(""),
-    words = signal(""),
-    target = signal("");
-  const pending = signal(false),
-    stale = signal(false),
-    path = signal(""),
-    reveal = signal(false);
+  const api = p.w.client.management.integrations;
+  const task = useTask();
+  const kind = p.kind;
+  const incoming = kind === "incoming";
+  const items = signal<HookView[]>([]);
+  const total = signal(0);
+  const current = signal<HookView | null>(null);
+  const name = signal("");
+  const username = signal(incoming ? "" : p.w.me.profile.username);
+  const enabled = signal(false);
+  const channel = signal("");
+  const event = signal<HookData["event"]>("sendMessage");
+  const urls = signal("");
+  const token = signal("");
+  const words = signal("");
+  const target = signal("");
+  const pending = signal(false);
+  const stale = signal(false);
+  const path = signal("");
+  const reveal = signal(false);
   const locked = () => task.busy() || pending();
   const form = (): HookData => ({
     name: name().trim(),
@@ -66,9 +68,12 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
     targetRoom: target().trim(),
   });
   const needsToken = () =>
-    !incoming && (!current() || JSON.stringify(current()?.urls) !== JSON.stringify(form().urls));
+    !incoming &&
+    (!current() || JSON.stringify(current()?.urls) !== JSON.stringify(form().urls));
   const valid = () =>
-    managesHooks(p.w, kind, current()) && validHook(kind, form()) && (!needsToken() || !!token().trim());
+    managesHooks(p.w, kind, current()) &&
+    validHook(kind, form()) &&
+    (!needsToken() || !!token().trim());
   function edit(item?: HookView) {
     current.set(item ?? null);
     pending.set(false);
@@ -105,8 +110,11 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
       },
     );
   }
+
   function apply() {
-    if (!pending() || !valid() || task.busy()) return;
+    if (!pending() || !valid() || task.busy()) {
+      return;
+    }
     pending.set(false);
     void task.run(
       (cancel) => api.saveHook(kind, current(), form(), token(), cancel),
@@ -129,7 +137,13 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
           <Text style={note()}>{t("admin.newHook")}</Text>
           <If
             when={reveal()}
-            else={<Action id="hook-reveal" label={t("admin.showSecret")} action={() => reveal.set(true)} />}
+            else={
+              <Action
+                id="hook-reveal"
+                label={t("admin.showSecret")}
+                action={() => reveal.set(true)}
+              />
+            }
           >
             <View selectable>
               <Text style={body()}>{p.w.client.base + path()}</Text>
@@ -150,7 +164,12 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
           <Text style={note()}>{t("error.hookActor")}</Text>
         </If>
         <View style={row}>
-          <Field id="integration-name" label={t("admin.assetName")} value={name} disabled={locked()} />
+          <Field
+            id="integration-name"
+            label={t("admin.assetName")}
+            value={name}
+            disabled={locked()}
+          />
           <Field
             id="integration-actor"
             label={t("admin.actor")}
@@ -190,7 +209,12 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
             />
           </If>
           <If when={!incoming && event() === "sendMessage"}>
-            <Field id="integration-words" value={words} label={t("admin.hookWords")} disabled={locked()} />
+            <Field
+              id="integration-words"
+              value={words}
+              label={t("admin.hookWords")}
+              disabled={locked()}
+            />
           </If>
           <If when={!incoming && event() === "userCreated"}>
             <Field
@@ -202,7 +226,9 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
           </If>
         </View>
         <If when={!incoming}>
-          <Text style={note()}>{t(needsToken() ? "admin.newHookToken" : "admin.retainToken")}</Text>
+          <Text style={note()}>
+            {t(needsToken() ? "admin.newHookToken" : "admin.retainToken")}
+          </Text>
           <View style={row}>
             <Field
               masked
@@ -247,7 +273,13 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
         </View>
         <If when={pending()}>
           <Text style={body()}>
-            {[name(), username(), t(enabled() ? "admin.enabled" : "admin.disabled"), channel(), target()]
+            {[
+              name(),
+              username(),
+              t(enabled() ? "admin.enabled" : "admin.disabled"),
+              channel(),
+              target(),
+            ]
               .filter(Boolean)
               .join(" · ")}
           </Text>
@@ -255,7 +287,12 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
             <Text style={note()}>{t("admin.shareEvents")}</Text>
           </If>
           <View style={row}>
-            <Action id="integration-confirm" label={t("security.confirm")} primary action={apply} />
+            <Action
+              id="integration-confirm"
+              label={t("security.confirm")}
+              primary
+              action={apply}
+            />
             <Action label={t("message.cancel")} action={() => pending.set(false)} />
           </View>
         </If>
@@ -295,11 +332,11 @@ export function HooksPanel(p: { w: Workspace; kind: HookType }) {
 }
 
 function mailFields(port: number) {
-  const server = signal(""),
-    username = signal(""),
-    password = signal(""),
-    number = signal(String(port)),
-    secure = signal(true);
+  const server = signal("");
+  const username = signal("");
+  const password = signal("");
+  const number = signal(String(port));
+  const secure = signal(true);
   return {
     server,
     username,
@@ -322,21 +359,22 @@ function mailFields(port: number) {
     },
   };
 }
+
 export function InboxPanel(p: { w: Workspace }) {
-  const api = p.w.client.management.integrations,
-    task = useTask();
-  const items = signal<Inbox[]>([]),
-    total = signal(0),
-    current = signal<Inbox | null>(null);
-  const name = signal(""),
-    email = signal(""),
-    active = signal(false),
-    department = signal(""),
-    details = signal(""),
-    sender = signal("");
+  const api = p.w.client.management.integrations;
+  const task = useTask();
+  const items = signal<Inbox[]>([]);
+  const total = signal(0);
+  const current = signal<Inbox | null>(null);
+  const name = signal("");
+  const email = signal("");
+  const active = signal(false);
+  const department = signal("");
+  const details = signal("");
+  const sender = signal("");
   const servers = { smtp: mailFields(465), imap: mailFields(993) };
-  const pending = signal(false),
-    status = signal<"sent" | "changedSettings" | null>(null);
+  const pending = signal(false);
+  const status = signal<"sent" | "changedSettings" | null>(null);
   const locked = () => task.busy() || pending();
   function data(): InboxData {
     return {
@@ -350,6 +388,7 @@ export function InboxPanel(p: { w: Workspace }) {
       imap: { ...servers.imap.value(), maxRetries: current()?.imap.maxRetries ?? 5 },
     };
   }
+
   function edit(item?: Inbox) {
     pending.set(false);
     status.set(null);
@@ -363,6 +402,7 @@ export function InboxPanel(p: { w: Workspace }) {
     servers.imap.reset(item?.imap);
     servers.smtp.reset(item?.smtp);
   }
+
   function load(more = false) {
     if (!more) {
       items.set([]);
@@ -376,14 +416,16 @@ export function InboxPanel(p: { w: Workspace }) {
       },
     );
   }
+
   function save() {
     if (
       !pending() ||
       task.busy() ||
       !p.w.sitePermission("manage-email-inbox") ||
       !validInbox(data(), current())
-    )
+    ) {
       return;
+    }
     pending.set(false);
     void task.run(
       (cancel) => api.saveInbox(current(), data(), cancel),
@@ -401,8 +443,18 @@ export function InboxPanel(p: { w: Workspace }) {
     <View style={{ gap: 8 }}>
       <View style={card()}>
         <View style={row}>
-          <Field id="inbox-name" value={name} label={t("admin.assetName")} disabled={locked()} />
-          <Field id="inbox-email" value={email} label={t("admin.depEmail")} disabled={locked()} />
+          <Field
+            id="inbox-name"
+            value={name}
+            label={t("admin.assetName")}
+            disabled={locked()}
+          />
+          <Field
+            id="inbox-email"
+            value={email}
+            label={t("admin.depEmail")}
+            disabled={locked()}
+          />
           <Action
             id="inbox-enabled"
             primary={active()}
@@ -412,20 +464,30 @@ export function InboxPanel(p: { w: Workspace }) {
           />
         </View>
         <View style={row}>
-          <Field id="inbox-department" value={department} label={t("admin.department")} disabled={locked()} />
+          <Field
+            id="inbox-department"
+            value={department}
+            label={t("admin.department")}
+            disabled={locked()}
+          />
           <Field
             id="inbox-description"
             value={details}
             label={t("admin.ruleDescription")}
             disabled={locked()}
           />
-          <Field id="inbox-sender" value={sender} label={t("admin.mailSender")} disabled={locked()} />
+          <Field
+            id="inbox-sender"
+            value={sender}
+            label={t("admin.mailSender")}
+            disabled={locked()}
+          />
         </View>
         <Text style={note()}>{t("admin.inboxSecret")}</Text>
         <Each of={["imap", "smtp"] as const}>
           {(key) => {
-            const field = servers[key()],
-              prefix = "inbox-" + key() + "-";
+            const field = servers[key()];
+            const prefix = "inbox-" + key() + "-";
             return (
               <View style={{ gap: 5 }}>
                 <View style={row}>
@@ -495,7 +557,13 @@ export function InboxPanel(p: { w: Workspace }) {
               t(active() ? "admin.enabled" : "admin.disabled"),
               ...["imap", "smtp"].map((k) => {
                 const cfg = servers[k as "imap" | "smtp"].value();
-                return cfg.server + ":" + cfg.port + " " + t(cfg.secure ? "admin.tlsOn" : "admin.tlsOff");
+                return (
+                  cfg.server +
+                  ":" +
+                  cfg.port +
+                  " " +
+                  t(cfg.secure ? "admin.tlsOn" : "admin.tlsOff")
+                );
               }),
             ]
               .filter(Boolean)

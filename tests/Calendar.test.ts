@@ -35,13 +35,18 @@ const entry = (id: string, ext?: string): CalendarEvent => ({
   endTime: new Date(now.getTime() + 3600000).toISOString(),
   reminderMinutesBeforeStart: 15,
 });
+
 const row = (e: CalendarEvent) => ({ ...e, _id: e.id });
 const response = (items: CalendarEvent[]) => ({ success: true, data: items.map(row) });
 const controller = () => new AbortController().signal;
 
 test("Outlook discovery honors the server generation, endpoint prefix and local midnight", () => {
-  expect(outlookAddress("7.7.9", user, old)).toBe("https://legacy.example.test/ews/exchange.asmx");
-  expect(outlookAddress("7.8", user, old)).toBe("https://mail.example.test/tenant/ews/exchange.asmx");
+  expect(outlookAddress("7.7.9", user, old)).toBe(
+    "https://legacy.example.test/ews/exchange.asmx",
+  );
+  expect(outlookAddress("7.8", user, old)).toBe(
+    "https://mail.example.test/tenant/ews/exchange.asmx",
+  );
   expect(outlookAddress("9.1.0", undefined, old)).toBe("");
   expect(ewsEndpoint("mail.test:8443/base/EWs/Exchange.ASMX")).toBe(
     "https://mail.test:8443/base/ews/exchange.asmx",
@@ -68,6 +73,7 @@ test("Outlook discovery honors the server generation, endpoint prefix and local 
   expect(new Date(day.next).getDate()).toBe(2);
   expect(Date.parse(day.next) - Date.parse(day.end)).toBe(1);
 });
+
 test("Exchange accepts a complete empty folder and rejects partial, faulty and malformed SOAP responses", () => {
   const start =
     '<FindItemResponseMessage ResponseClass="Success"><ResponseCode>NoError</ResponseCode><RootFolder IncludesLastItemInRange="true" TotalItemsInView="0"><Items>';
@@ -108,6 +114,7 @@ test("Exchange accepts a complete empty folder and rejects partial, faulty and m
     busy: false,
   });
 });
+
 test("calendar changes use native event IDs, deduplicate external records and skip unchanged values", () => {
   const local = [
     entry("rc1", "E1"),
@@ -137,8 +144,11 @@ test("calendar changes use native event IDs, deduplicate external records and sk
       now,
     ),
   ).toEqual([]);
-  expect(calendarChanges(local, [], "9.1", now).some((v) => v.data.eventId === "local")).toBe(false);
+  expect(calendarChanges(local, [], "9.1", now).some((v) => v.data.eventId === "local")).toBe(
+    false,
+  );
 });
+
 test("calendar writes are blocked on an incomplete side and resume without retrying successful items", async () => {
   const performed: string[] = [];
   const request: Client["calendarRequest"] = async (action) => {
@@ -156,40 +166,51 @@ test("calendar writes are blocked on an incomplete side and resume without retry
   expect(performed).toEqual(["list"]);
   const completed: string[] = [];
   const list: Client["calendarRequest"] = async (action, data) => {
-    if (action === "list") return response([entry("rc", "gone")]);
-    if (data.externalId === "bad") throw new RequestError(400, "error.generic");
+    if (action === "list") {
+      return response([entry("rc", "gone")]);
+    }
+    if (data.externalId === "bad") {
+      throw new RequestError(400, "error.generic");
+    }
     completed.push(action);
     return { success: true };
   };
   expect(
-    await syncCalendar(list, now, "9.1", controller(), async () => [entry("bad"), entry("ok")]).catch(
-      calendarProblem,
-    ),
+    await syncCalendar(list, now, "9.1", controller(), async () => [
+      entry("bad"),
+      entry("ok"),
+    ]).catch(calendarProblem),
   ).toBe("partial");
   expect(completed).toEqual(["import"]);
   expect(await syncCalendar(list, now, "9.1", controller(), async () => [])).toBe(1);
   expect(completed).toEqual(["import", "delete"]);
   expect(
-    await calendarList(async () => ({ success: true, data: null }), now, controller()).catch(calendarProblem),
+    await calendarList(async () => ({ success: true, data: null }), now, controller()).catch(
+      calendarProblem,
+    ),
   ).toBe("incomplete");
   expect(calendarProblem(new RequestError(401, "error.account"))).toBe("unauthorized");
   expect(calendarProblem(new CalendarFailure("authentication"))).toBe("authentication");
   expect(calendarProblem(new CalendarFailure("certificate"))).toBe("certificate");
 });
+
 test("concurrent manual calendar syncs share one trailing run and never reuse credentials after rebinding", async () => {
   const client = Client.fromSession("https://a.test/sub", "alpha", "fixture-only");
-  let reads = 0,
-    release!: () => void;
+  let reads = 0;
+  let release!: () => void;
   const processed: string[] = [];
   client.calendarRequest = async () => response([]);
   const cal = new AccountCalendar(client, client.base + "|alpha", async (url, credentials) => {
     reads++;
     processed.push(url);
-    if (reads === 2)
+    if (reads === 2) {
       await new Promise<void>((ok) => {
         release = ok;
       });
-    if (!credentials.login) throw Error("missing login");
+    }
+    if (!credentials.login) {
+      throw Error("missing login");
+    }
     return [];
   });
   await cal.bind("9.1.0", user);
@@ -209,17 +230,21 @@ test("concurrent manual calendar syncs share one trailing run and never reuse cr
   expect(JSON.stringify(logEntries())).not.toContain("private-pass");
   expect(JSON.stringify(logEntries())).not.toContain("private-login");
 });
+
 test("numeric settings clamp only valid integer input and keep policy separate", () => {
   expect(boundedNumber("calendarMinutes", "0")).toBe(1);
   expect(boundedNumber("calendarMinutes", "80")).toBe(60);
   expect(boundedNumber("documentLimit", "0")).toBe(1);
   expect(boundedNumber("calendarMinutes", "3.5")).toBe(undefined);
   expect(boundedNumber("documentLimit", "x")).toBe(undefined);
-  expect(parsePreferences({ calendarMinutes: 0, documentLimit: 1000, credential: "ignored" })).toEqual({
+  expect(
+    parsePreferences({ calendarMinutes: 0, documentLimit: 1000, credential: "ignored" }),
+  ).toEqual({
     calendarMinutes: "1",
     documentLimit: "8",
   });
 });
+
 test("phone URI and clipboard parsing preserve parameters and reject command-line switches and arbitrary text", () => {
   const raw = "tel:%2B44%20(0)20%20123%204567;ext=12";
   expect(parsePhoneLink(raw)).toEqual({ number: "+44201234567;ext=12", rawUri: raw });
@@ -234,16 +259,19 @@ test("phone URI and clipboard parsing preserve parameters and reject command-lin
     "tel:123;arg=https://abc",
     "tel:1%0a2",
     "tel:1+234",
-  ])
+  ]) {
     expect(parsePhoneLink(bad)).toBe(null);
+  }
   expect(clipboardRequest("123 ext 99").number).toBe("123");
   expect(clipboardRequest("tel:1").number).toBe("1");
-  for (const text of ["12", "a1b2c3", "1".repeat(257)])
+  for (const text of ["12", "a1b2c3", "1".repeat(257)]) {
     expect(clipboardRequest(text)).toEqual({ rawUri: "", number: "" });
+  }
   expect(phoneShortcut("mod+c")).toBe("");
   expect(phoneShortcut("shift+mod+k")).toBe("mod+shift+k");
   expect(phoneShortcut("a".repeat(65))).toBe("");
 });
+
 test("PDF link extraction rejects local commands, credentials and nested documents", () => {
   const links = pdfLinks(
     "1 Annotation https://example.org/one\n1 Annotation file:///bad\n2 Annotation https://site/next.pdf?x=1\n3 Annotation https://a:b@host/",
@@ -253,8 +281,8 @@ test("PDF link extraction rejects local commands, credentials and nested documen
 
 test("calendar cancellation stops in-flight Exchange data from reaching a rebound account", async () => {
   const client = Client.fromSession("https://a.test/sub", "alpha", "fixture-only");
-  let writes = 0,
-    finish!: (value: CalendarEvent[]) => void;
+  let writes = 0;
+  let finish!: (value: CalendarEvent[]) => void;
   let cancellation: AbortSignal | undefined;
   client.calendarRequest = async () => {
     writes++;
@@ -281,9 +309,13 @@ test("calendar cancellation stops in-flight Exchange data from reaching a reboun
 
 test("calendar diagnostics expose only the failing service, operation and category", async () => {
   const client = Client.fromSession("https://a.test/sub", "alpha", "fixture-only");
-  const cal = new AccountCalendar(client, client.base + "|alpha", async () => [entry("confidential-id")]);
+  const cal = new AccountCalendar(client, client.base + "|alpha", async () => [
+    entry("confidential-id"),
+  ]);
   client.calendarRequest = async () => {
-    throw Object.assign(new Error("Private meeting, confidential-id, private-login"), { status: 503 });
+    throw Object.assign(new Error("Private meeting, confidential-id, private-login"), {
+      status: 503,
+    });
   };
   await cal.bind("9.1", user);
   await cal.connect({ login: "private-login", password: "not-for-logs" }, false);
@@ -296,15 +328,21 @@ test("calendar diagnostics expose only the failing service, operation and catego
     "private-login",
     "not-for-logs",
     "mail.example.test",
-  ])
+  ]) {
     expect(output).not.toContain(sensitive);
+  }
   await cal.close();
 });
 
 test("canceled Exchange meetings are excluded from import and removed when previously synced", async () => {
   const canceled = { ...entry("E-cancel"), isCanceled: true };
   const active = entry("E-active");
-  const writes = calendarChanges([entry("rc-old", "E-cancel")], [canceled, active], "9.1.0", now);
+  const writes = calendarChanges(
+    [entry("rc-old", "E-cancel")],
+    [canceled, active],
+    "9.1.0",
+    now,
+  );
   expect(writes.map((w) => w.action)).toEqual(["import", "delete"]);
   expect(writes[0].data.externalId).toBe("E-active");
   expect(writes[1].data.eventId).toBe("rc-old");

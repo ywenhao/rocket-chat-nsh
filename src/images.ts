@@ -1,4 +1,5 @@
 import { localNumber } from "./language";
+
 export const maxAttachmentBytes = 16 * 1024 * 1024;
 
 export function allowedUploadType(type: string, allow = "", block = "") {
@@ -83,19 +84,28 @@ export function imageType(value?: string | null) {
 
 function previewData(value: unknown) {
   // Rocket.Chat normally supplies a blurred, 32-pixel JPEG without a data URL prefix.
-  if (typeof value !== "string" || value.length > 65536 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return;
+  if (
+    typeof value !== "string" ||
+    value.length > 65536 ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(value)
+  ) {
+    return;
+  }
   const type = value.startsWith("/9j/") ? "jpeg" : value.startsWith("iVBORw0KGgo") ? "png" : "";
   return type ? "data:image/" + type + ";base64," + value : undefined;
 }
 
 function imageSize(size?: WireAttachment["image_dimensions"]) {
-  const w = size?.width,
-    h = size?.height;
+  const w = size?.width;
+  const h = size?.height;
   if (!w || !h || !Number.isFinite(w) || !Number.isFinite(h) || w < 1 || h < 1) {
     return { width: 360, height: 360 };
   }
   const scale = Math.min(1, 360 / w, 360 / h);
-  return { width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)) };
+  return {
+    width: Math.max(1, Math.round(w * scale)),
+    height: Math.max(1, Math.round(h * scale)),
+  };
 }
 
 export function messageImages(file?: WireFile, attachments?: WireAttachment[]) {
@@ -107,8 +117,9 @@ export function messageImages(file?: WireFile, attachments?: WireAttachment[]) {
         !item.image_url.includes("/file-upload/") ||
         (item.type && item.type !== "file") ||
         (item.image_type && !imageType(item.image_type))
-      )
+      ) {
         continue;
+      }
       const title = item.title || file?.name || "";
       images.push({
         title,
@@ -144,10 +155,16 @@ export function messageFiles(file?: WireFile, attachments?: WireAttachment[]) {
   const seen = new Set<string>();
   if (Array.isArray(attachments)) {
     for (const item of attachments) {
-      if (item?.image_url && (!item.image_type || imageType(item.image_type))) continue;
+      if (item?.image_url && (!item.image_type || imageType(item.image_type))) {
+        continue;
+      }
       const link = typeof item?.title_link === "string" ? item.title_link : "";
-      if (!link.includes("/file-upload/")) continue;
-      if (seen.has(link)) continue;
+      if (!link.includes("/file-upload/")) {
+        continue;
+      }
+      if (seen.has(link)) {
+        continue;
+      }
       seen.add(link);
       files.push({
         title: item.title || file?.name || "",
@@ -159,11 +176,13 @@ export function messageFiles(file?: WireFile, attachments?: WireAttachment[]) {
     }
   }
   if (!files.length && !imageType(file?.type) && file?._id && file.name) {
-    const hasImageAttachment = Array.isArray(attachments) && attachments.some((item) => !!item?.image_url);
+    const hasImageAttachment =
+      Array.isArray(attachments) && attachments.some((item) => !!item?.image_url);
     if (!hasImageAttachment) {
       files.push({
         title: file.name,
-        url: "/file-upload/" + encodeURIComponent(file._id) + "/" + encodeURIComponent(file.name),
+        url:
+          "/file-upload/" + encodeURIComponent(file._id) + "/" + encodeURIComponent(file.name),
         size: file.size,
         type: file.type,
       });
@@ -213,7 +232,9 @@ export function safeFileName(raw: string) {
     .replace(/^\.+/, "")
     .replace(/[. ]+$/, "")
     .trim();
-  if (!cleaned) return "attachment";
+  if (!cleaned) {
+    return "attachment";
+  }
   const dot = cleaned.lastIndexOf(".");
   const hasExt = dot > 0 && cleaned.length - dot <= 16;
   let stem = hasExt ? cleaned.slice(0, dot) : cleaned;
@@ -221,7 +242,9 @@ export function safeFileName(raw: string) {
   if (stem.length + ext.length > 120) {
     stem = stem.slice(0, Math.max(1, 120 - ext.length)).replace(/[. ]+$/, "") || "attachment";
   }
-  if (windowsReservedName.test(stem.split(".")[0].trimEnd())) stem = "_" + stem;
+  if (windowsReservedName.test(stem.split(".")[0].trimEnd())) {
+    stem = "_" + stem;
+  }
   if (stem.length + ext.length > 120) {
     stem = stem.slice(0, Math.max(1, 120 - ext.length)).replace(/[. ]+$/, "") || "attachment";
   }
@@ -230,16 +253,29 @@ export function safeFileName(raw: string) {
 }
 
 export function formatBytes(bytes?: number) {
-  if (!bytes || !Number.isFinite(bytes) || bytes < 0) return "";
-  if (bytes < 1024) return localNumber(bytes) + " B";
-  if (bytes < 1024 * 1024) return localNumber(bytes / 1024, 1) + " KB";
+  if (!bytes || !Number.isFinite(bytes) || bytes < 0) {
+    return "";
+  }
+  if (bytes < 1024) {
+    return localNumber(bytes) + " B";
+  }
+  if (bytes < 1024 * 1024) {
+    return localNumber(bytes / 1024, 1) + " KB";
+  }
   return localNumber(bytes / (1024 * 1024), 1) + " MB";
 }
 
 // Rebuild only the workspace's file route. Never forward credentials to a URL
 // chosen by message text, another tenant, or an attachment's download link.
 export function imageURL(base: string, source: string) {
-  if (!source || source !== source.trim() || source.startsWith("//") || /[\\?#\r\n\t]/.test(source)) return;
+  if (
+    !source ||
+    source !== source.trim() ||
+    source.startsWith("//") ||
+    /[\\?#\r\n\t]/.test(source)
+  ) {
+    return;
+  }
   try {
     const workspace = new URL(base);
     const prefix = workspace.pathname.replace(/\/+$/, "");
@@ -250,12 +286,17 @@ export function imageURL(base: string, source: string) {
       url.username ||
       url.password ||
       !url.pathname.startsWith(prefix + "/file-upload/")
-    )
+    ) {
       return;
+    }
     const parts = url.pathname.slice(prefix.length + "/file-upload/".length).split("/");
-    if (parts.length !== 2 || !/^[\w-]+$/.test(parts[0])) return;
+    if (parts.length !== 2 || !/^[\w-]+$/.test(parts[0])) {
+      return;
+    }
     const name = decodeURIComponent(parts[1]);
-    if (!name || name === "." || name === ".." || /[\\/]/.test(name)) return;
+    if (!name || name === "." || name === ".." || /[\\/]/.test(name)) {
+      return;
+    }
     return base + "/file-upload/" + parts[0] + "/" + encodeURIComponent(name);
   } catch {
     return;
@@ -264,7 +305,12 @@ export function imageURL(base: string, source: string) {
 
 export async function readImage(response: Response, maxBytes = maxAttachmentBytes) {
   const type = imageType(response.headers.get("content-type"));
-  if (!response.ok || !type || !response.body || Number(response.headers.get("content-length")) > maxBytes) {
+  if (
+    !response.ok ||
+    !type ||
+    !response.body ||
+    Number(response.headers.get("content-length")) > maxBytes
+  ) {
     await response.body?.cancel();
     throw new Error("Invalid image response");
   }
@@ -273,7 +319,9 @@ export async function readImage(response: Response, maxBytes = maxAttachmentByte
   let size = 0;
   while (true) {
     const { value, done } = await reader.read();
-    if (done) break;
+    if (done) {
+      break;
+    }
     size += value.byteLength;
     if (size > maxBytes) {
       await reader.cancel();
@@ -281,7 +329,9 @@ export async function readImage(response: Response, maxBytes = maxAttachmentByte
     }
     chunks.push(value);
   }
-  if (!size) throw new Error("Empty image");
+  if (!size) {
+    throw new Error("Empty image");
+  }
   return "data:" + type + ";base64," + Buffer.concat(chunks, size).toString("base64");
 }
 
@@ -304,7 +354,9 @@ export async function readBinary(
   let size = 0;
   while (true) {
     const { value, done } = await reader.read();
-    if (done) break;
+    if (done) {
+      break;
+    }
     size += value.byteLength;
     if (size > maxBytes) {
       await reader.cancel();
@@ -313,7 +365,8 @@ export async function readBinary(
     chunks.push(value);
     progress?.(size, Number.isSafeInteger(length) && length > 0 ? length : undefined);
   }
-  if (length > 0 && !response.headers.get("content-encoding") && size !== length)
+  if (length > 0 && !response.headers.get("content-encoding") && size !== length) {
     throw new Error("Truncated download");
+  }
   return new Uint8Array(Buffer.concat(chunks, size));
 }

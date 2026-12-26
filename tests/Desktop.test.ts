@@ -9,7 +9,14 @@ import { appImageEntry, needsDesktopIndex } from "../src/phone";
 import { Ringing, decodeRing, notificationIcon } from "../src/desktopAlerts";
 import { isMainWindowShown, traySummary, unreadLabel } from "../src/tray";
 import { drawPresence, setMainTipsSuppressed, useMainPopup } from "../src/ui";
-import { ScreenQueue, SourceList, pickerKind, monitors, windowIds, type DisplaySource } from "../src/screen";
+import {
+  ScreenQueue,
+  SourceList,
+  pickerKind,
+  monitors,
+  windowIds,
+  type DisplaySource,
+} from "../src/screen";
 import { verifiedList, evaluateSupport, warningText, type SupportList } from "../src/lifecycle";
 import { enterpriseRelease, resolveUpdates } from "../src/updatePolicy";
 import { buildWorkspaceCache } from "../src/cache";
@@ -29,6 +36,7 @@ const room: Room = {
   favorite: false,
   unread: 0,
 };
+
 const sample: Message = {
   id: "message",
   rid: room.id,
@@ -51,7 +59,12 @@ test("SQLite uses parameter-safe strings, skips decrypted content and orders tim
   expect(sql.split("INSERT INTO rooms").length).toBe(2);
   expect(sql.includes(".quit")).toBe(false);
   expect(sql.includes(Buffer.from(text.replaceAll("\n", "\\n")).toString("hex"))).toBe(true);
-  const query = historySQL(room.id, { query: text, before: sample, filename: text, author: text });
+  const query = historySQL(room.id, {
+    query: text,
+    before: sample,
+    filename: text,
+    author: text,
+  });
   expect(query).not.toContain(".quit");
   expect(query).toContain("(stamp,mid)<(5,");
   expect(query).toContain("ORDER BY stamp DESC,mid DESC LIMIT 41");
@@ -71,12 +84,17 @@ test("mention groups omit broadcasts, oneself, channels and duplicate contacts",
     "me",
   );
   expect(result[0].insert).toBe("@alice @小明 ");
-  expect(spellings("& speling 3 1: spelling, spelling, <bad>, spieling\n")).toEqual(["spelling", "spieling"]);
+  expect(spellings("& speling 3 1: spelling, spelling, <bad>, spieling\n")).toEqual([
+    "spelling",
+    "spieling",
+  ]);
 });
 
 test("screen source parsing prefers the portal on Wayland and keeps physical X11 bounds", () => {
   expect(pickerKind({ DISPLAY: ":1", XDG_SESSION_TYPE: "x11" })).toBe("x11");
-  expect(pickerKind({ DISPLAY: ":1", WAYLAND_DISPLAY: "wayland-0", XDG_SESSION_TYPE: "x11" })).toBe("portal");
+  expect(
+    pickerKind({ DISPLAY: ":1", WAYLAND_DISPLAY: "wayland-0", XDG_SESSION_TYPE: "x11" }),
+  ).toBe("portal");
   expect(pickerKind({})).toBe("portal");
   expect(monitors("Monitors: 2\n 0: +*DP-1 960/200x540/112+140+20 DP-1\n 1: invalid")).toEqual([
     { kind: "screen", id: "DP-1", name: "DP-1", bounds: [140, 20, 1099, 559] },
@@ -94,8 +112,8 @@ test("enumeration coalesces requests and drops unavailable windows independently
     },
     () => time,
   );
-  const a = list.list("window"),
-    b = list.list("window");
+  const a = list.list("window");
+  const b = list.list("window");
   expect((await a)[0].name).toBe("Editor");
   expect(await b).toEqual(await a);
   await list.list("screen");
@@ -186,9 +204,18 @@ test("conference links require a matching path, host and call id", () => {
     callId: "abc-1",
     base: "https://chat.example.org/tenant",
   });
-  for (const suffix of ["&callId=x", "&host=other", "&path=other", "&callUrl=https://other", "#other"])
+  for (const suffix of [
+    "&callId=x",
+    "&host=other",
+    "&path=other",
+    "&callUrl=https://other",
+    "#other",
+  ]) {
     expect(parseDeepLink(valid + suffix)).toBe(null);
-  expect(parseDeepLink("rocketchat://conference?host=chat.example.org&path=channel%2Froom")).toBe(null);
+  }
+  expect(
+    parseDeepLink("rocketchat://conference?host=chat.example.org&path=channel%2Froom"),
+  ).toBe(null);
 });
 
 test("alert icons require small local raster bytes and a matching media type", () => {
@@ -200,22 +227,26 @@ test("alert icons require small local raster bytes and a matching media type", (
     "data:image/gif;base64," + image,
     "data:image/svg+xml;base64," + image,
     "data:image/png;base64," + image.repeat(5000),
-  ])
+  ]) {
     expect(notificationIcon(input)).toBe("");
+  }
 });
 
 test("overlapping rings stay account-scoped until the last call ends or the user dismisses it", () => {
-  const a = { key: "a" },
-    b = { key: "b" };
-  let total = 0,
-    pulses = 0;
+  const a = { key: "a" };
+  const b = { key: "b" };
+  let total = 0;
+  let pulses = 0;
   const ringing = new Ringing<typeof a>(
     () => pulses++,
     (list) => {
       total = list.length;
     },
   );
-  const call = decodeRing({ action: "ring", params: { callId: "call", rid: "general", uid: "peer" } })!;
+  const call = decodeRing({
+    action: "ring",
+    params: { callId: "call", rid: "general", uid: "peer" },
+  })!;
   expect(decodeRing({ action: "ring", params: {} })).toBe(undefined);
   ringing.update(a, call, "self", true);
   ringing.update(a, call, "self", true);
@@ -255,7 +286,9 @@ test("tray shows connection loss ahead of offline presence and retains enabled u
     presence: signal<Presence>("offline"),
     cachedOffline: signal(true),
   };
-  expect(traySummary([w], 2, true)).toBe(["Rocket Chat NSH", t("desk.lost"), unreadLabel(2)].join(" · "));
+  expect(traySummary([w], 2, true)).toBe(
+    ["Rocket Chat NSH", t("desk.lost"), unreadLabel(2)].join(" · "),
+  );
   w.status.set("connected");
   expect(traySummary([w], 2, false)).toBe("Rocket Chat NSH · " + t("presence.offline"));
 });
@@ -314,8 +347,9 @@ test("support links use only ids, reject token parameters and limit HTTP to the 
     "https://me@elsewhere.test",
     "https://example.org/?authToken=hidden",
     "https://example.org/#secret",
-  ])
+  ]) {
     expect(safeComponentUrl(url, base)).toBe(undefined);
+  }
 });
 
 test("version notices use scoped exceptions, countdowns, role filters and fallback language", () => {
@@ -336,19 +370,23 @@ test("version notices use scoped exceptions, countdowns, role filters and fallba
       "zh-CN": { all: "还有 {{remaining_days}} 天" },
     },
   };
-  const now = Date.parse("2026-02-27T01:00:00Z"),
-    site = { version: "9.1.4", uniqueId: "other", hash: "abc123def" };
+  const now = Date.parse("2026-02-27T01:00:00Z");
+  const site = { version: "9.1.4", uniqueId: "other", hash: "abc123def" };
   const base = "https://chat.example.org/team";
   const check = evaluateSupport(list, site, base, now)!;
   expect(check.days).toBe(2);
-  expect(warningText(list, check, site, base, "Team", ["admin"], "zh-CN", now)?.text).toBe("Admin: Team");
-  expect(warningText(list, check, site, base, "Team", [], "zh-CN", now)?.text).toBe("还有 2 天");
+  expect(warningText(list, check, site, base, "Team", ["admin"], "zh-CN", now)?.text).toBe(
+    "Admin: Team",
+  );
+  expect(warningText(list, check, site, base, "Team", [], "zh-CN", now)?.text).toBe(
+    "还有 2 天",
+  );
   const march = Date.parse("2026-03-02T00:00:00Z");
   expect(evaluateSupport(list, site, base, march)?.expired).toBe(true);
   expect(evaluateSupport(list, { ...site, uniqueId: "org" }, base, march)?.expired).toBe(false);
-  expect(evaluateSupport(list, { ...site, uniqueId: "org" }, "https://other.test", march)?.expired).toBe(
-    true,
-  );
+  expect(
+    evaluateSupport(list, { ...site, uniqueId: "org" }, "https://other.test", march)?.expired,
+  ).toBe(true);
   expect(evaluateSupport(list, { version: "9.2.0" }, base, march)?.expired).toBe(false);
 });
 
@@ -360,7 +398,11 @@ test("version lists accept signed data from the expected key only", async () => 
     ["sign", "verify"],
   );
   const encode = (data: Uint8Array) =>
-    Buffer.from(data).toString("base64").replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+    Buffer.from(data)
+      .toString("base64")
+      .replaceAll("+", "-")
+      .replaceAll("/", "_")
+      .replaceAll("=", "");
   const key = encode(new Uint8Array(await crypto.subtle.exportKey("spki", keys.publicKey)));
   const payload = { versions: [{ version: "9.1.2", expiration: "2027-07-01T00:00:00Z" }] };
   const sign = async (body: object) => {
@@ -380,8 +422,15 @@ test("version lists accept signed data from the expected key only", async () => 
   const noExceptions = await sign({ ...payload, exceptions: {} });
   expect(await verifiedList(noExceptions, key)).toEqual(payload);
   expect(await verifiedList(noExceptions)).toBe(undefined);
-  for (const exceptions of [[], false, "invalid", { domain: "chat.example.org" }, { versions: [{}] }])
+  for (const exceptions of [
+    [],
+    false,
+    "invalid",
+    { domain: "chat.example.org" },
+    { versions: [{}] },
+  ]) {
     expect(await verifiedList(await sign({ ...payload, exceptions }), key)).toBe(undefined);
+  }
   expect(await verifiedList("header.invalid.signature", key)).toBe(undefined);
 });
 
@@ -389,12 +438,14 @@ test("Linux protocol registration indexes only an unindexed NSH desktop entry", 
   const entry = "X-NSH-Generated=true\nMimeType=x-scheme-handler/rocketchat;\n";
   const other = "[MIME Cache]\nx-scheme-handler/rocketchat=other.desktop;";
   expect(needsDesktopIndex(entry, other)).toBe(true);
-  expect(needsDesktopIndex(entry, other + "io.github.ywenhao.rocketchatnsh.desktop;\n")).toBe(false);
+  expect(needsDesktopIndex(entry, other + "io.github.ywenhao.rocketchatnsh.desktop;\n")).toBe(
+    false,
+  );
   expect(needsDesktopIndex(entry.replace("rocketchat", "tel"), "")).toBe(false);
   expect(needsDesktopIndex(entry.replace("true", "false"), "")).toBe(false);
-  expect(needsDesktopIndex(entry, "x-scheme-handler/tel=io.github.ywenhao.rocketchatnsh.desktop;")).toBe(
-    true,
-  );
+  expect(
+    needsDesktopIndex(entry, "x-scheme-handler/tel=io.github.ywenhao.rocketchatnsh.desktop;"),
+  ).toBe(true);
 });
 
 test("AppImage links survive unmount without changing other launchers or accepting field codes", () => {
@@ -433,8 +484,14 @@ test("AppImage links survive unmount without changing other launchers or accepti
   expect(appImageEntry(entry, image, "/tmp/another")).toBe(entry);
   const custom = entry.replace("true", "false");
   expect(appImageEntry(custom, image, mount)).toBe(custom);
-  for (const bad of ["relative.AppImage", "/tmp/%u.AppImage", '/tmp/a".AppImage', "/tmp/\n.AppImage"])
+  for (const bad of [
+    "relative.AppImage",
+    "/tmp/%u.AppImage",
+    '/tmp/a".AppImage',
+    "/tmp/\n.AppImage",
+  ]) {
     expect(appImageEntry(entry, bad, mount)).toBe(entry);
+  }
 });
 
 test("offline filename filter queries attachment fields only and enterprise GitHub updater pins repo path", () => {
@@ -444,14 +501,28 @@ test("offline filename filter queries attachment fields only and enterprise GitH
   expect(sql).not.toContain("json_extract(payload,'$.files'),''");
 
   const gh = resolveUpdates({ canUpdate: true }, { github: "Acme/Client" });
-  expect(gh).toEqual({ kind: "enterprise", origin: "https://github.com", pathPrefix: "/acme/client/" });
-  expect(resolveUpdates({ canUpdate: true }, { github: "Acme/.." })).toEqual({ kind: "disabled" });
+  expect(gh).toEqual({
+    kind: "enterprise",
+    origin: "https://github.com",
+    pathPrefix: "/acme/client/",
+  });
+  expect(resolveUpdates({ canUpdate: true }, { github: "Acme/.." })).toEqual({
+    kind: "disabled",
+  });
   if (gh.kind === "enterprise") {
     expect(
-      enterpriseRelease("https://github.com/Acme/Client/releases/tag/v1", gh.origin, gh.pathPrefix),
+      enterpriseRelease(
+        "https://github.com/Acme/Client/releases/tag/v1",
+        gh.origin,
+        gh.pathPrefix,
+      ),
     ).toBe("https://github.com/Acme/Client/releases/tag/v1");
-    expect(enterpriseRelease("https://github.com/other/repo/releases/tag/v1", gh.origin, gh.pathPrefix)).toBe(
-      "",
-    );
+    expect(
+      enterpriseRelease(
+        "https://github.com/other/repo/releases/tag/v1",
+        gh.origin,
+        gh.pathPrefix,
+      ),
+    ).toBe("");
   }
 });

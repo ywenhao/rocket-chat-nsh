@@ -31,14 +31,24 @@ async function statusIcon(status: Presence) {
 }
 
 export function trayFrame(mode: TrayMode, unread: Badge, blinkOn = true): TrayFrame {
-  if (!unread || mode === "off") return "plain";
-  if (mode === "blink") return blinkOn ? "plain" : "transparent";
-  if (mode === "number" && unread !== "dot") return Math.min(unread, 99);
+  if (!unread || mode === "off") {
+    return "plain";
+  }
+  if (mode === "blink") {
+    return blinkOn ? "plain" : "transparent";
+  }
+  if (mode === "number" && unread !== "dot") {
+    return Math.min(unread, 99);
+  }
   return "dot";
 }
 
 export function unreadLabel(value: Badge) {
-  return value === "dot" ? t("tray.alert") : value ? t("tray.unread", { count: value }) : t("tray.clear");
+  return value === "dot"
+    ? t("tray.alert")
+    : value
+      ? t("tray.unread", { count: value })
+      : t("tray.clear");
 }
 
 // Native PNG preserves the badge color even on platforms that tint SVG tray icons.
@@ -85,7 +95,8 @@ export function traySummary(
   display: boolean,
 ) {
   const lost = list.some(
-    (w) => w.status() === "reconnecting" || w.status() === "expired" || w.status() === "limited",
+    (w) =>
+      w.status() === "reconnecting" || w.status() === "expired" || w.status() === "limited",
   );
   const offline = list.some((w) => w.cachedOffline() || w.presence() === "offline");
   return [
@@ -96,9 +107,15 @@ export function traySummary(
     .filter(Boolean)
     .join(" · ");
 }
+
 export function watchTrayHost(restart: () => void) {
-  if (process.platform !== "linux" || !process.dataDir || !process.env.DBUS_SESSION_BUS_ADDRESS)
+  if (
+    process.platform !== "linux" ||
+    !process.dataDir ||
+    !process.env.DBUS_SESSION_BUS_ADDRESS
+  ) {
     return () => {};
+  }
   let watcher: ChildProcess | undefined;
   try {
     watcher = process.spawn(
@@ -106,17 +123,20 @@ export function watchTrayHost(restart: () => void) {
       ["monitor", "--session", "--dest", "org.kde.StatusNotifierWatcher"],
       { lines: true },
     );
-    let last = "",
-      initial = true;
+    let last = "";
+    let initial = true;
     watcher.on("stdout", (line) => {
       if (
         !line.includes("org.kde.StatusNotifierWatcher") ||
         line.startsWith("/") ||
         line.includes("Monitoring")
-      )
+      ) {
         return;
+      }
       const owner = line.match(/:\d+\.\d+/)?.[0];
-      if (owner && owner !== last && !initial) restart();
+      if (owner && owner !== last && !initial) {
+        restart();
+      }
       last = owner ?? "";
       initial = false;
     });
@@ -129,6 +149,7 @@ export function watchTrayHost(restart: () => void) {
     watcher = undefined;
   };
 }
+
 export function setupTray(
   spaces: Accessor<Workspace[]>,
   active: Accessor<Workspace | null>,
@@ -143,14 +164,20 @@ export function setupTray(
   if (platform() === "macos" || platform() === "windows") {
     void Promise.all(presences.map(statusIcon))
       .then((entries) => {
-        if (!stopped()) statusIcons.set(Object.fromEntries(entries));
+        if (!stopped()) {
+          statusIcons.set(Object.fromEntries(entries));
+        }
       })
       .catch(() => {}); // Keep the text fallback if the host cannot render bitmaps.
   }
+
   function statusItem(status: Presence, submenuParent = false) {
     const label = t(`presence.${status}`);
     const icon = statusIcons()[status];
-    if (icon) return { label, icon };
+    if (icon) {
+      return { label, icon };
+    }
+
     // Qt underestimates emoji width. Leave space for the submenu arrow.
     const pad = platform() === "linux" ? (submenuParent ? "\u2003\u2003" : "\u2002") : "";
     return { label: statusMarks[status] + "  " + label + pad };
@@ -169,7 +196,9 @@ export function setupTray(
     hidden.set(false);
   };
   const showFromMenu = () => {
-    if (isMainWindowShown(hidden(), win.state())) return;
+    if (isMainWindowShown(hidden(), win.state())) {
+      return;
+    }
     show();
   };
   const hide = () => {
@@ -182,7 +211,9 @@ export function setupTray(
     if (platform() === "linux" && hadPopup) {
       hideTimer = setTimeout(() => {
         hideTimer = undefined;
-        if (!stopped() && hidden()) win.hide();
+        if (!stopped() && hidden()) {
+          win.hide();
+        }
       }, 16);
       return;
     }
@@ -192,8 +223,12 @@ export function setupTray(
   cleanup(
     win.on("focusChange", ({ focused }) => {
       if (focused && hideTimer === undefined) {
-        if (hidden() && win.state()?.visible) hidden.set(false);
-        if (!hidden()) setMainTipsSuppressed(false);
+        if (hidden() && win.state()?.visible) {
+          hidden.set(false);
+        }
+        if (!hidden()) {
+          setMainTipsSuppressed(false);
+        }
       }
     }),
   );
@@ -205,7 +240,9 @@ export function setupTray(
       target.close();
       return;
     }
-    if (!dismiss()) hide();
+    if (!dismiss()) {
+      hide();
+    }
   }
   cleanup(keymap.bind("escape", escape, { when: "always", repeat: true }));
   cleanup(Application.on("reopen", show));
@@ -215,14 +252,18 @@ export function setupTray(
   void readPreference("trayMode")
     .catch(() => null)
     .then((saved) => {
-      if (!mode()) mode.set(trayModes.find((choice) => choice === saved) ?? "dot");
+      if (!mode()) {
+        mode.set(trayModes.find((choice) => choice === saved) ?? "dot");
+      }
     });
 
   const unread = computed(() => combineBadges(spaces().map((w) => w.unread())));
   const blinking = computed(() => mode() === "blink" && !!unread());
   const blinkOn = signal(true);
   effect(() => {
-    if (stopped() || !blinking()) return;
+    if (stopped() || !blinking()) {
+      return;
+    }
     const timer = setInterval(() => blinkOn.update((v) => !v), 700);
     return () => {
       clearInterval(timer);
@@ -247,7 +288,9 @@ export function setupTray(
     }
   });
   effect(() => {
-    if (stopped()) return;
+    if (stopped()) {
+      return;
+    }
     host();
     const display = mode() ?? "off";
     const total = display === "off" ? 0 : unread();
@@ -257,7 +300,8 @@ export function setupTray(
       ? [
           workspace.presence(),
           ...presences.map(
-            (status) => `${t(`presence.${status}`)}:${workspace.canSetStatus(status) ? "1" : "0"}`,
+            (status) =>
+              `${t(`presence.${status}`)}:${workspace.canSetStatus(status) ? "1" : "0"}`,
           ),
           t("tray.show"),
           t("tray.quit"),
@@ -276,8 +320,9 @@ export function setupTray(
                   checked: workspace.presence() === status,
                   disabled: !workspace.canSetStatus(status),
                   onSelect: () => {
-                    if (active() === workspace && workspace.presence() !== status)
+                    if (active() === workspace && workspace.presence() !== status) {
                       void workspace.changeStatus({ status });
+                    }
                   },
                 })),
               },
@@ -290,7 +335,9 @@ export function setupTray(
       ],
     };
     const apply = (iconData: typeof icon | string) => {
-      if (stopped()) return;
+      if (stopped()) {
+        return;
+      }
       if (platform() === "linux" && lastMenuKey !== null && lastMenuKey !== menuKey) {
         Tray.set(null);
       }
@@ -301,6 +348,7 @@ export function setupTray(
       apply(icon);
       return;
     }
+
     // A late rasterization must never overwrite a newer unread count.
     let current = true;
     const image =
@@ -313,14 +361,18 @@ export function setupTray(
     void image
       .catch(() => icon)
       .then((result) => {
-        if (current) apply(result);
+        if (current) {
+          apply(result);
+        }
       });
     return () => {
       current = false;
     };
   });
   function stop() {
-    if (stopped()) return;
+    if (stopped()) {
+      return;
+    }
     stopped.set(true);
     cancelPendingHide();
     setMainTipsSuppressed(false);
@@ -335,7 +387,9 @@ export function setupTray(
     escape,
     mode: () => mode() ?? "dot",
     select(choice: TrayMode) {
-      if (managed("trayMode")) return;
+      if (managed("trayMode")) {
+        return;
+      }
       mode.set(choice);
       savePreference("trayMode", choice);
     },

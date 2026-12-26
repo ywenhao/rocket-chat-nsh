@@ -2,7 +2,13 @@ import { signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { row, body, note, card, Field, Feedback, useTask } from "./ManagementControls";
 import { Action } from "./ui";
-import { supportGrants, type Catalog, type Entry, type UnitMonitor, type RecordChange } from "./support";
+import {
+  supportGrants,
+  type Catalog,
+  type Entry,
+  type UnitMonitor,
+  type RecordChange,
+} from "./support";
 import type { Workspace } from "./workspace";
 import { localStamp } from "./language";
 import type { LivechatInquiry } from "./protocol";
@@ -10,33 +16,41 @@ import type { LivechatInquiry } from "./protocol";
 const catalogs = Object.keys(supportGrants) as Catalog[];
 export function availableCatalogs(w: Workspace) {
   return catalogs.filter(
-    (k) => w.sitePermission(supportGrants[k]) && (k !== "units" || w.sitePermission(supportGrants.monitors)),
+    (k) =>
+      w.sitePermission(supportGrants[k]) &&
+      (k !== "units" || w.sitePermission(supportGrants.monitors)),
   );
 }
+
 function caption(entry: Entry) {
   const name = entry.name || entry.i18n || entry.username || entry._id;
-  if (entry.username) return "@" + entry.username;
-  if (entry.dueTimeInMinutes)
+  if (entry.username) {
+    return "@" + entry.username;
+  }
+  if (entry.dueTimeInMinutes) {
     return name + " · " + t("admin.slaMinutes", { minutes: String(entry.dueTimeInMinutes) });
-  if (entry.sortItem) return String(entry.sortItem) + " · " + name;
+  }
+  if (entry.sortItem) {
+    return String(entry.sortItem) + " · " + name;
+  }
   return name;
 }
 
 export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
-  const api = p.w.client.management.support,
-    task = useTask(),
-    kind = p.kind;
-  const list = signal<Entry[]>([]),
-    total = signal(0),
-    id = signal("");
-  const name = signal(""),
-    description = signal(""),
-    minutes = signal(""),
-    departments = signal("");
-  const visibility = signal<"public" | "private">("private"),
-    monitors = signal<UnitMonitor[]>([]);
-  const choices = signal<Entry[]>([]),
-    available = signal(0);
+  const api = p.w.client.management.support;
+  const task = useTask();
+  const kind = p.kind;
+  const list = signal<Entry[]>([]);
+  const total = signal(0);
+  const id = signal("");
+  const name = signal("");
+  const description = signal("");
+  const minutes = signal("");
+  const departments = signal("");
+  const visibility = signal<"public" | "private">("private");
+  const monitors = signal<UnitMonitor[]>([]);
+  const choices = signal<Entry[]>([]);
+  const available = signal(0);
   const pending = signal<{ remove: Entry } | { save: RecordChange } | null>(null);
   const locked = () => !!pending() || task.busy();
   const scopes = () => [
@@ -57,6 +71,7 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
     monitors.set([]);
     pending.set(null);
   }
+
   function load(more = false) {
     if (!more) {
       clear();
@@ -71,6 +86,7 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
       },
     );
   }
+
   function loadChoices() {
     void task.run(
       (cancel) => api.list("monitors", choices().length, cancel),
@@ -80,6 +96,7 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
       },
     );
   }
+
   function edit(item: Entry) {
     clear();
     const setValues = () => {
@@ -103,15 +120,30 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
       departments.set(item.departments?.join(", ") ?? "");
     }
   }
+
   function valid() {
-    if (!name().trim()) return false;
-    if (kind === "priorities") return !!id();
-    if (kind === "units" && (!monitors().length || !scopes().length)) return false;
-    if (kind === "tags" || kind === "units") return scopes().every((d) => /^[\w-]+$/.test(d));
-    return kind !== "sla" || (/^[1-9]\d*$/.test(minutes()) && Number.isSafeInteger(Number(minutes())));
+    if (!name().trim()) {
+      return false;
+    }
+    if (kind === "priorities") {
+      return !!id();
+    }
+    if (kind === "units" && (!monitors().length || !scopes().length)) {
+      return false;
+    }
+    if (kind === "tags" || kind === "units") {
+      return scopes().every((d) => /^[\w-]+$/.test(d));
+    }
+    return (
+      kind !== "sla" ||
+      (/^[1-9]\d*$/.test(minutes()) && Number.isSafeInteger(Number(minutes())))
+    );
   }
+
   function prepare() {
-    if (!valid() || locked()) return;
+    if (!valid() || locked()) {
+      return;
+    }
     pending.set({
       save: {
         id: id() || undefined,
@@ -124,12 +156,16 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
       },
     });
   }
+
   function confirm() {
     const op = pending();
-    if (!op || task.busy() || !availableCatalogs(p.w).includes(kind)) return;
+    if (!op || task.busy() || !availableCatalogs(p.w).includes(kind)) {
+      return;
+    }
     pending.set(null);
     void task.run(
-      (cancel) => ("remove" in op ? api.remove(kind, op.remove, cancel) : api.save(kind, op.save, cancel)),
+      (cancel) =>
+        "remove" in op ? api.remove(kind, op.remove, cancel) : api.save(kind, op.save, cancel),
       () => load(),
     );
   }
@@ -155,11 +191,18 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
               />
             </If>
             <If when={kind === "sla"}>
-              <Field id="policy-minutes" label={t("admin.slaTime")} value={minutes} disabled={locked()} />
+              <Field
+                id="policy-minutes"
+                label={t("admin.slaTime")}
+                value={minutes}
+                disabled={locked()}
+              />
             </If>
           </View>
           <If when={kind === "units" || kind === "tags"}>
-            <Text style={note()}>{t(kind === "units" ? "admin.unitScope" : "admin.tagScope")}</Text>
+            <Text style={note()}>
+              {t(kind === "units" ? "admin.unitScope" : "admin.tagScope")}
+            </Text>
             <View style={row}>
               <Field
                 id="policy-departments"
@@ -184,7 +227,9 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
                     id={"monitor-remove-" + m().username}
                     disabled={locked()}
                     label={"− @" + m().username}
-                    action={() => monitors.update((old) => old.filter((x) => x.monitorId !== m().monitorId))}
+                    action={() =>
+                      monitors.update((old) => old.filter((x) => x.monitorId !== m().monitorId))
+                    }
                   />
                 )}
               </Each>
@@ -199,7 +244,9 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
                 />
               </If>
               <Each
-                of={choices().filter((m) => !!m.username && !monitors().some((u) => u.monitorId === m._id))}
+                of={choices().filter(
+                  (m) => !!m.username && !monitors().some((u) => u.monitorId === m._id),
+                )}
                 key={(m) => m._id}
               >
                 {(m) => (
@@ -208,7 +255,10 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
                     label={"+ @" + m().username}
                     disabled={locked()}
                     action={() =>
-                      monitors.update((old) => [...old, { monitorId: m()._id, username: m().username! }])
+                      monitors.update((old) => [
+                        ...old,
+                        { monitorId: m()._id, username: m().username! },
+                      ])
                     }
                   />
                 )}
@@ -231,7 +281,9 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
         {(action) => {
           const summary = () => {
             const op = action();
-            if ("remove" in op) return [reset(), caption(op.remove)].join(" · ");
+            if ("remove" in op) {
+              return [reset(), caption(op.remove)].join(" · ");
+            }
             const data = op.save;
             return [
               t("admin.save"),
@@ -248,7 +300,12 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
             <View style={card()}>
               <Text style={body()}>{summary()}</Text>
               <View style={row}>
-                <Action id="policy-confirm" primary label={t("security.confirm")} action={confirm} />
+                <Action
+                  id="policy-confirm"
+                  primary
+                  label={t("security.confirm")}
+                  action={confirm}
+                />
                 <Action label={t("message.cancel")} action={() => pending.set(null)} />
               </View>
             </View>
@@ -291,12 +348,16 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
   );
 }
 
-export function QueuePolicy(p: { w: Workspace; item: LivechatInquiry; updated: () => Promise<void> }) {
-  const api = p.w.client.management.support,
-    task = useTask();
+export function QueuePolicy(p: {
+  w: Workspace;
+  item: LivechatInquiry;
+  updated: () => Promise<void>;
+}) {
+  const api = p.w.client.management.support;
+  const task = useTask();
   const mode = signal<"priorities" | "sla" | null>(null);
-  const rows = signal<Entry[]>([]),
-    total = signal(0);
+  const rows = signal<Entry[]>([]);
+  const total = signal(0);
   function open(kind: "sla" | "priorities", more = false) {
     if (!more) {
       rows.set([]);
@@ -311,14 +372,19 @@ export function QueuePolicy(p: { w: Workspace; item: LivechatInquiry; updated: (
       },
     );
   }
+
   function choose(id: string) {
     const kind = mode();
-    if (!kind || task.busy() || !p.w.isLivechatAgent()) return;
+    if (!kind || task.busy() || !p.w.isLivechatAgent()) {
+      return;
+    }
     const rid = p.item.rid;
     void task.run(
       async (cancel) => {
         await api.setQueue(rid, kind, id, cancel);
-        if (!cancel.aborted) await p.updated();
+        if (!cancel.aborted) {
+          await p.updated();
+        }
       },
       () => mode.set(null),
     );
@@ -360,12 +426,24 @@ export function QueuePolicy(p: { w: Workspace; item: LivechatInquiry; updated: (
             )}
           </Each>
           <If when={mode() === "priorities" && p.item.priorityId}>
-            <Action label={t("admin.resetPriority")} disabled={task.busy()} action={() => choose("")} />
+            <Action
+              label={t("admin.resetPriority")}
+              disabled={task.busy()}
+              action={() => choose("")}
+            />
           </If>
           <If when={rows().length < total()}>
-            <Action label={t("room.loadMore")} disabled={task.busy()} action={() => open(mode()!, true)} />
+            <Action
+              label={t("room.loadMore")}
+              disabled={task.busy()}
+              action={() => open(mode()!, true)}
+            />
           </If>
-          <Action label={t("message.cancel")} disabled={task.busy()} action={() => mode.set(null)} />
+          <Action
+            label={t("message.cancel")}
+            disabled={task.busy()}
+            action={() => mode.set(null)}
+          />
         </View>
         <Feedback task={task} empty={!rows().length} />
       </If>
@@ -381,15 +459,15 @@ export function CloseConversation(p: {
   busy: boolean;
   close: (comment: string, tags: string[]) => Promise<void>;
 }) {
-  const api = p.w.client.management,
-    task = useTask();
-  const comment = signal(""),
-    selected = signal<string[]>([]),
-    suggestions = signal<string[]>([]),
-    required = signal(false),
-    custom = signal("");
-  const offset = signal(0),
-    total = signal(0);
+  const api = p.w.client.management;
+  const task = useTask();
+  const comment = signal("");
+  const selected = signal<string[]>([]);
+  const suggestions = signal<string[]>([]);
+  const required = signal(false);
+  const custom = signal("");
+  const offset = signal(0);
+  const total = signal(0);
   const blocked = () => p.busy || task.busy() || (required() && !selected().length);
   function load() {
     const next = offset();
@@ -402,9 +480,13 @@ export function CloseConversation(p: {
         return { dept, page };
       },
       ({ dept, page }) => {
-        if (dept) required.set(!!dept.requestTagBeforeClosingChat);
+        if (dept) {
+          required.set(!!dept.requestTagBeforeClosingChat);
+        }
         const opts = page?.items.flatMap((item) => (item.name ? [item.name] : [])) ?? [];
-        suggestions.update((old) => [...new Set([...old, ...(dept?.chatClosingTags ?? []), ...opts])]);
+        suggestions.update((old) => [
+          ...new Set([...old, ...(dept?.chatClosingTags ?? []), ...opts]),
+        ]);
         if (page) {
           offset.set(next + page.items.length);
           total.set(page.total);
@@ -412,19 +494,31 @@ export function CloseConversation(p: {
       },
     );
   }
-  if (p.department || p.licensed) load();
-  function toggle(value: string) {
-    if (!value.trim()) return;
-    selected.update((old) => (old.includes(value) ? old.filter((v) => v !== value) : [...old, value]));
+  if (p.department || p.licensed) {
+    load();
   }
+
+  function toggle(value: string) {
+    if (!value.trim()) {
+      return;
+    }
+    selected.update((old) =>
+      old.includes(value) ? old.filter((v) => v !== value) : [...old, value],
+    );
+  }
+
   async function send() {
-    if (blocked() || p.rid !== p.w.selected()) return;
+    if (blocked() || p.rid !== p.w.selected()) {
+      return;
+    }
     await p.close(comment().trim(), selected());
   }
   return (
     <View style={{ gap: 5 }}>
       <If when={!!suggestions().length || required() || p.licensed}>
-        <Text style={note()}>{t(required() ? "admin.depRequireTags" : "admin.catalogTags")}</Text>
+        <Text style={note()}>
+          {t(required() ? "admin.depRequireTags" : "admin.catalogTags")}
+        </Text>
         <View style={row}>
           <Each of={[...new Set([...suggestions(), ...selected()])]} key={(s) => s}>
             {(tag) => (
@@ -440,7 +534,12 @@ export function CloseConversation(p: {
           <If when={offset() < total()}>
             <Action label={t("room.loadMore")} action={load} disabled={task.busy()} />
           </If>
-          <Field id="close-custom" value={custom} label={t("admin.catalogTags")} disabled={p.busy} />
+          <Field
+            id="close-custom"
+            value={custom}
+            label={t("admin.catalogTags")}
+            disabled={p.busy}
+          />
           <Action
             id="close-add"
             label={t("admin.add")}

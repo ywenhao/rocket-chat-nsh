@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
-  "printWidth": 110,
+  "printWidth": 96,
   "tabWidth": 2,
   "useTabs": false,
   "singleQuote": false,
@@ -9,5 +9,13 @@
   "trailingComma": "all",
   "endOfLine": "lf",
   "insertFinalNewline": true,
-  "ignorePatterns": [".nsh/", "node_modules/", "dist/", "target/", "coverage/", "pnpm-lock.yaml"]
+  "ignorePatterns": [
+    ".nsh/",
+    "node_modules/",
+    "dist/",
+    "target/",
+    "native/rc-native/target/",
+    "coverage/",
+    "pnpm-lock.yaml"
+  ]
 }

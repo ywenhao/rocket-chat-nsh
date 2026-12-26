@@ -60,15 +60,22 @@ export function useExportSelection(w: Workspace) {
   const method = signal<ExportMethod>("email");
   const ids = signal<Set<string>>(new Set());
   const busy = signal(false);
-  const chosen = computed(() => w.items().filter((m) => selectable(m, w.selected()) && ids().has(m.id)));
+  const chosen = computed(() =>
+    w.items().filter((m) => selectable(m, w.selected()) && ids().has(m.id)),
+  );
   function reset(next: ExportMethod = "email") {
     method.set(next);
     ids.set(new Set());
   }
+
   function toggle(id: string) {
-    if (busy()) return;
+    if (busy()) {
+      return;
+    }
     const next = new Set(ids());
-    if (!next.delete(id)) next.add(id);
+    if (!next.delete(id)) {
+      next.add(id);
+    }
     ids.set(next);
   }
   return { method, ids, chosen, busy, reset, toggle };
@@ -93,7 +100,9 @@ function Choice(p: {
         value={p.value}
         disabled={p.disabled || p.options.length === 1}
         onChange={({ value }) => {
-          if (value) p.change(value);
+          if (value) {
+            p.change(value);
+          }
         }}
         trigger={
           <View
@@ -104,7 +113,9 @@ function Choice(p: {
               cursor: p.options.length === 1 ? "default" : "pointer",
             }}
           >
-            <Text style={{ fontSize: 14, color: c().text, flex: 1, numberOfLines: 1 }}>{title()}</Text>
+            <Text style={{ fontSize: 14, color: c().text, flex: 1, numberOfLines: 1 }}>
+              {title()}
+            </Text>
             <If when={p.options.length > 1}>
               <Icon name="down" size={15} />
             </If>
@@ -194,7 +205,8 @@ export function DateField(p: {
                   item.kind === "previous"
                     ? 34
                     : 50,
-                backgroundColor: item.date && item.date === p.value() ? c().tint : "transparent",
+                backgroundColor:
+                  item.date && item.date === p.value() ? c().tint : "transparent",
                 opacity: item.outside ? 0.46 : 1,
                 cursor: item.kind === "weekday" ? "default" : "pointer",
               }}
@@ -215,7 +227,9 @@ export function DateField(p: {
                             : c().text,
                     }}
                   >
-                    {item.kind === "weekday" ? t("export.weekdays").split(",")[item.value] : item.value}
+                    {item.kind === "weekday"
+                      ? t("export.weekdays").split(",")[item.value]
+                      : item.value}
                   </Text>
                 }
               >
@@ -229,7 +243,12 @@ export function DateField(p: {
   );
 }
 
-function Recipients(p: { w: Workspace; users: Signal<string[]>; query: Signal<string>; disabled: boolean }) {
+function Recipients(p: {
+  w: Workspace;
+  users: Signal<string[]>;
+  query: Signal<string>;
+  disabled: boolean;
+}) {
   const matches = signal<{ username: string; name?: string }[]>([]);
   const looking = signal(false);
   const error = signal<Notice | null>(null);
@@ -239,19 +258,27 @@ function Recipients(p: { w: Workspace; users: Signal<string[]>; query: Signal<st
     matches.set([]);
     error.set(null);
     looking.set(!!term);
-    if (!term) return;
+    if (!term) {
+      return;
+    }
     let current = true;
     const timer = setTimeout(() => {
       void client
         .exportRecipients(term)
         .then((users) => {
-          if (current) matches.set(users);
+          if (current) {
+            matches.set(users);
+          }
         })
         .catch((e: unknown) => {
-          if (current) error.set(reason(e));
+          if (current) {
+            error.set(reason(e));
+          }
         })
         .finally(() => {
-          if (current) looking.set(false);
+          if (current) {
+            looking.set(false);
+          }
         });
     }, 350);
     return () => {
@@ -367,7 +394,8 @@ export function ExportPanel(p: {
     ).map((value) => ({ value, title: value.toUpperCase() }));
   const output = () => (formats().some((item) => item.value === format()) ? format() : "json");
   const visible = () => p.visible.filter((m) => selectable(m, room().id));
-  const state = () => (method() === "email" ? [users(), query(), emails(), subjectText()] : [from(), to()]);
+  const state = () =>
+    method() === "email" ? [users(), query(), emails(), subjectText()] : [from(), to()];
   effect(() => {
     // Clear status only on a form change, not on the next incoming message.
     method();
@@ -386,6 +414,7 @@ export function ExportPanel(p: {
       format.set(next === "download" ? "json" : "html");
     });
   }
+
   function reset() {
     batch(() => {
       change("email");
@@ -397,20 +426,33 @@ export function ExportPanel(p: {
       subject.set(null);
     });
   }
+
   async function submit() {
     const activeRoom = room();
-    if (busy() || !w.exportAccess().allowed || w.selected() !== activeRoom.id) return;
+    if (busy() || !w.exportAccess().allowed || w.selected() !== activeRoom.id) {
+      return;
+    }
     const rid = activeRoom.id;
     const type = method();
     const selected = chosen();
     const emailsList = emailAddresses(emails());
     const target = output();
-    if (type !== "file" && !selected.length) return notice.set({ key: "error.exportSelection" });
-    if (type === "file" && !validDates(from(), to())) return notice.set({ key: "error.exportDates" });
+    if (type !== "file" && !selected.length) {
+      return notice.set({ key: "error.exportSelection" });
+    }
+    if (type === "file" && !validDates(from(), to())) {
+      return notice.set({ key: "error.exportDates" });
+    }
     if (type === "email") {
-      if (query().trim()) return notice.set({ key: "error.exportChooseUser" });
-      if (!emailsList) return notice.set({ key: "error.exportEmail" });
-      if (!users().length && !emailsList.length) return notice.set({ key: "error.exportRecipient" });
+      if (query().trim()) {
+        return notice.set({ key: "error.exportChooseUser" });
+      }
+      if (!emailsList) {
+        return notice.set({ key: "error.exportEmail" });
+      }
+      if (!users().length && !emailsList.length) {
+        return notice.set({ key: "error.exportRecipient" });
+      }
     }
     notice.set(null);
     busy.set(true);
@@ -422,8 +464,9 @@ export function ExportPanel(p: {
         signal.throwIfAborted();
         const chosenIds = new Set(selected.map((m) => m.id));
         const current = chosen();
-        if (current.length !== chosenIds.size || current.some((m) => !chosenIds.has(m.id)))
+        if (current.length !== chosenIds.size || current.some((m) => !chosenIds.has(m.id))) {
           throw new RequestError(0, "error.exportSelection");
+        }
         // Include a selected root's replies once, even when a batch boundary splits the thread.
         const records =
           kind === "pdf"
@@ -431,7 +474,9 @@ export function ExportPanel(p: {
             : w
                 .items()
                 .filter(
-                  (m) => selectable(m, rid) && (chosenIds.has(m.id) || !!(m.tmid && chosenIds.has(m.tmid))),
+                  (m) =>
+                    selectable(m, rid) &&
+                    (chosenIds.has(m.id) || !!(m.tmid && chosenIds.has(m.tmid))),
                 );
         parts.set([]);
         try {
@@ -443,16 +488,25 @@ export function ExportPanel(p: {
                   ? await (
                       await import("./exportPdf")
                     ).exportPDF(activeRoom.name, part, w.client, signal, w.me)
-                  : exportJSON(activeRoom, w.me, w.client.base, part, new Set(part.map((m) => m.id)));
+                  : exportJSON(
+                      activeRoom,
+                      w.me,
+                      w.client.base,
+                      part,
+                      new Set(part.map((m) => m.id)),
+                    );
               signal.throwIfAborted();
               return saveDownload(kind, data, signal, async () => {
                 await w.authorizeDownload(rid, kind === "pdf");
                 const latest = new Map(w.items().map((m) => [m.id, m]));
                 if (
-                  part.some((m) => latest.get(m.id)?.updated !== m.updated || !latest.has(m.id)) ||
+                  part.some(
+                    (m) => latest.get(m.id)?.updated !== m.updated || !latest.has(m.id),
+                  ) ||
                   w.selected() !== rid
-                )
+                ) {
                   throw new RequestError(0, "error.exportSelection");
+                }
               });
             },
             (part) => parts.update((list) => [...list, part]),
@@ -460,8 +514,9 @@ export function ExportPanel(p: {
           );
         } catch (error) {
           const from = (parts().at(-1)?.to ?? 0) + 1;
-          if (!signal.aborted && from <= records.length)
+          if (!signal.aborted && from <= records.length) {
             parts.update((list) => [...list, { from, to: records.length, path: "" }]);
+          }
           throw error;
         }
         if (!signal.aborted) {
@@ -470,9 +525,12 @@ export function ExportPanel(p: {
             parts.update((list) => [...list, { from: done + 1, to: records.length, path: "" }]);
           }
           const path = parts().find((part) => part.path)?.path;
-          if (path && !parts().some((part) => !part.path)) saved.set(path);
-          if (parts().some((part) => !part.path) && done === records.length)
+          if (path && !parts().some((part) => !part.path)) {
+            saved.set(path);
+          }
+          if (parts().some((part) => !part.path) && done === records.length) {
             notice.set({ key: "error.exportSize" });
+          }
         }
       } else {
         const failed = await w.client.exportRoom(
@@ -493,26 +551,38 @@ export function ExportPanel(p: {
                 messages: selected.map((m) => m.id),
               },
         );
-        if (!signal.aborted) missing.set(failed);
+        if (!signal.aborted) {
+          missing.set(failed);
+        }
       }
     } catch (e) {
-      if (signal.aborted) return;
+      if (signal.aborted) {
+        return;
+      }
       const error = reason(e);
-      if (type === "download" && !(e instanceof RequestError)) notice.set({ key: "error.exportSave" });
-      else if (
+      if (type === "download" && !(e instanceof RequestError)) {
+        notice.set({ key: "error.exportSave" });
+      } else if (
         type !== "download" &&
         (error.key === "error.network" || error.key === "error.invalidResponse")
-      )
+      ) {
         notice.set({ key: "error.exportNetwork" });
-      else notice.set(error);
+      } else {
+        notice.set(error);
+      }
     } finally {
-      if (!signal.aborted) busy.set(false);
+      if (!signal.aborted) {
+        busy.set(false);
+      }
     }
   }
+
   function openSaved(path: string, reveal: boolean) {
     notice.set(null);
     void (reveal ? revealPath(path) : openPath(path)).catch((e: unknown) => {
-      if (!abort.signal.aborted) notice.set(reason(e));
+      if (!abort.signal.aborted) {
+        notice.set(reason(e));
+      }
     });
   }
   const enter = panelMotion();
@@ -541,10 +611,17 @@ export function ExportPanel(p: {
         }}
       >
         <Icon name="mail" color={c().ink} />
-        <Text style={{ fontWeight: 700, fontSize: 16, color: c().ink, flex: 1 }}>{t("export.title")}</Text>
+        <Text style={{ fontWeight: 700, fontSize: 16, color: c().ink, flex: 1 }}>
+          {t("export.title")}
+        </Text>
         <Tool id="export-close" icon="close" label={t("message.cancel")} action={p.close} />
       </View>
-      <Scroll testID="export-fields" smoothWheel style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 15 }}>
+      <Scroll
+        testID="export-fields"
+        smoothWheel
+        style={{ flex: 1 }}
+        contentStyle={{ padding: 16, gap: 15 }}
+      >
         <Choice
           id="export-method"
           label={t("export.method")}
@@ -650,13 +727,22 @@ export function ExportPanel(p: {
               {(part) => (
                 <View style={{ gap: 4 }}>
                   <Text style={{ ...hint(), color: part().path ? c().ink : c().accent }}>
-                    {t(part().path ? "export.range" : "export.unsaved", { from: part().from, to: part().to })}
+                    {t(part().path ? "export.range" : "export.unsaved", {
+                      from: part().from,
+                      to: part().to,
+                    })}
                   </Text>
                   <If when={part().path}>
                     <Text style={hint()}>{part().path}</Text>
                     <View style={row}>
-                      <Action label={t("file.open")} action={() => openSaved(part().path, false)} />
-                      <Action label={t("file.reveal")} action={() => openSaved(part().path, true)} />
+                      <Action
+                        label={t("file.open")}
+                        action={() => openSaved(part().path, false)}
+                      />
+                      <Action
+                        label={t("file.reveal")}
+                        action={() => openSaved(part().path, true)}
+                      />
                     </View>
                   </If>
                 </View>
@@ -681,7 +767,9 @@ export function ExportPanel(p: {
             accessibilityLiveRegion="polite"
             style={{ fontSize: 13, color: c().infoText, numberOfLines: 4 }}
           >
-            {missing()?.length ? t("export.missing", { names: missing()!.join(", ") }) : t("export.queued")}
+            {missing()?.length
+              ? t("export.missing", { names: missing()!.join(", ") })
+              : t("export.queued")}
           </Text>
         </If>
         <If when={saved() && parts().length === 1 && !!parts()[0].path}>
@@ -691,7 +779,10 @@ export function ExportPanel(p: {
                 <Text style={{ fontSize: 13, fontWeight: 600, color: c().infoText }}>
                   {t(copied() ? "message.copied" : "export.saved")}
                 </Text>
-                <Text testID="export-path" style={{ fontSize: 12, color: c().infoText, numberOfLines: 4 }}>
+                <Text
+                  testID="export-path"
+                  style={{ fontSize: 12, color: c().infoText, numberOfLines: 4 }}
+                >
                   {saved()}
                 </Text>
               </View>
@@ -700,23 +791,46 @@ export function ExportPanel(p: {
                 label={t("export.copy")}
                 icon={copied() ? "check" : "copy"}
                 action={async () => {
-                  if ((await Clipboard.writeText(saved())) !== "failed" && !abort.signal.aborted)
+                  if (
+                    (await Clipboard.writeText(saved())) !== "failed" &&
+                    !abort.signal.aborted
+                  ) {
                     copied.set(true);
+                  }
                 }}
               />
             </View>
             <View style={{ ...row, flexWrap: "wrap" }}>
-              <Action id="export-open" label={t("file.open")} action={() => openSaved(saved(), false)} />
-              <Action id="export-reveal" label={t("file.reveal")} action={() => openSaved(saved(), true)} />
+              <Action
+                id="export-open"
+                label={t("file.open")}
+                action={() => openSaved(saved(), false)}
+              />
+              <Action
+                id="export-reveal"
+                label={t("file.reveal")}
+                action={() => openSaved(saved(), true)}
+              />
             </View>
           </View>
         </If>
         <View style={{ ...row, justifyContent: "flex-end" }}>
-          <Action id="export-reset" label={t("export.reset")} action={reset} disabled={busy()} />
+          <Action
+            id="export-reset"
+            label={t("export.reset")}
+            action={reset}
+            disabled={busy()}
+          />
           <Action
             id="export-submit"
             primary
-            label={t(busy() ? "export.working" : method() === "download" ? "export.save" : "export.send")}
+            label={t(
+              busy()
+                ? "export.working"
+                : method() === "download"
+                  ? "export.save"
+                  : "export.send",
+            )}
             disabled={busy() || missing() !== null || !!saved()}
             action={() => void submit()}
           />

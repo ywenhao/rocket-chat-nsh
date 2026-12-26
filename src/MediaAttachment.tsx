@@ -13,7 +13,8 @@ import type { Workspace } from "./workspace";
 
 const audioExt = /\.(mp3|wav|ogg|m4a|flac|aac|opus)$/i;
 const videoExt = /\.(mp4|webm|mov|m4v|ogv)$/i;
-const textDocExt = /\.(md|markdown|txt|json|csv|log|yaml|yml|xml|ts|tsx|js|jsx|py|go|rs|sh|css|html)$/i;
+const textDocExt =
+  /\.(md|markdown|txt|json|csv|log|yaml|yml|xml|ts|tsx|js|jsx|py|go|rs|sh|css|html)$/i;
 
 export function isAudioAttachment(file: Pick<AttachmentFile, "title" | "type">): boolean {
   const mime = (file.type ?? "").toLowerCase();
@@ -26,7 +27,10 @@ export function isVideoAttachment(file: Pick<AttachmentFile, "title" | "type">):
 }
 
 export function isPdf(file: Pick<AttachmentFile, "title" | "type">) {
-  return file.type?.split(";")[0].trim().toLowerCase() === "application/pdf" || /\.pdf$/i.test(file.title);
+  return (
+    file.type?.split(";")[0].trim().toLowerCase() === "application/pdf" ||
+    /\.pdf$/i.test(file.title)
+  );
 }
 
 export function isPreviewableDocument(file: Pick<AttachmentFile, "title" | "type">): boolean {
@@ -45,7 +49,9 @@ export function isMarkdownFile(title: string, mime?: string): boolean {
 }
 
 function formatSeconds(sec: number): string {
-  if (!Number.isFinite(sec) || sec < 0) return "0:00";
+  if (!Number.isFinite(sec) || sec < 0) {
+    return "0:00";
+  }
   const total = Math.floor(sec);
   const mins = Math.floor(total / 60);
   const rem = total % 60;
@@ -57,35 +63,49 @@ const activeMedia = new Set<() => void>();
 // GTK treats a data URI as a file name. Keep authenticated playback copies
 // private, with opaque names, and wait for pending file operations at exit.
 const playbackRoot =
-  platform() === "linux" && process.dataDir ? (process.cacheDir ?? process.dataDir) + "/playback" : null;
+  platform() === "linux" && process.dataDir
+    ? (process.cacheDir ?? process.dataDir) + "/playback"
+    : null;
 const pendingFiles = new Set<Promise<unknown>>();
 function trackFile<T>(task: Promise<T>) {
   pendingFiles.add(task);
   return task.finally(() => pendingFiles.delete(task));
 }
+
 async function removePlayback(path: string) {
   try {
     await unlink(path);
   } catch (e) {
-    if ((e as { code?: string })?.code !== "ENOENT")
+    if ((e as { code?: string })?.code !== "ENOENT") {
       logEvent("warn", "files", "Could not remove temporary media");
+    }
   }
 }
+
 let cleanupStarted: Promise<void> | undefined;
 export function cleanPlaybackFiles() {
-  if (!playbackRoot) return;
+  if (!playbackRoot) {
+    return;
+  }
   cleanupStarted ??= readdir(playbackRoot)
     .then(async (names) => {
-      for (const name of names)
-        if (/^rc-[a-f0-9-]{36}\.media$/.test(name)) await removePlayback(playbackRoot + "/" + name);
+      for (const name of names) {
+        if (/^rc-[a-f0-9-]{36}\.media$/.test(name)) {
+          await removePlayback(playbackRoot + "/" + name);
+        }
+      }
     })
     .catch(() => {});
   return cleanupStarted;
 }
 
 export async function stopMedia() {
-  for (const release of activeMedia) release();
-  while (pendingFiles.size) await Promise.allSettled(pendingFiles);
+  for (const release of activeMedia) {
+    release();
+  }
+  while (pendingFiles.size) {
+    await Promise.allSettled(pendingFiles);
+  }
 }
 
 export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
@@ -124,7 +144,9 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
   }
 
   function release() {
-    if (!alive) return;
+    if (!alive) {
+      return;
+    }
     alive = false;
     activeMedia.delete(release);
     abort?.abort();
@@ -134,11 +156,17 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
   cleanup(release);
 
   async function ensureMediaSrc(): Promise<string> {
-    if (!alive) throw new Error("Closed");
+    if (!alive) {
+      throw new Error("Closed");
+    }
     activeMedia.add(release);
-    if (dataUrl()) return dataUrl();
+    if (dataUrl()) {
+      return dataUrl();
+    }
     const url = imageURL(p.w.client.base, p.file.url);
-    if (!url) throw new Error("Untrusted media URL");
+    if (!url) {
+      throw new Error("Untrusted media URL");
+    }
     abort?.abort();
     const controller = new AbortController();
     abort = controller;
@@ -153,7 +181,9 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
       p.w.room()?.encrypted === false;
     try {
       const bytes = await p.w.client.downloadFile(p.file.url, controller.signal);
-      if (!alive || controller.signal.aborted) throw new Error("Closed");
+      if (!alive || controller.signal.aborted) {
+        throw new Error("Closed");
+      }
       if (playbackRoot && canStage()) {
         const path = playbackRoot + "/rc-" + crypto.randomUUID() + ".media";
         return await trackFile(
@@ -161,9 +191,13 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
             await cleanPlaybackFiles();
             await mkdir(playbackRoot, { recursive: true, mode: 0o700 });
             try {
-              if (!canStage()) throw new Error("Closed");
+              if (!canStage()) {
+                throw new Error("Closed");
+              }
               await writeFile(path, bytes);
-              if (!canStage()) throw new Error("Closed");
+              if (!canStage()) {
+                throw new Error("Closed");
+              }
               tempPath = path;
               const src = "file://" + path.split("/").map(encodeURIComponent).join("/");
               dataUrl.set(src);
@@ -177,18 +211,26 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
       }
       const mime = p.file.type || (isAudio ? "audio/mpeg" : "video/mp4");
       const encoded = `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`;
-      if (alive && abort === controller) dataUrl.set(encoded);
+      if (alive && abort === controller) {
+        dataUrl.set(encoded);
+      }
       return encoded;
     } catch (e) {
-      if (alive && !controller.signal.aborted) error.set(reason(e));
+      if (alive && !controller.signal.aborted) {
+        error.set(reason(e));
+      }
       throw e;
     } finally {
-      if (alive && abort === controller) loading.set(false);
+      if (alive && abort === controller) {
+        loading.set(false);
+      }
     }
   }
 
   async function toggleAudio() {
-    if (!alive || loading() || startingAudio) return;
+    if (!alive || loading() || startingAudio) {
+      return;
+    }
     if (player && playing()) {
       player.pause();
       playing.set(false);
@@ -199,10 +241,14 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
       startingAudio = true;
       try {
         await player.play();
-        if (alive) playing.set(true);
+        if (alive) {
+          playing.set(true);
+        }
       } catch (e) {
         disposePlayer();
-        if (alive) error.set(reason(e));
+        if (alive) {
+          error.set(reason(e));
+        }
       } finally {
         startingAudio = false;
       }
@@ -212,15 +258,21 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
     startingAudio = true;
     try {
       const src = await ensureMediaSrc();
-      if (!alive) return;
+      if (!alive) {
+        return;
+      }
       disposePlayer();
       const instance = new AudioPlayer(src);
       player = instance;
       instance.on("load", (info) => {
-        if (alive && player === instance) duration.set(info.duration);
+        if (alive && player === instance) {
+          duration.set(info.duration);
+        }
       });
       instance.on("progress", (prog) => {
-        if (alive && player === instance) position.set(prog.currentTime);
+        if (alive && player === instance) {
+          position.set(prog.currentTime);
+        }
       });
       instance.on("end", () => {
         if (alive && player === instance) {
@@ -236,17 +288,23 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
         }
       });
       await instance.play();
-      if (alive && player === instance) playing.set(true);
+      if (alive && player === instance) {
+        playing.set(true);
+      }
     } catch (e) {
       disposePlayer();
       clearSource();
-      if (alive) error.set(reason(e));
+      if (alive) {
+        error.set(reason(e));
+      }
     } finally {
       startingAudio = false;
     }
   }
 
-  if (!isAudio && !isVideo) return null;
+  if (!isAudio && !isVideo) {
+    return null;
+  }
 
   return (
     <View
@@ -276,7 +334,9 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
             id="audio-toggle"
             primary={playing()}
             disabled={loading()}
-            label={loading() ? t("file.downloading") : playing() ? t("media.pause") : t("media.play")}
+            label={
+              loading() ? t("file.downloading") : playing() ? t("media.pause") : t("media.play")
+            }
             action={() => void toggleAudio()}
           />
         </If>
@@ -298,7 +358,13 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
         <Video
           src={dataUrl()}
           controls
-          style={{ width: 360, maxWidth: "100%", height: 210, borderRadius: 6, backgroundColor: "#000000" }}
+          style={{
+            width: 360,
+            maxWidth: "100%",
+            height: 210,
+            borderRadius: 6,
+            backgroundColor: "#000000",
+          }}
         />
       </If>
       <If when={error()}>

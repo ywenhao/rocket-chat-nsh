@@ -12,16 +12,34 @@ if (
   !("github" in config.updater) ||
   config.updater.github !== "ywenhao/rocket-chat-nsh" ||
   "publicKey" in config.updater
-)
+) {
   throw new Error("The public release workflow requires the project GitHub feed");
+}
+
 const baseUrl = `https://github.com/${config.updater.github}/releases/download/${encodeURIComponent(tag)}`;
 const prefix = config.name.replace(/[^a-z0-9]/gi, "-");
 const publishedPrefix = prefix.toLowerCase() + "-" + config.version;
 const archives = [
-  { platform: "linux-x86_64", extension: "tar.gz", published: "rocket-chat-nsh-linux-x64.tar.gz" },
-  { platform: "windows-x86_64", extension: "zip", published: "rocket-chat-nsh-windows-x64.zip" },
-  { platform: "macos-aarch64", extension: "tar.gz", published: `${publishedPrefix}-macos-aarch64.tar.gz` },
-  { platform: "macos-x86_64", extension: "tar.gz", published: `${publishedPrefix}-macos-x86_64.tar.gz` },
+  {
+    platform: "linux-x86_64",
+    extension: "tar.gz",
+    published: "rocket-chat-nsh-linux-x64.tar.gz",
+  },
+  {
+    platform: "windows-x86_64",
+    extension: "zip",
+    published: "rocket-chat-nsh-windows-x64.zip",
+  },
+  {
+    platform: "macos-aarch64",
+    extension: "tar.gz",
+    published: `${publishedPrefix}-macos-aarch64.tar.gz`,
+  },
+  {
+    platform: "macos-x86_64",
+    extension: "tar.gz",
+    published: `${publishedPrefix}-macos-x86_64.tar.gz`,
+  },
 ];
 const temporary = mkdtempSync(join(assets, ".manifest-"));
 try {
@@ -34,7 +52,9 @@ try {
   });
   const notesPath = join(temporary, "release-notes.md");
   const notes = process.env.RELEASE_NOTES;
-  if (notes) writeFileSync(notesPath, notes);
+  if (notes) {
+    writeFileSync(notesPath, notes);
+  }
   execFileSync(
     "nsh",
     [
@@ -57,8 +77,9 @@ try {
     manifest.version !== config.version ||
     manifest.id !== config.id ||
     Object.keys(manifest.platforms).length !== archives.length
-  )
+  ) {
     throw new Error("Update manifest identity or platform count does not match the release");
+  }
   for (const { platform, published } of archives) {
     const hash = createHash("sha256");
     let size = 0;
@@ -67,8 +88,9 @@ try {
       hash.update(chunk);
     }
     const item = manifest.platforms[platform];
-    if (!size || item?.size !== size || item.sha256 !== hash.digest("hex"))
+    if (!size || item?.size !== size || item.sha256 !== hash.digest("hex")) {
       throw new Error("Invalid NSH update metadata for " + published);
+    }
     item.url = `${baseUrl}/${encodeURIComponent(published)}`;
   }
   writeFileSync(join(assets, "latest.json"), JSON.stringify(manifest, null, 2) + "\n");

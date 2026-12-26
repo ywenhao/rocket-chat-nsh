@@ -8,11 +8,20 @@
     "reportUnusedDisableDirectives": "error"
   },
   "rules": {
+    "curly": ["error", "all"],
+    "one-var": ["error", "never"],
     "typescript/ban-ts-comment": "error",
     "typescript/consistent-type-imports": "error",
     "typescript/no-explicit-any": "error",
     "typescript/no-floating-promises": "error",
     "no-debugger": "error"
   },
-  "ignorePatterns": [".nsh/", "node_modules/", "dist/", "target/", "coverage/"]
+  "ignorePatterns": [
+    ".nsh/",
+    "node_modules/",
+    "dist/",
+    "target/",
+    "native/rc-native/target/",
+    "coverage/"
+  ]
 }

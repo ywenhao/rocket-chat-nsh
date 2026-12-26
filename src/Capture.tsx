@@ -1,7 +1,32 @@
-import { cleanup, effect, signal, Text, View, Video, Scroll, windowSize } from "nsh";
+import {
+  cleanup,
+  computed,
+  effect,
+  Picker,
+  signal,
+  Text,
+  View,
+  Video,
+  Scroll,
+  windowSize,
+} from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { Dialog } from "nsh/base";
 import { t } from "nsh/i18n";
+import {
+  clearRevokedCertificate,
+  getWorkspaceNetworkConfig,
+  inspectSiteCertificate,
+  listTrustedCertificates,
+  markCertificateRevoked,
+  networkConfigRevision,
+  removeTrustedCertificate,
+  setWorkspaceClientIdentity,
+  setWorkspaceProxy,
+  trustSiteCertificate,
+  validProxyUrl,
+  type InspectedCertificate,
+} from "./certificates";
 import {
   Recorder,
   listDevices,
@@ -9,8 +34,6 @@ import {
   chooseDevice,
   coordinates,
   supportsCapture,
-  certificate,
-  type CertificateInfo,
   type CaptureKind,
   type Devices,
 } from "./devices";
@@ -27,7 +50,9 @@ function DeviceList(p: { auto?: boolean }) {
   function scan() {
     void listDevices().then((value) => deviceList.set(value));
   }
-  if (p.auto) scan();
+  if (p.auto) {
+    scan();
+  }
   return (
     <View style={{ gap: 6 }}>
       <Each of={["microphone", "speaker", "camera"] as const}>
@@ -41,13 +66,19 @@ function DeviceList(p: { auto?: boolean }) {
                     id={"device-" + kind() + "-" + (name() || "default")}
                     label={name() || t("links.default")}
                     primary={selected()[kind()] === name()}
-                    action={() => void chooseDevice(kind(), name()).catch(() => failed.set(true))}
+                    action={() =>
+                      void chooseDevice(kind(), name()).catch(() => failed.set(true))
+                    }
                   />
                 )}
               </Each>
             </View>
             <If
-              when={selected()[kind()] && deviceList() && !deviceList()![kind()].includes(selected()[kind()])}
+              when={
+                selected()[kind()] &&
+                deviceList() &&
+                !deviceList()![kind()].includes(selected()[kind()])
+              }
             >
               <Text style={note()}>{t("capture.missing")}</Text>
             </If>
@@ -63,68 +94,329 @@ function DeviceList(p: { auto?: boolean }) {
     </View>
   );
 }
+
 export function DeviceSettings(p: { w: Workspace; meeting?: string }) {
-  const test = signal<CaptureKind | null>(null),
-    details = signal<CertificateInfo | null>(null),
-    result = signal(""),
-    checking = signal(false);
-  let previous: CertificateInfo | undefined;
+  const test = signal<CaptureKind | null>(null);
+  const details = signal<InspectedCertificate | null>(null);
+  const result = signal("");
+  const checking = signal(false);
+  const certFilter = signal("");
+  const confirmRemoveId = signal("");
+  const proxyUrl = signal("");
+  const proxyUser = signal("");
+  const proxyPass = signal("");
+  const p12Pass = signal("");
+  const mtlsStatus = signal("");
+  const proxyStatus = signal("");
+
+  let alive = true;
+  let previous: InspectedCertificate | undefined;
   let controller: AbortController | undefined;
   let base = p.w.client.base;
+  let workspaceKey = p.w.key;
+
+  cleanup(() => {
+    alive = false;
+    controller?.abort();
+  });
+
+  const filteredTrusted = computed(() => {
+    networkConfigRevision();
+    return listTrustedCertificates(certFilter());
+  });
+  const activeNet = computed(() => {
+    networkConfigRevision();
+    return getWorkspaceNetworkConfig(p.w.client.base, p.w.key);
+  });
+
   effect(() => {
-    // Restart the comparison when the selected workspace changes.
+    // Restart certificate comparison and reload workspace-scoped proxy/mTLS inputs on workspace change.
     base = p.w.client.base;
+    workspaceKey = p.w.key;
     controller = undefined;
     previous = undefined;
+    test.set(null);
     details.set(null);
     result.set("");
     checking.set(false);
+    confirmRemoveId.set("");
+    const cfg = getWorkspaceNetworkConfig(base, workspaceKey);
+    proxyUrl.set(cfg.proxy?.url ?? "");
+    proxyUser.set(cfg.proxy?.username ?? "");
+    proxyPass.set("");
+    p12Pass.set("");
+    mtlsStatus.set("");
+    proxyStatus.set("");
     cleanup(() => controller?.abort());
   });
-  async function check() {
-    if (checking()) return;
+
+  async function check(preserveStatus?: string) {
+    if (checking()) {
+      return;
+    }
+    const reqBase = base;
+    const reqKey = workspaceKey;
     const request = new AbortController();
     controller = request;
     checking.set(true);
     details.set(null);
-    result.set("");
+    result.set(preserveStatus ?? "");
     try {
-      const value = await certificate(base, request.signal);
-      if (request.signal.aborted) return;
-      if (!value) return result.set(t("capture.http"));
-      if (previous?.host === value.host && previous.fingerprint !== value.fingerprint)
+      const value = await inspectSiteCertificate(reqBase, request.signal, reqKey);
+      if (!alive || request.signal.aborted || workspaceKey !== reqKey) {
+        return;
+      }
+      if (!value) {
+        return result.set(t("capture.http"));
+      }
+      if (previous?.host === value.host && previous.fingerprint !== value.fingerprint) {
         result.set(t("capture.changed"));
+      } else if (value.revoked) {
+        result.set(t("capture.revoked"));
+      } else if (value.expired) {
+        result.set(t("capture.expired"));
+      } else if (value.notYetValid) {
+        result.set(t("capture.notYetValid"));
+      } else if (!value.verified) {
+        result.set(t("capture.untrusted"));
+      }
       previous = value;
       details.set(value);
     } catch (e) {
-      if (!request.signal.aborted)
-        result.set(
-          t(
-            e instanceof Error && e.message === "Untrusted certificate"
-              ? "capture.untrusted"
-              : "capture.tlsFailed",
-          ),
-        );
+      if (alive && !request.signal.aborted && workspaceKey === reqKey) {
+        const msg = e instanceof Error ? e.message : "";
+        if (msg.includes("PROXY_AUTH_REQUIRED")) {
+          result.set(t("capture.proxyAuthRequired"));
+        } else if (msg === "Untrusted certificate") {
+          result.set(t("capture.untrusted"));
+        } else {
+          result.set(t("capture.tlsFailed"));
+        }
+      }
     } finally {
-      if (!request.signal.aborted) checking.set(false);
+      if (alive && !request.signal.aborted && workspaceKey === reqKey) {
+        checking.set(false);
+      }
     }
   }
+
+  async function trustCurrent(mode: "pin" | "ca") {
+    const info = details();
+    if (!info) {
+      return;
+    }
+    const reqKey = workspaceKey;
+    const targetWorkspace = p.w;
+    try {
+      await trustSiteCertificate(info, mode);
+      if (!alive || workspaceKey !== reqKey) {
+        return;
+      }
+      targetWorkspace.reconnect();
+      void check(t("capture.trustSaved"));
+    } catch {
+      if (alive && workspaceKey === reqKey) {
+        result.set(t("capture.trustRejected"));
+      }
+    }
+  }
+
+  async function toggleRevokeCurrent() {
+    const info = details();
+    if (!info) {
+      return;
+    }
+    const reqKey = workspaceKey;
+    const targetWorkspace = p.w;
+    try {
+      if (info.revoked) {
+        await clearRevokedCertificate(info.fingerprint);
+        if (!alive || workspaceKey !== reqKey) {
+          return;
+        }
+        targetWorkspace.reconnect();
+        void check(t("capture.revocationCleared"));
+      } else {
+        await markCertificateRevoked(info.fingerprint);
+        if (!alive || workspaceKey !== reqKey) {
+          return;
+        }
+        targetWorkspace.reconnect();
+        void check();
+      }
+    } catch {
+      if (alive && workspaceKey === reqKey) {
+        result.set(t("capture.tlsFailed"));
+      }
+    }
+  }
+
+  async function pickClientCert() {
+    const reqBase = base;
+    const reqKey = workspaceKey;
+    const targetWorkspace = p.w;
+    const pass = p12Pass();
+    mtlsStatus.set("");
+    try {
+      const [item] = await Picker.pickFiles({ multiple: false, maxSize: 256 * 1024 });
+      if (!alive || workspaceKey !== reqKey) {
+        return;
+      }
+      const file = item?.file;
+      if (!file) {
+        return;
+      }
+      const lower = file.name.toLowerCase();
+      const buf = Buffer.from(await file.arrayBuffer());
+      if (!alive || workspaceKey !== reqKey) {
+        return;
+      }
+      if (lower.endsWith(".p12") || lower.endsWith(".pfx")) {
+        await setWorkspaceClientIdentity(
+          reqBase,
+          {
+            label: file.name,
+            p12Base64: buf.toString("base64"),
+            p12Passphrase: pass,
+          },
+          reqKey,
+        );
+        if (!alive || workspaceKey !== reqKey) {
+          return;
+        }
+        p12Pass.set("");
+        mtlsStatus.set(t("capture.mtlsLoaded", { name: file.name }));
+        targetWorkspace.reconnect();
+        return;
+      }
+      const text = buf.toString("utf8");
+      const hasCert = text.includes("-----BEGIN CERTIFICATE-----");
+      const hasKey = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(text);
+      if (!hasCert || !hasKey) {
+        mtlsStatus.set(t("capture.mtlsNeedBundle"));
+        return;
+      }
+      await setWorkspaceClientIdentity(
+        reqBase,
+        {
+          label: file.name,
+          certPem: text,
+          keyPem: text,
+        },
+        reqKey,
+      );
+      if (!alive || workspaceKey !== reqKey) {
+        return;
+      }
+      mtlsStatus.set(t("capture.mtlsLoaded", { name: file.name }));
+      targetWorkspace.reconnect();
+    } catch {
+      if (alive && workspaceKey === reqKey) {
+        mtlsStatus.set(t("capture.mtlsFailed"));
+      }
+    }
+  }
+
+  async function clearClientCert() {
+    const reqBase = base;
+    const reqKey = workspaceKey;
+    const targetWorkspace = p.w;
+    try {
+      await setWorkspaceClientIdentity(reqBase, null, reqKey);
+      if (!alive || workspaceKey !== reqKey) {
+        return;
+      }
+      p12Pass.set("");
+      mtlsStatus.set(t("capture.mtlsCleared"));
+      targetWorkspace.reconnect();
+    } catch {
+      if (alive && workspaceKey === reqKey) {
+        mtlsStatus.set(t("capture.mtlsFailed"));
+      }
+    }
+  }
+
+  async function saveProxy() {
+    const reqBase = base;
+    const reqKey = workspaceKey;
+    const targetWorkspace = p.w;
+    proxyStatus.set("");
+    const raw = proxyUrl().trim();
+    try {
+      if (!raw) {
+        await setWorkspaceProxy(reqBase, null, reqKey);
+        if (!alive || workspaceKey !== reqKey) {
+          return;
+        }
+        proxyUser.set("");
+        proxyPass.set("");
+        proxyStatus.set(t("capture.proxyCleared"));
+        targetWorkspace.reconnect();
+        return;
+      }
+      if (!validProxyUrl(raw)) {
+        proxyStatus.set(t("capture.proxyInvalid"));
+        return;
+      }
+      await setWorkspaceProxy(
+        reqBase,
+        {
+          url: raw,
+          username: proxyUser().trim() || undefined,
+          password: proxyPass() || undefined,
+        },
+        reqKey,
+      );
+      if (!alive || workspaceKey !== reqKey) {
+        return;
+      }
+      proxyPass.set("");
+      proxyStatus.set(t("capture.proxySaved"));
+      targetWorkspace.reconnect();
+    } catch {
+      if (alive && workspaceKey === reqKey) {
+        proxyStatus.set(t("error.saveLocal"));
+      }
+    }
+  }
+
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: 10 }}>
       <Text style={{ ...body(), fontWeight: 600 }}>{t("capture.devices")}</Text>
       <If when={supportsCapture} else={<Text style={note()}>{t("capture.platform")}</Text>}>
         <DeviceList />
         <View style={row}>
-          <Action id="test-mic" label={t("capture.testAudio")} action={() => test.set("audio")} />
-          <Action id="test-camera" label={t("capture.testVideo")} action={() => test.set("video")} />
+          <Action
+            id="test-mic"
+            label={t("capture.testAudio")}
+            action={() => test.set("audio")}
+          />
+          <Action
+            id="test-camera"
+            label={t("capture.testVideo")}
+            action={() => test.set("video")}
+          />
         </View>
         <If when={test()}>
-          {(kind) => <CaptureDialog w={p.w} meeting={p.meeting} test={kind()} close={() => test.set(null)} />}
+          {(kind) => (
+            <CaptureDialog
+              w={p.w}
+              meeting={p.meeting}
+              test={kind()}
+              close={() => test.set(null)}
+            />
+          )}
         </If>
       </If>
+
       <View style={row}>
         <Text style={note()}>{p.w.client.base}</Text>
-        <Action id="test-certificate" loading={checking()} label={t("capture.tls")} action={check} />
+        <Action
+          id="test-certificate"
+          loading={checking()}
+          label={t("capture.tls")}
+          action={check}
+        />
         <If when={checking()}>
           <Action
             id="cancel-certificate"
@@ -137,24 +429,207 @@ export function DeviceSettings(p: { w: Workspace; meeting?: string }) {
           />
         </If>
       </View>
+
       <If when={result()}>
-        <Text accessibilityLiveRegion="polite" style={note()}>
+        <Text testID="tls-result" accessibilityLiveRegion="polite" style={note()}>
           {result()}
         </Text>
       </If>
+
       <If when={details()}>
         {(info) => (
           <View testID="tls-details" selectable style={{ ...card(), gap: 6 }}>
-            <Text style={{ ...body(), fontWeight: 600 }}>{info().host}</Text>
+            <Text style={{ ...body(), fontWeight: 600 }}>
+              {info().host} ·{" "}
+              {t(
+                info().trustSource === "system"
+                  ? "capture.trustSystem"
+                  : info().trustSource === "site"
+                    ? "capture.trustSite"
+                    : "capture.trustUntrusted",
+              )}
+            </Text>
             <Text style={body()}>{t("capture.subject", { value: info().subject })}</Text>
             <Text style={body()}>{t("capture.issuer", { value: info().issuer })}</Text>
             <Text style={body()}>{t("capture.validFrom", { value: info().validFrom })}</Text>
             <Text style={body()}>{t("capture.validUntil", { value: info().validUntil })}</Text>
             <Text style={note()}>SHA-256</Text>
             <Text style={body()}>{info().fingerprint}</Text>
+            <View style={row}>
+              <If
+                when={
+                  !info().expired &&
+                  !info().notYetValid &&
+                  !info().revoked &&
+                  info().trustSource !== "site"
+                }
+              >
+                <Action
+                  id="trust-site-cert"
+                  primary={!info().verified}
+                  label={t("capture.trustPin")}
+                  action={() => void trustCurrent("pin")}
+                />
+              </If>
+              <Action
+                id="revoke-site-cert"
+                label={t(info().revoked ? "capture.unrevoke" : "capture.markRevoked")}
+                action={() => void toggleRevokeCurrent()}
+              />
+            </View>
           </View>
         )}
       </If>
+
+      <View testID="tls-trust-store" style={{ ...card(), gap: 8 }}>
+        <Text style={{ ...body(), fontWeight: 600 }}>{t("capture.trustedTitle")}</Text>
+        <Field id="cert-host-filter" label={t("capture.hostFilter")} value={certFilter} />
+        <If
+          when={filteredTrusted().length > 0}
+          else={<Text style={note()}>{t("capture.trustedEmpty")}</Text>}
+        >
+          <Each of={filteredTrusted()} key={(item) => item.id}>
+            {(entry) => (
+              <View
+                testID={"trusted-cert-" + entry().id}
+                style={{
+                  gap: 4,
+                  padding: 8,
+                  borderRadius: 6,
+                  borderWidth: 1,
+                  borderColor: c().border,
+                  backgroundColor: c().paper,
+                }}
+              >
+                <Text style={{ ...body(), fontWeight: 600 }}>
+                  {entry().origin} · {entry().trustMode.toUpperCase()}
+                </Text>
+                <Text style={note()}>{t("capture.subject", { value: entry().subject })}</Text>
+                <Text style={note()}>
+                  {t("capture.validUntil", { value: entry().validUntil })}
+                </Text>
+                <Text style={note()}>{entry().fingerprint}</Text>
+                <If
+                  when={confirmRemoveId() === entry().id}
+                  else={
+                    <View style={row}>
+                      <Action
+                        id={"remove-cert-" + entry().id}
+                        label={t("capture.removeTrust")}
+                        action={() => confirmRemoveId.set(entry().id)}
+                      />
+                    </View>
+                  }
+                >
+                  <View style={row}>
+                    <Action
+                      id={"confirm-remove-cert-" + entry().id}
+                      primary
+                      label={t("capture.confirmRemoveTrust")}
+                      action={() => {
+                        const targetWorkspace = p.w;
+                        confirmRemoveId.set("");
+                        void removeTrustedCertificate(entry().id)
+                          .then(() => {
+                            if (alive) {
+                              targetWorkspace.reconnect();
+                            }
+                          })
+                          .catch(() => {
+                            if (alive) {
+                              result.set(t("error.saveLocal"));
+                            }
+                          });
+                      }}
+                    />
+                    <Action
+                      id={"cancel-remove-cert-" + entry().id}
+                      label={t("message.cancel")}
+                      action={() => confirmRemoveId.set("")}
+                    />
+                  </View>
+                </If>
+              </View>
+            )}
+          </Each>
+        </If>
+      </View>
+
+      <View testID="workspace-enterprise-network" style={{ ...card(), gap: 8 }}>
+        <Text style={{ ...body(), fontWeight: 600 }}>{t("capture.networkTitle")}</Text>
+        <Text style={note()}>{t("capture.networkScope", { site: p.w.displayName() })}</Text>
+
+        <View style={{ gap: 6 }}>
+          <Text style={body()}>{t("capture.mtlsTitle")}</Text>
+          <If when={activeNet().clientIdentity}>
+            {(id) => (
+              <Text testID="mtls-active-label" style={note()}>
+                {t("capture.mtlsActive", { name: id().label })}
+              </Text>
+            )}
+          </If>
+          <View style={row}>
+            <Field
+              id="mtls-passphrase"
+              label={t("capture.mtlsPassphrase")}
+              value={p12Pass}
+              masked
+            />
+            <Action
+              id="mtls-pick"
+              label={t("capture.mtlsSelect")}
+              action={() => void pickClientCert()}
+            />
+            <If when={activeNet().clientIdentity}>
+              <Action
+                id="mtls-clear"
+                label={t("capture.mtlsClear")}
+                action={() => void clearClientCert()}
+              />
+            </If>
+          </View>
+          <If when={mtlsStatus()}>
+            <Text style={note()}>{mtlsStatus()}</Text>
+          </If>
+        </View>
+
+        <View style={{ gap: 6 }}>
+          <Text style={body()}>{t("capture.proxyTitle")}</Text>
+          <Field id="proxy-url" label={t("capture.proxyUrl")} value={proxyUrl} />
+          <View style={row}>
+            <Field id="proxy-username" label={t("capture.proxyUsername")} value={proxyUser} />
+            <Field
+              id="proxy-password"
+              label={t("capture.proxyPassword")}
+              value={proxyPass}
+              masked
+            />
+          </View>
+          <View style={row}>
+            <Action
+              id="proxy-save"
+              primary
+              label={t("capture.proxySave")}
+              action={() => void saveProxy()}
+            />
+            <If when={activeNet().proxy || proxyUrl().trim()}>
+              <Action
+                id="proxy-clear"
+                label={t("capture.proxyClear")}
+                action={() => {
+                  proxyUrl.set("");
+                  proxyUser.set("");
+                  proxyPass.set("");
+                  void saveProxy();
+                }}
+              />
+            </If>
+          </View>
+          <If when={proxyStatus()}>
+            <Text style={note()}>{proxyStatus()}</Text>
+          </If>
+        </View>
+      </View>
     </View>
   );
 }
@@ -177,36 +652,46 @@ export function CaptureAction(p: { w: Workspace; disabled: boolean }) {
   );
 }
 
-function CaptureDialog(p: { w: Workspace; meeting?: string; test?: CaptureKind; close: () => void }) {
-  const w = p.w,
-    rid = w.selected(),
-    test = p.test;
+function CaptureDialog(p: {
+  w: Workspace;
+  meeting?: string;
+  test?: CaptureKind;
+  close: () => void;
+}) {
+  const w = p.w;
+  const rid = w.selected();
+  const test = p.test;
   const kind = signal<CaptureKind | "location" | null>(test || null);
   const stage = signal<"ready" | "starting" | "recording" | "stopping" | "preview">("ready");
-  const failed = signal(false),
-    busy = signal(false),
-    seconds = signal(0);
-  const lat = signal(""),
-    lon = signal(""),
-    point = () => coordinates(lat(), lon());
+  const failed = signal(false);
+  const busy = signal(false);
+  const seconds = signal(0);
+  const lat = signal("");
+  const lon = signal("");
+  const point = () => coordinates(lat(), lon());
   const playing = signal(false);
-  let alive = true,
-    recorder: Recorder | undefined,
-    timer: number | undefined,
-    release: (() => void) | undefined;
+  let alive = true;
+  let recorder: Recorder | undefined;
+  let timer: number | undefined;
+  let release: (() => void) | undefined;
   const unusable = () =>
     !test && (w.selected() !== rid || !w.canPost() || w.room()?.encrypted || w.sending());
   effect(() => {
-    if (w.status() === "expired" || unusable()) p.close();
+    if (w.status() === "expired" || unusable()) {
+      p.close();
+    }
   });
   function stopActivity() {
     clearInterval(timer);
     if (release) {
       release();
       release = undefined;
-      if (!test) w.activity.finishRecording(rid);
+      if (!test) {
+        w.activity.finishRecording(rid);
+      }
     }
   }
+
   function reset() {
     stopActivity();
     const old = recorder;
@@ -221,7 +706,9 @@ function CaptureDialog(p: { w: Workspace; meeting?: string; test?: CaptureKind; 
   const win = currentWindow();
   cleanup(win.on("closePress", p.close));
   effect(() => {
-    if (win.state()?.visible === false || win.state()?.minimized) p.close();
+    if (win.state()?.visible === false || win.state()?.minimized) {
+      p.close();
+    }
   });
   cleanup(() => {
     alive = false;
@@ -229,72 +716,116 @@ function CaptureDialog(p: { w: Workspace; meeting?: string; test?: CaptureKind; 
   });
   async function begin() {
     const mode = kind();
-    if (stage() !== "ready" || unusable() || !mode || mode === "location" || (!test && !w.uploadsEnabled()))
+    if (
+      stage() !== "ready" ||
+      unusable() ||
+      !mode ||
+      mode === "location" ||
+      (!test && !w.uploadsEnabled())
+    ) {
       return;
+    }
     stage.set("starting");
     failed.set(false);
     const take = new Recorder(mode);
     recorder = take;
     try {
       await take.start(() => {
-        if (!alive || recorder !== take) return;
-        release = w.mediaUse.begin(mode === "video" ? ["microphone", "camera"] : ["microphone"], p.meeting);
-        if (!test) w.activity.startRecording(rid);
+        if (!alive || recorder !== take) {
+          return;
+        }
+        release = w.mediaUse.begin(
+          mode === "video" ? ["microphone", "camera"] : ["microphone"],
+          p.meeting,
+        );
+        if (!test) {
+          w.activity.startRecording(rid);
+        }
         stage.set("recording");
         timer = setInterval(() => seconds.update((n) => n + 1), 1000);
       });
-      if (alive && recorder === take) stage.set("preview");
+      if (alive && recorder === take) {
+        stage.set("preview");
+      }
     } catch {
       if (alive && recorder === take) {
         reset();
         failed.set(true);
       }
     } finally {
-      if (recorder === take) stopActivity();
+      if (recorder === take) {
+        stopActivity();
+      }
     }
   }
+
   async function attach() {
     const take = recorder;
-    if (!take || test || stage() !== "preview" || busy() || unusable()) return;
+    if (!take || test || stage() !== "preview" || busy() || unusable()) {
+      return;
+    }
     busy.set(true);
     try {
       const file = await take.file();
-      if (!alive || take !== recorder || unusable() || !w.uploadsEnabled()) return;
+      if (!alive || take !== recorder || unusable() || !w.uploadsEnabled()) {
+        return;
+      }
       w.stageFile(file);
-      if (w.file() === file || w.extraFiles().some((f) => f.file === file)) p.close();
-      else failed.set(true);
+      if (w.file() === file || w.extraFiles().some((f) => f.file === file)) {
+        p.close();
+      } else {
+        failed.set(true);
+      }
     } catch {
-      if (alive) failed.set(true);
+      if (alive) {
+        failed.set(true);
+      }
     } finally {
-      if (alive) busy.set(false);
+      if (alive) {
+        busy.set(false);
+      }
     }
   }
+
   async function sendPoint() {
     const value = point();
-    if (!value || busy() || unusable() || test || kind() !== "location") return;
+    if (!value || busy() || unusable() || test || kind() !== "location") {
+      return;
+    }
     busy.set(true);
     try {
       await w.shareLocation(rid, value);
-      if (alive) p.close();
+      if (alive) {
+        p.close();
+      }
     } catch (e) {
       if (alive) {
         w.error.set(reason(e));
         failed.set(true);
       }
     } finally {
-      if (alive) busy.set(false);
+      if (alive) {
+        busy.set(false);
+      }
     }
   }
+
   async function play() {
     const take = recorder;
-    if (!take || playing()) return;
+    if (!take || playing()) {
+      return;
+    }
     playing.set(true);
     try {
       await take.play();
     } catch {
-      if (alive && take === recorder) failed.set(true);
+      if (alive && take === recorder) {
+        failed.set(true);
+      }
     } finally {
-      if (alive && take === recorder) playing.set(false);
+      if (alive && take === recorder) {
+        playing.set(false);
+      }
     }
   }
   return (
@@ -303,7 +834,9 @@ function CaptureDialog(p: { w: Workspace; meeting?: string; test?: CaptureKind; 
       animation="none"
       accessibilityLabel={t("capture.title")}
       onOpenChange={({ open }) => {
-        if (!open) p.close();
+        if (!open) {
+          p.close();
+        }
       }}
       backdropStyle={{ backgroundColor: "#0b122080" }}
       style={{
@@ -363,7 +896,9 @@ function CaptureDialog(p: { w: Workspace; meeting?: string; test?: CaptureKind; 
               <Field id="location-lat" label={t("capture.lat")} value={lat} />
               <Field id="location-lon" label={t("capture.lon")} value={lon} />
             </View>
-            <Text style={body()}>{point() ? lat().trim() + ", " + lon().trim() : t("capture.range")}</Text>
+            <Text style={body()}>
+              {point() ? lat().trim() + ", " + lon().trim() : t("capture.range")}
+            </Text>
             <Action
               primary
               id="location-send"
@@ -384,7 +919,9 @@ function CaptureDialog(p: { w: Workspace; meeting?: string; test?: CaptureKind; 
             <DeviceList auto />
             <Action primary id="capture-start" label={t("capture.start")} action={begin} />
           </If>
-          <If when={stage() === "recording" || stage() === "starting" || stage() === "stopping"}>
+          <If
+            when={stage() === "recording" || stage() === "starting" || stage() === "stopping"}
+          >
             <Text style={body()}>{t("capture.duration", { seconds: seconds() })}</Text>
             <Action
               id="capture-stop"
@@ -400,7 +937,14 @@ function CaptureDialog(p: { w: Workspace; meeting?: string; test?: CaptureKind; 
           <If when={stage() === "preview"}>
             <If
               when={kind() === "video"}
-              else={<Action id="capture-play" disabled={playing()} label={t("capture.play")} action={play} />}
+              else={
+                <Action
+                  id="capture-play"
+                  disabled={playing()}
+                  label={t("capture.play")}
+                  action={play}
+                />
+              }
             >
               <Video
                 src={"file://" + recorder?.path.split("/").map(encodeURIComponent).join("/")}
@@ -410,7 +954,12 @@ function CaptureDialog(p: { w: Workspace; meeting?: string; test?: CaptureKind; 
               />
             </If>
             <View style={row}>
-              <Action id="capture-redo" disabled={busy()} label={t("capture.redo")} action={reset} />
+              <Action
+                id="capture-redo"
+                disabled={busy()}
+                label={t("capture.redo")}
+                action={reset}
+              />
               <If when={!test}>
                 <Action
                   id="capture-attach"

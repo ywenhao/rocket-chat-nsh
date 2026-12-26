@@ -63,7 +63,12 @@ export function sanitizeLogText(text: string): string {
   return clean.slice(0, 1200);
 }
 
-export function logEvent(level: LogLevel, category: LogCategory, message: string, workspace?: string) {
+export function logEvent(
+  level: LogLevel,
+  category: LogCategory,
+  message: string,
+  workspace?: string,
+) {
   const cleanMessage = sanitizeLogText(message);
   const cleanWorkspace = workspace ? sanitizeLogText(workspace) : undefined;
   queueLogWrite();
@@ -91,7 +96,9 @@ export function logEvent(level: LogLevel, category: LogCategory, message: string
     count: 1,
   };
   const list =
-    current.length >= maxEntries ? current.slice(current.length - maxEntries + 1) : current.slice();
+    current.length >= maxEntries
+      ? current.slice(current.length - maxEntries + 1)
+      : current.slice();
   list.push(next);
   entries.set(list);
 }
@@ -109,14 +116,27 @@ export function clearLogs() {
 
 export function filterLogs(
   list: readonly LogEntry[],
-  filter: { level?: LogLevel | "all"; category?: LogCategory | "all"; query?: string; workspace?: string },
+  filter: {
+    level?: LogLevel | "all";
+    category?: LogCategory | "all";
+    query?: string;
+    workspace?: string;
+  },
 ): LogEntry[] {
   const q = (filter.query ?? "").trim().toLowerCase();
   return list.filter((item) => {
-    if (filter.workspace && item.workspace !== filter.workspace) return false;
-    if (filter.level && filter.level !== "all" && item.level !== filter.level) return false;
-    if (filter.category && filter.category !== "all" && item.category !== filter.category) return false;
-    if (!q) return true;
+    if (filter.workspace && item.workspace !== filter.workspace) {
+      return false;
+    }
+    if (filter.level && filter.level !== "all" && item.level !== filter.level) {
+      return false;
+    }
+    if (filter.category && filter.category !== "all" && item.category !== filter.category) {
+      return false;
+    }
+    if (!q) {
+      return true;
+    }
     return (
       item.message.toLowerCase().includes(q) ||
       item.category.toLowerCase().includes(q) ||
@@ -144,13 +164,19 @@ let logGeneration = 0;
 let timer: number | undefined;
 let saved: Promise<void> = Promise.resolve();
 export function parseLogHistory(raw: string | null, now = Date.now()): LogEntry[] {
-  if (!raw) return [];
+  if (!raw) {
+    return [];
+  }
   try {
     const data: unknown = JSON.parse(raw);
-    if (!Array.isArray(data)) return [];
+    if (!Array.isArray(data)) {
+      return [];
+    }
     const rows: LogEntry[] = [];
     for (const line of data.slice(-maxEntries)) {
-      if (!line || typeof line !== "object") continue;
+      if (!line || typeof line !== "object") {
+        continue;
+      }
       const item = line as LogEntry;
       if (
         !["error", "warn", "info"].includes(item.level) ||
@@ -159,15 +185,17 @@ export function parseLogHistory(raw: string | null, now = Date.now()): LogEntry[
         !Number.isSafeInteger(item.time) ||
         item.time < now - maxAge ||
         item.time > now
-      )
+      ) {
         continue;
+      }
       rows.push({
         id: nextId++,
         time: item.time,
         level: item.level,
         category: item.category,
         message: sanitizeLogText(item.message),
-        workspace: typeof item.workspace === "string" ? sanitizeLogText(item.workspace) : undefined,
+        workspace:
+          typeof item.workspace === "string" ? sanitizeLogText(item.workspace) : undefined,
         count: Number.isSafeInteger(item.count) && item.count > 0 ? item.count : 1,
       });
     }
@@ -176,14 +204,20 @@ export function parseLogHistory(raw: string | null, now = Date.now()): LogEntry[
     return [];
   }
 }
+
 function queueLogWrite() {
-  if (!capturing || !hydrated || timer !== undefined) return;
+  if (!capturing || !hydrated || timer !== undefined) {
+    return;
+  }
   timer = setTimeout(() => void flushLogHistory(), 1500);
 }
+
 export function flushLogHistory() {
   clearTimeout(timer);
   timer = undefined;
-  if (!capturing || !hydrated) return saved;
+  if (!capturing || !hydrated) {
+    return saved;
+  }
   const now = Date.now();
   const recent = entries().filter((item) => now - item.time <= maxAge);
   let payload = JSON.stringify(recent);
@@ -192,18 +226,26 @@ export function flushLogHistory() {
     payload = JSON.stringify(recent);
   }
   saved = saved
-    .then(() => (recent.length ? Storage.setItem(logStorageKey, payload) : Storage.removeItem(logStorageKey)))
+    .then(() =>
+      recent.length
+        ? Storage.setItem(logStorageKey, payload)
+        : Storage.removeItem(logStorageKey),
+    )
     .catch(() => {});
   return saved;
 }
+
 interface ErrorEvents {
   addEventListener?: (name: string, handler: () => void) => void;
   removeEventListener?: (name: string, handler: () => void) => void;
 }
+
 // Some hosts only deliver component failures via ErrorBoundary. Never
 // stringify arbitrary errors or rejected values into the diagnostic report.
 export function listenForErrors(host: ErrorEvents) {
-  if (!host.addEventListener || !host.removeEventListener) return () => {};
+  if (!host.addEventListener || !host.removeEventListener) {
+    return () => {};
+  }
   const error = () => logEvent("error", "app", "Unhandled application error");
   const rejection = () => logEvent("error", "app", "Unhandled promise rejection");
   host.addEventListener("error", error);
@@ -213,29 +255,47 @@ export function listenForErrors(host: ErrorEvents) {
     host.removeEventListener?.("unhandledrejection", rejection);
   };
 }
+
 export function reportEndpoint(raw: unknown = policy) {
   const target = (raw as { errorReportUrl?: unknown } | null)?.errorReportUrl;
-  if (typeof target !== "string") return;
+  if (typeof target !== "string") {
+    return;
+  }
   try {
     const url = new URL(target);
-    if (url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash)
+    if (
+      url.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash
+    ) {
       return url.href;
+    }
   } catch {
     /* An invalid reporting policy disables outbound reports. */
   }
   return;
 }
+
 export function errorSummary() {
   const counts: Partial<Record<LogCategory, number>> = {};
   for (const row of entries()) {
-    if (row.level === "error")
+    if (row.level === "error") {
       counts[row.category] = Math.min((counts[row.category] ?? 0) + row.count, 1000000);
+    }
   }
   return { version: config.version, platform: platform(), counts };
 }
-export async function sendErrorSummary(summary: ReturnType<typeof errorSummary>, signal: AbortSignal) {
+
+export async function sendErrorSummary(
+  summary: ReturnType<typeof errorSummary>,
+  signal: AbortSignal,
+) {
   const url = reportEndpoint();
-  if (!url) throw new Error();
+  if (!url) {
+    throw new Error();
+  }
   const result = await fetch(url, {
     method: "POST",
     redirect: "error",
@@ -245,7 +305,9 @@ export async function sendErrorSummary(summary: ReturnType<typeof errorSummary>,
     body: JSON.stringify(summary),
   });
   await result.body?.cancel().catch(() => {});
-  if (!result.ok) throw new Error();
+  if (!result.ok) {
+    throw new Error();
+  }
 }
 
 export function setupLogHistory() {
@@ -255,21 +317,30 @@ export function setupLogHistory() {
   capturing = true;
   void Storage.getItem(logStorageKey)
     .then((raw) => {
-      if (!capturing || generation !== logGeneration) return;
+      if (!capturing || generation !== logGeneration) {
+        return;
+      }
       hydrated = true;
       const history = parseLogHistory(raw);
       entries.update((list) => [...history, ...list].slice(-maxEntries));
-      if (raw || entries().length) queueLogWrite();
+      if (raw || entries().length) {
+        queueLogWrite();
+      }
     })
     .catch(() => {
-      if (!capturing || generation !== logGeneration) return;
+      if (!capturing || generation !== logGeneration) {
+        return;
+      }
       hydrated = true;
-      if (entries().length) queueLogWrite();
+      if (entries().length) {
+        queueLogWrite();
+      }
     });
   cleanup(() => {
     ++logGeneration;
-    if (hydrated) void flushLogHistory();
-    else {
+    if (hydrated) {
+      void flushLogHistory();
+    } else {
       clearTimeout(timer);
       timer = undefined;
     }

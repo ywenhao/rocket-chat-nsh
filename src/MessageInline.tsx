@@ -1,4 +1,14 @@
-import { cleanup, computed, effect, Image, signal, Text, untracked, View, windowSize } from "nsh";
+import {
+  cleanup,
+  computed,
+  effect,
+  Image,
+  signal,
+  Text,
+  untracked,
+  View,
+  windowSize,
+} from "nsh";
 import { HoverCard, type TextViewCustomNode } from "nsh/base";
 import { t } from "nsh/i18n";
 import { formatLocalTime, localStamp, noticeText, type Notice } from "./language";
@@ -7,7 +17,16 @@ import { reason, type Message, type UserProfileInfo } from "./protocol";
 import { linkStyle, palette as c } from "./theme";
 import { customEmojiUrl } from "./reactions";
 import { formatSystemMessage } from "./systemMessages";
-import { Avatar, Icon, Tip, MentionBadge, PresenceDot, RoleBadge, useMainPopup, userLocalTime } from "./ui";
+import {
+  Avatar,
+  Icon,
+  Tip,
+  MentionBadge,
+  PresenceDot,
+  RoleBadge,
+  useMainPopup,
+  userLocalTime,
+} from "./ui";
 import type { Workspace } from "./workspace";
 
 export function MessageAuthor(p: {
@@ -69,9 +88,12 @@ export function RemovalNotice(p: {
   const person = () => p.message.removedBy ?? p.message;
   const mine = () => person().uid === p.w.me.id;
   const profile = signal<UserProfileInfo | null>(null);
-  const username = () => (mine() ? p.w.me.profile.username : person().username || profile()?.username);
+  const username = () =>
+    mine() ? p.w.me.profile.username : person().username || profile()?.username;
   const name = computed(() => {
-    if (mine()) return p.w.me.name;
+    if (mine()) {
+      return p.w.me.name;
+    }
     const { author, username } = person();
     return (
       (author !== username && author) ||
@@ -84,17 +106,30 @@ export function RemovalNotice(p: {
   effect(() => {
     const user = person();
     profile.set(null);
-    if (!p.message.removedBy || mine() || user.author || p.w.cachedOffline() || p.w.status() === "expired")
+    if (
+      !p.message.removedBy ||
+      mine() ||
+      user.author ||
+      p.w.cachedOffline() ||
+      p.w.status() === "expired"
+    ) {
       return;
-    if (user.username && untracked(() => p.w.displayNameOf(user.username!))) return;
+    }
+    if (user.username && untracked(() => p.w.displayNameOf(user.username!))) {
+      return;
+    }
     let active = true;
     cleanup(() => {
       active = false;
     });
-    const request = user.username ? p.w.getUserProfile(user.username) : p.w.client.userInfo(user.uid, true);
+    const request = user.username
+      ? p.w.getUserProfile(user.username)
+      : p.w.client.userInfo(user.uid, true);
     void request
       .then((info) => {
-        if (active && (!user.uid || user.uid === info.id)) profile.set(info);
+        if (active && (!user.uid || user.uid === info.id)) {
+          profile.set(info);
+        }
       })
       .catch(() => {});
   });
@@ -145,7 +180,14 @@ export function RemovalNotice(p: {
           />
         )}
       </If>
-      <Text style={{ fontSize: p.thread ? 13 : 14, color: c().text, numberOfLines: 1, flexShrink: 0 }}>
+      <Text
+        style={{
+          fontSize: p.thread ? 13 : 14,
+          color: c().text,
+          numberOfLines: 1,
+          flexShrink: 0,
+        }}
+      >
         {name() ? formatSystemMessage(p.message) : t("system.deleted")}
       </Text>
       <If when={p.message.time}>
@@ -161,7 +203,12 @@ export function RemovalNotice(p: {
   );
 }
 
-const detailRow = { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 20 } as const;
+const detailRow = {
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 6,
+  minHeight: 20,
+} as const;
 
 function MentionProfile(p: {
   w: Workspace;
@@ -186,24 +233,36 @@ function MentionProfile(p: {
   if (!cached) {
     void p.w.getUserProfile(p.username).then(
       (profile) => {
-        if (alive) info.set(profile);
+        if (alive) {
+          info.set(profile);
+        }
       },
       (e: unknown) => {
-        if (alive) error.set(reason(e));
+        if (alive) {
+          error.set(reason(e));
+        }
       },
     );
   }
 
   async function startDm() {
-    if (startingDm()) return;
+    if (startingDm()) {
+      return;
+    }
     startingDm.set(true);
     try {
       await p.w.openDirectWith(username());
-      if (alive) p.close();
+      if (alive) {
+        p.close();
+      }
     } catch (e) {
-      if (alive) error.set(reason(e));
+      if (alive) {
+        error.set(reason(e));
+      }
     } finally {
-      if (alive) startingDm.set(false);
+      if (alive) {
+        startingDm.set(false);
+      }
     }
   }
 
@@ -243,7 +302,9 @@ function MentionProfile(p: {
       <View style={{ gap: 4 }}>
         <View style={detailRow}>
           <Icon name="at" size={15} />
-          <Text style={{ flex: 1, minWidth: 0, fontSize: 13, color: c().text, numberOfLines: 1 }}>
+          <Text
+            style={{ flex: 1, minWidth: 0, fontSize: 13, color: c().text, numberOfLines: 1 }}
+          >
             {username()}
           </Text>
         </View>
@@ -296,7 +357,9 @@ function MentionProfile(p: {
           disabledStyle={{ opacity: 0.45 }}
         >
           <Icon name="chat" size={13} />
-          <Text style={{ fontSize: 12, fontWeight: 600, color: c().text }}>{t("userCard.message")}</Text>
+          <Text style={{ fontSize: 12, fontWeight: 600, color: c().text }}>
+            {t("userCard.message")}
+          </Text>
         </View>
       </If>
     </View>
@@ -333,7 +396,9 @@ export function MessageInline(p: {
       </If>
     );
   }
-  if (p.node.name !== "mention") return <Text style={{ color: c().text }}>{p.node.text ?? ""}</Text>;
+  if (p.node.name !== "mention") {
+    return <Text style={{ color: c().text }}>{p.node.text ?? ""}</Text>;
+  }
   const kind = p.node.attributes?.kind === "channel" ? "channel" : "user";
   const value = p.node.attributes?.value ?? "";
 
@@ -343,7 +408,9 @@ export function MessageInline(p: {
       const target = p.w
         .rooms()
         .find((room) => room.slug?.toLowerCase() === slug || room.name.toLowerCase() === slug);
-      if (target) p.w.select(target.id);
+      if (target) {
+        p.w.select(target.id);
+      }
     }
     return (
       <MentionBadge
@@ -355,7 +422,8 @@ export function MessageInline(p: {
     );
   }
 
-  const mention = () => p.mentions?.find(({ username }) => username.replace(/^@/, "") === value);
+  const mention = () =>
+    p.mentions?.find(({ username }) => username.replace(/^@/, "") === value);
   const username = () => mention()?.username ?? value;
   if (mention()?.teamId) {
     return (
@@ -365,13 +433,17 @@ export function MessageInline(p: {
         selfUsername={p.w.me.profile.username}
         onPress={() => {
           const team = p.w.rooms().find((r) => r.teamMain && r.teamId === mention()?.teamId);
-          if (team) p.w.select(team.id);
+          if (team) {
+            p.w.select(team.id);
+          }
         }}
       />
     );
   }
   const displayName = () => {
-    if (username() === p.w.me.profile.username) return p.w.me.name;
+    if (username() === p.w.me.profile.username) {
+      return p.w.me.name;
+    }
     return mention()?.name || p.w.displayNameOf(username());
   };
   const open = signal(false);

@@ -20,13 +20,13 @@ import { Action } from "./ui";
 import type { Workspace } from "./workspace";
 
 export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boolean }) {
-  const task = useTask(),
-    client = p.w.client,
-    initial = signal<SiteOption[]>([]),
-    fields = signal<SiteOption[]>([]);
-  const pending = signal(false),
-    proof = signal(""),
-    method = signal<VerificationMethod | undefined>(undefined);
+  const task = useTask();
+  const client = p.w.client;
+  const initial = signal<SiteOption[]>([]);
+  const fields = signal<SiteOption[]>([]);
+  const pending = signal(false);
+  const proof = signal("");
+  const method = signal<VerificationMethod | undefined>(undefined);
   const status = signal<"sent" | "changedSettings" | null>(null);
   const canEdit = () =>
     p.w.sitePermission("edit-privileged-setting") &&
@@ -39,30 +39,42 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
       : aiSettings.map((s) => s[0]);
   const value = (id: ConfigId) => fields().find((s) => s._id === id)?.value;
   const changes = () =>
-    fields().filter((s) => !initial().some((initial) => initial._id === s._id && initial.value === s.value));
+    fields().filter(
+      (s) => !initial().some((initial) => initial._id === s._id && initial.value === s.value),
+    );
   const valid = () => changes().every(validOption);
   const features = () => mergedFeatures(parseFeatures(value(previewDefaults)), []);
   function edit(id: ConfigId, next: SiteOption["value"]) {
-    if (locked()) return;
+    if (locked()) {
+      return;
+    }
     status.set(null);
-    fields.update((list) => list.map((item) => (item._id === id ? { ...item, value: next } : item)));
+    fields.update((list) =>
+      list.map((item) => (item._id === id ? { ...item, value: next } : item)),
+    );
   }
+
   function cancel() {
     pending.set(false);
     proof.set("");
     method.set(undefined);
   }
+
   function load() {
     cancel();
     void task.run(
       async (token) => {
         const list: SiteOption[] = [];
         for (const id of ids) {
-          if (token.aborted) break;
+          if (token.aborted) {
+            break;
+          }
           try {
             list.push(await client.siteOption(id, token));
           } catch (e) {
-            if (!(e instanceof RequestError) || ![400, 404].includes(e.status)) throw e;
+            if (!(e instanceof RequestError) || ![400, 404].includes(e.status)) {
+              throw e;
+            }
           }
         }
         return list;
@@ -73,34 +85,48 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
       },
     );
   }
+
   function save() {
     const edits = changes();
-    if (!canEdit() || !pending() || !edits.length || !valid() || task.busy()) return;
+    if (!canEdit() || !pending() || !edits.length || !valid() || task.busy()) {
+      return;
+    }
     const challenge = method();
-    if (challenge && !proof().trim()) return;
+    if (challenge && !proof().trim()) {
+      return;
+    }
     const verification = challenge ? { method: challenge, code: proof() } : undefined;
     proof.set("");
     void task.run(
       async (token) => {
         for (const field of edits) {
           const current = await client.siteOption(field._id, token);
-          if (current.value !== initial().find((item) => item._id === field._id)?.value)
+          if (current.value !== initial().find((item) => item._id === field._id)?.value) {
             return "changedSettings" as const;
+          }
         }
         try {
-          if (token.aborted || !canEdit()) throw new RequestError(403, "error.forbidden");
+          if (token.aborted || !canEdit()) {
+            throw new RequestError(403, "error.forbidden");
+          }
           await client.saveSiteOptions(edits, token, verification);
         } catch (error) {
-          if (!token.aborted && error instanceof RequestError && error.challenge) method.set(error.challenge);
+          if (!token.aborted && error instanceof RequestError && error.challenge) {
+            method.set(error.challenge);
+          }
           throw error;
         }
-        if (!token.aborted && p.features) await p.w.recheckProfilePolicy().catch(() => {});
+        if (!token.aborted && p.features) {
+          await p.w.recheckProfilePolicy().catch(() => {});
+        }
         return "sent" as const;
       },
       (result) => {
         cancel();
         status.set(result);
-        if (result === "sent") load();
+        if (result === "sent") {
+          load();
+        }
       },
     );
   }
@@ -132,7 +158,9 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
                     edit(
                       previewDefaults,
                       JSON.stringify(
-                        features().map((v) => (v.name === name() ? { ...v, value: !v.value } : v)),
+                        features().map((v) =>
+                          v.name === name() ? { ...v, value: !v.value } : v,
+                        ),
                       ),
                     );
                   }}
@@ -190,7 +218,8 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
         <Text style={note()}>{t("admin.aiNote")}</Text>
         <Each of={["AI_LLM_", "AI_Intelligent_Search_"]}>
           {(group) => {
-            const spec = () => aiSettings.filter(([id]) => id.startsWith(group()) && value(id) !== undefined);
+            const spec = () =>
+              aiSettings.filter(([id]) => id.startsWith(group()) && value(id) !== undefined);
             return (
               <If when={spec().length}>
                 <View style={card()}>
@@ -212,7 +241,12 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
                                 readonly={locked()}
                                 value={String(value(id) ?? "")}
                                 onChange={({ value }) =>
-                                  edit(id, type === "percent" && /^\d+$/.test(value) ? Number(value) : value)
+                                  edit(
+                                    id,
+                                    type === "percent" && /^\d+$/.test(value)
+                                      ? Number(value)
+                                      : value,
+                                  )
                                 }
                                 style={{
                                   ...body(),
@@ -245,7 +279,9 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
           }}
         </Each>
       </If>
-      <If when={status()}>{(result) => <Text style={note()}>{t(`admin.${result()}`)}</Text>}</If>
+      <If when={status()}>
+        {(result) => <Text style={note()}>{t(`admin.${result()}`)}</Text>}
+      </If>
       <If
         when={pending()}
         else={
@@ -259,7 +295,12 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
                 action={() => pending.set(true)}
               />
             </If>
-            <Action id="options-reload" label={t("nav.refresh")} disabled={task.busy()} action={load} />
+            <Action
+              id="options-reload"
+              label={t("nav.refresh")}
+              disabled={task.busy()}
+              action={load}
+            />
           </View>
         }
       >
