@@ -57,6 +57,13 @@ Removed the tooltip exit delay on `<Tip>`, registered main-window popovers for d
 
 移除 `<Tip>` 悬浮提示的 110ms 退出延迟，在点 `×` 隐藏到托盘前统一关闭主窗口内打开的提示与 `<Popover>` 弹层，并在 Linux 上当存在活动弹层时延后一帧调用 `win.hide()`，确保 GTK4 先销毁 `xdg_popup` 再隐藏主窗口，避免在 NSH 0.11.0 上于 Wayland 残留弹层影响托盘恢复。
 {% endif %}
+{% if version == "v0.3.20" %}
+### NSH 0.11.1 upgrade & Linux runtime fixes
+
+Upgraded the NSH runtime, CI and release workflows to [NSH v0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1), bringing major Linux mixed-script paragraph performance (`#7605`/`#7690`), huge-line editor responsiveness (`#7814`), crash/security hardening (`#8069`/`#8086`/`#8115`/`#8127`/`#8133`/`#8153`), Linux Fcitx/IBus closed-input memory release (`#7808`), Linux canvas image reclamation (`#8032`), and Linux Wayland popup teardown & first-click tray activation (`#8005`/`#8041`). Verified in isolated KWin Wayland/X11 sessions with `fcitx5-gtk4 5.1.8` and `ibus-gtk4 1.5.35`, removed the obsolete 16ms Linux `win.hide()` delay in `src/tray.ts`, and retained the Linux dialog scale omission in `src/motion.tsx` after confirming GTK 4.24 still grows memory when scaling repeated dialogs. Notification `actions`/`icon` (`#7798`/`#7834`) remain queued for NSH 0.12.0, so the optional Linux GJS notification bridge stays intact.
+
+升级运行器、CI 与发布工作流至 [NSH v0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1)，引入 Linux 多文字段落排版提速（`#7605`/`#7690`）、超长行编辑提速（`#7814`）、SVG/Markdown/RichEditor/JS 崩溃与安全加固、Linux Fcitx/IBus 文本控件内存释放（`#7808`）、Linux 画布图片回收（`#8032`）以及 Wayland 弹层隐藏与托盘首次激活修复（`#8005`/`#8041`）。已在隔离 KWin Wayland/X11 环境实测 `fcitx5-gtk4 5.1.8` 与 `ibus-gtk4 1.5.35` 内存释放和 Wayland 弹层销毁时序，移除 `src/tray.ts` 过时的 Linux 16ms 隐藏延迟，并经对照实测后保留 `src/motion.tsx` Linux 弹窗无缩放优化。NSH 0.11.1 未新增 API，通知按钮（`#7798`）与通知图标（`#7834`）继续等待下一小版本（0.12.0），因此保留可选的 Linux GJS 通知桥接。
+{% endif %}
 {% if version == "v0.3.7" or version == "v0.3.8" or version == "v0.3.9" or version == "v0.3.10" or version == "v0.3.11" or version == "v0.3.12" or version == "v0.3.13" or version == "v0.3.14" %}
 ### Known issue on Linux
 

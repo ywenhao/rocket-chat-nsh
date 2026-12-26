@@ -1,6 +1,6 @@
 # NSH 上游反馈跟进与 `nshm` 能力评估
 
-> 记录日期：2026-12-26 · 当前基准：NSH `0.11.0`（稳定版预构建运行器）· 独立伴随进程 [`native/rc-native`](../native/rc-native)
+> 记录日期：2026-12-26 · 当前基准：NSH `0.11.1`（稳定版预构建运行器）· 独立伴随进程 [`native/rc-native`](../native/rc-native)
 
 本文跟踪向上游 `longbridge/nsh` 提交的 [#8110](https://github.com/longbridge/nsh/issues/8110)、[#8111](https://github.com/longbridge/nsh/issues/8111)（以及此前 [#7722](https://github.com/longbridge/nsh/issues/7722)）的维护者回复，系统梳理官方 [`nshm`（NSH Modules）](https://github.com/longbridge/nsh/blob/main/website/docs/nshm.md) 提供的能力、与本项目现有功能的对照关系以及分阶段演进路线。
 
@@ -18,7 +18,7 @@
 
 ## 二、`nshm` 核心能力概览
 
-依据上游 [`website/docs/nshm.md`](https://github.com/longbridge/nsh/blob/main/website/docs/nshm.md) 与本地 `nsh 0.11.0` CLI：
+依据上游 [`website/docs/nshm.md`](https://github.com/longbridge/nsh/blob/main/website/docs/nshm.md) 与本地 `nsh 0.11.1` CLI：
 
 1. **两种模块形态**：
    - **Rust `nshm`**：普通 Cargo library crate，在根部提供 `#[native_module("<specifier>")]`，可向 TSX 导出原生组件（`#[component]`）、模块函数（`#[module]`）和带生命周期句柄的对象类（`#[class]` + `dispose()`），并自动生成 `.nsh/types/<crate>.d.ts` 供 `nsh check` 做静态类型检查。
@@ -82,21 +82,22 @@
 
 ## 五、当前暂不立即切换为 `ext/` `nshm` 的工程原因
 
-虽然 `nshm` 是中长期最契合 NSH 架构的方向，但当前（NSH `0.11.0`）**保持独立伴随进程 `native/rc-native` + 官方预构建运行器**仍是更稳妥的工程选择：
+虽然 `nshm` 是中长期最契合 NSH 架构的方向，但当前（NSH `0.11.1`）**保持独立伴随进程 `native/rc-native` + 官方预构建运行器**仍是更稳妥的工程选择：
 
 1. **打包链路与 macOS 双架构跨编译约束**：一旦在 `nsh.json` 引入任何 Rust `nshm`，`nsh package` / `nsh run` / `nsh test` 将脱离官方预构建运行器，改为在开发机和 CI 中从源码编译整个 NSH 宿主二进制。本项目当前发布工作流（[`.github/workflows/release.yml`](../.github/workflows/release.yml)）在单台 `macos-15-intel` 上通过官方预构建 `nsh-macos-arm64.tar.gz` + `NSH_RUNTIME` 同时产出 `macos-arm64` 与 `macos-x64`（避开 GitHub 托管 macOS ARM64 runner 配额与超时），改用 `nshm` 前必须先单独验证单机跨架构链接整个 NSH 宿主或重新评估 macOS ARM64 runner 方案。
-2. **与下一 NSH 稳定版升级窗口对齐**：按 [`AGENTS.md`](../AGENTS.md) 约定，正式发布保持 NSH `0.11.0` 稳定版，待包含 `#7798`、`#7834`、`#7808`、`#8005`、`#8041` 的首个稳定版发布后一次性升级。Rust `nshm` 的 `nsh-core` 依赖版本与运行器强绑定，在升级窗口统一迁移可避免重复适配。
+2. **与下一 NSH 稳定小版本升级窗口对齐**：按 [`AGENTS.md`](../AGENTS.md) 约定，正式发布已升级至 NSH `0.11.1`（已含 `#7808`、`#8005`、`#8041`、`#8032` 等修复与性能优化，未新增 API），待包含 `#7798` 与 `#7834` 的下一稳定小版本（预计 `0.12.0`）发布后再统一升级并评估迁入 `ext/` `nshm`。Rust `nshm` 的 `nsh-core` 依赖版本与运行器强绑定，在次版本升级窗口统一迁移可避免重复适配。
 3. **当前已预留平滑迁移边界**：所有原生调用已统一收敛在 [`src/nativeBridge.ts`](../src/nativeBridge.ts) 的 `NativeTransport` 接口之后；未来切入 `ext/rc-native` 时，可先提供进程内 `nshm` 传输实现再逐步替换为强类型直接调用，TS 业务代码改造成本低。
 
 ---
 
 ## 六、分阶段落地计划
 
-1. **阶段 0（当前 · NSH `0.11.0`，已完成）**
+1. **阶段 0（当前 · NSH `0.11.1`，已完成）**
+   - 已升级至 NSH `0.11.1`，验证 `#7808` Linux 输入法内存释放与 `#8005`/`#8041` Wayland 托盘恢复，并移除过时的 Linux 16ms `win.hide()` 延迟规避。
    - `#8110`：通过 `process.logFile`（含 `app.1.log` 轮转）落地运行时未捕获异常、未处理 Promise 拒绝与 Rust panic 的脱敏采集、匿名计数和「定位运行日志」按钮。
    - `#8111` & `#7722`：继续通过 `native/rc-native` 伴随进程交付企业 TLS/mTLS/代理、无 GJS 屏幕采集与 WebRTC/LiveKit，维持预构建运行器与三平台 CI 稳定。
-2. **阶段 1（下一个 NSH 稳定版发布后）**
-   - 升级 NSH 稳定版，移除 `/usr/bin/gjs` 通知桥接，复测 Linux 输入法内存与 Wayland 托盘恢复。
+2. **阶段 1（下一个 NSH 稳定小版本 `0.12.0` 发布后）**
+   - 升级包含 `#7798`（通知操作按钮）与 `#7834`（通知图标）的新稳定小版本，替换并移除 `/usr/bin/gjs` 通知桥接。
    - 在独立分支做 `ext/rc-native` `nshm` PoC，验证 Linux / Windows / macOS（arm64 + x64）构建耗时、产物体积与 `nsh test` 表现；若遇到 `nshm` 能力或跨平台打包阻碍，按维护者在 `#8111` 的指引向上游提 Issue。
 3. **阶段 2（PoC 验证通过后）**
    - **P0**：将 `rc-native`（TLS/mTLS/代理、屏幕采集、WebRTC/LiveKit）与 `log::set_logger` 实时异常捕获迁入 `ext/rc-native` `nshm`，移除伴随进程 IPC 与 Base64 帧拷贝。

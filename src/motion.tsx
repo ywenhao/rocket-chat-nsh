@@ -81,7 +81,8 @@ export function dialogMotion(): Motion {
     enter: {
       duration: 190,
       easing: easeSnappy,
-      // Repeatedly scaling text-heavy dialogs grows memory on GTK 4.24.
+      // Repeatedly scaling text-heavy dialogs still grows memory on GTK 4.24
+      // (re-verified on NSH 0.11.1: +4.0 MiB vs +1.6 MiB over 400 cycles).
       // Omit the scale channel on Linux while keeping full `.style` binding.
       keyframes:
         process.platform === "linux"

@@ -246,16 +246,7 @@ export function setupTray(
     return { label: statusMarks[status] + "  " + label + pad };
   }
 
-  let hideTimer: ReturnType<typeof setTimeout> | undefined;
-  const cancelPendingHide = () => {
-    if (hideTimer !== undefined) {
-      clearTimeout(hideTimer);
-      hideTimer = undefined;
-    }
-  };
-
   const show = () => {
-    cancelPendingHide();
     setMainTipsSuppressed(false);
     win.focus();
     hidden.set(false);
@@ -270,23 +261,11 @@ export function setupTray(
   };
 
   const hide = () => {
-    // Close any active tooltip or popover before hiding, and on Linux wait one
-    // frame when one was open so GTK4 pops down the GtkPopover before unmapping
-    // the parent window on Wayland (NSH 0.11.0 / upstream #8005).
-    const hadPopup = setMainTipsSuppressed(true);
+    // Close active tooltips and popovers so hidden windows keep clean JS state.
+    // NSH 0.11.1 (#8005 / #8041) tears down GTK4 Wayland popups before unmapping
+    // and activates cleanly on the first tray click without a Linux hide delay.
+    setMainTipsSuppressed(true);
     hidden.set(true);
-    cancelPendingHide();
-
-    if (hostPlatform() === "linux" && hadPopup) {
-      hideTimer = setTimeout(() => {
-        hideTimer = undefined;
-        if (!stopped() && hidden()) {
-          win.hide();
-        }
-      }, 16);
-      return;
-    }
-
     win.hide();
   };
 
@@ -294,7 +273,7 @@ export function setupTray(
 
   cleanup(
     win.on("focusChange", ({ focused }) => {
-      if (focused && hideTimer === undefined) {
+      if (focused) {
         if (hidden() && win.state()?.visible) {
           hidden.set(false);
         }
@@ -525,7 +504,6 @@ export function setupTray(
     }
 
     stopped.set(true);
-    cancelPendingHide();
     setMainTipsSuppressed(false);
     unwatch();
     lastMenuKey = null;

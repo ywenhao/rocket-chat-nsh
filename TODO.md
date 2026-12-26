@@ -2,7 +2,7 @@
 
 [使用说明](README.zh-CN.md) · [English README](README.md) · [桌面端 CI](.github/workflows/ci.yml) · [发布工作流](.github/workflows/release.yml)
 
-参考 Rocket.Chat Desktop 4.20.0 的布局与 Rocket.Chat 9.1 的协议，基于 Native Shell（NSH 0.11.0）原生渲染，目标平台为 Linux、macOS 和 Windows，应用主程序纯 TS/TSX 实现并随包附带独立纯 Rust 原生伴随程序 [`native/rc-native`](native/rc-native)，服务端无需改动。
+参考 Rocket.Chat Desktop 4.20.0 的布局与 Rocket.Chat 9.1 的协议，基于 Native Shell（NSH 0.11.1）原生渲染，目标平台为 Linux、macOS 和 Windows，应用主程序纯 TS/TSX 实现并随包附带独立纯 Rust 原生伴随程序 [`native/rc-native`](native/rc-native)，服务端无需改动。
 
 **每实现并核对一项，就把对应行的 `[ ]` 改为 `[x]`**，在同次提交中补测试或更新下方验证记录。勾选只覆盖这一行描述的行为。真实工作区、跨设备和安装包验收另行勾选。[已执行的验证](#已执行的验证)
 
@@ -20,32 +20,33 @@
 
 ### 2026-12-26 进度
 
-共 **447 条**，已勾选 **432 条**，剩余 **15 条**（均为依赖上游 NSH 稳定版发布、企业许可/缺失服务端接口、正式代码签名或 Windows/macOS/物理硬件实机的外部阻塞项）。已完成全部 14 项可交付的通话、视频会议、无 GJS 屏幕共享、企业网络 TLS/mTLS/代理、跨平台 `tel:`/`callto:` 与 `E2E-20/22/23` 功能并通过多轮代码审查与隔离验证；已按上游 [NSH #8110](https://github.com/longbridge/nsh/issues/8110#issuecomment-8085849936) 建议落地 `process.logFile` 运行时滚动日志脱敏采集（完成 `LOG-05`），并按 [NSH #8111](https://github.com/longbridge/nsh/issues/8111#issuecomment-8085850374) 维护者建议整理 [`nshm` 能力映射与演进计划](docs/nshm-plan.md)。见[企业网络、原生媒体通话与无 GJS 屏幕采集验证](#企业网络原生媒体通话与无-gjs-屏幕采集验证)。
+共 **447 条**，已勾选 **432 条**，剩余 **15 条**（均为依赖下一 NSH 稳定小版本 `0.12.0` 新增通知 API、企业许可/缺失服务端接口、正式代码签名或 Windows/macOS/物理硬件实机的外部阻塞项）。已完成升级至 **NSH `0.11.1`**（含 `#7808` Linux 输入法文本控件释放、`#8005` Wayland 弹层隐藏、`#8041` Wayland 托盘首次激活、`#8032` 画布图片回收与多文字排版/编辑器性能及安全修复），完成隔离 KWin Wayland/X11 下 `fcitx5-gtk4 5.1.8`、`ibus-gtk4 1.5.35`、Linux 弹窗缩放对照及 Wayland `xdg_popup`/`xdg_activation_v1` 实测，并移除了 `src/tray.ts` 过时的 Linux 16ms `win.hide()` 延迟规避。另已按 [NSH #8110](https://github.com/longbridge/nsh/issues/8110#issuecomment-8085849936) 建议落地 `process.logFile` 运行时滚动日志脱敏采集（完成 `LOG-05`），按 [NSH #8111](https://github.com/longbridge/nsh/issues/8111#issuecomment-8085850374) 维护者建议整理 [`nshm` 能力映射与演进计划](docs/nshm-plan.md)。见[NSH 0.11.1 升级与 Linux 专项复测](#nsh-0111-升级与-linux-专项复测)与[企业网络、原生媒体通话与无 GJS 屏幕采集验证](#企业网络原生媒体通话与无-gjs-屏幕采集验证)。
 
-| 范围                             | 未勾选 | 后续重点                                                                                                                                      |
-| -------------------------------- | -----: | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| 账号、日常聊天、文件、偏好与通知 |      1 | Windows 通知操作（等待 NSH 稳定版 [#7798](https://github.com/longbridge/nsh/pull/7798)/[#7834](https://github.com/longbridge/nsh/pull/7834)） |
-| 窗口、链接、启动、存储与诊断     |      0 | 已全部完成（`LOG-05` 已按 [#8110](https://github.com/longbridge/nsh/issues/8110) 建议接入 `process.logFile` 运行时错误采集）                  |
-| 应用、管理与客服                 |      2 | 客服排班例外日期（9.1 缺接口）、许可站点的访客隐私验收                                                                                        |
-| 会议、电话、屏幕共享与日历       |      0 | 已全部完成并纳入自动化与隔离环境验收                                                                                                          |
-| 更新、构建与分发                 |      6 | Windows/macOS 实机安装、Snap/Flatpak 安装与正式签名公证                                                                                       |
-| 已知问题、平台及端到端验收       |      6 | [Linux 输入法内存](#linux-内存验证)、macOS/Windows/Touch Bar/物理多屏休眠实机验收                                                             |
+| 范围                             | 未勾选 | 后续重点                                                                                                                                             |
+| -------------------------------- | -----: | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 账号、日常聊天、文件、偏好与通知 |      1 | Windows 通知操作（等待 NSH `0.12.0` 新增 [#7798](https://github.com/longbridge/nsh/pull/7798)/[#7834](https://github.com/longbridge/nsh/pull/7834)） |
+| 窗口、链接、启动、存储与诊断     |      0 | 已全部完成（`LOG-05` 已接入 `process.logFile`；`#8005`/`#8041` 已随 NSH `0.11.1` 落地并实测通过）                                                    |
+| 应用、管理与客服                 |      2 | 客服排班例外日期（9.1 缺接口）、许可站点的访客隐私验收                                                                                               |
+| 会议、电话、屏幕共享与日历       |      0 | 已全部完成并纳入自动化与隔离环境验收                                                                                                                 |
+| 更新、构建与分发                 |      6 | Windows/macOS 实机安装、Snap/Flatpak 安装与正式签名公证                                                                                              |
+| 已知问题、平台及端到端验收       |      6 | [Linux 输入法实机候选复核与发行包更新](#linux-内存验证)（NSH `#7808` 已随 `0.11.1` 实测）、macOS/Windows/Touch Bar/物理多屏休眠实机验收              |
 
 **后续顺序**
 
-1. 跟进 [NSH 稳定版升级](#nsh-稳定版升级)，升级包含 `#7798`/`#7834`/`#7808`/`#8005`/`#8041` 的首个稳定版并复测 Wayland 托盘恢复、中文输入内存占用及原生通知。
-2. 升级 NSH 稳定版后，按 [`nshm` 能力映射与演进计划](docs/nshm-plan.md) 开展 `ext/` 进程内 `nshm` PoC（响应 [#8111](https://github.com/longbridge/nsh/issues/8111) 与 [#8110](https://github.com/longbridge/nsh/issues/8110) 方案 2）。
+1. 跟进 [NSH 稳定版升级](#nsh-稳定版升级)，等待下一稳定小版本（预计 `0.12.0`）发布 `#7798`/`#7834` 后升级替换 Linux GJS 通知桥接并补齐 Windows 通知操作。
+2. 在下一 NSH 稳定小版本升级窗口，按 [`nshm` 能力映射与演进计划](docs/nshm-plan.md) 开展 `ext/` 进程内 `nshm` PoC（响应 [#8111](https://github.com/longbridge/nsh/issues/8111) 与 [#8110](https://github.com/longbridge/nsh/issues/8110) 方案 2）。
 3. 在 Windows、macOS、Touch Bar、物理多屏/休眠及具备企业许可的站点上补齐剩余 15 项实机与正式签名验收。
 
 ### NSH 稳定版升级
 
-**待上游发布。** 正式发布继续使用 NSH 0.11.0。核对 [NSH Releases](https://github.com/longbridge/nsh/releases)，确认同一稳定版包含以下三项修复后再一次性升级。仅合入主分支或发布预览版时，保持现有版本。
+**已升级至 [NSH 0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1)（2026-12-26）。** `v0.11.1` 为纯修复与性能优化版本（未新增或移除 API），开发环境、[桌面 CI](.github/workflows/ci.yml)、[发布工作流](.github/workflows/release.yml)及中英文 README 已全部同步升级：
 
-- [#7798 通知操作按钮](https://github.com/longbridge/nsh/pull/7798)和 [#7834 通知图标](https://github.com/longbridge/nsh/pull/7834)。在无 GJS 的 Linux 和 Windows 上复测首条头像、隐藏预览、点击定位、快捷回复及关闭通知。确认原生接口覆盖现有行为后再评估替换通知桥接。
-- [#7808 Linux 文本控件释放](https://github.com/longbridge/nsh/pull/7808)。按 [Linux 内存验证](#linux-内存验证)复测 X11 和 Wayland。Fcitx、IBus 的修复由各自的发行包单独跟进。
-- [#8015 Linux Wayland 托盘恢复窗口的 xdg_activation_v1 令牌顺序](https://github.com/longbridge/nsh/issues/8015)（上游 PR [#8041](https://github.com/longbridge/nsh/pull/8041)）与 [#8005 隐藏窗口期间的 popover/tooltip 处理](https://github.com/longbridge/nsh/pull/8005)（已合入主分支）。升级后在 KDE Plasma 6 Wayland 实机复测：点击右上角 `×` 隐藏后，首次单击托盘图标及右键菜单「显示」均应一次直接恢复窗口。见[Linux Wayland 托盘恢复分析与上游缺陷](#linux-wayland-托盘恢复分析与上游缺陷)。
-
-升级时同步开发环境、[桌面 CI](.github/workflows/ci.yml)、[发布工作流](.github/workflows/release.yml)及中英文 README，记录目标稳定版、发行链接和回归结果。
+- **已随 `0.11.1` 落地并验证**：
+  - [#7808 Linux 文本控件释放](https://github.com/longbridge/nsh/pull/7808)与 [#8032 画布图片内存回收](https://github.com/longbridge/nsh/pull/8032) — 已在 X11 与 Wayland 下加载未打补丁的 `fcitx5-gtk4 5.1.8` / `ibus-gtk4 1.5.35` 实测 500 轮 `<Input>`+`<RichEditor>`，详见[NSH 0.11.1 升级与 Linux 专项复测](#nsh-0111-升级与-linux-专项复测)。
+  - [#8015 Linux Wayland 托盘激活顺序](https://github.com/longbridge/nsh/issues/8015)（[#8041](https://github.com/longbridge/nsh/pull/8041)）与 [#8005 隐藏窗口期间的 popover/tooltip 处理](https://github.com/longbridge/nsh/pull/8005) — 已在隔离 KWin Wayland 经 `WAYLAND_DEBUG=client` 验证 `xdg_popup` 先于 `xdg_toplevel` 销毁且首次激活直接聚焦，已移除 [src/tray.ts](src/tray.ts) 中针对 `0.11.0` 的 Linux 16ms `win.hide()` 延迟规避。
+  - 多文字段落排版提速（[#7605](https://github.com/longbridge/nsh/pull/7605)/[#7690](https://github.com/longbridge/nsh/pull/7690)）、超长行编辑提速（[#7814](https://github.com/longbridge/nsh/pull/7814)）、富文本未占用快捷键透传（[#7917](https://github.com/longbridge/nsh/pull/7917)/[#7990](https://github.com/longbridge/nsh/pull/7990)）、Linux 字母快捷键修复（[#7962](https://github.com/longbridge/nsh/pull/7962)）、同路径图片覆写重载（[#8002](https://github.com/longbridge/nsh/pull/8002)/[#8074](https://github.com/longbridge/nsh/pull/8074)）、菜单打开弹窗保持 `autoFocus`（[#8008](https://github.com/longbridge/nsh/pull/8008)）、更新器中断回滚保护（[#7878](https://github.com/longbridge/nsh/pull/7878)/[#7920](https://github.com/longbridge/nsh/pull/7920)）以及 SVG/Markdown/RichEditor/JS 崩溃与安全加固。
+- **待下一稳定小版本（预计 `0.12.0`）跟进**：
+  - [#7798 通知操作按钮](https://github.com/longbridge/nsh/pull/7798)和 [#7834 通知图标](https://github.com/longbridge/nsh/pull/7834)。已核对 `0.11.1` 生成的 `.nsh/types/nsh/index.d.ts`，`ShowNotificationOptions` 仍仅含 `id`/`title`/`body`/`silent`/`sound`。待新稳定小版本发布后，在无 GJS 的 Linux 和 Windows 上复测首条头像、隐藏预览、点击定位、快捷回复及关闭通知，确认原生接口覆盖现有行为后再替换并移除 `/usr/bin/gjs` 通知桥接。
 
 ### 已有能力与限制
 
@@ -163,7 +164,7 @@
 
 在默认 Wayland 输入法下，反复开关偏好设置时观察到的内存增长与弹窗缩放动画有关。Linux 上已保留淡入和位移，取消入场缩放。此项与下列输入法问题分开复验。见[日常桌面回归](#日常桌面回归)。
 
-- [ ] 跟进 [Fcitx #53](https://github.com/fcitx/fcitx5-gtk/issues/53)、[IBus #2968](https://github.com/ibus/ibus/issues/2968) 和 [NSH #7797](https://github.com/longbridge/nsh/issues/7797)。[NSH #7808](https://github.com/longbridge/nsh/pull/7808) 和 [Fcitx #54](https://github.com/fcitx/fcitx5-gtk/pull/54) 已合入，仍需安装含修复的运行器和输入法模块，在 X11 和强制加载输入法模块的 Wayland 环境中，复测控件释放、切房内存及中文候选输入。[临时解决办法](README.zh-CN.md#linux-输入法与内存占用)
+- [ ] 跟进 [Fcitx #53](https://github.com/fcitx/fcitx5-gtk/issues/53)、[IBus #2968](https://github.com/ibus/ibus/issues/2968) 和 [NSH #7797](https://github.com/longbridge/nsh/issues/7797)。已升级至含 [NSH #7808](https://github.com/longbridge/nsh/pull/7808) 的 **NSH 0.11.1** 并在 X11 与 Wayland 下加载未更新的 `fcitx5-gtk4 5.1.8` / `ibus-gtk4 1.5.35` 完成 500 轮 `<Input>`+`<RichEditor>` 控件释放复测（IBus 相对无输入法基线 `+16 KiB`/`-48 KiB`，Fcitx5 相对基线 `+152–212 KiB`，较 `0.11.0` 的 `+31.7 MiB` 降幅约 99%；见[NSH 0.11.1 升级与 Linux 专项复测](#nsh-0111-升级与-linux-专项复测)）。待发行版推送含 [Fcitx #54](https://github.com/fcitx/fcitx5-gtk/pull/54) / IBus 修复的新模块并在实机复验中文候选输入后勾选。[说明与排查](README.zh-CN.md#linux-输入法与内存占用)
 
 ## 阅读与搜索
 
@@ -392,7 +393,7 @@
 - [x] `NOTIFY-03` 点击系统通知恢复主窗口并切换到对应工作区、房间与已加载线程；退出账号自动关闭该账号残留通知。
 - [x] 点击通知后按账号和房间定位未加载的目标消息及线程。
 - [x] 系统通知的关闭和快捷回复事件路由回原会话。Linux 通知动作只消费一次，原生回复框在发送前复核账号、房间、线程和权限。Windows 通知动作留在 `NOTIFY-04`。
-- [ ] `NOTIFY-04` 在系统和服务端允许时提供快捷回复，校验发言权限和 Windows 通知动作。Linux 已验证首条头像、[管理员禁用策略](README.zh-CN.md#桌面配置与分发)、多账号及旧通知路由，Windows 待验。[按钮](https://github.com/longbridge/nsh/pull/7798)和[图标](https://github.com/longbridge/nsh/pull/7834)已合入上游，0.11.0 尚未提供这些接口。
+- [ ] `NOTIFY-04` 在系统和服务端允许时提供快捷回复，校验发言权限和 Windows 通知动作。Linux 已验证首条头像、[管理员禁用策略](README.zh-CN.md#桌面配置与分发)、多账号及旧通知路由，Windows 待验。[按钮](https://github.com/longbridge/nsh/pull/7798)和[图标](https://github.com/longbridge/nsh/pull/7834)已合入上游，NSH `0.11.1` 为纯修复版本未新增 API，仍待下一稳定小版本（`0.12.0`）提供。
 - [x] `NOTIFY-05` 处理通知中心延迟点击、冷启动和重复激活，已退出的账号不能误跳或重复回复。
 - [x] `NOTIFY-06` 多路来电分别计数，最后一通结束后停止持续提醒。 按工作区、账号、房间和会议编号处理视频会议事件，支持停止提醒，不接听通话。
 
@@ -401,7 +402,7 @@
 [主窗口](App.tsx) · [工作区导航](src/Navigation.tsx) · [托盘](src/tray.ts)
 
 - [x] `SHELL-02` 使用 NSH 0.11 隐藏标题栏与自绘窗口按钮（`titleBar.controls: "app"`），三平台统一最小化、最大化、还原和关闭样式，同时保留原生窗口阴影、圆角、边缘缩放与 Windows 分屏布局，支持拖动、双击和退出全屏。
-- [x] `STATUS-04` 主界面 Esc 或关闭按钮隐藏窗口并保持运行，单击托盘恢复。菜单提供状态、显示和退出，Esc 优先关闭菜单或弹窗；右键「显示」在主窗口已显示且未最小化时直接返回，经 `×` 隐藏或最小化时恢复显示，隐藏主窗口时同步关闭并抑制残留悬浮提示。Linux Wayland 首次激活顺序缺陷已报上游 [#8015](https://github.com/longbridge/nsh/issues/8015)。
+- [x] `STATUS-04` 主界面 Esc 或关闭按钮隐藏窗口并保持运行，单击托盘恢复。菜单提供状态、显示和退出，Esc 优先关闭菜单或弹窗；右键「显示」在主窗口已显示且未最小化时直接返回，经 `×` 隐藏或最小化时恢复显示，隐藏主窗口时同步关闭并抑制残留悬浮提示。上游 [#8015](https://github.com/longbridge/nsh/issues/8015)（[#8041](https://github.com/longbridge/nsh/pull/8041)）与 [#8005](https://github.com/longbridge/nsh/pull/8005) 已随 NSH `0.11.1` 落地并通过隔离 KWin Wayland 验证，已移除 Linux 16ms 隐藏延迟规避。
 - [x] `STATUS-03` 按平台区分未读指示与设置项：Windows 与 Linux 托盘默认小红点，可选数字、整个图标闪烁（交替原图与透明图、保留点击占位、清零后停止）或不显示；macOS 顶部菜单栏保持静态不加角标也不闪烁，偏好设置隐藏托盘四选一并改显 Dock 未读角标开关。
 - [x] 按平台验证断线、离线、未读同时出现时的提示优先级，托盘宿主重启后恢复图标和菜单。 已在 Linux 隔离会话中更换 StatusNotifierWatcher 并回读图标与菜单。Windows 和 macOS 实机验收见平台清单。
 - [x] `SHELL-03` 横向工作区标签栏与标题栏合并，窄窗可收起会话侧栏。
@@ -462,7 +463,7 @@
 
 ### 原生媒体扩展方案
 
-**已通过独立纯 Rust 原生伴随程序 [`native/rc-native`](native/rc-native) 落地接入（随包以 `asset:/rc-native[.exe]` 分发，同时保持 NSH 0.11.0 稳定版预构建运行器与三平台 CI）。** 通过 JSON-RPC 桥接 [nativeBridge.ts](src/nativeBridge.ts) 与应用 TS/TSX 交互，覆盖以下三部分并已通过 Rust 单元/实连测试、333 项 NSH 自动化测试及隔离 Xwayland 无 GJS 实测：
+**已通过独立纯 Rust 原生伴随程序 [`native/rc-native`](native/rc-native) 落地接入（随包以 `asset:/rc-native[.exe]` 分发，同时保持 NSH 0.11.1 稳定版预构建运行器与三平台 CI）。** 通过 JSON-RPC 桥接 [nativeBridge.ts](src/nativeBridge.ts) 与应用 TS/TSX 交互，覆盖以下三部分并已通过 Rust 单元/实连测试、339 项 NSH 自动化测试及隔离 Xwayland 无 GJS 实测：
 
 1. **零 GJS 屏幕与窗口采集**（[native/rc-native/src/screen.rs](native/rc-native/src/screen.rs)、[src/screen.ts](src/screen.ts)）：Linux X11 使用纯 Rust `x11rb` 枚举与抓帧（自动裁剪离屏区域并适配 16/24/30/32-bit 像素掩码），Wayland 使用 `zbus` 调用 XDG ScreenCast 门户并由 Drop 守卫关闭会话，macOS/Windows 走系统原生采集。关闭窗口、取消请求或来源消失时立即释放资源。
 2. **原生视频会议与音视频传输**（[native/rc-native/src/media.rs](native/rc-native/src/media.rs)、[native/rc-native/src/livekit.rs](native/rc-native/src/livekit.rs)、[src/conference.ts](src/conference.ts)、[src/Meeting.tsx](src/Meeting.tsx)）：通过纯 Rust `str0m` WebRTC 栈与 LiveKit protobuf 信令实现会议发现、发起、加入、离会、断线心跳恢复、设备同步、远端视频与屏幕帧渲染及活动通话栏。
@@ -701,6 +702,23 @@
 - [x] `E2E-28` 普通关闭继续驻留，显式退出后进程、托盘、连接、媒体和系统注册资源释放，重复退出回调无副作用。
 
 ## 已执行的验证
+
+### NSH 0.11.1 升级与 Linux 专项复测
+
+2026-12-26，Fedora 45、GTK 4.24.2、NSH `0.11.1 (9b9260c)` 预构建运行器，发行版未更新输入法模块 `fcitx5-gtk4 5.1.8`、`ibus-gtk4 1.5.35`。在独立 `dbus-run-session` + `kwin_wayland --virtual --xwayland --no-lockscreen`、隔离 `$HOME`/`$XDG_RUNTIME_DIR` 中对打包后的 `0.11.1` 运行器执行以下专项对照实测（全程未触碰宿主机桌面与运行中的客户端）：
+
+- **API 核对**：通过 `pnpm typecheck` 重新生成 `.nsh/types/nsh/`，确认 `v0.11.1` 按官方发布说明未新增或移除 API，`ShowNotificationOptions` 仍仅含 `id`/`title`/`body`/`silent`/`sound`，因此保留 Linux 可选 GJS 通知桥接直至 `0.12.0`。
+- **`#7808` Linux 输入法文本控件内存释放（500 轮 `<Input>` + `<RichEditor>` 挂载/销毁，采样第 100 轮预热至第 500 轮静置 `RssAnon` 增量，并通过 `/proc/<pid>/maps` 确认已加载真实 `libim-fcitx5.so` / `libim-ibus.so`）**：
+  - X11 无输入法基线（`gtk-im-context-simple`）：`96,048 → 97,688 KiB`（`+1,640 KiB`，FD 恒定 `38`）。
+  - X11 + `ibus-gtk4 1.5.35`（`libim-ibus.so` 已加载）：`95,776 → 97,432 KiB`（`+1,656 KiB`，相对基线 **`+16 KiB`**，FD 恒定 `40`）。
+  - X11 + `fcitx5-gtk4 5.1.8`（`libim-fcitx5.so` 已加载）：`96,480 → 98,332 KiB`（`+1,852 KiB`，相对基线 **`+212 KiB`**，FD 恒定 `40`）。
+  - Wayland 默认输入法基线：`52,772 → 54,452 KiB`（`+1,680 KiB`，FD 恒定 `46`）。
+  - Wayland + `ibus-gtk4 1.5.35`（`libim-ibus.so` 已加载）：`52,992 → 54,624 KiB`（`+1,632 KiB`，相对基线 **`-48 KiB`**，FD 恒定 `48`）。
+  - Wayland + `fcitx5-gtk4 5.1.8`（`libim-fcitx5.so` 已加载）：`53,184 → 55,016 KiB`（`+1,832 KiB`，相对基线 **`+152 KiB`**，FD 恒定 `48`）。
+  - 结论：即使系统仍为未打补丁的 `ibus-gtk4 1.5.35` 与 `fcitx5-gtk4 5.1.8`，`#7808` 已消除 IBus 增长并将 Fcitx5 增量压降至 `<0.6 KiB/轮`（较 `0.11.0` 的 `+31.7 MiB` 降幅约 99%）。受 KWin Xwayland 安全策略限制，本轮隔离环境未注入模拟中文按键，实机中文候选与发行版 IM 模块更新继续留在上文待办。
+- **Linux 弹窗入场缩放对照（500 轮）**：`dialogMotion` 开启 `scale: [0.96, 1]` 时第 100 至 500 轮 `RssAnon` 增长 `+4,088 KiB`（`+3.99 MiB`），去掉 `scale` 仅 `+1,612 KiB`（`+1.57 MiB`，与基线持平）。确认 GTK 4.24.2 在 `0.11.1` 下缩放重文本弹窗仍有额外增长，故继续保留 [src/motion.tsx](src/motion.tsx) Linux 无缩放策略。
+- **`#8005` + `#8041` Wayland 弹层隐藏与首次激活（`WAYLAND_DEBUG=client`）**：在 `<Popover>` 保持打开状态下直接调用 `win.hide()`（无 16ms 延迟），协议抓包显示 `xdg_popup#105.destroy()` 先于 `xdg_toplevel#75.destroy()` 65 µs 完成；随后首次调用 `win.focus()` 仅发送一次 `xdg_activation_v1.activate("kwin-2", wl_surface)`，立即返回 `visible=true, focused=true` 且无卡死。据此移除 [src/tray.ts](src/tray.ts) 过时的 Linux 16ms `hideTimer`，保留 `setMainTipsSuppressed(true)` 以维持隐藏期间干净的 JS 弹层状态。
+- **全量构建与回归**：`pnpm run check`（TypeScript、Oxlint、Oxfmt、图标、表情）、`pnpm test`（339/339 通过）、`pnpm build`、`pnpm package:linux`（精简链接去掉 17 个未用模块，产出 26 MiB 归档并附带 8.1 MiB `rc-native`）以及 `native/rc-native` `cargo fmt --check && cargo check --all-targets && cargo test --locked`（7/7 通过）全部通过。
 
 ### 企业网络、原生媒体通话与无 GJS 屏幕采集验证
 

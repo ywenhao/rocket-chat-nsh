@@ -1730,7 +1730,7 @@ test("downloads a stable NSH update, preserves drafts and retries an install fai
     clock: {},
     modules: {
       "nsh/updater": {
-        shellInfo: { version: config.version, nshVersion: "0.11.0", packages: false },
+        shellInfo: { version: config.version, nshVersion: "0.11.1", packages: false },
         checkForUpdate: (options: unknown) => {
           checks.push(options);
 
@@ -1764,7 +1764,7 @@ test("downloads a stable NSH update, preserves drafts and retries an install fai
   await preferences(app);
   await app.press("id:settings-diagnostics");
   await app.press("id:diag-tab-about");
-  expect(app.texts().some((text) => text.includes("NSH 0.11.0"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("NSH 0.11.1"))).toBe(true);
   await app.press("id:update-check");
   await app.waitFor("text:New stable release");
   expect(checks).toEqual([{ locale: "zh-CN" }]);
@@ -1789,7 +1789,7 @@ test("keeps prerelease checks and older releases available as manual downloads",
     clock: {},
     modules: {
       "nsh/updater": {
-        shellInfo: { version: config.version, nshVersion: "0.11.0", packages: false },
+        shellInfo: { version: config.version, nshVersion: "0.11.1", packages: false },
         checkForUpdate: () => {
           nativeChecks++;
           throw new Error("Manifest not found");

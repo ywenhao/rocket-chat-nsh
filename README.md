@@ -15,11 +15,11 @@ An unofficial desktop client for [Rocket.Chat](https://www.rocket.chat/). It dra
 
 ## Comparison with Official Rocket.Chat Desktop
 
-Measured against official [Rocket.Chat Desktop 4.20.0](https://github.com/RocketChat/Rocket.Chat.Electron/releases/tag/4.20.0) and Rocket Chat NSH (NSH 0.11.0; package sizes from GitHub Releases `v0.3.14` with `v0.3.15` `rc-native` bundled delta noted, RAM measured on Linux KDE System Monitor on the same workspace):
+Measured against official [Rocket.Chat Desktop 4.20.0](https://github.com/RocketChat/Rocket.Chat.Electron/releases/tag/4.20.0) and Rocket Chat NSH (NSH 0.11.1; package sizes from GitHub Releases `v0.3.14` with `v0.3.15` `rc-native` bundled delta noted, RAM measured on Linux KDE System Monitor on the same workspace):
 
 | Metric                         | Official Rocket.Chat Desktop (`4.20.0`)        | Rocket Chat NSH (`0.3.x`)                                                                             | Reduction                                 |
 | ------------------------------ | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| **Tech stack**                 | Electron + Chromium + React Web App            | Native Shell (NSH 0.11.0, GTK4 / AppKit / Win32 native UI) + QuickJS + TS/TSX + pure-Rust `rc-native` | No Chromium / WebView runtime             |
+| **Tech stack**                 | Electron + Chromium + React Web App            | Native Shell (NSH 0.11.1, GTK4 / AppKit / Win32 native UI) + QuickJS + TS/TSX + pure-Rust `rc-native` | No Chromium / WebView runtime             |
 | **Linux x64 package**          | `134.7 MiB` (`.tar.gz`; `.AppImage` 143.2 MiB) | `25.3 MiB` (`v0.3.14`; `v0.3.15` w/ `rc-native` ~`25.1–29 MiB`)                                       | **~78%–81% smaller** (~106–109 MiB saved) |
 | **macOS arm64 package**        | `223.5 MiB` (`.zip`; `.dmg` 231.7 MiB)         | `19.5 MiB` (`v0.3.14`; `v0.3.15` w/ `rc-native` ~`22–23 MiB`)                                         | **~90%–91% smaller** (~200–204 MiB saved) |
 | **macOS x64 package**          | `223.5 MiB` (`.zip`; `.dmg` 231.7 MiB)         | `26.9 MiB` (`v0.3.14`; `v0.3.15` w/ `rc-native` ~`30 MiB`)                                            | **~86%–88% smaller** (~193–197 MiB saved) |
@@ -29,7 +29,7 @@ Measured against official [Rocket.Chat Desktop 4.20.0](https://github.com/Rocket
 
 ## Try it
 
-Install pnpm 12.29.0 and [NSH 0.11.0](https://github.com/longbridge/nsh/releases/tag/v0.11.0) for Linux, macOS or Windows. Run these commands in the repository root. pnpm downloads Node.js 26.15.1 for project scripts if needed.
+Install pnpm 12.29.0 and [NSH 0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1) for Linux, macOS or Windows. Run these commands in the repository root. pnpm downloads Node.js 26.15.1 for project scripts if needed.
 
 ```sh
 nsh --version
@@ -47,7 +47,7 @@ On first launch the app opens directly to the **workspace sign-in** screen with 
    In **Forward**, select several messages to quote in their original order. Public channels can forward to other writable rooms. Private groups, direct messages, discussions and support chats keep multi-message quotes in the original conversation. Encrypted rooms use single-message replies.
 
 5. Save your recovery passphrase when you first set up end-to-end encryption (E2EE). Use it to unlock your account on another device. You can lock or reset your keys under Account Security. The client protects new private keys with the Rocket.Chat 9.1 v2 format, creates room keys with AES-256-GCM and UUIDs, and requests missing keys after an invitation.
-6. The interface uses NSH 0.11.0 native UI-thread animations (`src/motion.tsx`): crisp modal/panel/popover entrances, error-shake feedback on login & E2EE passphrase mismatch, spring zoom in the image lightbox, animated typing dots, pulsing reconnect indicator, loading shimmers, collapsible group layout animations and smooth wheel scrolling, all automatically honoring the system `reduceMotion` setting.
+6. The interface uses NSH 0.11.1 native UI-thread animations (`src/motion.tsx`): crisp modal/panel/popover entrances, error-shake feedback on login & E2EE passphrase mismatch, spring zoom in the image lightbox, animated typing dots, pulsing reconnect indicator, loading shimmers, collapsible group layout animations and smooth wheel scrolling, all automatically honoring the system `reduceMotion` setting.
 
 ## Enterprise sign-in and room access
 
@@ -268,27 +268,23 @@ Release assets include `latest.json`, with version-specific URLs and SHA-256 dig
 
 ### Linux input method memory usage
 
-On GTK 4.24.2 with fcitx5-gtk4 5.1.8 or ibus-gtk4 1.5.35, closing text fields can leave the widgets in memory. Repeated room changes or opening and closing search can increase memory usage. We reproduced this on X11 and on Wayland when forcing either GTK input method module.
+On NSH 0.11.0 with GTK 4.24.2 and `fcitx5-gtk4 5.1.8` or `ibus-gtk4 1.5.35`, closing text fields could retain the widgets in memory across room switches or search toggles on X11 and on Wayland when forcing either GTK input method module.
 
-On a Wayland desktop with input method integration enabled, quit the app from the tray and try this command from the extracted `rocket-chat-nsh` directory. It uses the compositor's input method for this launch only.
+**Fixed in NSH 0.11.1 ([NSH #7808](https://github.com/longbridge/nsh/pull/7808)):** Rocket Chat NSH now ships with NSH 0.11.1, which releases closed text widgets from Fcitx and IBus directly in the runner. In isolated 500-cycle `<Input>` + `<RichEditor>` tests on GTK 4.24.2 even with unpatched `ibus-gtk4 1.5.35` and `fcitx5-gtk4 5.1.8`, anonymous memory growth over the no-IM baseline dropped to `+16 KiB` / `-48 KiB` for IBus and `+152–212 KiB` for Fcitx5 across 400 post-warmup cycles (~99% reduction from `+31.7 MiB` on NSH 0.11.0).
+
+If you prefer the compositor's native Wayland input method over a forced GTK IM module, you can still launch from the extracted `rocket-chat-nsh` directory with:
 
 ```sh
 env -u GTK_IM_MODULE GDK_BACKEND=wayland ./RocketChatNSH
 ```
 
-Check that your language input still works before saving the command in a launcher. On an X11-only desktop, keep your input method enabled and install the GTK input method fixes when available. Until then, fully quitting from the tray and restarting releases the memory. Closing the window only hides it.
-
-For an X11 diagnostic run only, `env GTK_IM_MODULE=gtk-im-context-simple ./RocketChatNSH` avoids both modules. This can disable Chinese and other input methods. Close the app and launch it normally to restore them. Keep this setting out of your global environment.
-
-Track [NSH #7797](https://github.com/longbridge/nsh/issues/7797), [Fcitx #53](https://github.com/fcitx/fcitx5-gtk/issues/53) and [IBus #2968](https://github.com/ibus/ibus/issues/2968) with [its proposed fix](https://github.com/ibus/ibus/pull/3014).
-
-Upstream merged [NSH #7808](https://github.com/longbridge/nsh/pull/7808) and [Fcitx #54](https://github.com/fcitx/fcitx5-gtk/pull/54). The project still uses NSH 0.11.0. Retest on X11 and Wayland once stable builds and input modules include the fixes.
+Check that your language input works before saving the command in a launcher. Installing updated distro packages carrying [Fcitx #54](https://github.com/fcitx/fcitx5-gtk/pull/54) or [IBus #2968](https://github.com/ibus/ibus/issues/2968) ([proposed fix](https://github.com/ibus/ibus/pull/3014)) provides additional upstream hardening. Track [NSH #7797](https://github.com/longbridge/nsh/issues/7797) and [Fcitx #53](https://github.com/fcitx/fcitx5-gtk/issues/53).
 
 ### Linux GJS runtime dependency
 
 GJS is an optional Linux runtime dependency of Rocket Chat NSH. Routine development, headless tests, builds, and packaging run without it. The Linux archive uses the host's `/usr/bin/gjs` for the features below. Windows and macOS run without GJS. [GJS Guide](https://gjs.guide/about/) · [Process allowlist](nsh.json)
 
-| Feature                                | How it works on Linux with GJS                                                                                                                                      | NSH 0.11.0 API and what to check on upgrade                                                                                                                         |
+| Feature                                | How it works on Linux with GJS                                                                                                                                      | NSH 0.11.1 API and what to check on upgrade                                                                                                                         |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Room avatar in a system notification   | GdkPixbuf decodes and scales the room image. The app passes it as the notification's `image-data` over the session bus. [Notification bridge](src/desktopAlerts.ts) | `Notifications.show()` accepts title, body and sound options. Look for an image option for each notification on Linux.                                              |
 | Quick reply from a system notification | The **Quick reply** action opens a native input dialog scoped to the original account, room, thread and message. [Notification routing](src/notifications.ts)       | `Notifications.on("press")` identifies the notification that was clicked. Look for custom buttons and callbacks that identify both the notification and the action. |
@@ -296,6 +292,6 @@ GJS is an optional Linux runtime dependency of Rocket Chat NSH. Routine developm
 
 The three notification features share a session D-Bus connection, GdkPixbuf, and a notification service that advertises action buttons. If the bridge is unavailable, the app uses standard NSH notifications and clicking still opens the target conversation. Linux screen preview and sharing now run through the standalone pure-Rust [`rc-native`](native/rc-native) helper with zero GJS dependency. [Notification fallback](src/notifications.ts) · [Screen capture](src/screen.ts)
 
-Upstream has merged [notification actions](https://github.com/longbridge/nsh/pull/7798) and [notification icons](https://github.com/longbridge/nsh/pull/7834). On the next stable upgrade, check `actions` and `icon` on `Notifications.show`, confirm `press.action` routing and test user dismissals separately. Keep the GJS bridge until these checks pass.
+Upstream has merged [notification actions](https://github.com/longbridge/nsh/pull/7798) and [notification icons](https://github.com/longbridge/nsh/pull/7834) on `main`; NSH 0.11.1 intentionally added no new APIs, so these arrive in the next minor release (expected 0.12.0). On that upgrade, check `actions` and `icon` on `Notifications.show`, confirm `press.action` routing and test user dismissals separately. Keep the GJS bridge until these checks pass.
 
-When upgrading NSH, compare the release notes and the declarations generated by `pnpm typecheck` in `.nsh/types/nsh/` with this table. Verify new APIs on Linux with GJS absent before replacing either bridge. For notifications, check that previews respect privacy settings and that clicks and replies open the original conversation. Dismissal should clear only the corresponding target. For capture, check selection, one local frame and resource cleanup on cancellation or window close on Wayland and X11. Once both integrations stop calling GJS, remove the `/usr/bin/gjs` entry from the process allowlist. [NSH releases](https://github.com/longbridge/nsh/releases) · [NSH 0.11.0 notifications](https://github.com/longbridge/nsh/blob/v0.11.0/website/modules/nsh.md) · [NSH 0.11.0 desktop API](https://github.com/longbridge/nsh/blob/v0.11.0/website/modules/nsh-desktop.md)
+When upgrading NSH, compare the release notes and the declarations generated by `pnpm typecheck` in `.nsh/types/nsh/` with this table. Verify new APIs on Linux with GJS absent before replacing the bridge. For notifications, check that previews respect privacy settings and that clicks and replies open the original conversation. Dismissal should clear only the corresponding target. Once notifications stop calling GJS, remove the `/usr/bin/gjs` entry from the process allowlist. [NSH releases](https://github.com/longbridge/nsh/releases) · [NSH 0.11.1 notifications](https://github.com/longbridge/nsh/blob/v0.11.1/website/modules/nsh.md) · [NSH 0.11.1 desktop API](https://github.com/longbridge/nsh/blob/v0.11.1/website/modules/nsh-desktop.md)

@@ -15,11 +15,11 @@
 
 ## 与官方桌面端对比
 
-基于官方 [Rocket.Chat Desktop 4.20.0](https://github.com/RocketChat/Rocket.Chat.Electron/releases/tag/4.20.0) 与本项目（基于 NSH 0.11.0；发布包大小取自 GitHub Releases `v0.3.14` 实测值并标注 `v0.3.15` 内置 `rc-native` 后的体积变化，内存取自 Linux KDE 系统监视器同工作区实测）：
+基于官方 [Rocket.Chat Desktop 4.20.0](https://github.com/RocketChat/Rocket.Chat.Electron/releases/tag/4.20.0) 与本项目（基于 NSH 0.11.1；发布包大小取自 GitHub Releases `v0.3.14` 实测值并标注 `v0.3.15` 内置 `rc-native` 后的体积变化，内存取自 Linux KDE 系统监视器同工作区实测）：
 
 | 对比项                    | 官方 Rocket.Chat Desktop (`4.20.0`)             | Rocket Chat NSH (`0.3.x`)                                                                         | 差值 / 降低幅度                       |
 | ------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| **技术栈**                | Electron + Chromium + React Web 应用            | Native Shell（NSH 0.11.0，GTK4 / AppKit / Win32 原生 UI）+ QuickJS + TS/TSX + 纯 Rust `rc-native` | 无需内嵌 Chromium / WebView           |
+| **技术栈**                | Electron + Chromium + React Web 应用            | Native Shell（NSH 0.11.1，GTK4 / AppKit / Win32 原生 UI）+ QuickJS + TS/TSX + 纯 Rust `rc-native` | 无需内嵌 Chromium / WebView           |
 | **Linux x64 包大小**      | `134.7 MiB`（`.tar.gz`；`.AppImage` 143.2 MiB） | `25.3 MiB`（`v0.3.14`；`v0.3.15` 含 `rc-native` 约 `25.1–29 MiB`）                                | **小约 78%–81%**（减少 ~106–109 MiB） |
 | **macOS arm64 包大小**    | `223.5 MiB`（`.zip`；`.dmg` 231.7 MiB）         | `19.5 MiB`（`v0.3.14`；`v0.3.15` 含 `rc-native` 约 `22–23 MiB`）                                  | **小约 90%–91%**（减少 ~200–204 MiB） |
 | **macOS x64 包大小**      | `223.5 MiB`（`.zip`；`.dmg` 231.7 MiB）         | `26.9 MiB`（`v0.3.14`；`v0.3.15` 含 `rc-native` 约 `30 MiB`）                                     | **小约 86%–88%**（减少 ~193–197 MiB） |
@@ -29,7 +29,7 @@
 
 ## 开始使用
 
-安装 pnpm 12.29.0 和 [NSH 0.11.0](https://github.com/longbridge/nsh/releases/tag/v0.11.0) 后，在仓库根目录运行以下命令。pnpm 会按需下载项目脚本使用的 Node.js 26.15.1。
+安装 pnpm 12.29.0 和 [NSH 0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1) 后，在仓库根目录运行以下命令。pnpm 会按需下载项目脚本使用的 Node.js 26.15.1。
 
 ```sh
 nsh --version
@@ -47,7 +47,7 @@ pnpm dev
    在**转发**里多选，消息按原时间线顺序引用。公开频道可转发到其他可发言的会话。私组、私聊、讨论和客服会话只允许在原会话内多选引用。加密房间使用单条引用。
 
 5. 在端到端加密（E2EE）房间中，首次使用时请保存恢复短语。换设备后输入同一短语即可解锁，账号安全页可锁定或重置密钥。新账号密钥使用 Rocket.Chat 9.1 的 v2 格式保护，新房间使用 AES-256-GCM 和 UUID 密钥标识。收到邀请后，客户端会自动请求缺少的房间密钥。
-6. 界面内置基于 NSH 0.11.0 原生 UI 线程引擎的微动效体系（`src/motion.tsx`）：弹窗/侧栏/浮层入场动效、登录与 E2EE 口令错误抖动反馈、图片大图弹簧缩放、多点正在输入动效、断线重连脉冲状态灯、图片加载骨架屏、侧栏分组折叠与标签重排布局动画以及滚轮平滑滚动，并全程自动遵循系统 `reduceMotion` 减弱动态效果设置。
+6. 界面内置基于 NSH 0.11.1 原生 UI 线程引擎的微动效体系（`src/motion.tsx`）：弹窗/侧栏/浮层入场动效、登录与 E2EE 口令错误抖动反馈、图片大图弹簧缩放、多点正在输入动效、断线重连脉冲状态灯、图片加载骨架屏、侧栏分组折叠与标签重排布局动画以及滚轮平滑滚动，并全程自动遵循系统 `reduceMotion` 减弱动态效果设置。
 
 ## 企业登录与房间权限
 
@@ -268,27 +268,23 @@ Linux 首次运行时，应用会将 `io.github.ywenhao.rocketchatnsh` 图标写
 
 ### Linux 输入法与内存占用
 
-使用 GTK 4.24.2 搭配 fcitx5-gtk4 5.1.8 或 ibus-gtk4 1.5.35 时，关闭输入框后，部分控件仍会占用内存。频繁切换房间或开关搜索面板时，内存可能持续增长。已在 X11 以及强制加载这两个 GTK 输入法模块的 Wayland 环境中复现。
+在 NSH 0.11.0 搭配 GTK 4.24.2 与 `fcitx5-gtk4 5.1.8` 或 `ibus-gtk4 1.5.35` 时，关闭输入框后部分控件会滞留内存，导致在 X11 或强制加载这两个 GTK 输入法模块的 Wayland 环境下频繁切房、开关搜索时内存持续增长。
 
-如果正在使用 Wayland 且桌面已启用输入法集成，请先从托盘**退出**应用，再进入解压后的 `rocket-chat-nsh` 目录运行以下命令。它只对本次启动生效，使用桌面提供的原生输入法。
+**已在 NSH 0.11.1（[NSH #7808](https://github.com/longbridge/nsh/pull/7808)）中修复：** 本项目现已升级至 NSH 0.11.1，运行器会在控件卸载时直接释放 Fcitx 与 IBus 持有的文本控件引用。在 GTK 4.24.2 上即使沿用未打补丁的 `ibus-gtk4 1.5.35` 和 `fcitx5-gtk4 5.1.8`，500 轮 `<Input>`+`<RichEditor>` 实测中预热后 400 轮匿名内存相对无输入法基线仅差 `+16 KiB`/`-48 KiB`（IBus）与 `+152–212 KiB`（Fcitx5），较 0.11.0 的 `+31.7 MiB` 降幅约 99%。
+
+如果希望在 Wayland 桌面优先使用合成器原生输入法而非强制加载 GTK 输入法模块，仍可在解压后的 `rocket-chat-nsh` 目录用以下命令启动：
 
 ```sh
 env -u GTK_IM_MODULE GDK_BACKEND=wayland ./RocketChatNSH
 ```
 
-确认中文输入和候选框正常后，再考虑将命令写入启动器。仅有 X11 的桌面请保留现有输入法，等发行版提供修复后更新相应的 GTK 输入法模块。临时释放内存可从托盘**退出**后重新启动，点窗口关闭按钮只会隐藏窗口。
-
-仅在 X11 排查问题时，可以用 `env GTK_IM_MODULE=gtk-im-context-simple ./RocketChatNSH` 临时绕开这两个模块。这样可能无法使用中文等输入法，退出后按平时的方式启动即可恢复。请勿将该设置写入全局环境。
-
-上游进展见 [NSH #7797](https://github.com/longbridge/nsh/issues/7797)、[Fcitx #53](https://github.com/fcitx/fcitx5-gtk/issues/53)、[IBus #2968](https://github.com/ibus/ibus/issues/2968) 和 [IBus 修复提案](https://github.com/ibus/ibus/pull/3014)。
-
-[NSH #7808](https://github.com/longbridge/nsh/pull/7808) 和 [Fcitx #54](https://github.com/fcitx/fcitx5-gtk/pull/54) 已合入上游。项目仍使用 NSH 0.11.0，待含修复的稳定版和输入法模块可用后，在 X11 和 Wayland 复测。
+确认中文输入和候选框正常后，再考虑写入启动器。发行版推送含 [Fcitx #54](https://github.com/fcitx/fcitx5-gtk/pull/54) 或 [IBus #2968](https://github.com/ibus/ibus/issues/2968)（[修复提案](https://github.com/ibus/ibus/pull/3014)）的更新后可提供额外保障。上游跟踪见 [NSH #7797](https://github.com/longbridge/nsh/issues/7797) 与 [Fcitx #53](https://github.com/fcitx/fcitx5-gtk/issues/53)。
 
 ### Linux 上的 GJS 运行依赖
 
 GJS 是 Rocket Chat NSH 在 Linux 上的可选运行依赖。日常开发、无界面测试、构建和打包无需安装。Linux 压缩包在使用下列功能时调用系统里的 `/usr/bin/gjs`。Windows 和 macOS 无需 GJS。[GJS 官方说明](https://gjs.guide/about/) · [进程执行许可](nsh.json)
 
-| 功能                 | Linux 上通过 GJS 实现的部分                                                                      | NSH 0.11.0 的接口与升级时的核对项                                                                                      |
+| 功能                 | Linux 上通过 GJS 实现的部分                                                                      | NSH 0.11.1 的接口与升级时的核对项                                                                                      |
 | -------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
 | 系统通知里的房间头像 | 用 GdkPixbuf 解码并缩放头像，通过会话总线传递 `image-data`。[通知桥接](src/desktopAlerts.ts)     | `Notifications.show()` 支持标题、正文和声音选项。升级时核对 Linux 是否支持给单条通知指定图片。                         |
 | 从系统通知快捷回复   | 点击**快捷回复**后打开原生输入框，绑定原账号、房间、线程和消息。[通知路由](src/notifications.ts) | `Notifications.on("press")` 可识别点击的是哪条通知。升级时核对是否支持自定义操作按钮，以及回调能否区分通知和所选操作。 |
@@ -296,6 +292,6 @@ GJS 是 Rocket Chat NSH 在 Linux 上的可选运行依赖。日常开发、无�
 
 三个通知功能共用会话 D-Bus 连接、GdkPixbuf 和支持操作按钮的通知服务。桥接不可用时回退到 NSH 普通通知，点击仍可进入对应会话。Linux 屏幕预览与共享已迁移至独立纯 Rust 伴随程序 [`rc-native`](native/rc-native)，不再依赖 GJS。[通知回退](src/notifications.ts) · [屏幕采集](src/screen.ts)
 
-上游已经合入[操作按钮](https://github.com/longbridge/nsh/pull/7798)和[通知图标](https://github.com/longbridge/nsh/pull/7834)。升级稳定版时核对 `Notifications.show` 的 `actions`、`icon` 和 `press.action`，并单独验证用户关闭通知的事件。在此之前保留 GJS 回退路径。
+上游主分支已经合入[操作按钮](https://github.com/longbridge/nsh/pull/7798)和[通知图标](https://github.com/longbridge/nsh/pull/7834)，但 NSH 0.11.1 为纯修复版本未新增 API，这两项将随下一稳定小版本（预计 0.12.0）发布。届时核对 `Notifications.show` 的 `actions`、`icon` 和 `press.action`，并单独验证用户关闭通知的事件，在此之前保留 GJS 回退路径。
 
-升级 NSH 时，对照发行说明以及 `pnpm typecheck` 在 `.nsh/types/nsh/` 生成的声明，逐项核对上表。在无 GJS 的 Linux 环境验证原生接口后即可替换对应桥接。通知需验证头像遵守隐私设置，点击和回复能进入原会话，关闭只清除该通知的跳转目标。预览需在 Wayland 和 X11 验证来源选择、本地单帧，以及取消或关窗后的资源释放。两个模块都不再调用 GJS 后，可从进程执行许可中移除 `/usr/bin/gjs`。[NSH 发行说明](https://github.com/longbridge/nsh/releases) · [NSH 0.11.0 通知接口](https://github.com/longbridge/nsh/blob/v0.11.0/website/modules/nsh.md) · [NSH 0.11.0 桌面接口](https://github.com/longbridge/nsh/blob/v0.11.0/website/modules/nsh-desktop.md)
+升级 NSH 时，对照发行说明以及 `pnpm typecheck` 在 `.nsh/types/nsh/` 生成的声明，逐项核对上表。在无 GJS 的 Linux 环境验证原生接口后即可替换通知桥接。通知需验证头像遵守隐私设置，点击和回复能进入原会话，关闭只清除该通知的跳转目标。通知不再调用 GJS 后，可从进程执行许可中移除 `/usr/bin/gjs`。[NSH 发行说明](https://github.com/longbridge/nsh/releases) · [NSH 0.11.1 通知接口](https://github.com/longbridge/nsh/blob/v0.11.1/website/modules/nsh.md) · [NSH 0.11.1 桌面接口](https://github.com/longbridge/nsh/blob/v0.11.1/website/modules/nsh-desktop.md)
