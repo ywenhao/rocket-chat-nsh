@@ -4,7 +4,7 @@ import { SupportPolicy } from "./lifecycle";
 import { AppActions } from "./appActions";
 import { MediaUse } from "./devices";
 import { AccountCalendar } from "./calendar";
-import { computed, signal } from "nsh";
+import { batch, computed, signal, type Signal } from "nsh";
 import type { RichNodeJSON } from "nsh/base";
 import { RoomActivity } from "./activity";
 import {
@@ -34,7 +34,6 @@ import type { ReadingPosition, SavedSession, SidebarGroup } from "./sessions";
 import type { Notice } from "./language";
 import {
   type Client,
-  combineBadges,
   roomBadge,
   mergeMessages,
   RequestError,
@@ -94,6 +93,29 @@ export function sameReceipt(a: Room, b: Room) {
     a.lastMessageTime === b.lastMessageTime &&
     a.lastSeen === b.lastSeen
   );
+}
+
+export function mapIfChanged<T>(list: T[], fn: (item: T) => T): T[] {
+  let changed = false;
+  let out: T[] | undefined;
+
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    const next = fn(item);
+
+    if (next !== item) {
+      if (!changed) {
+        changed = true;
+        out = list.slice(0, i);
+      }
+
+      out!.push(next);
+    } else if (changed) {
+      out!.push(item);
+    }
+  }
+
+  return changed ? out! : list;
 }
 
 // A subscription snapshot may have left the server before our read receipt
@@ -213,6 +235,35 @@ export class WorkspaceBase {
   readonly threadParticipants = signal<Record<string, { username: string; name: string }>>({});
   protected readonly readingThreads = new Set<string>();
   readonly threadListLoading = signal(false);
+  readonly roomById = computed(() => {
+    const map = new Map<string, Room>();
+    const list = this.rooms();
+
+    for (let i = 0; i < list.length; i++) {
+      map.set(list[i].id, list[i]);
+    }
+
+    return map;
+  });
+
+  readonly currentRoom = computed(() => this.roomById().get(this.selected()));
+  readonly unreadBadge = computed(() => {
+    const list = this.rooms();
+    let total = 0;
+    let hasDot = false;
+
+    for (let i = 0; i < list.length; i++) {
+      const b = roomBadge(list[i]);
+      if (typeof b === "number") {
+        total += b;
+      } else if (b === "dot") {
+        hasDot = true;
+      }
+    }
+
+    return total > 0 ? total : hasDot ? ("dot" as const) : 0;
+  });
+
   readonly unreadMark = computed(() => {
     const room = this.room();
     return room && !room.encrypted && room.unread > 0
@@ -226,6 +277,8 @@ export class WorkspaceBase {
   protected readonly peerPresenceFetched = new Map<string, number>();
   protected readonly peerIdToUsername = new Map<string, string>();
   readonly draftRoomIds = signal<Set<string>>(new Set());
+  protected readonly namesVersion = signal(0);
+
   readonly roomRoles = signal<Record<string, string[]>>({});
   protected readonly roomRolesCache = new Map<string, Record<string, string[]>>();
   protected readonly roomRolesLoaded = new Set<string>();
@@ -251,12 +304,17 @@ export class WorkspaceBase {
   protected threadRequest = 0;
   protected threadOffset = 0;
   protected threadListRequest = 0;
-  protected readonly avatars = signal<Record<string, string>>({});
+  protected readonly avatarSignals = new Map<string, Signal<string>>();
+  protected readonly avatarLoaded = new Map<string, string>();
   protected readonly avatarRequests = new Map<string, Promise<string>>();
-  protected readonly avatarOrder: string[] = [];
+  protected avatarActiveFetches = 0;
+  protected readonly avatarFetchQueue: (() => void)[] = [];
   protected connection?: LiveConnection;
   protected hooks?: WorkspaceHooks;
   protected generation = 0;
+  protected loadAbort?: AbortController;
+  protected roomsAbort?: AbortController;
+  protected selectingRoom = "";
   protected jumpRequest = 0;
   protected roomRequest = 0;
   protected refreshTimer?: number;
@@ -297,6 +355,10 @@ export class WorkspaceBase {
   );
 
   protected loadingEmojis = false;
+  protected loadingCommands = false;
+  protected loadingE2EState?: Promise<boolean>;
+  protected e2eKeyRequest = 0;
+  protected statusListRequest = 0;
   // A clear must outlive pending saves, window shutdown and subscription refreshes.
   // Resume caching only when a fresh request for room history succeeds.
   protected cachePaused = false;
@@ -319,7 +381,7 @@ export class WorkspaceBase {
   }
 
   room() {
-    return this.rooms().find((r) => r.id === this.selected());
+    return this.currentRoom();
   }
 
   setGroups(groups: SidebarGroup[]) {
@@ -396,11 +458,12 @@ export class WorkspaceBase {
   }
 
   async loadCommands() {
-    if (this.commandsLoaded || this.disposed || this.cachedOffline()) {
+    if (this.loadingCommands || this.commandsLoaded || this.disposed || this.cachedOffline()) {
       return;
     }
 
     try {
+      this.loadingCommands = true;
       const list = await this.client.commandsList();
 
       if (!this.disposed) {
@@ -411,6 +474,8 @@ export class WorkspaceBase {
       }
     } catch {
       // Allow retrying on subsequent opens after transient failure.
+    } finally {
+      this.loadingCommands = false;
     }
   }
 
@@ -439,21 +504,47 @@ export class WorkspaceBase {
       return;
     }
 
+    const req = ++this.statusListRequest;
     const list = await this.client.customStatuses().catch(() => []);
-    if (!this.disposed) {
+    if (!this.disposed && req === this.statusListRequest) {
       this.customStatuses.set(list);
     }
   }
 
-  async syncE2EState() {
-    if (this.disposed || this.e2e.isReady()) {
-      return;
+  async syncE2EState(): Promise<boolean> {
+    if (this.disposed) {
+      return false;
     }
 
-    const keys = await this.client.fetchE2EKeys().catch(() => null);
-    if (!this.disposed) {
-      this.e2e.markHasServerKeys(!!keys);
+    if (this.e2e.isReady()) {
+      return true;
     }
+
+    if (this.loadingE2EState) {
+      return this.loadingE2EState;
+    }
+
+    const run = this.client
+      .fetchE2EKeys()
+      .then(
+        (keys) => {
+          if (this.disposed) {
+            return false;
+          }
+
+          this.e2e.markHasServerKeys(!!keys);
+          return true;
+        },
+        () => false,
+      )
+      .finally(() => {
+        if (this.loadingE2EState === run) {
+          this.loadingE2EState = undefined;
+        }
+      });
+
+    this.loadingE2EState = run;
+    return run;
   }
 
   async shareRoomKeyWithMissingMembers(rid: string) {
@@ -476,17 +567,31 @@ export class WorkspaceBase {
 
     const list: { _id: string; key: string }[] = [];
 
-    for (const u of users) {
-      try {
-        const key = await wrapRoomKeyForPublicKey(
-          u.publicKey,
-          exported.keyId,
-          exported.jwkString,
-        );
+    for (let i = 0; i < users.length; i += 16) {
+      if (!allowed()) {
+        return;
+      }
 
-        list.push({ _id: u.id, key });
-      } catch {
-        // skip invalid user key
+      const wrapped = await Promise.all(
+        users.slice(i, i + 16).map(async (u) => {
+          try {
+            const key = await wrapRoomKeyForPublicKey(
+              u.publicKey,
+              exported.keyId,
+              exported.jwkString,
+            );
+
+            return { _id: u.id, key };
+          } catch {
+            return null;
+          }
+        }),
+      );
+
+      for (const entry of wrapped) {
+        if (entry) {
+          list.push(entry);
+        }
       }
     }
 
@@ -689,21 +794,23 @@ export class WorkspaceBase {
       void this.calendar.bind(info.version, this.me.outlook, pub?.outlook);
     }
 
-    if (info) {
-      this.serverVersion.set(info.version);
-      this.minimumDesktopVersion.set(info.minimumDesktop);
-    }
-
-    if (pub) {
-      this.apps.support.set(pub.supportTool ?? "");
-      this.abacEnabled.set(pub.abac === true);
-      this.setupPending.set(!!pub.setupWizard);
-      if (pub.siteName) {
-        this.siteName.set(pub.siteName);
+    batch(() => {
+      if (info) {
+        this.serverVersion.set(info.version);
+        this.minimumDesktopVersion.set(info.minimumDesktop);
       }
 
-      this.autoTranslateEnabled.set(pub.autoTranslateEnabled);
-    }
+      if (pub) {
+        this.apps.support.set(pub.supportTool ?? "");
+        this.abacEnabled.set(pub.abac === true);
+        this.setupPending.set(!!pub.setupWizard);
+        if (pub.siteName) {
+          this.siteName.set(pub.siteName);
+        }
+
+        this.autoTranslateEnabled.set(pub.autoTranslateEnabled);
+      }
+    });
   }
 
   protected roomE2EReady(room = this.room()) {
@@ -766,9 +873,12 @@ export class WorkspaceBase {
     }
 
     if (!this.file() && !this.extraFiles().length) {
-      this.fileName.set(file.name);
-      this.fileCaption.set(description);
-      this.file.set(file);
+      batch(() => {
+        this.fileName.set(file.name);
+        this.fileCaption.set(description);
+        this.file.set(file);
+      });
+
       return;
     }
 
@@ -993,7 +1103,11 @@ export class WorkspaceBase {
     clearTimeout(this.cacheTimer);
     this.cache = null;
     this.reactionNamesFetched.clear();
-    this.knownNames.clear();
+    if (this.knownNames.size) {
+      this.knownNames.clear();
+      this.namesVersion.update((v) => v + 1);
+    }
+
     this.archiveChanges.clear();
     this.cachePaused = true;
     this.cacheVersion++;
@@ -1056,42 +1170,81 @@ export class WorkspaceBase {
     }
   }
 
-  protected storeAvatar(username: string, image: string) {
-    const index = this.avatarOrder.indexOf(username);
-    if (index >= 0) {
-      this.avatarOrder.splice(index, 1);
+  protected avatarSignalFor(key: string) {
+    let sig = this.avatarSignals.get(key);
+    if (!sig) {
+      sig = signal(this.avatarLoaded.get(key) ?? "");
+      this.avatarSignals.set(key, sig);
     }
 
-    this.avatarOrder.push(username);
-    const evicted: string[] = [];
+    return sig;
+  }
 
-    while (this.avatarOrder.length > 200) {
-      const oldest = this.avatarOrder.shift();
-      if (oldest) {
-        evicted.push(oldest);
+  protected storeAvatar(key: string, image: string) {
+    this.avatarLoaded.delete(key);
+    this.avatarLoaded.set(key, image);
+
+    while (this.avatarLoaded.size > 200) {
+      const oldest = this.avatarLoaded.keys().next().value;
+      if (oldest === undefined) {
+        break;
       }
+
+      this.avatarLoaded.delete(oldest);
     }
 
-    this.avatars.update((map) => {
-      const next = { ...map, [username]: image };
-      for (const key of evicted) {
-        delete next[key];
-      }
+    const sig = this.avatarSignals.get(key);
+    if (sig) {
+      sig.set(image);
+    }
+  }
 
-      return next;
+  protected runQueuedAvatarFetch(load: () => Promise<string>): Promise<string> {
+    if (this.avatarActiveFetches < 6) {
+      this.avatarActiveFetches++;
+      return load().finally(() => {
+        this.avatarActiveFetches--;
+        const next = this.avatarFetchQueue.shift();
+        if (next) {
+          next();
+        }
+      });
+    }
+
+    return new Promise<string>((resolve) => {
+      this.avatarFetchQueue.push(() => {
+        if (this.disposed || this.status() === "expired") {
+          resolve("");
+          return;
+        }
+
+        this.avatarActiveFetches++;
+        void load()
+          .catch(() => "")
+          .then(resolve)
+          .finally(() => {
+            this.avatarActiveFetches--;
+            const next = this.avatarFetchQueue.shift();
+            if (next) {
+              next();
+            }
+          });
+      });
     });
   }
 
   // A notification can arrive before the sidebar has finished loading the same avatar.
   // Keep the in-flight request shared and ignore results invalidated by a profile update.
   protected cachedAvatar(key: string, load: () => Promise<string>) {
-    const cached = this.avatars()[key];
-    if (cached !== undefined) {
-      return cached;
+    const sig = this.avatarSignalFor(key);
+    const value = sig();
+
+    if (this.avatarLoaded.has(key)) {
+      return value;
     }
 
     if (!this.avatarRequests.has(key)) {
-      const request = load()
+      const request = this.runQueuedAvatarFetch(load)
         .catch(() => "")
         .then((image) => {
           if (this.avatarRequests.get(key) !== request) {
@@ -1109,7 +1262,7 @@ export class WorkspaceBase {
       this.avatarRequests.set(key, request);
     }
 
-    return "";
+    return value;
   }
 
   avatarOf(username?: string) {
@@ -1135,8 +1288,7 @@ export class WorkspaceBase {
       return { key: "user:" + room.username, image: this.avatarOf(room.username) };
     }
 
-    const parent =
-      !room.avatarETag && room.prid ? this.rooms().find((r) => r.id === room.prid) : undefined;
+    const parent = !room.avatarETag && room.prid ? this.roomById().get(room.prid) : undefined;
     const rid = room.avatarETag ? room.id : parent?.avatarETag ? parent.id : "";
     const etag = room.avatarETag || parent?.avatarETag || "";
     if (!rid || !etag) {
@@ -1187,31 +1339,38 @@ export class WorkspaceBase {
     }
 
     const prefix = "room:" + rid + ":";
-    const keys = [...this.avatarRequests.keys(), ...this.avatarOrder].filter((k) =>
-      k.startsWith(prefix),
-    );
 
-    for (const key of keys) {
-      this.avatarRequests.delete(key);
-      const index = this.avatarOrder.indexOf(key);
-      if (index >= 0) {
-        this.avatarOrder.splice(index, 1);
+    for (const key of Array.from(this.avatarRequests.keys())) {
+      if (key.startsWith(prefix)) {
+        this.avatarRequests.delete(key);
       }
     }
 
-    this.avatars.update((map) => {
-      let changed = false;
-      const next = { ...map };
+    for (const key of Array.from(this.avatarLoaded.keys())) {
+      if (key.startsWith(prefix)) {
+        this.avatarLoaded.delete(key);
+      }
+    }
 
-      for (const key of Object.keys(next)) {
+    const activeKeys: string[] = [];
+
+    batch(() => {
+      for (const [key, sig] of this.avatarSignals) {
         if (key.startsWith(prefix)) {
-          delete next[key];
-          changed = true;
+          sig.set("");
+          activeKeys.push(key);
         }
       }
-
-      return changed ? next : map;
     });
+
+    if (this.status() !== "expired") {
+      for (const key of activeKeys) {
+        const etag = key.slice(prefix.length);
+        if (etag) {
+          this.cachedAvatar(key, () => this.client.avatarForRoom(rid, etag));
+        }
+      }
+    }
   }
 
   sessionRecord(): SavedSession | null {
@@ -1247,16 +1406,14 @@ export class WorkspaceBase {
   }
 
   protected schedulePositionSave() {
-    if (this.readingTimer !== undefined) {
-      return;
-    }
+    clearTimeout(this.readingTimer);
 
     this.readingTimer = setTimeout(() => {
       this.readingTimer = undefined;
       if (!this.disposed && this.status() !== "expired") {
         this.hooks?.onSessionChange?.();
       }
-    }, 160);
+    }, 350);
   }
 
   rememberThreadPosition(tmid: string, position: ReadingPosition | null) {
@@ -1448,11 +1605,11 @@ export class WorkspaceBase {
       }
 
       void this.flushSnapshot();
-    }, 300);
+    }, 350);
   }
 
   unread() {
-    return combineBadges(this.rooms().map(roomBadge));
+    return this.unreadBadge();
   }
 
   hasDraft(rid: string) {
@@ -1468,6 +1625,22 @@ export class WorkspaceBase {
       }
     }
 
+    const prev = this.draftRoomIds();
+
+    if (prev.size === next.size) {
+      let same = true;
+      for (const id of next) {
+        if (!prev.has(id)) {
+          same = false;
+          break;
+        }
+      }
+
+      if (same) {
+        return;
+      }
+    }
+
     this.draftRoomIds.set(next);
   }
 
@@ -1476,13 +1649,17 @@ export class WorkspaceBase {
       return;
     }
 
-    this.syncDraftRoomIds();
     clearTimeout(this.draftTimer);
     this.draftTimer = setTimeout(() => void this.flushDrafts(), 350);
   }
 
   rememberCursor(rid: string, cursor: DraftCursor) {
     if (this.disposed || this.editing() || this.selected() !== rid || this.sending()) {
+      return;
+    }
+
+    if (!this.draft()) {
+      this.cursors.delete(rid);
       return;
     }
 
@@ -1529,22 +1706,63 @@ export class WorkspaceBase {
 
     const username =
       change.username ?? (change.id ? this.peerIdToUsername.get(change.id) : undefined);
-    this.peerPresence.update((prev) => {
-      const existing =
-        (username ? prev[username] : undefined) ??
-        (change.id ? prev["id:" + change.id] : undefined);
-      const entry = {
-        status: change.status ?? existing?.status ?? "offline",
-        statusText: change.text !== undefined ? change.text : existing?.statusText,
-      };
 
+    this.peerPresence.update((prev) => {
+      const idKey = change.id ? "id:" + change.id : "";
+      const existing =
+        (username ? prev[username] : undefined) ?? (idKey ? prev[idKey] : undefined);
+      const nextStatus = change.status ?? existing?.status ?? "offline";
+      const nextText = change.text !== undefined ? change.text : existing?.statusText;
+
+      if (
+        existing &&
+        existing.status === nextStatus &&
+        existing.statusText === nextText &&
+        (!username || prev[username] === existing) &&
+        (!idKey || prev[idKey] === existing)
+      ) {
+        return prev;
+      }
+
+      const entry = { status: nextStatus, statusText: nextText };
       const next = { ...prev };
+
       if (username) {
         next[username] = entry;
       }
 
-      if (change.id) {
-        next["id:" + change.id] = entry;
+      if (idKey) {
+        next[idKey] = entry;
+      }
+
+      // Cap unbounded server-wide user-status growth while keeping active DM peers intact.
+      const keys = Object.keys(next);
+      if (keys.length > 1200) {
+        const pinned = new Set<string>();
+        for (const r of this.rooms()) {
+          if (r.section === "direct") {
+            if (r.username) {
+              pinned.add(r.username);
+            }
+
+            if (r.peerId) {
+              pinned.add("id:" + r.peerId);
+            }
+          }
+        }
+
+        let excess = keys.length - 1000;
+        for (let i = 0; i < keys.length && excess > 0; i++) {
+          const k = keys[i];
+          if (k !== username && k !== idKey && !pinned.has(k)) {
+            delete next[k];
+            if (k.startsWith("id:")) {
+              this.peerIdToUsername.delete(k.slice(3));
+            }
+
+            excess--;
+          }
+        }
       }
 
       return next;
@@ -1644,30 +1862,58 @@ export class WorkspaceBase {
 
       const byId = new Map(users.map((user) => [user.id, user]));
 
-      for (const id of missing) {
-        // A newer lookup or live event takes priority, including for omitted offline peers.
-        const username = this.peerIdToUsername.get(id);
-        const now = this.peerPresence();
+      this.peerPresence.update((now) => {
+        let next: Record<string, { status: Presence; statusText?: string }> | null = null;
 
-        if (
-          this.peerPresenceFetched.get(id) !== request ||
-          before["id:" + id] !== now["id:" + id] ||
-          (username && before[username] !== now[username])
-        ) {
-          continue;
+        for (const id of missing) {
+          // A newer lookup or live event takes priority, including for omitted offline peers.
+          const username = this.peerIdToUsername.get(id);
+          const idKey = "id:" + id;
+
+          if (
+            this.peerPresenceFetched.get(id) !== request ||
+            before[idKey] !== now[idKey] ||
+            (username && before[username] !== now[username])
+          ) {
+            continue;
+          }
+
+          const user = byId.get(id);
+          if (!user && !force) {
+            continue;
+          }
+
+          const targetUsername = user?.username ?? username;
+          if (targetUsername) {
+            this.peerIdToUsername.set(id, targetUsername);
+          }
+
+          const status: Presence = user?.status ?? "offline";
+          const statusText = user?.statusText ?? "";
+          const base = next ?? now;
+          const existing = (targetUsername ? base[targetUsername] : undefined) ?? base[idKey];
+
+          if (
+            existing &&
+            existing.status === status &&
+            existing.statusText === statusText &&
+            (!targetUsername || base[targetUsername] === existing) &&
+            base[idKey] === existing
+          ) {
+            continue;
+          }
+
+          next ??= { ...now };
+          const entry = { status, statusText };
+          next[idKey] = entry;
+
+          if (targetUsername) {
+            next[targetUsername] = entry;
+          }
         }
 
-        const user = byId.get(id);
-
-        if (user || force) {
-          this.recordPeerPresence({
-            id,
-            username: user?.username ?? username,
-            status: user?.status ?? "offline",
-            text: user?.statusText ?? "",
-          });
-        }
-      }
+        return next ?? now;
+      });
     } catch {
       for (const id of missing) {
         if (this.peerPresenceFetched.get(id) === request) {

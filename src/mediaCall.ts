@@ -137,8 +137,17 @@ export class MediaCallController {
   private onAttention?: () => void;
   private disposed = false;
 
-  constructor(private readonly w: Workspace) {
-    this.offNative = onNativeEvent((ev) => this.handleNativeEvent(ev));
+  constructor(private readonly w: Workspace) {}
+
+  private ensureNativeListener() {
+    if (!this.disposed && !this.offNative) {
+      this.offNative = onNativeEvent((ev) => this.handleNativeEvent(ev));
+    }
+  }
+
+  private clearNativeListener() {
+    this.offNative?.();
+    this.offNative = undefined;
   }
 
   attachAttention(fn?: () => void) {
@@ -319,6 +328,7 @@ export class MediaCallController {
     };
 
     this.peerReady = null;
+    this.ensureNativeListener();
     this.activeCall.set(session);
     this.micRelease = this.w.mediaUse.begin(["microphone"], callId);
     void this.ensureNativePeer(session);
@@ -654,6 +664,7 @@ export class MediaCallController {
         };
 
         this.peerReady = null;
+        this.ensureNativeListener();
         this.activeCall.set(session);
         this.startRingAttention();
         this.w.sendMediaSignal({
@@ -757,7 +768,9 @@ export class MediaCallController {
         sdp: { type: "offer", sdp: offer.sdp },
       });
     } catch {
-      this.hangup("sdp-failed");
+      if (this.activeCall()?.callId === session.callId) {
+        this.hangup("sdp-failed");
+      }
     }
   }
 
@@ -811,7 +824,9 @@ export class MediaCallController {
         });
       }
     } catch {
-      this.hangup("sdp-failed");
+      if (this.activeCall()?.callId === session.callId) {
+        this.hangup("sdp-failed");
+      }
     }
   }
 
@@ -826,6 +841,12 @@ export class MediaCallController {
 
     const cur = this.activeCall();
     if (!cur || ev.sessionId !== cur.sessionId) {
+      return;
+    }
+
+    if (ev.event === "rtc-closed") {
+      this.peerReady = null;
+      this.teardownLocal("rtc-closed");
       return;
     }
 
@@ -845,22 +866,42 @@ export class MediaCallController {
         nextState = "reconnecting";
       }
 
+      const nextConnectedAt =
+        nextState === "active" ? (cur.connectedAt ?? Date.now()) : cur.connectedAt;
+
+      if (
+        ice === cur.iceState &&
+        nextState === cur.state &&
+        nextConnectedAt === cur.connectedAt
+      ) {
+        return;
+      }
+
       this.activeCall.set({
         ...cur,
         iceState: ice,
         state: nextState,
-        connectedAt: nextState === "active" ? (cur.connectedAt ?? Date.now()) : cur.connectedAt,
+        connectedAt: nextConnectedAt,
       });
     }
   }
 
-  private teardownLocal(_endReason: string) {
+  private teardownLocal(endReason: string) {
     const cur = this.activeCall();
+    const hadPeer = !!this.peerReady;
     this.stopRingAttention();
     this.releaseLocalAudio();
+    this.clearNativeListener();
     this.peerReady = null;
     this.activeCall.set(null);
-    if (cur && isNativeHelperAvailable()) {
+
+    if (
+      cur &&
+      hadPeer &&
+      endReason !== "native-exit" &&
+      endReason !== "rtc-closed" &&
+      isNativeHelperAvailable()
+    ) {
       void nativeRequest("rtc-close", { sessionId: cur.sessionId }).catch(() => {});
     }
   }
@@ -872,7 +913,6 @@ export class MediaCallController {
 
     this.disposed = true;
     this.teardownLocal("workspace-closed");
-    this.offNative?.();
-    this.offNative = undefined;
+    this.clearNativeListener();
   }
 }

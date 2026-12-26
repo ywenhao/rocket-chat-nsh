@@ -4,14 +4,15 @@ import { Storage } from "nsh";
 import { runPrivate } from "./nativeTools";
 import { RequestError } from "./protocol";
 
+const textEncoder = new TextEncoder();
+
 // NSH pulls the next slice as the network stack consumes the request.
 // Reserve 100% for acceptance of the staged file by the workspace.
 export function uploadStream(file: File, progress: (percent: number) => void) {
   const boundary = "nsh-" + crypto.randomUUID();
-  const text = new TextEncoder();
   const name = file.name.replace(/"/g, "%22").replace(/[\r\n]/g, "");
   const mime = /^[\w.+-]+\/[\w.+-]+$/.test(file.type) ? file.type : "application/octet-stream";
-  const prefix = text.encode(
+  const prefix = textEncoder.encode(
     "--" +
       boundary +
       '\r\nContent-Disposition: form-data; name="file"; filename="' +
@@ -20,6 +21,7 @@ export function uploadStream(file: File, progress: (percent: number) => void) {
       mime +
       "\r\n\r\n",
   );
+  const chunkSize = file.size > 4 * 1024 * 1024 ? 262144 : 65536;
 
   let offset = 0;
   let last = 0;
@@ -31,12 +33,12 @@ export function uploadStream(file: File, progress: (percent: number) => void) {
 
     async pull(controller) {
       if (offset === file.size) {
-        controller.enqueue(text.encode("\r\n--" + boundary + "--\r\n"));
+        controller.enqueue(textEncoder.encode("\r\n--" + boundary + "--\r\n"));
         controller.close();
         return;
       }
 
-      const data = await file.slice(offset, offset + 65536).bytes();
+      const data = await file.slice(offset, offset + chunkSize).bytes();
       if (!data.length) {
         throw new Error("Empty upload chunk");
       }
@@ -115,9 +117,9 @@ async function discard(key: string, dir: string) {
 }
 
 async function hash(input: string) {
-  return Buffer.from(
-    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input)),
-  ).toString("hex");
+  return Buffer.from(await crypto.subtle.digest("SHA-256", textEncoder.encode(input))).toString(
+    "hex",
+  );
 }
 
 export async function clearPartials(account?: string) {
@@ -233,17 +235,26 @@ async function streamToFile(input: Transfer) {
         }),
       ].join("\n") + "\n";
     progress(offset, size);
-    timer = setInterval(
-      () =>
-        void lstat(file)
-          .then((info) => {
-            if (!signal.aborted && info.size < size) {
-              progress(info.size, size);
-            }
-          })
-          .catch(() => {}),
-      180,
-    );
+    let statInFlight = false;
+    let lastReported = offset;
+    timer = setInterval(() => {
+      if (statInFlight || signal.aborted) {
+        return;
+      }
+
+      statInFlight = true;
+      void lstat(file)
+        .then((info) => {
+          if (!signal.aborted && info.size < size && info.size !== lastReported) {
+            lastReported = info.size;
+            progress(info.size, size);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          statInFlight = false;
+        });
+    }, 180);
 
     const args = [
       "-q",

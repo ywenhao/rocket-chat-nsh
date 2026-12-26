@@ -329,7 +329,7 @@ pub async fn join_livekit(
     let peer = media::spawn_peer(
         RtcCreateParams {
             session_id: session_id.clone(),
-            audio: params.audio,
+            audio: true,
             video: params.video,
             screen: false,
             ice_servers: vec![],
@@ -341,6 +341,13 @@ pub async fn join_livekit(
         emit.clone(),
     )
     .await?;
+
+    if !params.audio {
+        let _ = peer.cmd_tx.send(PeerCommand::SetMute {
+            muted: true,
+            held: None,
+        });
+    }
 
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<LiveKitCommand>();
     let room_name = params.room_name.clone().unwrap_or_default();
@@ -363,7 +370,7 @@ pub async fn join_livekit(
                         .duration_since(std::time::UNIX_EPOCH)
                         .unwrap_or_default()
                         .as_secs();
-                    let _ = ws.tx.send(WsMessage::Binary(encode_signal_ping(ts).into()));
+                    let _ = ws.tx.try_send(WsMessage::Binary(encode_signal_ping(ts).into()));
                 }
 
                 ev = ws_emit_rx.recv() => {
@@ -413,7 +420,7 @@ pub async fn join_livekit(
                                         // Publish our str0m offer to LiveKit
                                         let (otx, orx) = oneshot::channel();
                                         let _ = peer.cmd_tx.send(PeerCommand::CreateOffer {
-                                            audio: params.audio,
+                                            audio: true,
                                             video: params.video,
                                             screen: false,
                                             reply: otx,
@@ -421,7 +428,7 @@ pub async fn join_livekit(
 
                                         if let Ok(Ok(offer)) = orx.await {
                                             let frame = encode_signal_sdp(1, "offer", &offer.sdp);
-                                            let _ = ws.tx.send(WsMessage::Binary(frame.into()));
+                                            let _ = ws.tx.try_send(WsMessage::Binary(frame.into()));
                                         }
                                     }
 
@@ -441,7 +448,7 @@ pub async fn join_livekit(
 
                                             if let Ok(Ok(answer)) = arx.await {
                                                 let frame = encode_signal_sdp(2, "answer", &answer.sdp);
-                                                let _ = ws.tx.send(WsMessage::Binary(frame.into()));
+                                                let _ = ws.tx.try_send(WsMessage::Binary(frame.into()));
                                             }
                                         }
                                     }
@@ -531,8 +538,8 @@ pub async fn join_livekit(
                         }
 
                         LiveKitCommand::Leave => {
-                            let _ = ws.tx.send(WsMessage::Binary(encode_signal_leave().into()));
-                            let _ = ws.tx.send(WsMessage::Close(None));
+                            let _ = ws.tx.try_send(WsMessage::Binary(encode_signal_leave().into()));
+                            let _ = ws.tx.try_send(WsMessage::Close(None));
                             break;
                         }
                     }
@@ -548,7 +555,7 @@ pub async fn join_livekit(
             cmd_tx: peer_tx,
             task: mut peer_task,
         } = peer;
-        let _ = ws_tx.send(WsMessage::Close(None));
+        let _ = ws_tx.try_send(WsMessage::Close(None));
         drop(ws_tx);
         let _ = peer_tx.send(PeerCommand::Close);
         drop(peer_tx);

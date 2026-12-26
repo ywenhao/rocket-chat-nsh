@@ -47,11 +47,116 @@ import { loginPayload, passwordPayload, type ExternalLogin } from "./sso";
 import { fileValidator, largeDownload, uploadStream, type Progress } from "./transfers";
 import { evaluateServerCompatibility } from "./updater";
 
+const multipartEncoder = new TextEncoder();
+
+async function encodeMultipartFormData(form: FormData) {
+  const boundary = "nsh-" + crypto.randomUUID();
+  const entries: [string, string | File][] = [];
+  form.forEach((value, key) => {
+    entries.push([key, value]);
+  });
+
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  const pushBytes = (chunk: Uint8Array) => {
+    parts.push(chunk);
+    total += chunk.byteLength;
+    if (total > 24 * 1024 * 1024) {
+      throw new RequestError(0, "error.downloadSize");
+    }
+  };
+
+  for (const [key, value] of entries) {
+    const cleanKey = key.replace(/"/g, "%22").replace(/[\r\n]/g, "");
+
+    if (value instanceof File) {
+      const cleanName = value.name.replace(/"/g, "%22").replace(/[\r\n]/g, "");
+      const mime = /^[\w.+-]+\/[\w.+-]+$/.test(value.type)
+        ? value.type
+        : "application/octet-stream";
+      pushBytes(
+        multipartEncoder.encode(
+          "--" +
+            boundary +
+            '\r\nContent-Disposition: form-data; name="' +
+            cleanKey +
+            '"; filename="' +
+            cleanName +
+            '"\r\nContent-Type: ' +
+            mime +
+            "\r\n\r\n",
+        ),
+      );
+      pushBytes(await value.bytes());
+      pushBytes(multipartEncoder.encode("\r\n"));
+    } else {
+      pushBytes(
+        multipartEncoder.encode(
+          "--" +
+            boundary +
+            '\r\nContent-Disposition: form-data; name="' +
+            cleanKey +
+            '"\r\n\r\n' +
+            String(value) +
+            "\r\n",
+        ),
+      );
+    }
+  }
+
+  pushBytes(multipartEncoder.encode("--" + boundary + "--\r\n"));
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+
+  for (const part of parts) {
+    merged.set(part, offset);
+    offset += part.byteLength;
+  }
+
+  return {
+    contentType: "multipart/form-data; boundary=" + boundary,
+    bodyBase64: Buffer.from(merged.buffer, merged.byteOffset, merged.byteLength).toString(
+      "base64",
+    ),
+  };
+}
+
 export class ClientBase {
   protected token = "";
   protected uid = "";
   protected abort = new AbortController();
   protected grants = new AbortController();
+
+  protected workspaceScope() {
+    return this.uid ? this.base + "|" + this.uid : this.base;
+  }
+
+  protected async nativeFetchResponse(
+    url: string,
+    options: {
+      method?: string;
+      headers?: Record<string, string>;
+      body?: string;
+      bodyBase64?: boolean;
+      signal?: AbortSignal;
+      timeoutMs?: number;
+    } = {},
+  ): Promise<Response> {
+    const nativeRes = await nativeHttpFetch(url, {
+      ...options,
+      responseBase64: true,
+      workspaceKey: this.workspaceScope(),
+    });
+
+    const bytes = nativeRes.body ? Buffer.from(nativeRes.body, "base64") : new Uint8Array(0);
+    const nullBody =
+      nativeRes.status === 204 || nativeRes.status === 205 || nativeRes.status === 304;
+    return new Response(nullBody ? null : bytes, {
+      status: nativeRes.status,
+      headers: new Headers(nativeRes.headers),
+    });
+  }
 
   invalidateGrants() {
     this.grants.abort();
@@ -138,16 +243,18 @@ export class ClientBase {
       }
     }
 
+    const workspaceScope = this.workspaceScope();
+    const useNative = workspaceUsesNativeNetwork(this.base, workspaceScope);
     const upload = data instanceof FormData;
     const part = upload && progress ? data.get("file") : null;
     // One-chunk files only have start/finish transitions. Preserve native
     // FormData encoding (including the original filename) on that path.
-    if (part instanceof File && part.size <= 65536) {
+    if (part instanceof File && (part.size <= 65536 || useNative)) {
       progress?.(0);
     }
 
     const stream =
-      part instanceof File && part.size > 65536 && progress
+      !useNative && part instanceof File && part.size > 65536 && progress
         ? uploadStream(part, progress)
         : undefined;
     if (stream) {
@@ -177,18 +284,34 @@ export class ClientBase {
           : AbortSignal.any(
               cancel ? [this.abort.signal, timeout, cancel] : [this.abort.signal, timeout],
             );
-      const workspaceScope = this.uid ? this.base + "|" + this.uid : this.base;
       const method = methodOverride ?? (data ? "POST" : "GET");
 
-      if (!upload && !stream && workspaceUsesNativeNetwork(this.base, workspaceScope)) {
+      if (useNative) {
+        let nativeBody: string | undefined;
+        let bodyBase64 = false;
+
+        if (upload) {
+          const encoded = await encodeMultipartFormData(data);
+          headers["Content-Type"] = encoded.contentType;
+          nativeBody = encoded.bodyBase64;
+          bodyBase64 = true;
+        } else if (data) {
+          nativeBody = JSON.stringify(data);
+        }
+
         const nativeRes = await nativeHttpFetch(this.base + "/api/" + path, {
           method,
           headers,
-          body: data ? JSON.stringify(data) : undefined,
+          body: nativeBody,
+          bodyBase64,
           signal: reqSignal,
           timeoutMs,
           workspaceKey: workspaceScope,
         });
+
+        if (upload && progress) {
+          progress(99);
+        }
 
         status = nativeRes.status;
         ok = status >= 200 && status < 300;
@@ -254,7 +377,7 @@ export class ClientBase {
       const method = body?.details?.method;
       let challenge: VerificationMethod | undefined;
 
-      if (code === "totp-required" || code === "totp-invalid") {
+      if (code === "totp-required" || code === "totp-invalid" || code === "invalid-totp") {
         if (method === "password" || method === "totp" || method === "email") {
           challenge = method;
         } else if (path === "v1/login") {
@@ -490,31 +613,48 @@ export class ClientBase {
     const body = new URLSearchParams(checked.query);
     body.set("allow", "yes");
     body.set("access_token", this.token);
-    let response: Response;
+    const reqSignal = AbortSignal.any([this.abort.signal, cancel, AbortSignal.timeout(15000)]);
+    let status = 0;
+    let redirectLocation = "";
 
     try {
-      response = await fetch(endpoint, {
-        method: "POST",
-        redirect: "manual",
-        credentials: "omit",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: body.toString(),
-        signal: AbortSignal.any([this.abort.signal, cancel, AbortSignal.timeout(15000)]),
-      });
+      if (workspaceUsesNativeNetwork(endpoint, this.workspaceScope())) {
+        const nativeRes = await nativeHttpFetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: body.toString(),
+          signal: reqSignal,
+          timeoutMs: 15000,
+          workspaceKey: this.workspaceScope(),
+        });
+
+        status = nativeRes.status;
+        redirectLocation = new Headers(nativeRes.headers).get("location") ?? "";
+      } else {
+        const response = await fetch(endpoint, {
+          method: "POST",
+          redirect: "manual",
+          credentials: "omit",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: body.toString(),
+          signal: reqSignal,
+        });
+
+        status = response.status;
+        redirectLocation = response.headers.get("location") ?? "";
+      }
     } catch {
       throw new RequestError(0, "error.network");
     }
 
-    const location =
-      response.status === 302 &&
-      authorizedCallback(checked, response.headers.get("location") ?? "");
+    const location = status === 302 && authorizedCallback(checked, redirectLocation);
     if (
       !location ||
       location.includes(encodeURIComponent(this.token)) ||
       cancel.aborted ||
       this.abort.signal.aborted
     ) {
-      throw new RequestError(response.status, "error.invalidResponse");
+      throw new RequestError(status, "error.invalidResponse");
     }
 
     return location;
@@ -643,21 +783,27 @@ export class ClientBase {
       settings?: { _id: string; value: unknown }[];
     }>("v1/settings.public?_id=" + ids.join(",") + "&count=" + ids.length);
     const settings = Array.isArray(rawSettings) ? rawSettings : [];
-    const result: AccountPolicy = {};
-    const features = settings.find((item) => item._id === previewDefaults);
-    if (features) {
-      result.featureDefaults = parseFeatures(features.value);
+    const byId = new Map<string, unknown>();
+
+    for (let i = 0; i < settings.length; i++) {
+      const item = settings[i];
+      if (!byId.has(item._id)) {
+        byId.set(item._id, item.value);
+      }
     }
 
-    const brand = settings.find((item) => item._id === "theme-color-primary-color")?.value;
+    const result: AccountPolicy = {};
+    if (byId.has(previewDefaults)) {
+      result.featureDefaults = parseFeatures(byId.get(previewDefaults));
+    }
+
+    const brand = byId.get("theme-color-primary-color");
     if (typeof brand === "string" && /^#[0-9a-f]{6}$/i.test(brand)) {
       result.brandColor = brand;
     }
 
     for (const id of ["Assets_favicon_32", "Assets_favicon_192"]) {
-      const asset = settings.find((item) => item._id === id)?.value as
-        | { url?: unknown; defaultUrl?: unknown }
-        | undefined;
+      const asset = byId.get(id) as { url?: unknown; defaultUrl?: unknown } | undefined;
       const url = asset?.url || asset?.defaultUrl;
 
       if (typeof url === "string" && url) {
@@ -666,56 +812,52 @@ export class ClientBase {
       }
     }
 
-    const siteName = settings.find((setting) => setting._id === "Site_Name")?.value;
+    const siteName = byId.get("Site_Name");
     if (typeof siteName === "string" && siteName.trim()) {
       result.Site_Name = siteName.trim();
     }
 
     for (const key of accountSettings) {
-      const value = settings.find((setting) => setting._id === "Accounts_" + key)?.value;
+      const value = byId.get("Accounts_" + key);
       if (typeof value === "boolean") {
         result[key] = value;
       }
     }
 
     for (const key of Object.keys(displaySettings) as (keyof typeof displaySettings)[]) {
-      const value = settings.find((setting) => setting._id === displaySettings[key])?.value;
+      const value = byId.get(displaySettings[key]);
       if (typeof value === "boolean") {
         result[key] = value;
       }
     }
 
     for (const key of messageBoolSettings) {
-      const value = settings.find((setting) => setting._id === key)?.value;
+      const value = byId.get(key);
       if (typeof value === "boolean") {
         result[key] = value;
       }
     }
 
     for (const key of mediaSettings) {
-      const value = settings.find((setting) => setting._id === key)?.value;
+      const value = byId.get(key);
       if (typeof value === "string") {
         result[key] = value;
       }
     }
 
     for (const key of messageNumberSettings) {
-      const value = settings.find((setting) => setting._id === key)?.value;
+      const value = byId.get(key);
       if (typeof value === "number" && Number.isFinite(value)) {
         result[key] = value;
       }
     }
 
-    const iceServers = settings.find(
-      (setting) => setting._id === "VoIP_TeamCollab_Ice_Servers",
-    )?.value;
+    const iceServers = byId.get("VoIP_TeamCollab_Ice_Servers");
     if (typeof iceServers === "string" && iceServers.trim()) {
       result.VoIP_TeamCollab_Ice_Servers = iceServers.trim();
     }
 
-    const confWindow = settings.find(
-      (setting) => setting._id === "VideoConf_Conference_Window_Enabled",
-    )?.value;
+    const confWindow = byId.get("VideoConf_Conference_Window_Enabled");
     if (typeof confWindow === "boolean") {
       result.VideoConf_Conference_Window_Enabled = confWindow;
     }
@@ -728,28 +870,27 @@ export class ClientBase {
       update?: { _id: string; roles: string[] }[];
     }>("v1/permissions.listAll");
     const update = Array.isArray(rawUpdate) ? rawUpdate : [];
-    const optionalRoles = (id: string) => {
-      const found = update.find((item) => item._id === id);
-      return found && Array.isArray(found.roles) ? found.roles : undefined;
-    };
+    const grants = new Map<string, string[]>();
+
+    for (let i = 0; i < update.length; i++) {
+      const entry = update[i];
+      if (Array.isArray(entry.roles)) {
+        grants.set(entry._id, entry.roles);
+      }
+    }
 
     return {
-      grants: new Map(
-        update
-          .filter((entry) => Array.isArray(entry.roles))
-          .map((entry) => [entry._id, entry.roles]),
-      ),
-
-      mail: optionalRoles("mail-messages") ?? [],
-      pdf: optionalRoles("export-messages-as-pdf") ?? [],
-      edit: optionalRoles("edit-message"),
-      delete: optionalRoles("delete-message"),
-      deleteOwn: optionalRoles("delete-own-message"),
-      forceDelete: optionalRoles("force-delete-message"),
-      bypassTimeLimit: optionalRoles("bypass-time-limit-edit-and-delete"),
-      pin: optionalRoles("pin-message"),
-      postReadonly: optionalRoles("post-readonly"),
-      cleanHistory: optionalRoles("clean-channel-history"),
+      grants,
+      mail: grants.get("mail-messages") ?? [],
+      pdf: grants.get("export-messages-as-pdf") ?? [],
+      edit: grants.get("edit-message"),
+      delete: grants.get("delete-message"),
+      deleteOwn: grants.get("delete-own-message"),
+      forceDelete: grants.get("force-delete-message"),
+      bypassTimeLimit: grants.get("bypass-time-limit-edit-and-delete"),
+      pin: grants.get("pin-message"),
+      postReadonly: grants.get("post-readonly"),
+      cleanHistory: grants.get("clean-channel-history"),
     };
   }
 
@@ -809,11 +950,19 @@ export class ClientBase {
 
     const username = encodeURIComponent(trimmed);
     const params = new URLSearchParams({ size: "160", etag: etag ?? "" });
-    const response = await fetch(this.base + "/avatar/" + username + "?" + params.toString(), {
-      headers: this.mediaHeaders(),
-      redirect: "error",
-      signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(15000)]),
-    });
+    const url = this.base + "/avatar/" + username + "?" + params.toString();
+    const reqSignal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(15000)]);
+    const response = workspaceUsesNativeNetwork(url, this.workspaceScope())
+      ? await this.nativeFetchResponse(url, {
+          headers: this.mediaHeaders(),
+          signal: reqSignal,
+          timeoutMs: 15000,
+        })
+      : await fetch(url, {
+          headers: this.mediaHeaders(),
+          redirect: "error",
+          signal: reqSignal,
+        });
 
     if (!response.ok || Number(response.headers.get("content-length")) > maxAvatarSize) {
       await response.body?.cancel();
@@ -848,14 +997,19 @@ export class ClientBase {
 
     const roomId = encodeURIComponent(trimmed);
     const params = new URLSearchParams({ size: "160", etag: etag ?? "" });
-    const response = await fetch(
-      this.base + "/avatar/room/" + roomId + "?" + params.toString(),
-      {
-        headers: this.mediaHeaders(),
-        redirect: "error",
-        signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(15000)]),
-      },
-    );
+    const url = this.base + "/avatar/room/" + roomId + "?" + params.toString();
+    const reqSignal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(15000)]);
+    const response = workspaceUsesNativeNetwork(url, this.workspaceScope())
+      ? await this.nativeFetchResponse(url, {
+          headers: this.mediaHeaders(),
+          signal: reqSignal,
+          timeoutMs: 15000,
+        })
+      : await fetch(url, {
+          headers: this.mediaHeaders(),
+          redirect: "error",
+          signal: reqSignal,
+        });
 
     if (!response.ok || Number(response.headers.get("content-length")) > maxAvatarSize) {
       await response.body?.cancel();
@@ -890,12 +1044,18 @@ export class ClientBase {
 
     for (let hop = 0; hop < 6; hop++) {
       const original = target === initial;
-      const response = await fetch(target, {
-        redirect: "manual",
-        ...(original ? {} : { credentials: "omit" as const }),
-        headers: original ? this.mediaHeaders() : {},
-        signal: cancel,
-      });
+      const response = workspaceUsesNativeNetwork(target, this.workspaceScope())
+        ? await this.nativeFetchResponse(target, {
+            headers: original ? this.mediaHeaders() : {},
+            signal: cancel,
+            timeoutMs: 60000,
+          })
+        : await fetch(target, {
+            redirect: "manual",
+            ...(original ? {} : { credentials: "omit" as const }),
+            headers: original ? this.mediaHeaders() : {},
+            signal: cancel,
+          });
 
       if (!original && !renewed && [401, 403, 410].includes(response.status)) {
         await response.body?.cancel();
@@ -956,11 +1116,17 @@ export class ClientBase {
       return "";
     }
 
-    const response = await fetch(url.href, {
-      redirect: "error",
-      credentials: "omit",
-      signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(8000)]),
-    });
+    const reqSignal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(8000)]);
+    const response = workspaceUsesNativeNetwork(url.href, this.workspaceScope())
+      ? await this.nativeFetchResponse(url.href, {
+          signal: reqSignal,
+          timeoutMs: 8000,
+        })
+      : await fetch(url.href, {
+          redirect: "error",
+          credentials: "omit",
+          signal: reqSignal,
+        });
 
     return readImage(response, 256 * 1024);
   }
@@ -1023,6 +1189,10 @@ export class ClientBase {
 
     if (size > maxDownloadBytes) {
       await response.body?.cancel();
+      if (workspaceUsesNativeNetwork(target, this.workspaceScope())) {
+        throw new RequestError(0, "error.downloadSize");
+      }
+
       return largeDownload({
         account: this.base + "|" + this.uid,
         source: url,
@@ -1094,10 +1264,25 @@ export class ClientBase {
     }
   }
 
-  async rooms(onRestricted?: (status: Map<string, JoinState>) => void) {
+  async rooms(onRestricted?: (status: Map<string, JoinState>) => void, signal?: AbortSignal) {
     const [rooms, subs] = await Promise.all([
-      this.request<{ update?: ServerRoom[] }>("v1/rooms.get"),
-      this.request<{ update?: Subscription[] }>("v1/subscriptions.get"),
+      this.request<{ update?: ServerRoom[] }>(
+        "v1/rooms.get",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        signal,
+      ),
+
+      this.request<{ update?: Subscription[] }>(
+        "v1/subscriptions.get",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        signal,
+      ),
     ]);
 
     const roomList = Array.isArray(rooms.update) ? rooms.update : [];
@@ -1119,6 +1304,7 @@ export class ClientBase {
     rid: string,
     previous?: string,
     includeBoundary = true,
+    signal?: AbortSignal,
   ): Promise<{ messages: Message[]; previous: string; checkpoint: number }> {
     // Rocket.Chat 9.1 uses an exclusive millisecond cursor. Re-read the
     // boundary millisecond so simultaneous posts are merged by message ID.
@@ -1135,14 +1321,22 @@ export class ClientBase {
     const result = await this.request<{
       messages: WireMessage[];
       cursor?: { previous?: string };
-    }>("v1/rooms.history?" + params.toString(), undefined, undefined, undefined, (headers) => {
-      const serverTime = Date.parse(headers.get("date") ?? "");
-      // Use the server clock even for rooms whose latest page is empty. Subtract the
-      // round trip so the checkpoint cannot run past the start of the history request.
-      if (Number.isFinite(serverTime)) {
-        checkpoint = Math.max(0, serverTime - Math.max(0, Date.now() - started));
-      }
-    });
+    }>(
+      "v1/rooms.history?" + params.toString(),
+      undefined,
+      undefined,
+      undefined,
+      (headers) => {
+        const serverTime = Date.parse(headers.get("date") ?? "");
+        // Use the server clock even for rooms whose latest page is empty. Subtract the
+        // round trip so the checkpoint cannot run past the start of the history request.
+        if (Number.isFinite(serverTime)) {
+          checkpoint = Math.max(0, serverTime - Math.max(0, Date.now() - started));
+        }
+      },
+
+      signal,
+    );
 
     const rawMessages = Array.isArray(result.messages) ? result.messages : [];
 
@@ -1160,7 +1354,7 @@ export class ClientBase {
     if (overlap && cursor === String(previous)) {
       // An entire page can share a timestamp. Advance with the server cursor
       // once, avoiding an endless loop if a workspace caps the page size.
-      const older = await this.history(rid, previous, false);
+      const older = await this.history(rid, previous, false, signal);
 
       return { ...older, messages: mergeMessages(older.messages, messages, rid) };
     }
@@ -1172,7 +1366,7 @@ export class ClientBase {
     };
   }
 
-  async changes(roomId: string, since: number, isCurrent = () => true) {
+  async changes(roomId: string, since: number, isCurrent = () => true, signal?: AbortSignal) {
     type SyncType = "UPDATED" | "DELETED";
     type SyncPage = {
       updated: WireMessage[];
@@ -1185,6 +1379,11 @@ export class ClientBase {
       params.set("roomId", roomId);
       const { result } = await this.request<{ result?: SyncPage }>(
         "v1/chat.syncMessages?" + params,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        signal,
       );
 
       if (!Array.isArray(result?.updated) || !Array.isArray(result.deleted)) {
@@ -1361,7 +1560,11 @@ export class ClientBase {
     } = {},
   ) {
     const ensure = () => {
-      if (options.signal?.aborted || (options.valid && !options.valid())) {
+      if (options.signal?.aborted) {
+        throw new RequestError(0, "error.network");
+      }
+
+      if (options.valid && !options.valid()) {
         throw new RequestError(403, "error.forbidden");
       }
     };

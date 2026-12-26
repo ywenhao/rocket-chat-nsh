@@ -1717,3 +1717,78 @@ test("a cold reply preserves the first action, rechecks the room and never falls
   expect(events).toHaveLength(1);
   w.close();
 });
+
+test("bug audit regressions: mid-edit room switch, concurrent thread reads, E2EE sync/reset, and avatar/name signals", async () => {
+  const roomB: Room = { ...room, id: "random", name: "Random" };
+  const encRoom: Room = {
+    ...room,
+    id: "vault",
+    name: "Vault",
+    encrypted: true,
+    e2eKeyId: "k1",
+    e2eKey: "wrapped-k1",
+    suggestedE2EKey: "suggested-k1",
+    oldRoomKeys: [{ e2eKeyId: "k0", E2EKey: "old-k0" }],
+  };
+
+  const w = workspace({ ...room, unreadThreads: ["t1", "t2"] });
+  w.rooms.set([{ ...room, unreadThreads: ["t1", "t2"] }, roomB, encRoom]);
+  w.items.set([{ ...root, id: "m1", text: "Existing message", uid: "me" }]);
+
+  // 1. Mid-edit room switch preserves Room A's unsent draft and quote without clobbering.
+  w.draft.set(messageDocument("Unsent draft"));
+  w.quote({ ...root, id: "q1", text: "Quoted text" });
+  w.edit({ ...root, id: "m1", text: "Existing message", uid: "me" });
+  expect(w.editing()?.id).toBe("m1");
+  w.select(roomB.id);
+  w.select(room.id);
+  expect(w.outgoing()).toBe("Unsent draft");
+  expect(w.quoting()?.id).toBe("q1");
+
+  // 2. Two local concurrent markThreadRead calls against the same snapshot both clear cleanly.
+  const resolvers: (() => void)[] = [];
+  w.client.readThread = () => new Promise<void>((resolve) => resolvers.push(resolve));
+  const p1 = w.markThreadRead("t1");
+  const p2 = w.markThreadRead("t2");
+  for (const r of resolvers) {
+    r();
+  }
+
+  await Promise.all([p1, p2]);
+  expect(w.room()?.unreadThreads).toEqual([]);
+
+  // 3. Transient syncE2EState failure stays locked (never flips to uninitialized), and resetE2E strips stale room keys.
+  w.client.fetchE2EKeys = async () => {
+    throw new RequestError(0, "error.network");
+  };
+
+  expect(await w.syncE2EState()).toBe(false);
+  expect(w.e2e.state()).toBe("locked");
+
+  w.client.resetOwnE2EKey = async () => {};
+  w.client.rooms = async () => w.rooms();
+  await w.resetE2E();
+  const afterReset = w.roomById().get("vault");
+  expect(afterReset?.e2eKey).toBe(undefined);
+  expect(afterReset?.suggestedE2EKey).toBe(undefined);
+  expect(afterReset?.oldRoomKeys).toBe(undefined);
+
+  // 4. Invalidating a previously-empty avatar refreshes the same reactive signal in place.
+  let avatarReply = "";
+  w.client.avatarFor = async () => avatarReply;
+  expect(w.avatarOf("bob")).toBe("");
+  await new Promise((r) => setTimeout(r, 10));
+  expect(w.avatarOf("bob")).toBe("");
+  avatarReply = "data:image/png;base64,AA==";
+  w.invalidateAvatar("bob");
+  await new Promise((r) => setTimeout(r, 10));
+  expect(w.avatarOf("bob")).toBe("data:image/png;base64,AA==");
+
+  // 5. recordName resetting display name back to username clears knownNames and updates displayNameOf.
+  w.recordName("u-bob", "Bob Ross", "bob");
+  expect(w.displayNameOf("bob")).toBe("Bob Ross");
+  w.recordName("u-bob", "bob", "bob");
+  expect(w.displayNameOf("bob")).toBe(undefined);
+
+  w.close();
+});

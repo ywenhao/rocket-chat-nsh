@@ -236,8 +236,11 @@ export function indexDesktopLinks() {
   const task = (async () => {
     const dir = apps();
     const path = dir + config.id + ".desktop";
-    const original = await readFile(path, "utf8");
-    const iconReady = await ensureDesktopIcon().catch(() => false);
+    const [original, iconReady, cache] = await Promise.all([
+      readFile(path, "utf8"),
+      ensureDesktopIcon().catch(() => false),
+      readFile(dir + "mimeinfo.cache", "utf8").catch(() => ""),
+    ]);
     const entry = appImageEntry(original, process.env.APPIMAGE, process.env.APPDIR, iconReady);
 
     if (entry !== original) {
@@ -252,7 +255,6 @@ export function indexDesktopLinks() {
       }
     }
 
-    const cache = await readFile(dir + "mimeinfo.cache", "utf8").catch(() => "");
     // Preserve the user's chosen default handler and any hand-written entry.
     if (needsDesktopIndex(entry, cache)) {
       await process.run("update-desktop-database", [dir], { timeoutMs: 3000 });
@@ -456,19 +458,15 @@ function extractXmlLaunchServiceHandlers(xml: string) {
   return handlers;
 }
 
-export function parseMacOsLaunchServices(
-  rawInput: string,
-  scheme: "tel" | "callto",
-): Association {
+function parseMacOsLaunchHandlers(rawInput: string) {
   const trimmed = rawInput.trim();
-
   if (!trimmed) {
-    return { scheme, status: "unknown", handler: "" };
+    return null;
   }
 
   try {
     if (trimmed.startsWith("<")) {
-      return matchLaunchServiceRole(extractXmlLaunchServiceHandlers(trimmed), scheme);
+      return extractXmlLaunchServiceHandlers(trimmed);
     }
 
     const parsed = JSON.parse(trimmed) as {
@@ -479,11 +477,20 @@ export function parseMacOsLaunchServices(
       }[];
     };
 
-    const handlers = Array.isArray(parsed?.LSHandlers) ? parsed.LSHandlers : [];
-    return matchLaunchServiceRole(handlers, scheme);
+    return Array.isArray(parsed?.LSHandlers) ? parsed.LSHandlers : [];
   } catch {
-    return { scheme, status: "unknown", handler: "" };
+    return null;
   }
+}
+
+export function parseMacOsLaunchServices(
+  rawInput: string,
+  scheme: "tel" | "callto",
+): Association {
+  const handlers = parseMacOsLaunchHandlers(rawInput);
+  return handlers
+    ? matchLaunchServiceRole(handlers, scheme)
+    : { scheme, status: "unknown", handler: "" };
 }
 
 async function windowsCommand() {
@@ -698,7 +705,10 @@ export async function associations(): Promise<Association[]> {
       );
 
       if (result.code === 0 && result.stdout.trim()) {
-        return schemes.map((scheme) => parseMacOsLaunchServices(result.stdout, scheme));
+        const handlers = parseMacOsLaunchHandlers(result.stdout);
+        if (handlers) {
+          return schemes.map((scheme) => matchLaunchServiceRole(handlers, scheme));
+        }
       }
     } catch {
       /* Non-readable LaunchServices plist falls back to unknown. */

@@ -109,15 +109,20 @@ export function TabStrip(p: {
   const win = currentWindow();
   const mode = () => win.state()?.mode ?? "normal";
   const controls = ["minimize", "maximize", "close"] as const;
-  const tabWidth = () => (windowSize().width < 850 ? 148 : 205);
+  const tabWidth = computed(() => (windowSize().width < 850 ? 148 : 205));
   const tabs = () => workspaceNavigation() === "tabs";
   const keyboard = workspaceFocus(() => p.spaces, p.activate);
   const downloads = computed(() =>
     downloadItems(p.current?.status() === "expired" ? "" : (p.current?.key ?? "")),
   );
 
-  const transfers = computed(() => transferProgress(downloads()));
-  const transferText = () =>
+  const hasDownloads = computed(() => downloads().length > 0);
+  const transfers = computed(() => transferProgress(downloads()), {
+    equals: (a, b) =>
+      a.active === b.active && a.percent === b.percent && a.unknown === b.unknown,
+  });
+
+  const transferText = computed(() =>
     [
       transfers().percent === null
         ? ""
@@ -128,11 +133,17 @@ export function TabStrip(p: {
       transfers().unknown ? t("downloads.unknown", { count: transfers().unknown }) : "",
     ]
       .filter(Boolean)
-      .join(" · ");
-  const overflow = () =>
-    p.spaces.length * (tabWidth() + 5) >
-    windowSize().width - 288 - (downloads().length ? 96 : 0);
+      .join(" · "),
+  );
+
+  const overflow = computed(
+    () =>
+      p.spaces.length * (tabWidth() + 5) > windowSize().width - 288 - (hasDownloads() ? 96 : 0),
+  );
+
   let strip: ScrollRef | undefined;
+  let lastScrolledWorkspace: Workspace | null = null;
+  let lastScrolledX = -1;
 
   effect(() => {
     const index = p.current ? p.spaces.indexOf(p.current) : -1;
@@ -143,6 +154,13 @@ export function TabStrip(p: {
     const x = overflow()
       ? Math.max(0, (index + 0.5) * (tabWidth() + 5) - (windowSize().width - 288) / 2)
       : 0;
+
+    if (lastScrolledWorkspace === p.current && Math.abs(lastScrolledX - x) < 1) {
+      return;
+    }
+
+    lastScrolledWorkspace = p.current;
+    lastScrolledX = x;
     queueMicrotask(() => strip?.scrollTo({ x, animated: false }));
   });
 

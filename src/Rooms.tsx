@@ -1,4 +1,4 @@
-import { batch, cleanup, effect, Scroll, signal, Text, View, windowSize } from "nsh";
+import { batch, cleanup, computed, effect, Scroll, signal, Text, View, windowSize } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { t } from "nsh/i18n";
 import { noticeText, type Notice } from "./language";
@@ -96,10 +96,12 @@ function UserPicker(p: {
     }, 120);
   });
 
-  const available = () =>
-    results().filter(
-      (u) => u.username !== p.w.me.profile.username && !p.selected.includes(u.username),
-    );
+  const selectedSet = computed(() => new Set(p.selected));
+  const available = computed(() => {
+    const chosen = selectedSet();
+    const self = p.w.me.profile.username;
+    return results().filter((u) => u.username !== self && !chosen.has(u.username));
+  });
   return (
     <View style={{ gap: 8 }}>
       <If when={p.selected.length > 0}>
@@ -547,7 +549,7 @@ export function RoomDialog(p: {
     }
   }
 
-  const joinedIds = () => new Set(p.w.rooms().map((r) => r.id));
+  const joinedIds = computed(() => new Set(p.w.rooms().map((r) => r.id)));
   const dlg = dialogMotion();
   const backdrop = dialogBackdrop("#0b122060");
 
@@ -1002,7 +1004,7 @@ export function RoomDialog(p: {
 
             <Each of={directory()} key={(item) => item.id}>
               {(item) => {
-                const joined = () => joinedIds().has(item().id);
+                const joined = computed(() => joinedIds().has(item().id));
 
                 return (
                   <View

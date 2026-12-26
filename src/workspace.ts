@@ -22,8 +22,9 @@ import {
   type Presence,
   type Room,
 } from "./protocol";
+import { clearImageCache } from "./ImageAttachment";
 import { WorkspaceActions } from "./workspaceActions";
-import { AccountSetupRequired, type WorkspaceHooks } from "./workspaceBase";
+import { AccountSetupRequired, mapIfChanged, type WorkspaceHooks } from "./workspaceBase";
 
 export class Workspace extends WorkspaceActions {
   async refreshAccess() {
@@ -145,20 +146,14 @@ export class Workspace extends WorkspaceActions {
 
     const key = "user:" + username;
     this.avatarRequests.delete(key);
-    const index = this.avatarOrder.indexOf(key);
-    if (index >= 0) {
-      this.avatarOrder.splice(index, 1);
-    }
-
-    this.avatars.update((map) => {
-      if (!(key in map)) {
-        return map;
+    this.avatarLoaded.delete(key);
+    const sig = this.avatarSignals.get(key);
+    if (sig) {
+      sig.set("");
+      if (this.status() !== "expired") {
+        this.cachedAvatar(key, () => this.client.avatarFor(username));
       }
-
-      const next = { ...map };
-      delete next[key];
-      return next;
-    });
+    }
   }
 
   private expire() {
@@ -561,7 +556,6 @@ export class Workspace extends WorkspaceActions {
       activity: (args) => workspace.activity.receive(args, workspace.activityName()),
       threadActivity: (tmid, args) => workspace.receiveThreadActivity(tmid, args),
       authenticated: () => {
-        workspace.mediaCall.onConnected();
         // REST login can precede the socket becoming online. Resync after reconnects too.
         const profile = workspace.refreshProfile().catch(() => {});
         const wasOffline = workspace.cachedOffline();
@@ -569,15 +563,17 @@ export class Workspace extends WorkspaceActions {
           workspace.invalidateAccess();
         }
 
-        if (connectedBefore || wasOffline || workspace.outbox().length) {
-          if (wasOffline) {
-            workspace.cachedOffline.set(false);
-            workspace.historyReady.set(false);
-            workspace.previous.set("");
-            workspace.localCursor = undefined;
-            workspace.pendingOfflineOnline = true;
-          }
+        if (wasOffline) {
+          workspace.cachedOffline.set(false);
+          workspace.historyReady.set(false);
+          workspace.previous.set("");
+          workspace.localCursor = undefined;
+          workspace.pendingOfflineOnline = true;
+        }
 
+        workspace.mediaCall.onConnected();
+
+        if (connectedBefore || wasOffline || workspace.outbox().length) {
           if (wasOffline || connectedBefore) {
             void workspace.apps.refresh();
             workspace.serverMetaLoaded = false;
@@ -742,7 +738,10 @@ export class Workspace extends WorkspaceActions {
       statusOptionsChanged: () => void workspace.loadCustomStatuses(),
       accessChanged: (rid, badgesOnly) => workspace.invalidateAccess(rid, badgesOnly),
       ready: () => {
-        if (!workspace.reconnectingRoom) {
+        if (
+          !workspace.reconnectingRoom &&
+          !(workspace.loading() && workspace.selectingRoom === workspace.selected())
+        ) {
           void workspace.load();
         }
       },
@@ -861,10 +860,6 @@ export class Workspace extends WorkspaceActions {
       );
     } catch (error) {
       if (error instanceof RequestError && error.status === 401) {
-        const wsKey = base + "|" + saved.uid;
-        void clearWorkspaceCache(wsKey);
-        clearWorkspaceDrafts(wsKey);
-        clearQueuedMessages(wsKey);
         throw error;
       }
       // If the workspace is temporarily unreachable, open from local offline cache when available.
@@ -916,27 +911,47 @@ export class Workspace extends WorkspaceActions {
       this.peerIdToUsername.get(uid) || this.items().find((m) => m.uid === uid)?.username;
     const account = username || previous;
 
+    let nameMapChanged = false;
+
     for (const value of [previous, account]) {
       if (value) {
         this.userProfiles.delete(value);
-        this.knownNames.delete(value);
+        if (this.knownNames.delete(value)) {
+          nameMapChanged = true;
+        }
       }
     }
 
     if (account) {
       this.peerIdToUsername.set(uid, account);
-      if (name) {
+      if (name && name !== account) {
         this.rememberName(account, name);
+      } else if (nameMapChanged) {
+        this.namesVersion.update((v) => v + 1);
       }
+    } else if (nameMapChanged) {
+      this.namesVersion.update((v) => v + 1);
     }
 
     const update = (m: Message): Message => {
-      const next =
-        m.uid === uid
-          ? { ...m, author: name || account || m.author, username: account || m.username }
-          : m;
-      const actor = m.removedBy;
+      let next = m;
+
+      if (m.uid === uid) {
+        const nextAuthor = name || account || m.author;
+        const nextUser = account || m.username;
+        if (nextAuthor !== m.author || nextUser !== m.username) {
+          next = { ...m, author: nextAuthor, username: nextUser };
+        }
+      }
+
+      const actor = next.removedBy;
       if (actor?.uid !== uid) {
+        return next;
+      }
+
+      const nextActorAuthor = name || account || actor.author;
+      const nextActorUser = account || actor.username;
+      if (nextActorAuthor === actor.author && nextActorUser === actor.username) {
         return next;
       }
 
@@ -944,39 +959,80 @@ export class Workspace extends WorkspaceActions {
         ...next,
         removedBy: {
           uid,
-          author: name || account || actor.author,
-          username: account || actor.username,
+          author: nextActorAuthor,
+          username: nextActorUser,
         },
       };
     };
 
+    let mutated = false;
+
     batch(() => {
-      this.items.update((items) => items.map(update));
-      this.threadItems.update((items) => items.map(update));
-      this.threadList.update((items) => items.map(update));
-      const thread = this.activeThread();
-      if (thread?.uid === uid) {
-        this.activeThread.set(update(thread));
+      const prevItems = this.items();
+      const nextItems = mapIfChanged(prevItems, update);
+      if (nextItems !== prevItems) {
+        mutated = true;
+        this.items.set(nextItems);
       }
 
-      this.rooms.update((list) =>
-        list.map((r) =>
-          r.peerId === uid
-            ? { ...r, name: name || account || r.name, username: account || r.username }
-            : r,
-        ),
-      );
+      const prevThreadItems = this.threadItems();
+      const nextThreadItems = mapIfChanged(prevThreadItems, update);
+      if (nextThreadItems !== prevThreadItems) {
+        mutated = true;
+        this.threadItems.set(nextThreadItems);
+      }
+
+      const prevThreadList = this.threadList();
+      const nextThreadList = mapIfChanged(prevThreadList, update);
+      if (nextThreadList !== prevThreadList) {
+        mutated = true;
+        this.threadList.set(nextThreadList);
+      }
+
+      const thread = this.activeThread();
+      if (thread?.uid === uid) {
+        const nextThread = update(thread);
+        if (nextThread !== thread) {
+          mutated = true;
+          this.activeThread.set(nextThread);
+        }
+      }
+
+      const prevRooms = this.rooms();
+      const nextRooms = mapIfChanged(prevRooms, (r) => {
+        if (r.peerId !== uid) {
+          return r;
+        }
+
+        const nextName = name || account || r.name;
+        const nextUser = account || r.username;
+        return nextName !== r.name || nextUser !== r.username
+          ? { ...r, name: nextName, username: nextUser }
+          : r;
+      });
+
+      if (nextRooms !== prevRooms) {
+        mutated = true;
+        this.rooms.set(nextRooms);
+      }
     });
 
     if (this.cache) {
       for (const id of this.cache.roomOrder) {
-        if (this.cache.messages[id]) {
-          this.cache.messages[id] = this.cache.messages[id].map(update);
+        const list = this.cache.messages[id];
+        if (list) {
+          const next = mapIfChanged(list, update);
+          if (next !== list) {
+            mutated = true;
+            this.cache.messages[id] = next;
+          }
         }
       }
     }
 
-    this.scheduleCacheSave();
+    if (mutated) {
+      this.scheduleCacheSave();
+    }
   }
 
   reconnect() {
@@ -1062,6 +1118,10 @@ export class Workspace extends WorkspaceActions {
     this.nextPresence?.resolve(false);
     this.nextPresence = undefined;
     ++this.generation;
+    this.loadAbort?.abort();
+    this.loadAbort = undefined;
+    this.roomsAbort?.abort();
+    this.roomsAbort = undefined;
     clearTimeout(this.refreshTimer);
     clearTimeout(this.accessTimer);
     clearTimeout(this.cacheTimer);
@@ -1070,8 +1130,10 @@ export class Workspace extends WorkspaceActions {
     this.clearThreadTyping();
     this.lockE2E();
     this.avatarRequests.clear();
-    this.avatarOrder.length = 0;
-    this.avatars.set({});
+    this.avatarFetchQueue.length = 0;
+    this.avatarLoaded.clear();
+    this.avatarSignals.clear();
+    clearImageCache(this.client);
     this.activity.close();
     this.connection?.stop();
     void this.calendar.close();

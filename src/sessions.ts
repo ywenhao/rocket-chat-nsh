@@ -334,6 +334,7 @@ export function forgetSavedAccounts() {
     locked.clear();
     removing.clear();
     forgotten.clear();
+    lastCommittedSessions = null;
   });
 
   persistQueue = run.catch(() => {});
@@ -341,6 +342,7 @@ export function forgetSavedAccounts() {
 }
 
 const exchangePrefix = "outlook:v1:";
+let lastCommittedSessions: string | null = null;
 
 export function exchangeBinding(key: string) {
   return exchangePrefix + key;
@@ -427,17 +429,22 @@ export async function persistSessions(sessions: readonly SavedSession[], active?
       // retry removal on restart without resurrecting the signed-out account.
       async function commit() {
         if (!records.length && !removing.size) {
+          lastCommittedSessions = null;
           return Storage.removeItem(storageKey);
         }
 
-        await Storage.setItem(
-          storageKey,
-          JSON.stringify({
-            active,
-            sessions: records,
-            removing: removing.size ? [...removing] : undefined,
-          }),
-        );
+        const payload = JSON.stringify({
+          active,
+          sessions: records,
+          removing: removing.size ? [...removing] : undefined,
+        });
+
+        if (payload === lastCommittedSessions) {
+          return;
+        }
+
+        await Storage.setItem(storageKey, payload);
+        lastCommittedSessions = payload;
       }
 
       await commit();

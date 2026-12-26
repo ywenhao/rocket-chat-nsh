@@ -57,21 +57,31 @@ export class WorkspaceSync extends WorkspaceMeta {
 
     const generation = ++this.generation;
     const isCurrent = () => generation === this.generation && this.status() !== "expired";
-    this.loading.set(true);
-    this.error.set(null);
+
+    if (!older) {
+      this.loadAbort?.abort();
+    }
+
+    const controller = new AbortController();
+    this.loadAbort = controller;
+
+    batch(() => {
+      this.loading.set(true);
+      this.error.set(null);
+    });
 
     try {
       // The last completed fetch is the checkpoint. An already received live
       // event must not advance it past edits or deletions missed offline.
       const since = this.lastHistory;
       const version = this.cacheVersion;
-      const result = await this.client.history(room.id, cursor);
-      if (!isCurrent()) {
-        return;
-      }
+      const [result, changes] = await Promise.all([
+        this.client.history(room.id, cursor, true, controller.signal),
+        !older && since
+          ? this.client.changes(room.id, since, isCurrent, controller.signal)
+          : Promise.resolve(null),
+      ]);
 
-      const changes =
-        !older && since ? await this.client.changes(room.id, since, isCurrent) : null;
       if (!isCurrent()) {
         return;
       }
@@ -156,6 +166,11 @@ export class WorkspaceSync extends WorkspaceMeta {
           this.historyReady.set(true);
         }
 
+        if (this.selectingRoom === room.id) {
+          this.selectingRoom = "";
+        }
+
+        this.loading.set(false);
         this.scheduleCacheSave();
       });
     } catch (e) {
@@ -164,11 +179,21 @@ export class WorkspaceSync extends WorkspaceMeta {
           this.reconnectingRoom = "";
         }
 
+        if (this.selectingRoom === room.id) {
+          this.selectingRoom = "";
+        }
+
         this.error.set(reason(e));
       }
     } finally {
       if (generation === this.generation) {
-        this.loading.set(false);
+        if (this.loadAbort === controller) {
+          this.loadAbort = undefined;
+        }
+
+        if (this.loading()) {
+          this.loading.set(false);
+        }
       }
     }
   }
@@ -1197,19 +1222,25 @@ export class WorkspaceSync extends WorkspaceMeta {
       }
     }
 
+    this.syncDraftRoomIds();
     this.scheduleDraftSave();
   }
 
   // Room roles, old messages and reactions can introduce new names indefinitely.
   protected rememberName(username: string, name: string) {
-    if (this.disposed) {
+    if (this.disposed || !username || !name || name === username) {
       return;
     }
 
+    const prev = this.knownNames.get(username);
     this.knownNames.delete(username);
     this.knownNames.set(username, name);
     if (this.knownNames.size > 2048) {
       this.knownNames.delete(this.knownNames.keys().next().value!);
+    }
+
+    if (prev !== name) {
+      this.namesVersion.update((v) => v + 1);
     }
   }
 
@@ -1296,8 +1327,6 @@ export class WorkspaceSync extends WorkspaceMeta {
     this.apps.cancel();
     this.manuallyUnreadRoomId = "";
     this.threadSelection = undefined;
-    this.activity.leave();
-    this.cancelEdit();
     const previousRoom = this.room();
 
     if (previousRoom && !this.cachePaused) {
@@ -1305,40 +1334,48 @@ export class WorkspaceSync extends WorkspaceMeta {
       this.scheduleCacheSave();
     }
 
-    const draft = this.draft();
-    if (draft && previousRoom) {
-      this.drafts.set(old, draft);
-    } else {
-      this.drafts.delete(old);
-    }
+    if (!this.editing()) {
+      const draft = this.draft();
+      if (draft && previousRoom) {
+        this.drafts.set(old, draft);
+      } else {
+        this.drafts.delete(old);
+      }
 
-    this.syncDraftRoomIds();
-    const quote = this.quoting();
-    if (!quote || !previousRoom) {
+      const quote = this.quoting();
+      if (!quote || !previousRoom) {
+        this.quotes.delete(old);
+      }
+    } else if (!previousRoom) {
+      this.drafts.delete(old);
       this.quotes.delete(old);
     }
 
+    this.loadAbort?.abort();
+    this.loadAbort = undefined;
     this.generation++;
+    this.e2eKeyRequest++;
     this.jumpRequest++;
     this.threadRequest++;
     this.threadListRequest++;
-    this.threadParticipants.set({});
     this.removed.clear();
     this.removedFiles.clear();
     this.reconnectingRoom = "";
-    this.file.set(null);
-    this.fileName.set("");
-    this.fileCaption.set("");
-    this.extraFiles.set([]);
-    this.roomKeyReady.set(false);
-    this.historicalJump.set(false);
-    this.clearThreadTyping();
-    const targetRoom = this.rooms().find((r) => r.id === id);
+    this.selectingRoom = id;
+    const targetRoom = this.roomById().get(id);
     const cachedItems =
       targetRoom && !targetRoom.encrypted ? (this.cache?.messages[id] ?? []) : [];
+    let namesChanged = false;
     for (const m of cachedItems) {
       if (m.systemType === "rm") {
         this.removed.set(m.id, "notice");
+      }
+
+      if (m.username && m.author && m.author !== m.username) {
+        if (this.knownNames.get(m.username) !== m.author) {
+          this.knownNames.set(m.username, m.author);
+          namesChanged = true;
+        }
       }
     }
 
@@ -1351,6 +1388,21 @@ export class WorkspaceSync extends WorkspaceMeta {
     }
 
     batch(() => {
+      if (namesChanged) {
+        this.namesVersion.update((v) => v + 1);
+      }
+
+      this.activity.leave();
+      this.cancelEdit();
+      this.syncDraftRoomIds();
+      this.threadParticipants.set({});
+      this.file.set(null);
+      this.fileName.set("");
+      this.fileCaption.set("");
+      this.extraFiles.set([]);
+      this.roomKeyReady.set(false);
+      this.historicalJump.set(false);
+      this.clearThreadTyping();
       this.error.set(null);
       this.selected.set(id);
       this.loading.set(false);
@@ -1369,6 +1421,11 @@ export class WorkspaceSync extends WorkspaceMeta {
       this.threadListLoading.set(false);
       this.roomRoles.set(this.roomRolesCache.get(id) ?? {});
     });
+
+    if (this.readingTimer !== undefined) {
+      clearTimeout(this.readingTimer);
+      this.readingTimer = undefined;
+    }
 
     const room = this.room();
 
@@ -1396,8 +1453,9 @@ export class WorkspaceSync extends WorkspaceMeta {
 
     if (room.encrypted) {
       if (this.e2e.isReady()) {
+        const keyReq = ++this.e2eKeyRequest;
         void this.ensureRoomE2EKey(room).then((ok) => {
-          if (this.disposed || this.selected() !== id) {
+          if (this.disposed || this.selected() !== id || keyReq !== this.e2eKeyRequest) {
             return;
           }
 

@@ -447,6 +447,7 @@ where
             .ok_or_else(|| CaptureError::Failed("Missing gst stdout".to_string()))?;
         let mut buf = Vec::with_capacity(65_536);
         let mut chunk = [0u8; 16_384];
+        let mut scan_pos = 0usize;
         let source_label = Some(format!("Portal Stream #{node_id}"));
 
         loop {
@@ -462,25 +463,41 @@ where
 
             if buf.len() > 2 * 1024 * 1024 {
                 buf.clear();
+                scan_pos = 0;
                 continue;
             }
 
-            while let Some(soi) = buf.windows(2).position(|w| w == [0xFF, 0xD8]) {
-                if soi > 0 {
-                    buf.drain(..soi);
+            loop {
+                if buf.len() < 4 {
+                    break;
                 }
 
-                if let Some(eoi_rel) = buf[2..].windows(2).position(|w| w == [0xFF, 0xD9]) {
-                    let end = 2 + eoi_rel + 2;
-                    let jpeg = buf[..end].to_vec();
-                    buf.drain(..end);
+                if !(buf[0] == 0xFF && buf[1] == 0xD8) {
+                    if let Some(soi) = buf.windows(2).position(|w| w == [0xFF, 0xD8]) {
+                        buf.drain(..soi);
+                        scan_pos = 2;
+                    } else {
+                        let keep = usize::from(buf.last() == Some(&0xFF));
+                        buf.drain(..buf.len() - keep);
+                        scan_pos = 0;
+                        break;
+                    }
+                }
 
-                    if let Ok(frame) = encode_raw_jpeg_bytes(&jpeg, source_label.clone()) {
+                let start = scan_pos.max(2).min(buf.len());
+                if let Some(eoi_rel) = buf[start..].windows(2).position(|w| w == [0xFF, 0xD9]) {
+                    let end = start + eoi_rel + 2;
+                    let framed = encode_raw_jpeg_bytes(&buf[..end], source_label.clone());
+                    buf.drain(..end);
+                    scan_pos = 2;
+
+                    if let Ok(frame) = framed {
                         if !on_frame(frame) {
                             return Ok(());
                         }
                     }
                 } else {
+                    scan_pos = buf.len().saturating_sub(1).max(2);
                     break;
                 }
             }

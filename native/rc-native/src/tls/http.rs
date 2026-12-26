@@ -12,7 +12,6 @@ use super::proxy::{
     read_line_limited, url_hosts,
 };
 
-use super::verify::sha256_fingerprint;
 use super::{HttpRequestParams, HttpResponsePayload, MAX_RESPONSE_BYTES};
 
 async fn read_chunked_body<R: AsyncRead + Unpin>(
@@ -100,7 +99,7 @@ pub async fn http_request(params: HttpRequestParams) -> Result<HttpResponsePaylo
             .proxy
             .as_ref()
             .filter(|p| !p.url.trim().is_empty());
-        let (mut stream, outcome_opt) = open_target_stream(
+        let (mut stream, _) = open_target_stream(
             &connect_host,
             &header_host,
             port,
@@ -111,11 +110,20 @@ pub async fn http_request(params: HttpRequestParams) -> Result<HttpResponsePaylo
         )
         .await?;
 
-        let body_bytes = match &params.body {
-            Some(b) if params.body_base64 => BASE64
-                .decode(b)
-                .map_err(|e| format!("Invalid base64 request body: {e}"))?,
-            Some(b) => b.as_bytes().to_vec(),
+        let body_bytes = match params.body {
+            Some(b) if params.body_base64 => {
+                if b.len() >= 65_536 {
+                    tokio::task::spawn_blocking(move || BASE64.decode(b))
+                        .await
+                        .map_err(|e| format!("Base64 decode task failed: {e}"))?
+                        .map_err(|e| format!("Invalid base64 request body: {e}"))?
+                } else {
+                    BASE64
+                        .decode(&b)
+                        .map_err(|e| format!("Invalid base64 request body: {e}"))?
+                }
+            }
+            Some(b) => b.into_bytes(),
             None => Vec::new(),
         };
 
@@ -187,15 +195,25 @@ pub async fn http_request(params: HttpRequestParams) -> Result<HttpResponsePaylo
 
         req.push_str("\r\n");
 
-        stream
-            .write_all(req.as_bytes())
-            .await
-            .map_err(|e| format!("HTTP write failed: {e}"))?;
-        if !body_bytes.is_empty() {
+        if !body_bytes.is_empty() && body_bytes.len() <= 16_384 {
+            let mut combined = req.into_bytes();
+            combined.extend_from_slice(&body_bytes);
             stream
-                .write_all(&body_bytes)
+                .write_all(&combined)
                 .await
-                .map_err(|e| format!("HTTP body write failed: {e}"))?;
+                .map_err(|e| format!("HTTP write failed: {e}"))?;
+        } else {
+            stream
+                .write_all(req.as_bytes())
+                .await
+                .map_err(|e| format!("HTTP write failed: {e}"))?;
+
+            if !body_bytes.is_empty() {
+                stream
+                    .write_all(&body_bytes)
+                    .await
+                    .map_err(|e| format!("HTTP body write failed: {e}"))?;
+            }
         }
 
         stream
@@ -307,16 +325,22 @@ pub async fn http_request(params: HttpRequestParams) -> Result<HttpResponsePaylo
             buf
         };
 
-        let peer_fingerprint = outcome_opt.and_then(|o| {
-            o.lock()
-                .ok()
-                .and_then(|g| g.leaf_der.as_deref().map(sha256_fingerprint))
-        });
+        let peer_fingerprint = reader.get_ref().peer_leaf_fingerprint();
 
         let (body, body_base64) = if params.response_base64 {
-            (BASE64.encode(&raw_body), true)
+            let encoded = if raw_body.len() >= 65_536 {
+                tokio::task::spawn_blocking(move || BASE64.encode(&raw_body))
+                    .await
+                    .map_err(|e| format!("Base64 encode task failed: {e}"))?
+            } else {
+                BASE64.encode(&raw_body)
+            };
+
+            (encoded, true)
         } else {
-            (String::from_utf8_lossy(&raw_body).into_owned(), false)
+            let text = String::from_utf8(raw_body)
+                .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+            (text, false)
         };
 
         Ok(HttpResponsePayload {

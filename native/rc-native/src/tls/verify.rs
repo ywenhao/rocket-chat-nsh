@@ -1,5 +1,5 @@
 use std::io::{BufReader, Cursor};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -13,17 +13,26 @@ use rustls::{
 };
 
 use sha2::{Digest, Sha256};
+use tokio::sync::OnceCell;
 use x509_parser::prelude::{FromDer, GeneralName, ParsedExtension, X509Certificate};
 
 use super::{ClientIdentityConfig, InspectedCertificate, SiteTlsConfig};
 
 pub fn sha256_fingerprint(der: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let digest = Sha256::digest(der);
-    digest
-        .iter()
-        .map(|b| format!("{b:02X}"))
-        .collect::<Vec<_>>()
-        .join(":")
+    let mut out = String::with_capacity(95);
+
+    for (i, &b) in digest.iter().enumerate() {
+        if i > 0 {
+            out.push(':');
+        }
+
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0F) as usize] as char);
+    }
+
+    out
 }
 
 pub(super) fn normalize_fingerprint(fp: &str) -> String {
@@ -154,6 +163,16 @@ pub(super) fn parse_certificate_info(
     })
 }
 
+fn shared_crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    static PROVIDER: OnceLock<Arc<rustls::crypto::CryptoProvider>> = OnceLock::new();
+    PROVIDER
+        .get_or_init(|| {
+            #[allow(deprecated)]
+            Arc::new(rustls::crypto::ring::default_provider())
+        })
+        .clone()
+}
+
 fn load_system_roots() -> RootCertStore {
     let mut store = RootCertStore::empty();
     let result = rustls_native_certs::load_native_certs();
@@ -163,6 +182,32 @@ fn load_system_roots() -> RootCertStore {
     }
 
     store
+}
+
+async fn shared_system_verifier() -> Result<Option<Arc<dyn ServerCertVerifier>>, String> {
+    static SYSTEM_VERIFIER: OnceCell<Option<Arc<dyn ServerCertVerifier>>> = OnceCell::const_new();
+    SYSTEM_VERIFIER
+        .get_or_try_init(|| async {
+            let provider = shared_crypto_provider();
+            tokio::task::spawn_blocking(move || {
+                let roots = load_system_roots();
+                if roots.is_empty() {
+                    return Ok(None);
+                }
+
+                let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(
+                    Arc::new(roots),
+                    provider,
+                )
+                .build()
+                .map_err(|e| format!("System root verifier failed: {e}"))?;
+                Ok(Some(verifier as Arc<dyn ServerCertVerifier>))
+            })
+            .await
+            .map_err(|e| format!("System root task failed: {e}"))?
+        })
+        .await
+        .cloned()
 }
 
 pub(super) fn load_pem_roots(pems: &[String]) -> Result<RootCertStore, String> {
@@ -262,37 +307,18 @@ struct EnterpriseVerifier {
     trusted_fingerprints: Vec<String>,
     revoked_fingerprints: Vec<String>,
     inspect_only: bool,
-    outcome: Arc<Mutex<CaptureOutcome>>,
+    outcome: Option<Arc<Mutex<CaptureOutcome>>>,
     provider: Arc<rustls::crypto::CryptoProvider>,
 }
 
 impl EnterpriseVerifier {
     fn new(
         config: &SiteTlsConfig,
+        system_verifier: Option<Arc<dyn ServerCertVerifier>>,
         inspect_only: bool,
-        outcome: Arc<Mutex<CaptureOutcome>>,
+        outcome: Option<Arc<Mutex<CaptureOutcome>>>,
         provider: Arc<rustls::crypto::CryptoProvider>,
     ) -> Result<Self, String> {
-        let system_verifier = if config.skip_system_roots {
-            None
-        } else {
-            let roots = load_system_roots();
-
-            if roots.is_empty() {
-                None
-            } else {
-                Some(
-                    rustls::client::WebPkiServerVerifier::builder_with_provider(
-                        Arc::new(roots),
-                        provider.clone(),
-                    )
-                    .build()
-                    .map_err(|e| format!("System root verifier failed: {e}"))?
-                        as Arc<dyn ServerCertVerifier>,
-                )
-            }
-        };
-
         let site_verifier = if config.trusted_pems.is_empty() {
             None
         } else {
@@ -372,6 +398,16 @@ impl EnterpriseVerifier {
             })?;
         Ok(())
     }
+
+    fn record_outcome(&self, verified: bool, trust_source: &str, error: Option<String>) {
+        if let Some(outcome) = &self.outcome {
+            if let Ok(mut guard) = outcome.lock() {
+                guard.verified = verified;
+                guard.trust_source = trust_source.to_string();
+                guard.error = error;
+            }
+        }
+    }
 }
 
 impl ServerCertVerifier for EnterpriseVerifier {
@@ -383,34 +419,51 @@ impl ServerCertVerifier for EnterpriseVerifier {
         ocsp_response: &[u8],
         now: UnixTime,
     ) -> Result<ServerCertVerified, RustlsError> {
-        let leaf_fp = normalize_fingerprint(&sha256_fingerprint(end_entity.as_ref()));
-
-        if let Ok(mut guard) = self.outcome.lock() {
-            guard.leaf_der = Some(end_entity.as_ref().to_vec());
+        if let Some(outcome) = &self.outcome {
+            if let Ok(mut guard) = outcome.lock() {
+                guard.leaf_der = Some(end_entity.as_ref().to_vec());
+            }
         }
 
-        let any_revoked = std::iter::once(leaf_fp)
-            .chain(
-                intermediates
-                    .iter()
-                    .map(|c| normalize_fingerprint(&sha256_fingerprint(c.as_ref()))),
-            )
-            .any(|fp| self.revoked_fingerprints.iter().any(|r| r == &fp));
+        if !self.revoked_fingerprints.is_empty() {
+            let leaf_fp = normalize_fingerprint(&sha256_fingerprint(end_entity.as_ref()));
+            let any_revoked = std::iter::once(leaf_fp)
+                .chain(
+                    intermediates
+                        .iter()
+                        .map(|c| normalize_fingerprint(&sha256_fingerprint(c.as_ref()))),
+                )
+                .any(|fp| self.revoked_fingerprints.iter().any(|r| r == &fp));
 
-        if any_revoked {
-            if let Ok(mut guard) = self.outcome.lock() {
-                guard.verified = false;
-                guard.trust_source = "untrusted".to_string();
-                guard.error = Some("Certificate revoked".to_string());
+            if any_revoked {
+                self.record_outcome(false, "untrusted", Some("Certificate revoked".to_string()));
+
+                if self.inspect_only {
+                    return Ok(ServerCertVerified::assertion());
+                }
+
+                return Err(RustlsError::InvalidCertificate(
+                    rustls::CertificateError::Revoked,
+                ));
             }
+        }
 
-            if self.inspect_only {
-                return Ok(ServerCertVerified::assertion());
+        if !self.trusted_fingerprints.is_empty() {
+            match self.verify_pinned_leaf(end_entity, server_name, now) {
+                Ok(()) => {
+                    self.record_outcome(true, "site", None);
+                    return Ok(ServerCertVerified::assertion());
+                }
+
+                Err(err) => {
+                    self.record_outcome(false, "untrusted", Some(err.to_string()));
+                    if self.inspect_only {
+                        return Ok(ServerCertVerified::assertion());
+                    }
+
+                    return Err(err);
+                }
             }
-
-            return Err(RustlsError::InvalidCertificate(
-                rustls::CertificateError::Revoked,
-            ));
         }
 
         let mut last_err: Option<RustlsError> = None;
@@ -419,12 +472,7 @@ impl ServerCertVerifier for EnterpriseVerifier {
             match sys.verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now)
             {
                 Ok(v) => {
-                    if let Ok(mut guard) = self.outcome.lock() {
-                        guard.verified = true;
-                        guard.trust_source = "system".to_string();
-                        guard.error = None;
-                    }
-
+                    self.record_outcome(true, "system", None);
                     return Ok(v);
                 }
 
@@ -441,29 +489,8 @@ impl ServerCertVerifier for EnterpriseVerifier {
                 now,
             ) {
                 Ok(v) => {
-                    if let Ok(mut guard) = self.outcome.lock() {
-                        guard.verified = true;
-                        guard.trust_source = "site".to_string();
-                        guard.error = None;
-                    }
-
+                    self.record_outcome(true, "site", None);
                     return Ok(v);
-                }
-
-                Err(err) => last_err = Some(err),
-            }
-        }
-
-        if !self.trusted_fingerprints.is_empty() {
-            match self.verify_pinned_leaf(end_entity, server_name, now) {
-                Ok(()) => {
-                    if let Ok(mut guard) = self.outcome.lock() {
-                        guard.verified = true;
-                        guard.trust_source = "site".to_string();
-                        guard.error = None;
-                    }
-
-                    return Ok(ServerCertVerified::assertion());
                 }
 
                 Err(err) => last_err = Some(err),
@@ -474,11 +501,7 @@ impl ServerCertVerifier for EnterpriseVerifier {
             RustlsError::InvalidCertificate(rustls::CertificateError::UnknownIssuer)
         });
 
-        if let Ok(mut guard) = self.outcome.lock() {
-            guard.verified = false;
-            guard.trust_source = "untrusted".to_string();
-            guard.error = Some(err.to_string());
-        }
+        self.record_outcome(false, "untrusted", Some(err.to_string()));
 
         if self.inspect_only {
             return Ok(ServerCertVerified::assertion());
@@ -522,22 +545,64 @@ impl ServerCertVerifier for EnterpriseVerifier {
     }
 }
 
-pub(super) fn build_tls_config(
+fn tls_config_cache_key(tls: &SiteTlsConfig) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update([u8::from(tls.skip_system_roots)]);
+
+    let feed_slice = |hasher: &mut Sha256, items: &[String]| {
+        hasher.update((items.len() as u64).to_le_bytes());
+        for s in items {
+            hasher.update((s.len() as u64).to_le_bytes());
+            hasher.update(s.as_bytes());
+        }
+    };
+
+    feed_slice(&mut h, &tls.trusted_pems);
+    feed_slice(&mut h, &tls.trusted_fingerprints);
+    feed_slice(&mut h, &tls.revoked_fingerprints);
+
+    match &tls.client_identity {
+        Some(id) => {
+            h.update([1u8]);
+            for opt in [
+                id.cert_pem.as_deref(),
+                id.key_pem.as_deref(),
+                id.p12_base64.as_deref(),
+                id.p12_passphrase.as_deref(),
+            ] {
+                match opt {
+                    Some(s) => {
+                        h.update([1u8]);
+                        h.update((s.len() as u64).to_le_bytes());
+                        h.update(s.as_bytes());
+                    }
+                    None => h.update([0u8]),
+                }
+            }
+        }
+        None => h.update([0u8]),
+    }
+
+    h.finalize().into()
+}
+
+fn client_config_cache() -> &'static Mutex<Vec<([u8; 32], Arc<ClientConfig>)>> {
+    static CACHE: OnceLock<Mutex<Vec<([u8; 32], Arc<ClientConfig>)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(Vec::with_capacity(16)))
+}
+
+fn build_tls_config_sync(
     tls: &SiteTlsConfig,
+    system_verifier: Option<Arc<dyn ServerCertVerifier>>,
     inspect_only: bool,
-) -> Result<(Arc<ClientConfig>, Arc<Mutex<CaptureOutcome>>), String> {
-    #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let outcome = Arc::new(Mutex::new(CaptureOutcome {
-        leaf_der: None,
-        trust_source: "untrusted".to_string(),
-        verified: false,
-        error: None,
-    }));
+    outcome: Option<Arc<Mutex<CaptureOutcome>>>,
+) -> Result<Arc<ClientConfig>, String> {
+    let provider = shared_crypto_provider();
     let verifier = Arc::new(EnterpriseVerifier::new(
         tls,
+        system_verifier,
         inspect_only,
-        outcome.clone(),
+        outcome,
         provider.clone(),
     )?);
 
@@ -573,6 +638,82 @@ pub(super) fn build_tls_config(
     };
 
     cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(Arc::new(cfg))
+}
 
-    Ok((Arc::new(cfg), outcome))
+pub(super) async fn build_tls_config(
+    tls: &SiteTlsConfig,
+    inspect_only: bool,
+) -> Result<(Arc<ClientConfig>, Option<Arc<Mutex<CaptureOutcome>>>), String> {
+    if !inspect_only {
+        let key = tls_config_cache_key(tls);
+
+        if let Ok(mut guard) = client_config_cache().lock() {
+            if let Some(idx) = guard.iter().position(|(k, _)| *k == key) {
+                let entry = guard.remove(idx);
+                let cfg = entry.1.clone();
+                guard.push(entry);
+                return Ok((cfg, None));
+            }
+        }
+
+        let sys_verifier = if tls.skip_system_roots {
+            None
+        } else {
+            shared_system_verifier().await?
+        };
+
+        let needs_heavy_crypto = !tls.trusted_pems.is_empty() || tls.client_identity.is_some();
+        let cfg = if needs_heavy_crypto {
+            let owned_tls = tls.clone();
+            tokio::task::spawn_blocking(move || {
+                build_tls_config_sync(&owned_tls, sys_verifier, false, None)
+            })
+            .await
+            .map_err(|e| format!("TLS config build task failed: {e}"))??
+        } else {
+            build_tls_config_sync(tls, sys_verifier, false, None)?
+        };
+
+        if let Ok(mut guard) = client_config_cache().lock() {
+            if let Some(idx) = guard.iter().position(|(k, _)| *k == key) {
+                guard.remove(idx);
+            }
+
+            if guard.len() >= 16 {
+                guard.remove(0);
+            }
+
+            guard.push((key, cfg.clone()));
+        }
+
+        return Ok((cfg, None));
+    }
+
+    let sys_verifier = if tls.skip_system_roots {
+        None
+    } else {
+        shared_system_verifier().await?
+    };
+
+    let outcome = Arc::new(Mutex::new(CaptureOutcome {
+        leaf_der: None,
+        trust_source: "untrusted".to_string(),
+        verified: false,
+        error: None,
+    }));
+
+    let cfg = if !tls.trusted_pems.is_empty() {
+        let owned_tls = tls.clone();
+        let outcome_clone = outcome.clone();
+        tokio::task::spawn_blocking(move || {
+            build_tls_config_sync(&owned_tls, sys_verifier, true, Some(outcome_clone))
+        })
+        .await
+        .map_err(|e| format!("TLS inspect config task failed: {e}"))??
+    } else {
+        build_tls_config_sync(tls, sys_verifier, true, Some(outcome.clone()))?
+    };
+
+    Ok((cfg, Some(outcome)))
 }

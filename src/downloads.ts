@@ -33,7 +33,10 @@ const cancelHandlers = new Map<string, () => void>();
 let hydrated = false;
 let hydrating = false;
 const forgotten = new Set<string>();
+let clearedAll = false;
+const clearedAccounts = new Set<string>();
 let writes = Promise.resolve();
+let lastPersistedPayload: string | null = null;
 
 export function hydrateDownloads() {
   if (hydrated) {
@@ -70,7 +73,12 @@ export function hydrateDownloads() {
           continue;
         }
 
-        if (typeof e.account === "string" && forgotten.has(e.account)) {
+        const account = typeof e.account === "string" ? e.account : undefined;
+        if (account && forgotten.has(account)) {
+          continue;
+        }
+
+        if (clearedAll || (account && clearedAccounts.has(account))) {
           continue;
         }
 
@@ -85,7 +93,7 @@ export function hydrateDownloads() {
           id: e.id,
           name: e.name,
           workspace: e.workspace,
-          account: typeof e.account === "string" ? e.account : undefined,
+          account,
           size: typeof e.size === "number" ? e.size : undefined,
           received:
             typeof e.received === "number" &&
@@ -101,30 +109,45 @@ export function hydrateDownloads() {
         });
       }
 
+      const current = items();
+      const filteredAny = forgotten.size > 0 || clearedAll || clearedAccounts.size > 0;
+
       if (loaded.length) {
-        const current = items();
         const existingIds = new Set(current.map((item) => item.id));
         const merged = [
           ...current,
           ...loaded.filter((item) => !existingIds.has(item.id)),
         ].slice(0, maxHistory);
         items.set(merged);
-        if (current.length || forgotten.size) {
+        if (current.length || filteredAny) {
           void persist(merged);
         }
+      } else if (filteredAny) {
+        void persist(current);
       }
     })
     .catch(() => {})
     .finally(() => {
       hydrating = false;
       forgotten.clear();
+      clearedAll = false;
+      clearedAccounts.clear();
     });
 }
 
 function persist(list: DownloadItem[]) {
   const payload = JSON.stringify(list.slice(0, maxHistory));
+  if (payload === lastPersistedPayload) {
+    return writes;
+  }
+
+  lastPersistedPayload = payload;
   const write = writes.then(() => Storage.setItem(storageKey, payload));
-  writes = write.catch(() => {});
+  writes = write.catch(() => {
+    if (lastPersistedPayload === payload) {
+      lastPersistedPayload = null;
+    }
+  });
   return write;
 }
 
@@ -184,20 +207,38 @@ export function beginDownload(input: {
 
 export function trackDownload(id: string) {
   let last = 0;
+  let lastReceived = -1;
+  let lastTotal: number | undefined;
 
   return (received: number, total?: number) => {
-    if (Date.now() - last < 100 && received !== total) {
+    const now = Date.now();
+    if (now - last < 100 && received !== total) {
       return;
     }
 
-    last = Date.now();
-    items.update((list) =>
-      list.map((entry) =>
-        entry.id === id && entry.status === "downloading"
-          ? { ...entry, received, size: total ?? entry.size }
-          : entry,
-      ),
-    );
+    if (received === lastReceived && total === lastTotal) {
+      return;
+    }
+
+    last = now;
+    lastReceived = received;
+    lastTotal = total;
+    items.update((list) => {
+      const idx = list.findIndex((entry) => entry.id === id && entry.status === "downloading");
+      if (idx < 0) {
+        return list;
+      }
+
+      const entry = list[idx];
+      const nextSize = total ?? entry.size;
+      if (entry.received === received && entry.size === nextSize) {
+        return list;
+      }
+
+      const next = list.slice();
+      next[idx] = { ...entry, received, size: nextSize };
+      return next;
+    });
   };
 }
 
@@ -341,11 +382,21 @@ export function stopDownloads() {
 
   cancelHandlers.clear();
   retryHandlers.clear();
-  const snapshot = items().map((item) =>
-    item.status === "downloading" ? { ...item, status: "interrupted" as const } : item,
-  );
+  const current = items();
+  let changed = false;
+  const snapshot = current.map((item) => {
+    if (item.status !== "downloading") {
+      return item;
+    }
 
-  items.set(snapshot);
+    changed = true;
+    return { ...item, status: "interrupted" as const };
+  });
+
+  if (changed) {
+    items.set(snapshot);
+  }
+
   return flushDownloadHistory().catch(() => {});
 }
 
@@ -354,7 +405,7 @@ export function forgetDownloads(account: string) {
     return;
   }
 
-  if (hydrating) {
+  if (!hydrated || hydrating) {
     forgotten.add(account);
   }
 
@@ -364,16 +415,34 @@ export function forgetDownloads(account: string) {
     cancelHandlers.delete(item.id);
   }
 
-  const kept = items().filter((item) => item.account !== account);
+  const current = items();
+  const kept = current.filter((item) => item.account !== account);
+  if (kept.length === current.length) {
+    return;
+  }
+
   items.set(kept);
   void persist(kept);
 }
 
 export function clearDownloadHistory(account?: string) {
-  const active = items().filter(
+  if (!hydrated || hydrating) {
+    if (account === undefined) {
+      clearedAll = true;
+    } else if (account) {
+      clearedAccounts.add(account);
+    }
+  }
+
+  const current = items();
+  const active = current.filter(
     (item) =>
       item.status === "downloading" || (account !== undefined && item.account !== account),
   );
+
+  if (active.length === current.length) {
+    return;
+  }
 
   const activeIds = new Set(active.map((item) => item.id));
 

@@ -12,7 +12,7 @@ import {
 } from "nsh";
 import { Input, Popover } from "nsh/base";
 import { t } from "nsh/i18n";
-import { allPickerEmojis, type EmojiCategory } from "./emojiData";
+import { allPickerEmojis, type EmojiCategory, type PickerEmoji } from "./emojiData";
 import { pressTransition } from "./motion";
 import { useDismiss } from "./overlay";
 import {
@@ -167,6 +167,71 @@ export function emojiPopupStyle() {
   };
 }
 
+let staticCategoryRows:
+  | { withPeopleHeader: EmojiRow[]; withoutPeopleHeader: EmojiRow[] }
+  | undefined;
+let strippedGlyphMap: Map<string, PickerEmoji> | undefined;
+
+function getStaticCategoryRows() {
+  if (!staticCategoryRows) {
+    const catalog = allPickerEmojis();
+    const grouped = new Map<Category, PickerEmoji[]>();
+
+    for (let i = 0; i < catalog.length; i++) {
+      const item = catalog[i];
+      const bucket = grouped.get(item.category);
+      if (bucket) {
+        bucket.push(item);
+      } else {
+        grouped.set(item.category, [item]);
+      }
+    }
+
+    const withPeopleHeader: EmojiRow[] = [];
+    const withoutPeopleHeader: EmojiRow[] = [];
+
+    for (const { id } of categories) {
+      if (id === "recent" || id === "custom") {
+        continue;
+      }
+
+      const items = grouped.get(id);
+      if (!items?.length) {
+        continue;
+      }
+
+      const rows = rowsFor(items, id);
+      const header: EmojiRow = { id: id + "-header", category: id, items: [] };
+      withPeopleHeader.push(header, ...rows);
+
+      if (id === "people") {
+        withoutPeopleHeader.push(...rows);
+      } else {
+        withoutPeopleHeader.push(header, ...rows);
+      }
+    }
+
+    staticCategoryRows = { withPeopleHeader, withoutPeopleHeader };
+  }
+
+  return staticCategoryRows;
+}
+
+function getStrippedGlyphMap() {
+  if (!strippedGlyphMap) {
+    strippedGlyphMap = new Map();
+
+    for (const entry of allPickerEmojis()) {
+      const stripped = entry.glyph.replace(/\uFE0F/g, "");
+      if (!strippedGlyphMap.has(stripped)) {
+        strippedGlyphMap.set(stripped, entry);
+      }
+    }
+  }
+
+  return strippedGlyphMap;
+}
+
 export function EmojiPicker(p: {
   w: Workspace;
   onSelect: (emoji: { token: string; text: string }) => void;
@@ -176,7 +241,6 @@ export function EmojiPicker(p: {
 }) {
   void loadPreferences();
   void p.w.loadCustomEmojis();
-  const catalog = allPickerEmojis();
   const query = signal("");
   const active = signal<Category>("people");
   const tonesOpen = signal(false);
@@ -187,17 +251,36 @@ export function EmojiPicker(p: {
   const declaredCustom = computed(() =>
     p.w.customEmojis().flatMap((item) => {
       const image = customEmojiUrl(p.w.client.base, item.name, [item]);
-      return image
-        ? [{ code: item.name, glyph: ":" + item.name + ":", image, aliases: item.aliases }]
-        : [];
+      if (!image) {
+        return [];
+      }
+
+      const terms = [item.name, ...item.aliases]
+        .filter((code): code is string => typeof code === "string")
+        .map(emojiQuery);
+
+      return [
+        {
+          code: item.name,
+          glyph: ":" + item.name + ":",
+          image,
+          aliases: item.aliases,
+          terms,
+        },
+      ];
     }),
   );
 
+  const declaredCustomByCode = computed(
+    () => new Map(declaredCustom().map((item) => [item.code, item])),
+  );
+
   const recents = computed(() => {
+    const customByCode = declaredCustomByCode();
     const choices = recent().flatMap((token): EmojiChoice[] => {
       if (token.startsWith(":") && token.endsWith(":")) {
         const code = stripColons(token);
-        const custom = declaredCustom().find((item) => item.code === code);
+        const custom = customByCode.get(code);
         if (custom) {
           return [custom];
         }
@@ -205,9 +288,10 @@ export function EmojiPicker(p: {
         const glyph = reactionGlyph(token);
         return glyph === token ? [] : [{ code, glyph }];
       }
+
       // Existing installations saved Unicode glyphs for native emoji.
       const glyph = token.replace(/\uFE0F/g, "");
-      const item = catalog.find((entry) => entry.glyph.replace(/\uFE0F/g, "") === glyph);
+      const item = getStrippedGlyphMap().get(glyph);
       return item ? [applyTone(item)] : [];
     });
 
@@ -222,44 +306,58 @@ export function EmojiPicker(p: {
     });
   });
 
-  const browse = computed(() =>
-    categories.flatMap(({ id }) => {
-      const items =
-        id === "recent"
-          ? recents()
-          : id === "custom"
-            ? declaredCustom()
-            : catalog.filter((item) => item.category === id);
-      if (!items.length) {
-        return [];
-      }
+  const browse = computed(() => {
+    const rec = recents();
+    const custom = declaredCustom();
+    const staticRows = getStaticCategoryRows();
+    const baseRows = rec.length ? staticRows.withPeopleHeader : staticRows.withoutPeopleHeader;
 
-      const rows = rowsFor(items, id);
-      if (id !== "people" || recents().length) {
-        rows.unshift({ id: id + "-header", category: id, items: [] });
-      }
+    if (!rec.length && !custom.length) {
+      return baseRows;
+    }
 
-      return rows;
-    }),
-  );
+    const out: EmojiRow[] = [];
+
+    if (rec.length) {
+      out.push(
+        { id: "recent-header", category: "recent", items: [] },
+        ...rowsFor(rec, "recent"),
+      );
+    }
+
+    out.push(...baseRows);
+
+    if (custom.length) {
+      out.push(
+        { id: "custom-header", category: "custom", items: [] },
+        ...rowsFor(custom, "custom"),
+      );
+    }
+
+    return out;
+  });
+
+  const normalizedQuery = computed(() => emojiQuery(query()));
+  const searching = () => !!normalizedQuery();
 
   const matches = computed(() => {
-    const q = emojiQuery(query());
+    const q = normalizedQuery();
     if (!q) {
       return [];
     }
 
     const custom = declaredCustom().filter((item) =>
-      [item.code, ...item.aliases].some(
-        (code) => typeof code === "string" && emojiQuery(code).includes(q),
-      ),
+      item.terms.some((term) => term.includes(q)),
     );
+
+    if (!custom.length) {
+      return searchPickerEmojis(q);
+    }
 
     const customCodes = new Set(custom.map((item) => item.code.toLowerCase()));
     return [...custom, ...searchPickerEmojis(q).filter((item) => !customCodes.has(item.code))];
   });
 
-  const searching = () => !!emojiQuery(query());
   const rows = computed(() => (searching() ? rowsFor(matches()) : browse()));
 
   function changeQuery(next: string) {
@@ -468,9 +566,11 @@ export function EmojiPicker(p: {
             >
               <Each of={row().items} key={(item) => item.code}>
                 {(item) => {
-                  const option = () =>
-                    row().category === "recent" ? item() : applyTone(item());
-                  const name = () => ":" + option().code + ":";
+                  const option = computed(() =>
+                    row().category === "recent" ? item() : applyTone(item()),
+                  );
+
+                  const name = computed(() => ":" + option().code + ":");
 
                   return (
                     <View

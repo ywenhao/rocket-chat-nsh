@@ -1,3 +1,4 @@
+import { batch, untracked } from "nsh";
 import { logEvent } from "./logger";
 import { canPostInRoom } from "./permissions";
 import { saveQueuedMessages, type QueuedMessage } from "./queue";
@@ -22,6 +23,12 @@ export class WorkspaceActions extends WorkspaceSync {
       return false;
     }
 
+    clearTimeout(this.refreshTimer);
+    this.refreshTimer = undefined;
+    this.roomsAbort?.abort();
+    const controller = new AbortController();
+    this.roomsAbort = controller;
+
     const request = ++this.roomRequest;
     let restrictions = new Map<string, JoinState>();
     const initial = this.rooms();
@@ -29,7 +36,11 @@ export class WorkspaceActions extends WorkspaceSync {
     try {
       const rooms = await this.client.rooms((states) => {
         restrictions = states;
-      });
+      }, controller.signal);
+
+      if (this.roomsAbort === controller) {
+        this.roomsAbort = undefined;
+      }
 
       if (request !== this.roomRequest || this.disposed || this.status() === "expired") {
         return false;
@@ -57,62 +68,78 @@ export class WorkspaceActions extends WorkspaceSync {
       }
 
       const previousEncrypted = this.encryptedRoomIds();
-      this.rooms.set(rooms);
       const roomIds = new Map(rooms.map((room) => [room.id, room]));
-      const waiting = new Map([...this.joinRequests(), ...restrictions]);
+      const prevWaiting = this.joinRequests();
+      const waiting = new Map([...prevWaiting, ...restrictions]);
       for (const id of roomIds.keys()) {
         waiting.delete(id);
       }
 
-      this.joinRequests.set(waiting);
-
-      for (const old of previousRooms) {
-        const next = roomIds.get(old.id);
-        if (!next) {
-          this.purgeRoomLocalState(old.id);
-        } else if (
-          old.encrypted &&
-          next.encrypted &&
-          ((old.e2eKeyId && old.e2eKeyId !== next.e2eKeyId) || (old.e2eKey && !next.e2eKey))
-        ) {
-          this.e2e.forgetRoom(old.id);
-          this.uploadControllers.get(old.id)?.abort();
-
-          if (old.id === this.selected()) {
-            ++this.generation;
-            ++this.jumpRequest;
-            ++this.threadListRequest;
-            this.roomKeyReady.set(false);
-            this.historyReady.set(false);
-            this.previous.set("");
-            this.historicalJump.set(false);
-            this.closeThread();
-            this.threadList.set([]);
-            this.threadListLoading.set(false);
-            this.items.set([]);
-            this.cancelQuote();
-            this.loading.set(false);
-            this.activity.leave();
-            this.connection?.select("");
-          }
-        }
-
-        if (!next || next.muted || next.desktopNotifications === "nothing") {
-          this.hooks?.onDismissNotifications?.(this.self(), old.id);
-        } else if (hasRoomUnread(old) && !hasRoomUnread(next)) {
-          this.hooks?.onDismissNotifications?.(
-            this.self(),
-            old.id,
-            undefined,
-            next.unreadThreads,
-          );
-        } else if (old.unreadThreads?.length) {
-          const read = old.unreadThreads.filter((id) => !next.unreadThreads?.includes(id));
-          if (read.length) {
-            this.hooks?.onDismissNotifications?.(this.self(), old.id, new Set(read));
+      let waitingChanged = waiting.size !== prevWaiting.size;
+      if (!waitingChanged) {
+        for (const [k, v] of waiting) {
+          if (prevWaiting.get(k) !== v) {
+            waitingChanged = true;
+            break;
           }
         }
       }
+
+      batch(() => {
+        this.rooms.set(rooms);
+        if (waitingChanged) {
+          this.joinRequests.set(waiting);
+        }
+
+        for (const old of previousRooms) {
+          const next = roomIds.get(old.id);
+          if (!next) {
+            this.purgeRoomLocalState(old.id);
+          } else if (
+            old.encrypted &&
+            next.encrypted &&
+            ((old.e2eKeyId && old.e2eKeyId !== next.e2eKeyId) || (old.e2eKey && !next.e2eKey))
+          ) {
+            this.e2e.forgetRoom(old.id);
+            this.uploadControllers.get(old.id)?.abort();
+
+            if (old.id === this.selected()) {
+              ++this.generation;
+              ++this.jumpRequest;
+              ++this.threadListRequest;
+              this.roomKeyReady.set(false);
+              this.historyReady.set(false);
+              this.previous.set("");
+              this.historicalJump.set(false);
+              this.closeThread();
+              this.threadList.set([]);
+              this.threadListLoading.set(false);
+              this.items.set([]);
+              this.cancelQuote();
+              this.loading.set(false);
+              this.activity.leave();
+              this.connection?.select("");
+            }
+          }
+
+          if (!next || next.muted || next.desktopNotifications === "nothing") {
+            this.hooks?.onDismissNotifications?.(this.self(), old.id);
+          } else if (hasRoomUnread(old) && !hasRoomUnread(next)) {
+            this.hooks?.onDismissNotifications?.(
+              this.self(),
+              old.id,
+              undefined,
+              next.unreadThreads,
+            );
+          } else if (old.unreadThreads?.length) {
+            const nextThreads = new Set(next.unreadThreads ?? []);
+            const read = old.unreadThreads.filter((id) => !nextThreads.has(id));
+            if (read.length) {
+              this.hooks?.onDismissNotifications?.(this.self(), old.id, new Set(read));
+            }
+          }
+        }
+      });
 
       for (const rid of this.readingPositions.keys()) {
         if (!roomIds.has(rid)) {
@@ -165,8 +192,13 @@ export class WorkspaceActions extends WorkspaceSync {
           oldKeysChanged)
       ) {
         awaitingE2E = true;
+        const keyReq = ++this.e2eKeyRequest;
         void this.ensureRoomE2EKey(current).then((ok) => {
-          if (this.disposed || this.selected() !== current.id) {
+          if (
+            this.disposed ||
+            this.selected() !== current.id ||
+            keyReq !== this.e2eKeyRequest
+          ) {
             return;
           }
 
@@ -200,8 +232,13 @@ export class WorkspaceActions extends WorkspaceSync {
           } else if (!awaitingE2E) {
             if (this.e2e.isReady()) {
               awaitingE2E = true;
+              const keyReq = ++this.e2eKeyRequest;
               void this.ensureRoomE2EKey(active).then((ok) => {
-                if (this.disposed || this.selected() !== active.id) {
+                if (
+                  this.disposed ||
+                  this.selected() !== active.id ||
+                  keyReq !== this.e2eKeyRequest
+                ) {
                   return;
                 }
 
@@ -248,10 +285,26 @@ export class WorkspaceActions extends WorkspaceSync {
       return true;
     } catch (e) {
       if (request === this.roomRequest && !this.disposed) {
-        this.reconnectingRoom = "";
+        if (!this.pendingReconnectSync) {
+          this.reconnectingRoom = "";
+        }
+
         const failure = reason(e);
         this.error.set(failure);
         logEvent("warn", "network", "Room refresh failed: " + failure.key, this.client.base);
+
+        if (
+          this.status() === "connected" &&
+          (this.pendingReconnectSync || this.pendingOfflineOnline || this.pendingOutboxFlush)
+        ) {
+          clearTimeout(this.refreshTimer);
+          this.refreshTimer = setTimeout(() => {
+            this.refreshTimer = undefined;
+            if (!this.disposed && this.status() === "connected") {
+              void this.refreshRooms(true);
+            }
+          }, 2000);
+        }
       }
 
       return false;
@@ -541,26 +594,30 @@ export class WorkspaceActions extends WorkspaceSync {
       return this.me.name;
     }
 
+    this.namesVersion();
     const cached = this.knownNames.get(username);
     if (cached) {
       return cached;
     }
 
-    for (const m of this.items()) {
-      if (m.username === username && m.author && m.author !== username) {
-        this.rememberName(username, m.author);
-        return m.author;
+    // Fallback scan without subscribing callers (reaction pills / mentions) to items().
+    return untracked(() => {
+      for (const m of this.items()) {
+        if (m.username === username && m.author && m.author !== username) {
+          this.knownNames.set(username, m.author);
+          return m.author;
+        }
       }
-    }
 
-    for (const m of this.threadItems()) {
-      if (m.username === username && m.author && m.author !== username) {
-        this.rememberName(username, m.author);
-        return m.author;
+      for (const m of this.threadItems()) {
+        if (m.username === username && m.author && m.author !== username) {
+          this.knownNames.set(username, m.author);
+          return m.author;
+        }
       }
-    }
 
-    return undefined;
+      return undefined;
+    });
   }
 
   cachedUserProfile(username: string): UserProfileInfo | null {
@@ -1170,7 +1227,7 @@ export class WorkspaceActions extends WorkspaceSync {
       if (
         this.uploadControllers.get(rid)?.signal.aborted &&
         e instanceof RequestError &&
-        e.key === "error.network"
+        (e.key === "error.network" || e.key === "error.forbidden")
       ) {
         return;
       }
@@ -1234,6 +1291,7 @@ export class WorkspaceActions extends WorkspaceSync {
 
         if (!editing && this.drafts.get(rid) === draft) {
           this.drafts.delete(rid);
+          this.syncDraftRoomIds();
         }
 
         if (!editing && (!this.drafts.has(rid) || this.selected() === rid)) {

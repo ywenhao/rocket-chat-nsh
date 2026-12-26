@@ -264,7 +264,7 @@ test("room calendar preserves chat and cancels the separate Outlook prompt witho
               _id: "appointment",
               subject: "Daily",
               description: "Read notes",
-              startTime: "2026-12-23T03:04:00.000Z",
+              startTime: new Date().toISOString(),
             },
           ],
         },

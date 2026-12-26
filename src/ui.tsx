@@ -135,6 +135,21 @@ const filledOverlays: Partial<Record<Glyph, string>> = {
   teamLock: cornerLockBody,
 };
 
+const iconPathCache: Partial<Record<Glyph, Path2D>> = {};
+let cornerLockPath: Path2D | undefined;
+
+function getIconPath(name: Glyph) {
+  return (iconPathCache[name] ??= new Path2D(paths[name]));
+}
+
+function getOverlayPath(name: Glyph) {
+  if (!filledOverlays[name]) {
+    return undefined;
+  }
+
+  return (cornerLockPath ??= new Path2D(cornerLockBody));
+}
+
 export function Icon(p: { name: Glyph; color?: string; size?: number; fill?: boolean }) {
   return (
     <Canvas
@@ -146,15 +161,15 @@ export function Icon(p: { name: Glyph; color?: string; size?: number; fill?: boo
         ctx.lineWidth =
           p.name === "bold" ? 3 : p.name === "teamLock" || p.name === "hashLock" ? 1.65 : 1.8;
         ctx.strokeStyle = ctx.fillStyle = p.color ?? c().text;
-        const path = new Path2D(paths[p.name]);
+        const path = getIconPath(p.name);
         if (p.fill) {
           ctx.fill(path);
         }
 
         ctx.stroke(path);
-        const overlay = filledOverlays[p.name];
+        const overlay = getOverlayPath(p.name);
         if (overlay) {
-          ctx.fill(new Path2D(overlay));
+          ctx.fill(overlay);
         }
       }}
     />
@@ -169,11 +184,12 @@ const presencePaths: Record<Presence, string> = {
   busy: presenceCircle + "M4 5.15h4a.85.85 0 0 1 0 1.7H4a.85.85 0 0 1 0-1.7Z",
   offline: presenceCircle + "M10 6A4 4 0 1 1 2 6A4 4 0 1 1 10 6Z",
 };
+const presencePathCache: Partial<Record<Presence, Path2D>> = {};
 
 export function drawPresence(ctx: CanvasRenderingContext2D, status: Presence, size: number) {
   ctx.scale(size / 12, size / 12);
   ctx.fillStyle = presenceColors[status];
-  ctx.fill(new Path2D(presencePaths[status]), "evenodd");
+  ctx.fill((presencePathCache[status] ??= new Path2D(presencePaths[status])), "evenodd");
 }
 
 export function PresenceDot(p: { status: Presence; size?: number; label?: string }) {
@@ -192,8 +208,13 @@ export function PresenceDot(p: { status: Presence; size?: number; label?: string
 }
 
 let closeActiveTip: (() => void) | undefined;
+const activeTipFlag = signal(false);
 let mainTipsSuppressed = false;
 const mainPopups = new Set<() => void>();
+
+export function hasActiveTip() {
+  return activeTipFlag();
+}
 
 export function useMainPopup(active: () => boolean, close: () => void) {
   const win = isAvailable ? currentWindow() : null;
@@ -222,6 +243,7 @@ export function dismissTip(): boolean {
 
   const close = closeActiveTip;
   closeActiveTip = undefined;
+  activeTipFlag.set(false);
   close();
   return true;
 }
@@ -244,6 +266,23 @@ export function setMainTipsSuppressed(suppressed: boolean): boolean {
   return suppressed ? dismissMainPopups() : false;
 }
 
+const tipStartingStyle = { opacity: 0, translate: [0, 2] as [number, number] };
+const tipTextStyle = {
+  color: "#ffffff",
+  fontSize: 12,
+  lineHeight: 17,
+  fontWeight: 500,
+} as const;
+const tipBaseStyle = {
+  backgroundColor: "#1f2329",
+  borderRadius: 6,
+  borderWidth: 1,
+  borderColor: "rgba(255, 255, 255, 0.14)",
+  paddingHorizontal: 9,
+  paddingVertical: 5,
+  boxShadow: "0 4px 12px #00000033",
+} as const;
+
 export function Tip(p: {
   text: string;
   placement?: "top" | "bottom" | "left" | "right";
@@ -257,6 +296,7 @@ export function Tip(p: {
   function close() {
     if (closeActiveTip === close) {
       closeActiveTip = undefined;
+      activeTipFlag.set(false);
     }
 
     shown.set(false);
@@ -265,6 +305,7 @@ export function Tip(p: {
   cleanup(() => {
     if (closeActiveTip === close) {
       closeActiveTip = undefined;
+      activeTipFlag.set(false);
     }
   });
 
@@ -272,14 +313,14 @@ export function Tip(p: {
     <Tooltip
       open={shown()}
       onOpenChange={({ open }) => {
+        if (!open) {
+          close();
+          return;
+        }
+
         const state = win?.state();
 
-        if (
-          !open ||
-          (win?.main && mainTipsSuppressed) ||
-          state?.visible === false ||
-          state?.minimized
-        ) {
+        if ((win?.main && mainTipsSuppressed) || state?.visible === false || state?.minimized) {
           close();
           return;
         }
@@ -289,6 +330,7 @@ export function Tip(p: {
         }
 
         closeActiveTip = close;
+        activeTipFlag.set(true);
         shown.set(true);
       }}
       placement={p.placement ?? "top"}
@@ -296,21 +338,13 @@ export function Tip(p: {
       offset={6}
       onOpen={p.onOpen}
       style={{
-        backgroundColor: "#1f2329",
-        borderRadius: 6,
-        borderWidth: 1,
-        borderColor: "rgba(255, 255, 255, 0.14)",
-        paddingHorizontal: 9,
-        paddingVertical: 5,
+        ...tipBaseStyle,
         maxWidth: p.maxWidth ?? 260,
-        boxShadow: "0 4px 12px #00000033",
         ...transformTransition(110),
       }}
-      startingStyle={{ opacity: 0, translate: [0, 2] }}
+      startingStyle={tipStartingStyle}
     >
-      <Text style={{ color: "#ffffff", fontSize: 12, lineHeight: 17, fontWeight: 500 }}>
-        {p.text}
-      </Text>
+      <Text style={tipTextStyle}>{p.text}</Text>
     </Tooltip>
   );
 }

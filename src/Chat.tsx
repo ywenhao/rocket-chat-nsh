@@ -1,4 +1,5 @@
 import {
+  batch,
   computed,
   effect,
   type ListRef,
@@ -73,7 +74,8 @@ export function Chat(p: {
   const search = signal(false);
   let searchSeed = "";
   let findInput: InputRef | undefined;
-  let restoreFocus: (() => void) | undefined;
+  let composerFocus: (() => void) | undefined;
+  let threadFocus: (() => void) | undefined;
   let findAnchor: { id: string; offset: number } | undefined;
   let findSequence = 0;
   let previouslyBlocked = false;
@@ -86,8 +88,10 @@ export function Chat(p: {
 
       if (search()) {
         findInput?.focus();
+      } else if (threading() && threadFocus) {
+        threadFocus();
       } else {
-        restoreFocus?.();
+        composerFocus?.();
       }
     });
   }
@@ -330,6 +334,26 @@ export function Chat(p: {
       void p.w.findReadingAnchor(savedPosition).then(preparePosition);
     }
   });
+
+  let scrollPositionTimer: number | undefined;
+
+  cleanup(() => {
+    clearTimeout(scrollPositionTimer);
+  });
+
+  function scheduleCaptureReadingPosition() {
+    clearTimeout(scrollPositionTimer);
+    scrollPositionTimer = setTimeout(() => {
+      scrollPositionTimer = undefined;
+      captureReadingPosition();
+    }, 250);
+  }
+
+  function flushCaptureReadingPosition() {
+    clearTimeout(scrollPositionTimer);
+    scrollPositionTimer = undefined;
+    captureReadingPosition();
+  }
 
   function captureReadingPosition() {
     if (
@@ -879,11 +903,11 @@ export function Chat(p: {
     return list;
   });
 
-  const headerVisibleCount = () => {
+  const headerVisibleCount = computed(() => {
     // Leave space for the name, video call, and More. Extra actions use the existing menu.
     const width = headerWidth();
     return width ? Math.max(0, Math.min(6, Math.floor((width - 245) / 34))) : 6;
-  };
+  });
 
   const visibleHeaderActions = computed(() => {
     const actions = headerActions();
@@ -1203,7 +1227,7 @@ export function Chat(p: {
               }
             >
               <View testID="room-more-menu" style={{ minWidth: 186, paddingVertical: 2 }}>
-                <Each of={overflowHeaderSections()}>
+                <Each of={overflowHeaderSections()} key={(section) => section[0]?.group ?? ""}>
                   {(section, sIdx) => (
                     <View>
                       <If when={sIdx() > 0}>
@@ -1794,9 +1818,15 @@ export function Chat(p: {
                 primary
                 label={t(p.w.e2e.state() === "uninitialized" ? "e2e.initialize" : "e2e.unlock")}
                 action={() => {
-                  void p.w.syncE2EState().then(() => {
-                    if (alive) {
+                  void p.w.syncE2EState().then((ok) => {
+                    if (!alive) {
+                      return;
+                    }
+
+                    if (ok) {
                       showE2E.set(true);
+                    } else {
+                      p.w.error.set({ key: "error.network" });
                     }
                   });
                 }}
@@ -1828,14 +1858,16 @@ export function Chat(p: {
               const dist = e.contentSize.height - (e.offset.y + e.size.height);
               scrollDistance = dist;
               const away = dist > 220;
-              awayFromBottom.set(away);
-              if (!away) {
-                newBelowCount.set(0);
-              }
+              batch(() => {
+                awayFromBottom.set(away);
+                if (!away) {
+                  newBelowCount.set(0);
+                }
+              });
 
-              captureReadingPosition();
+              scheduleCaptureReadingPosition();
             }}
-            onScrollEnd={captureReadingPosition}
+            onScrollEnd={flushCaptureReadingPosition}
             onLoadMoreAtStart={() => {
               if (p.w.previous() && !p.w.loading() && !query().trim()) {
                 void p.w.load(true);
@@ -1854,7 +1886,7 @@ export function Chat(p: {
             }
           >
             {(item, index) => {
-              const showDate = () => {
+              const showDate = computed(() => {
                 const cur = item().time;
                 if (!cur) {
                   return undefined;
@@ -1866,7 +1898,7 @@ export function Chat(p: {
                 }
 
                 return undefined;
-              };
+              });
 
               return (
                 <Row
@@ -1996,7 +2028,7 @@ export function Chat(p: {
               room={p.room}
               hide={p.hide}
               focusTarget={(focus) => {
-                restoreFocus = focus;
+                composerFocus = focus;
               }}
             />
           )}
@@ -2056,7 +2088,7 @@ export function Chat(p: {
         jumpToSearchHit={jumpToSearchHit}
         focusedReply={focusedReply()}
         onRestoreFocus={(focus) => {
-          restoreFocus = focus;
+          threadFocus = focus;
         }}
       />
     </View>

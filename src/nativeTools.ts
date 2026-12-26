@@ -1,6 +1,8 @@
 import process from "process";
 import config from "../nsh.json";
 
+const textEncoder = new TextEncoder();
+
 // Sensitive arguments go through stdin. No shell or user-defined executable.
 export async function runPrivate(
   command:
@@ -27,7 +29,8 @@ export async function runPrivate(
   };
 
   signal?.addEventListener("abort", abort);
-  let output = "";
+  const chunks: string[] = [];
+  let outputLen = 0;
   let tooLarge = false;
 
   try {
@@ -38,7 +41,7 @@ export async function runPrivate(
             return;
           }
 
-          if (output.length + chunk.length > 4 * 1024 * 1024) {
+          if (outputLen + chunk.length > 4 * 1024 * 1024) {
             tooLarge = true;
             clearTimeout(retry);
             retry = undefined;
@@ -46,7 +49,8 @@ export async function runPrivate(
             return;
           }
 
-          output += chunk;
+          chunks.push(chunk);
+          outputLen += chunk.length;
         });
         // NSH limits queued stdin to 1 MiB. The offline SQL stream is ASCII
         // (including hex-encoded text) and can span several MiB on reconnect.
@@ -105,6 +109,7 @@ export async function runPrivate(
       throw Object.assign(new Error("Native command stopped"), { code: result.errorCode });
     }
 
+    const output = chunks.length === 1 ? chunks[0] : chunks.join("");
     return { code: result.code, output };
   } finally {
     clearTimeout(retry);
@@ -119,7 +124,7 @@ export const hasSecretService = () =>
 export type SecretKind = "session" | "exchange";
 
 async function attributes(kind: SecretKind, key: string) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+  const digest = await crypto.subtle.digest("SHA-256", textEncoder.encode(key));
   return [
     "application",
     config.id,

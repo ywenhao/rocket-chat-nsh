@@ -48,7 +48,9 @@ export function observeDrafts(key: string, receive: DraftObserver) {
   peers.add(receive);
   const stop = Storage.on("change", (e) => {
     if (e.key === keyFor(key)) {
-      receive(parseDrafts(e.value ?? null));
+      const next = e.value ?? null;
+      lastDraftPayload.set(key, next);
+      receive(parseDrafts(next));
     }
   });
 
@@ -61,8 +63,21 @@ export function observeDrafts(key: string, receive: DraftObserver) {
   };
 }
 
+const lastDraftPayload = new Map<string, string | null>();
+
 function queueDraft(key: string, value: string | null, writer?: DraftObserver) {
-  const result = writeAccountData(keyFor(key), value);
+  if (lastDraftPayload.has(key) && lastDraftPayload.get(key) === value) {
+    return Promise.resolve();
+  }
+
+  lastDraftPayload.set(key, value);
+  const result = writeAccountData(keyFor(key), value).catch((error) => {
+    if (lastDraftPayload.get(key) === value) {
+      lastDraftPayload.delete(key);
+    }
+
+    throw error;
+  });
 
   for (const peer of editors.get(key) ?? []) {
     if (peer !== writer) {
@@ -218,7 +233,12 @@ export function saveWorkspaceDrafts(
       threads: Object.fromEntries(trimmedThreads),
     });
 
-    if (new TextEncoder().encode(serialized).byteLength <= maxPayloadBytes) {
+    const byteLength =
+      serialized.length * 3 <= maxPayloadBytes
+        ? serialized.length
+        : Buffer.byteLength(serialized, "utf8");
+
+    if (byteLength <= maxPayloadBytes) {
       return queueDraft(workspaceKey, serialized, writer);
     }
 
@@ -239,5 +259,12 @@ export function saveWorkspaceDrafts(
 }
 
 export function clearWorkspaceDrafts(workspaceKey: string) {
-  void queueDraft(workspaceKey, null);
+  lastDraftPayload.delete(workspaceKey);
+  void queueDraft(workspaceKey, null)
+    .catch(() => {})
+    .finally(() => {
+      if (lastDraftPayload.get(workspaceKey) === null) {
+        lastDraftPayload.delete(workspaceKey);
+      }
+    });
 }

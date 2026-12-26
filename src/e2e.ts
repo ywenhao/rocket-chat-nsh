@@ -42,7 +42,7 @@ const enc = new TextEncoder();
 const dec = new TextDecoder();
 
 function toBase64(bytes: Uint8Array): string {
-  return Buffer.from(bytes).toString("base64");
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
 }
 
 function fromBase64(value: string): Uint8Array<ArrayBuffer> {
@@ -53,6 +53,10 @@ function fromBase64(value: string): Uint8Array<ArrayBuffer> {
 }
 
 function toArrayBuffer(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (bytes.buffer instanceof ArrayBuffer) {
+    return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+
   const out = new Uint8Array(new ArrayBuffer(bytes.byteLength));
   out.set(bytes);
   return out;
@@ -346,34 +350,56 @@ async function decryptPayload(
     input.ciphertext
   ) {
     kid = input.kid;
+    const key = keysById.get(kid);
+    if (!key) {
+      return null;
+    }
+
     iv = fromBase64(input.iv);
+    if (iv.length !== (key.algorithm.name === "AES-GCM" ? 12 : 16)) {
+      return null;
+    }
+
     ciphertext = fromBase64(input.ciphertext);
+    const plain = await crypto.subtle.decrypt(
+      { name: key.algorithm.name, iv },
+      key,
+      ciphertext,
+    );
+    const parsed = JSON.parse(dec.decode(new Uint8Array(plain))) as Payload;
+    return parsed && typeof parsed === "object" ? parsed : null;
   } else if (
     input.algorithm === "rc.v1.aes-sha2" &&
     typeof input.ciphertext === "string" &&
     input.ciphertext.length >= 13
   ) {
     kid = input.ciphertext.slice(0, 12);
+    const key = keysById.get(kid);
+    if (!key) {
+      return null;
+    }
+
     const decoded = fromBase64(input.ciphertext.slice(12));
     if (decoded.byteLength < 17) {
       return null;
     }
 
-    iv = toArrayBuffer(decoded.slice(0, 16));
-    ciphertext = toArrayBuffer(decoded.slice(16));
+    iv = decoded.subarray(0, 16);
+    if (iv.length !== (key.algorithm.name === "AES-GCM" ? 12 : 16)) {
+      return null;
+    }
+
+    ciphertext = decoded.subarray(16);
+    const plain = await crypto.subtle.decrypt(
+      { name: key.algorithm.name, iv },
+      key,
+      ciphertext,
+    );
+    const parsed = JSON.parse(dec.decode(new Uint8Array(plain))) as Payload;
+    return parsed && typeof parsed === "object" ? parsed : null;
   } else {
     return null;
   }
-
-  const key = keysById.get(kid);
-
-  if (!key || iv.length !== (key.algorithm.name === "AES-GCM" ? 12 : 16)) {
-    return null;
-  }
-
-  const plain = await crypto.subtle.decrypt({ name: key.algorithm.name, iv }, key, ciphertext);
-  const parsed = JSON.parse(dec.decode(new Uint8Array(plain))) as Payload;
-  return parsed && typeof parsed === "object" ? parsed : null;
 }
 
 export interface SealedFile extends AttachmentFile {
@@ -385,6 +411,7 @@ interface AttachmentSecret {
   rid: string;
   url: string;
   key: E2EJsonWebKey;
+  importedKey?: E2ECryptoKey;
   iv: string;
   hash: string;
 }
@@ -425,6 +452,7 @@ export class WorkspaceE2E {
       jwkString: string;
       allKeys: Map<string, E2ECryptoKey>;
       triedOldKeys: Set<string>;
+      openedCache: Map<string, { text: string; sealed?: SealedFile[] }>;
     }
   >();
 
@@ -548,21 +576,33 @@ export class WorkspaceE2E {
 
       const map = new Map<string, E2ECryptoKey>([[current.keyId, current.key]]);
       const triedOldKeys = new Set<string>();
+      const prior = this.roomKeys.get(rid);
+      const toUnwrap: string[] = [];
 
       for (const old of oldKeys ?? []) {
         if (!old || typeof old.E2EKey !== "string" || !old.E2EKey) {
           continue;
         }
 
-        triedOldKeys.add(old.E2EKey);
+        const raw = old.E2EKey;
+        if (triedOldKeys.has(raw) || prior?.triedOldKeys.has(raw)) {
+          triedOldKeys.add(raw);
+          continue;
+        }
 
-        try {
-          const unwrapped = await unwrapRoomKey(owner, old.E2EKey);
-          if (!map.has(unwrapped.keyId)) {
+        triedOldKeys.add(raw);
+        toUnwrap.push(raw);
+      }
+
+      if (toUnwrap.length) {
+        const results = await Promise.all(
+          toUnwrap.map((raw) => unwrapRoomKey(owner, raw).catch(() => null)),
+        );
+
+        for (const unwrapped of results) {
+          if (unwrapped && !map.has(unwrapped.keyId)) {
             map.set(unwrapped.keyId, unwrapped.key);
           }
-        } catch {
-          // ignore undecipherable historical keys
         }
       }
 
@@ -598,6 +638,7 @@ export class WorkspaceE2E {
         jwkString: current.jwkString,
         allKeys: map,
         triedOldKeys,
+        openedCache: new Map(),
       });
 
       return true;
@@ -635,20 +676,18 @@ export class WorkspaceE2E {
     }
 
     let added = false;
+    const results = await Promise.all(
+      pending.map((raw) => unwrapRoomKey(owner, raw).catch(() => null)),
+    );
 
-    for (const raw of pending) {
-      try {
-        const unwrapped = await unwrapRoomKey(owner, raw);
-        if (this.privateKey !== owner || this.roomKeys.get(rid) !== entry) {
-          return false;
-        }
+    if (this.privateKey !== owner || this.roomKeys.get(rid) !== entry) {
+      return false;
+    }
 
-        if (!entry.allKeys.has(unwrapped.keyId)) {
-          entry.allKeys.set(unwrapped.keyId, unwrapped.key);
-          added = true;
-        }
-      } catch {
-        // ignore undecipherable historical keys
+    for (const unwrapped of results) {
+      if (unwrapped && !entry.allKeys.has(unwrapped.keyId)) {
+        entry.allKeys.set(unwrapped.keyId, unwrapped.key);
+        added = true;
       }
     }
 
@@ -709,6 +748,7 @@ export class WorkspaceE2E {
           jwkString: generated.jwkString,
           allKeys,
           triedOldKeys,
+          openedCache: new Map(),
         });
       },
     };
@@ -783,6 +823,22 @@ export class WorkspaceE2E {
       return null;
     }
 
+    const cacheKey =
+      typeof payload === "string"
+        ? base + "\0v1\0" + payload
+        : payload && typeof payload === "object"
+          ? `${base}\0${payload.algorithm}\0${payload.kid ?? ""}\0${payload.iv ?? ""}\0${payload.ciphertext}`
+          : "";
+
+    if (cacheKey) {
+      const cached = entry.openedCache.get(cacheKey);
+      if (cached) {
+        entry.openedCache.delete(cacheKey);
+        entry.openedCache.set(cacheKey, cached);
+        return cached;
+      }
+    }
+
     try {
       const data = await decryptPayload(entry.allKeys, payload);
       if (!data || this.roomKeys.get(rid) !== entry) {
@@ -845,7 +901,20 @@ export class WorkspaceE2E {
         }
       }
 
-      return { text: messageText(data), sealed: sealed.length ? sealed : undefined };
+      const result = { text: messageText(data), sealed: sealed.length ? sealed : undefined };
+
+      if (cacheKey) {
+        if (entry.openedCache.size >= 200) {
+          const oldest = entry.openedCache.keys().next().value;
+          if (oldest !== undefined) {
+            entry.openedCache.delete(oldest);
+          }
+        }
+
+        entry.openedCache.set(cacheKey, result);
+      }
+
+      return result;
     } catch {
       return null;
     }
@@ -869,9 +938,15 @@ export class WorkspaceE2E {
     }
 
     try {
-      const key = await crypto.subtle.importKey("jwk", secret.key, { name: "AES-CTR" }, false, [
-        "decrypt",
-      ]);
+      const key =
+        secret.importedKey ??
+        (secret.importedKey = await crypto.subtle.importKey(
+          "jwk",
+          secret.key,
+          { name: "AES-CTR" },
+          false,
+          ["decrypt"],
+        ));
 
       const plain = await crypto.subtle.decrypt(
         { name: "AES-CTR", counter: fromBase64(secret.iv), length: 64 },
@@ -908,13 +983,12 @@ export class WorkspaceE2E {
       "decrypt",
     ]);
 
-    const cipher = await crypto.subtle.encrypt(
-      { name: "AES-CTR", counter, length: 64 },
-      key,
-      bytes,
-    );
+    const [cipher, hashHex] = await Promise.all([
+      crypto.subtle.encrypt({ name: "AES-CTR", counter, length: 64 }, key, bytes),
+      sha256(bytes),
+    ]);
 
-    const hashes = { sha256: await sha256(bytes) };
+    const hashes = { sha256: hashHex };
     new Uint8Array(bytes).fill(0);
     const encryption = {
       key: await crypto.subtle.exportKey("jwk", key),

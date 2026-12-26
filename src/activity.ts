@@ -212,7 +212,9 @@ export class RoomActivity {
     }
 
     this.expires.clear();
-    this.participants.set([]);
+    if (this.participants().length) {
+      this.participants.set([]);
+    }
   }
 
   close() {

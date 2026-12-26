@@ -12,7 +12,7 @@ use super::proxy::{open_target_stream, url_hosts};
 use super::{CONNECT_TIMEOUT, WsOpenParams};
 
 pub struct WsHandle {
-    pub tx: mpsc::UnboundedSender<WsMessage>,
+    pub tx: mpsc::Sender<WsMessage>,
     pub task: tokio::task::JoinHandle<()>,
 }
 
@@ -65,7 +65,7 @@ pub async fn open_websocket(
     .map_err(|e| format!("WebSocket handshake failed: {e}"))?;
 
     let (mut sink, mut source) = ws_stream.split();
-    let (tx, mut rx) = mpsc::unbounded_channel::<WsMessage>();
+    let (tx, mut rx) = mpsc::channel::<WsMessage>(1024);
     let id = params.id.clone();
 
     let task = tokio::spawn(async move {

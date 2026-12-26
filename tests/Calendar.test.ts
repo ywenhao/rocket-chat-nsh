@@ -2,6 +2,7 @@ import { expect, test } from "nsh/test";
 import {
   AccountCalendar,
   calendarChanges,
+  calendarDayList,
   calendarList,
   calendarProblem,
   outlookAddress,
@@ -386,4 +387,18 @@ test("canceled Exchange meetings are excluded from import and removed when previ
   expect(writes.map((w) => w.action)).toEqual(["import", "delete"]);
   expect(writes[0].data.externalId).toBe("E-active");
   expect(writes[1].data.eventId).toBe("rc-old");
+});
+
+test("calendarDayList filters out adjacent-day events across non-UTC timezones", async () => {
+  const yesterday = new Date(Date.parse(day.start) - 3600_000).toISOString();
+  const tomorrow = new Date(Date.parse(day.next) + 3600_000).toISOString();
+  const req: Client["calendarRequest"] = async () =>
+    response([
+      { ...entry("prev"), startTime: yesterday, endTime: day.start },
+      entry("today"),
+      { ...entry("next"), startTime: tomorrow, endTime: undefined },
+    ]);
+
+  const list = await calendarDayList(req, now, controller());
+  expect(list.map((e) => e.id)).toEqual(["today"]);
 });

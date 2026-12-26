@@ -63,7 +63,15 @@ const sensitivePatterns: [RegExp, string][] = [
   [/((?:https?|wss?):\/\/)([^/\s]+)@/gi, "$1[REDACTED]@"],
 ];
 
+const SANITIZE_TRIGGER_RE = /[:=/]/;
+const workspaceSanitizeCache = new Map<string, string>();
+let logDirty = false;
+
 export function sanitizeLogText(text: string): string {
+  if (!SANITIZE_TRIGGER_RE.test(text)) {
+    return text.slice(0, 1200);
+  }
+
   let clean = text;
 
   for (const [pattern, replacement] of sensitivePatterns) {
@@ -73,6 +81,21 @@ export function sanitizeLogText(text: string): string {
   return clean.slice(0, 1200);
 }
 
+function sanitizeWorkspace(workspace: string): string {
+  const cached = workspaceSanitizeCache.get(workspace);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const clean = sanitizeLogText(workspace);
+  if (workspaceSanitizeCache.size >= 32) {
+    workspaceSanitizeCache.clear();
+  }
+
+  workspaceSanitizeCache.set(workspace, clean);
+  return clean;
+}
+
 export function logEvent(
   level: LogLevel,
   category: LogCategory,
@@ -80,7 +103,8 @@ export function logEvent(
   workspace?: string,
 ) {
   const cleanMessage = sanitizeLogText(message);
-  const cleanWorkspace = workspace ? sanitizeLogText(workspace) : undefined;
+  const cleanWorkspace = workspace ? sanitizeWorkspace(workspace) : undefined;
+  logDirty = true;
   queueLogWrite();
   const current = entries();
   const last = current[current.length - 1];
@@ -123,6 +147,7 @@ export function logEntries(): LogEntry[] {
 export function clearLogs() {
   ++logGeneration;
   hydrated = true;
+  logDirty = true;
   entries.set([]);
   void flushLogHistory();
 }
@@ -242,10 +267,11 @@ export function flushLogHistory() {
   clearTimeout(timer);
   timer = undefined;
 
-  if (!capturing || !hydrated) {
+  if (!capturing || !hydrated || !logDirty) {
     return saved;
   }
 
+  logDirty = false;
   const now = Date.now();
   const recent = entries().filter((item) => now - item.time <= maxAge);
   let payload = JSON.stringify(recent);
@@ -364,9 +390,11 @@ export function setupLogHistory() {
       }
 
       hydrated = true;
+      const preHydrated = entries().length > 0;
       const history = parseLogHistory(raw);
       entries.update((list) => [...history, ...list].slice(-maxEntries));
-      if (raw || entries().length) {
+      if (preHydrated || (raw && !history.length)) {
+        logDirty = true;
         queueLogWrite();
       }
     })
@@ -377,6 +405,7 @@ export function setupLogHistory() {
 
       hydrated = true;
       if (entries().length) {
+        logDirty = true;
         queueLogWrite();
       }
     });

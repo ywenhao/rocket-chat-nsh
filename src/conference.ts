@@ -121,6 +121,9 @@ export class ConferenceController {
   private activeConfig: VideoConferenceCallConfig | null = null;
   private heartbeatTimer?: number;
   private ringTimer?: number;
+  private livekitRetryTimer?: number;
+  private livekitRetryCount = 0;
+  private livekitReconnecting = false;
   private ringAttempts = 0;
   private ringingPeerUid = "";
   private micRelease?: () => void;
@@ -157,6 +160,14 @@ export class ConferenceController {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = undefined;
     }
+
+    if (this.livekitRetryTimer !== undefined) {
+      clearTimeout(this.livekitRetryTimer);
+      this.livekitRetryTimer = undefined;
+    }
+
+    this.livekitRetryCount = 0;
+    this.livekitReconnecting = false;
 
     if (this.ringTimer !== undefined) {
       clearInterval(this.ringTimer);
@@ -484,6 +495,18 @@ export class ConferenceController {
           void nativeRequest("rtc-close", { sessionId }).catch(() => {});
           return;
         }
+
+        if (!wantMic) {
+          await nativeRequest("rtc-set-mute", { sessionId, muted: true }).catch(() => {});
+        }
+
+        if (!isStale() && wantCam) {
+          await nativeRequest("rtc-set-camera", {
+            sessionId,
+            enabled: true,
+            device: devices.camera,
+          }).catch(() => {});
+        }
       } else if (isNativeHelperAvailable()) {
         this.patch((s) => ({
           ...s,
@@ -604,6 +627,11 @@ export class ConferenceController {
     }
 
     if (status === "connected" && cur.phase === "reconnecting") {
+      if (cur.transport === "livekit") {
+        await this.reconnectLiveKit(w);
+        return;
+      }
+
       const token = this.generation;
       const sid = cur.sessionId;
       const isCurrent = () =>
@@ -616,53 +644,7 @@ export class ConferenceController {
           return;
         }
 
-        const latest = this.state()!;
-
-        if (
-          latest.transport === "livekit" &&
-          this.activeConfig?.livekit &&
-          isNativeHelperAvailable()
-        ) {
-          const devices = selectedDevices();
-          await nativeRequest("rtc-close", { sessionId: sid }).catch(() => {});
-          if (!isCurrent()) {
-            return;
-          }
-
-          await nativeRequest(
-            "livekit-join",
-            {
-              sessionId: sid,
-              serverUrl: this.activeConfig.livekit.serverUrl,
-              token: this.activeConfig.livekit.token,
-              roomName: this.activeConfig.livekit.roomName ?? latest.callId,
-              audio: !latest.muted,
-              video: latest.cameraEnabled,
-              micDevice: devices.microphone,
-              speakerDevice: devices.speaker,
-              cameraDevice: devices.camera,
-              tls: buildSiteTlsPayload(w.client.base, w.key),
-            },
-
-            undefined,
-            20000,
-          );
-
-          if (!isCurrent()) {
-            void nativeRequest("rtc-close", { sessionId: sid }).catch(() => {});
-            return;
-          }
-
-          const share = this.state()?.screenShare;
-
-          if (share) {
-            await nativeRequest("rtc-set-screen", {
-              sessionId: sid,
-              source: share.source,
-              fps: 2,
-            }).catch(() => {});
-          }
-        } else if (isNativeHelperAvailable()) {
+        if (isNativeHelperAvailable()) {
           await nativeRequest("rtc-ice-restart", { sessionId: sid }).catch(() => {});
         }
 
@@ -674,6 +656,160 @@ export class ConferenceController {
           this.patch((s) => ({ ...s, phase: "reconnecting" }));
         }
       }
+    }
+  }
+
+  private scheduleLiveKitReconnect() {
+    const cur = this.state();
+    const w = this.activeWorkspace;
+    if (!cur || !w || cur.transport !== "livekit" || this.livekitReconnecting) {
+      return;
+    }
+
+    if (this.livekitRetryTimer !== undefined) {
+      return;
+    }
+
+    if (this.livekitRetryCount >= 3) {
+      void this.leave(false);
+      return;
+    }
+
+    const delay = 2000 * Math.pow(2, this.livekitRetryCount);
+    this.livekitRetryCount++;
+    const token = this.generation;
+    this.livekitRetryTimer = setTimeout(() => {
+      this.livekitRetryTimer = undefined;
+      if (token !== this.generation || this.activeWorkspace !== w) {
+        return;
+      }
+
+      void this.reconnectLiveKit(w);
+    }, delay);
+  }
+
+  private async reconnectLiveKit(w: Workspace) {
+    if (this.livekitReconnecting) {
+      return;
+    }
+
+    const cur = this.state();
+    if (!cur || this.activeWorkspace !== w || cur.transport !== "livekit") {
+      return;
+    }
+
+    if (!isNativeHelperAvailable()) {
+      return;
+    }
+
+    if (this.livekitRetryTimer !== undefined) {
+      clearTimeout(this.livekitRetryTimer);
+      this.livekitRetryTimer = undefined;
+    }
+
+    this.livekitReconnecting = true;
+    const token = this.generation;
+    const oldSid = cur.sessionId;
+    const nextSid = "conf-" + crypto.randomUUID();
+    const isActive = () => token === this.generation && this.activeWorkspace === w;
+
+    try {
+      await w.client.heartbeatVideoConference(cur.callId).catch(() => {});
+      if (!isActive()) {
+        return;
+      }
+
+      const freshConfig = await w.client
+        .videoConferenceCallConfig(cur.callId)
+        .catch(() => null);
+      if (!isActive()) {
+        return;
+      }
+
+      const lk =
+        freshConfig?.livekit?.serverUrl && freshConfig?.livekit?.token
+          ? freshConfig.livekit
+          : this.activeConfig?.livekit;
+      if (!lk) {
+        throw new Error("LiveKit config unavailable");
+      }
+
+      if (freshConfig?.livekit) {
+        this.activeConfig = freshConfig;
+      }
+
+      const latest = this.state();
+      if (!latest) {
+        return;
+      }
+
+      const devices = selectedDevices();
+      this.patch((s) => ({ ...s, sessionId: nextSid, phase: "reconnecting" }));
+      await nativeRequest("rtc-close", { sessionId: oldSid }).catch(() => {});
+      if (!isActive()) {
+        return;
+      }
+
+      await nativeRequest(
+        "livekit-join",
+        {
+          sessionId: nextSid,
+          serverUrl: lk.serverUrl,
+          token: lk.token,
+          roomName: lk.roomName ?? latest.callId,
+          audio: !latest.muted,
+          video: latest.cameraEnabled,
+          micDevice: devices.microphone,
+          speakerDevice: devices.speaker,
+          cameraDevice: devices.camera,
+          tls: buildSiteTlsPayload(w.client.base, w.key),
+        },
+
+        undefined,
+        20000,
+      );
+
+      if (!isActive()) {
+        void nativeRequest("rtc-close", { sessionId: nextSid }).catch(() => {});
+        return;
+      }
+
+      const after = this.state();
+      if (after?.muted) {
+        await nativeRequest("rtc-set-mute", { sessionId: nextSid, muted: true }).catch(
+          () => {},
+        );
+      }
+
+      if (isActive() && after?.cameraEnabled) {
+        await nativeRequest("rtc-set-camera", {
+          sessionId: nextSid,
+          enabled: true,
+          device: devices.camera,
+        }).catch(() => {});
+      }
+
+      if (isActive() && after?.screenShare) {
+        await nativeRequest("rtc-set-screen", {
+          sessionId: nextSid,
+          source: after.screenShare.source,
+          fps: 2,
+        }).catch(() => {});
+      }
+
+      if (isActive()) {
+        this.livekitRetryCount = 0;
+        this.patch((s) => ({ ...s, phase: "connected", error: "" }));
+      }
+    } catch {
+      if (isActive()) {
+        this.patch((s) => ({ ...s, phase: "reconnecting" }));
+        this.livekitReconnecting = false;
+        this.scheduleLiveKitReconnect();
+        return;
+      }
+    } finally {
+      this.livekitReconnecting = false;
     }
   }
 
@@ -891,6 +1027,10 @@ export class ConferenceController {
         return;
       }
 
+      if (st === "connected") {
+        this.livekitRetryCount = 0;
+      }
+
       batch(() => {
         this.patch((s) => ({
           ...s,
@@ -899,6 +1039,10 @@ export class ConferenceController {
             st === "connected" ? "connected" : st === "disconnected" ? "reconnecting" : s.phase,
         }));
       });
+
+      if (st === "disconnected") {
+        this.scheduleLiveKitReconnect();
+      }
     } else if (ev.event === "livekit-participants" && Array.isArray(ev.participants)) {
       this.patch((s) => ({
         ...s,
@@ -927,6 +1071,17 @@ export class ConferenceController {
       }
     } else if (ev.event === "rtc-screen-ended") {
       this.clearScreenShare(typeof ev.reason === "string" ? ev.reason : "source-gone");
+    } else if (ev.event === "rtc-camera-ended") {
+      this.camRelease?.();
+      this.camRelease = undefined;
+      this.patch((s) => ({ ...s, cameraEnabled: false, localCameraFrame: "" }));
+    } else if (ev.event === "rtc-closed") {
+      if (cur.transport === "livekit") {
+        this.patch((s) => ({ ...s, phase: "reconnecting" }));
+        this.scheduleLiveKitReconnect();
+      } else {
+        void this.leave(false);
+      }
     }
   }
 }

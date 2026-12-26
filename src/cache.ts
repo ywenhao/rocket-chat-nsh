@@ -361,7 +361,19 @@ async function readIndex(): Promise<string[]> {
 }
 
 let cacheQueue: Promise<void> = Promise.resolve();
+let globalEpoch = 0;
 const workspaceEpochs = new Map<string, number>();
+let cachedIndex: Set<string> | null = null;
+const lastEncodedCache = new Map<string, string>();
+const pendingSaves = new Map<
+  string,
+  {
+    epoch: number;
+    globalEpoch: number;
+    cache: WorkspaceCache;
+    changes: Map<string, Message>;
+  }
+>();
 
 function enqueueCacheOp(fn: () => Promise<void>): Promise<void> {
   const run = cacheQueue.then(fn, fn);
@@ -385,28 +397,88 @@ export async function saveWorkspaceCache(
   changes: Message[] = [],
 ): Promise<void> {
   const epoch = workspaceEpochs.get(workspaceKey) ?? 0;
-  const encoded = serializeWorkspaceCache(cache);
+  const gEpoch = globalEpoch;
+  const existing = pendingSaves.get(workspaceKey);
+
+  if (existing && existing.epoch === epoch && existing.globalEpoch === gEpoch) {
+    existing.cache = cache;
+
+    for (let i = 0; i < changes.length; i++) {
+      const m = changes[i];
+      const key = m.rid + "\0" + m.id;
+      const prior = existing.changes.get(key);
+      if (!prior || prior.updated <= m.updated) {
+        existing.changes.set(key, m);
+      }
+    }
+
+    return cacheQueue;
+  }
+
+  const mergedChanges = new Map<string, Message>();
+
+  for (let i = 0; i < changes.length; i++) {
+    const m = changes[i];
+    const key = m.rid + "\0" + m.id;
+    const prior = mergedChanges.get(key);
+    if (!prior || prior.updated <= m.updated) {
+      mergedChanges.set(key, m);
+    }
+  }
+
+  const job = { epoch, globalEpoch: gEpoch, cache, changes: mergedChanges };
+  pendingSaves.set(workspaceKey, job);
+
   return enqueueCacheOp(async () => {
-    if ((workspaceEpochs.get(workspaceKey) ?? 0) !== epoch) {
+    if (pendingSaves.get(workspaceKey) === job) {
+      pendingSaves.delete(workspaceKey);
+    }
+
+    const isStale = () =>
+      globalEpoch !== job.globalEpoch || (workspaceEpochs.get(workspaceKey) ?? 0) !== job.epoch;
+
+    if (isStale()) {
       return;
     }
 
-    await archive(
-      workspaceKey,
-      cache,
-      changes.flatMap((m) => sanitizeMessage(m, m.rid) ?? []),
-    ).catch(() => clearDatabase(workspaceKey).catch(() => {}));
+    const sanitizedChanges = [...job.changes.values()].flatMap(
+      (m) => sanitizeMessage(m, m.rid) ?? [],
+    );
+
+    await archive(workspaceKey, job.cache, sanitizedChanges).catch(() =>
+      clearDatabase(workspaceKey).catch(() => {}),
+    );
+
+    if (isStale()) {
+      return;
+    }
+
+    const encoded = serializeWorkspaceCache(job.cache);
 
     try {
-      await Storage.setItem(cacheKey(workspaceKey), encoded);
-      const index = await readIndex();
+      if (lastEncodedCache.get(workspaceKey) !== encoded) {
+        await Storage.setItem(cacheKey(workspaceKey), encoded);
+        if (!isStale()) {
+          lastEncodedCache.set(workspaceKey, encoded);
+        }
+      }
 
-      if (!index.includes(workspaceKey)) {
-        await Storage.setItem(INDEX_KEY, JSON.stringify([...index, workspaceKey])).catch(
-          () => {},
-        );
+      if (isStale()) {
+        return;
+      }
+
+      if (!cachedIndex) {
+        cachedIndex = new Set(await readIndex());
+      }
+
+      if (!isStale() && !cachedIndex.has(workspaceKey)) {
+        cachedIndex.add(workspaceKey);
+        await Storage.setItem(INDEX_KEY, JSON.stringify([...cachedIndex])).catch(() => {
+          cachedIndex = null;
+        });
       }
     } catch {
+      lastEncodedCache.delete(workspaceKey);
       // Quota or storage error: keep the app running without crashing.
     }
   });
@@ -414,16 +486,20 @@ export async function saveWorkspaceCache(
 
 export async function clearWorkspaceCache(workspaceKey: string): Promise<boolean> {
   workspaceEpochs.set(workspaceKey, (workspaceEpochs.get(workspaceKey) ?? 0) + 1);
+  pendingSaves.delete(workspaceKey);
+  lastEncodedCache.delete(workspaceKey);
   return enqueueCacheOp(async () => {
+    lastEncodedCache.delete(workspaceKey);
     await clearDatabase(workspaceKey);
     await Storage.removeItem(cacheKey(workspaceKey));
     const index = await readIndex();
+    const filtered = index.filter((k) => k !== workspaceKey);
+    cachedIndex = new Set(filtered);
 
-    if (index.includes(workspaceKey)) {
-      await Storage.setItem(
-        INDEX_KEY,
-        JSON.stringify(index.filter((k) => k !== workspaceKey)),
-      ).catch(() => {});
+    if (filtered.length !== index.length) {
+      await Storage.setItem(INDEX_KEY, JSON.stringify(filtered)).catch(() => {
+        cachedIndex = null;
+      });
     }
   }).then(
     () => true,
@@ -432,19 +508,22 @@ export async function clearWorkspaceCache(workspaceKey: string): Promise<boolean
 }
 
 export async function clearAllCaches(): Promise<boolean> {
-  for (const key of workspaceEpochs.keys()) {
-    workspaceEpochs.set(key, (workspaceEpochs.get(key) ?? 0) + 1);
-  }
+  globalEpoch++;
+  pendingSaves.clear();
+  lastEncodedCache.clear();
+  cachedIndex = null;
 
   return enqueueCacheOp(async () => {
+    lastEncodedCache.clear();
+    cachedIndex = null;
     await clearDatabase();
     const keys = (await Storage.keys()).filter((key) => key.startsWith(CACHE_PREFIX));
 
     for (const key of keys) {
-      const workspace = key.slice(CACHE_PREFIX.length);
-      workspaceEpochs.set(workspace, (workspaceEpochs.get(workspace) ?? 0) + 1);
       await Storage.removeItem(key);
     }
+
+    await Storage.removeItem(INDEX_KEY).catch(() => {});
   }).then(
     () => true,
     () => false,
@@ -452,6 +531,17 @@ export async function clearAllCaches(): Promise<boolean> {
 }
 
 export function dropLocalMessages(key: string, rid: string, ids?: Set<string>) {
+  const pending = pendingSaves.get(key);
+  if (pending) {
+    for (const [entryKey, msg] of pending.changes) {
+      if (msg.rid === rid && (!ids || ids.has(msg.id))) {
+        pending.changes.delete(entryKey);
+      }
+    }
+
+    pendingSaves.delete(key);
+  }
+
   return enqueueCacheOp(async () => {
     await forgetArchived(key, rid, ids).catch(() => clearDatabase(key).catch(() => {}));
   });

@@ -11,6 +11,7 @@ import {
   network,
   signal,
   Text,
+  untracked,
   UrlScheme,
   View,
   wakeCount,
@@ -113,8 +114,10 @@ import {
 } from "./src/sessions";
 import { palette as c, useAppearance } from "./src/theme";
 import { setupTray } from "./src/tray";
-import { Action, dismissTip, Tool } from "./src/ui";
+import { Action, dismissTip, hasActiveTip, Tool } from "./src/ui";
 import { Workspace, type WorkspaceHooks } from "./src/workspace";
+
+const EMPTY_SPOTLIGHT: SpotlightResult = { users: [], rooms: [] };
 
 function App() {
   const selectLanguage = useLanguage();
@@ -384,7 +387,10 @@ function App() {
     searchIndex.set(0);
     clearTimeout(spotlightTimer);
     const req = ++spotlightRequest;
-    spotlight.set({ users: [], rooms: [] });
+    if (untracked(spotlight) !== EMPTY_SPOTLIGHT) {
+      spotlight.set(EMPTY_SPOTLIGHT);
+    }
+
     if (!active || q.length < 2 || active.cachedOffline()) {
       return;
     }
@@ -893,14 +899,16 @@ function App() {
       return;
     }
 
-    showHome.set(false);
-    roomTool.set(null);
-    searchHit.set(null);
-    active.select(id);
-    query.set("");
-    if (narrow()) {
-      showSidebar.set(false);
-    }
+    batch(() => {
+      showHome.set(false);
+      roomTool.set(null);
+      searchHit.set(null);
+      active.select(id);
+      query.set("");
+      if (narrow()) {
+        showSidebar.set(false);
+      }
+    });
   }
 
   function openSearchHit(message: Message) {
@@ -1126,8 +1134,10 @@ function App() {
 
         results.forEach((res, index) => {
           const saved = store.sessions[index];
+          const key = saved.base + "|" + saved.uid;
+          const alreadyActive = spaces().some((space) => space.key === key);
 
-          if (retry && !retained.includes(saved)) {
+          if (alreadyActive || !retained.includes(saved)) {
             if (res.status === "fulfilled") {
               res.value.close();
             }
@@ -1142,7 +1152,9 @@ function App() {
             (res.reason instanceof RequestError && res.reason.status === 401)
           ) {
             expired = true;
-            const key = saved.base + "|" + saved.uid;
+            void clearWorkspaceCache(key);
+            clearWorkspaceDrafts(key);
+            clearQueuedMessages(key);
             trackCleanup(removeCalendarBinding(key));
             clearAccountFiles(key);
             notifications.discard(saved.notifications ?? []);
@@ -1440,12 +1452,13 @@ function App() {
       workspace.close();
     }
 
-    stopNativeBridge();
+    const nativeStop = stopNativeBridge();
     shuttingDown = Promise.allSettled([
       save,
       downloads,
       media,
       phoneStop,
+      nativeStop,
       flushPreviews(),
       flushTransfers(),
       stopCaptures(),
@@ -1540,9 +1553,10 @@ function App() {
   return (
     <View
       testID="root"
-      onWheel={dismissTip}
-      onMouseMove={idle.touch}
-      onMouseUp={idle.touch}
+      onWheel={hasActiveTip() ? dismissTip : undefined}
+      onMouseMove={idle.minutes() ? idle.touch : undefined}
+      onMouseUp={idle.minutes() ? idle.touch : undefined}
+      onKeyDown={idle.minutes() ? idle.touch : undefined}
       style={{
         width: windowSize().width,
         height: windowSize().height,

@@ -9,8 +9,10 @@ const bus=Gio.DBus.session, name='org.freedesktop.Notifications', path='/org/fre
 let Input;
 try{Input=imports.gi.GioUnix.InputStream}catch{Input=Gio.UnixInputStream}
 const input=new Gio.DataInputStream({base_stream:new Input({fd:0,close_fd:false})});
-const loop=new GLib.MainLoop(null,false),ids=new Map();
+const loop=new GLib.MainLoop(null,false),ids=new Map(),icons=new Map();
+let cachedCaps=null;
 function invoke(method,values) {return bus.call_sync(name,path,name,method,values,null,0,2500,null).deepUnpack()[0]}
+function capabilities(){if(!cachedCaps)cachedCaps=invoke('GetCapabilities',null);return cachedCaps}
 function result(id,event){print(JSON.stringify({id,event}))}
 function close(id){
  for(const [n,key] of ids)if(id===key){
@@ -19,11 +21,16 @@ function close(id){
  }
 }
 function icon(raw){
+ const hit=icons.get(raw);
+ if(hit){icons.delete(raw);icons.set(raw,hit);return hit}
  const loader=GdkPixbuf.PixbufLoader.new();
  loader.connect('size-prepared',(_,w,h)=>{if(w>64||h>64){const ratio=64/Math.max(w,h);loader.set_size(Math.max(1,Math.round(w*ratio)),Math.max(1,Math.round(h*ratio)))}});
  loader.write(GLib.base64_decode(raw));loader.close();
  const pic=loader.get_pixbuf();
- return new GLib.Variant('(iiibiiay)',[pic.width,pic.height,pic.rowstride,pic.has_alpha,8,pic.n_channels,pic.get_pixels()]);
+ const v=new GLib.Variant('(iiibiiay)',[pic.width,pic.height,pic.rowstride,pic.has_alpha,8,pic.n_channels,pic.get_pixels()]);
+ if(icons.size>=16)icons.delete(icons.keys().next().value);
+ icons.set(raw,v);
+ return v;
 }
 bus.signal_subscribe(name,name,null,path,null,0,(_,sender,p,i,sig,args)=>{
  const [n,action]=args.deepUnpack(); const key=ids.get(n); if(!key)return;
@@ -39,7 +46,7 @@ function read(){
  const a=JSON.parse(line);read();
  if(a.close){close(a.id);return}
  try{
- const caps=invoke('GetCapabilities',null);
+ const caps=capabilities();
  if(!caps.includes('actions'))throw Error('no actions');
  const actions=['default',a.open];
  if(a.reply)actions.push('reply',a.reply);
@@ -49,41 +56,77 @@ function read(){
  const n=invoke('Notify',new GLib.Variant('(susssasa{sv}i)',['Rocket Chat NSH',0,a.app,a.title,body,actions,hints,-1]));
  if(!n)throw Error('missing id');
  ids.set(n,a.id);result(a.id,'shown');
- }catch{result(a.id,'failed')}
+ }catch{cachedCaps=null;result(a.id,'failed')}
  })
 }
 read();loop.run();
 `;
 
+const BASE64_BODY_RE = /^[a-zA-Z0-9+/]+={0,2}$/;
+const GIF_MAGIC_RE = /^47494638(37|39)61/;
+const notificationIconCache = new Map<string, string>();
+const MAX_NOTIFICATION_ICON_CACHE = 32;
+
 export function notificationIcon(value: string) {
-  if (value.length > 350000) {
+  if (!value || value.length > 350000) {
     return "";
   }
 
-  const found = /^data:image\/(png|jpeg|gif);base64,([a-zA-Z0-9+/]+={0,2})$/.exec(value);
+  const cached = notificationIconCache.get(value);
+  if (cached !== undefined) {
+    notificationIconCache.delete(value);
+    notificationIconCache.set(value, cached);
+    return cached;
+  }
 
-  if (!found) {
+  let kind: "png" | "jpeg" | "gif" | "" = "";
+  let prefixLen = 0;
+
+  if (value.startsWith("data:image/png;base64,")) {
+    kind = "png";
+    prefixLen = 22;
+  } else if (value.startsWith("data:image/jpeg;base64,")) {
+    kind = "jpeg";
+    prefixLen = 23;
+  } else if (value.startsWith("data:image/gif;base64,")) {
+    kind = "gif";
+    prefixLen = 22;
+  } else {
     return "";
   }
 
-  const [, kind, raw] = found;
-  const bytes = Buffer.from(raw, "base64");
-  const signature = bytes.subarray(0, 8).toString("hex");
-
-  if (bytes.length < 16 || bytes.length > 256 * 1024) {
+  const raw = value.slice(prefixLen);
+  if (!raw || !BASE64_BODY_RE.test(raw)) {
     return "";
   }
+
+  const pad = raw.endsWith("==") ? 2 : raw.endsWith("=") ? 1 : 0;
+  const byteLen = Math.floor(((raw.length - pad) * 3) / 4);
+
+  if (byteLen < 16 || byteLen > 256 * 1024) {
+    return "";
+  }
+
+  const header = Buffer.from(raw.slice(0, 12), "base64").subarray(0, 8).toString("hex");
 
   if (
     kind === "png"
-      ? signature !== "89504e470d0a1a0a"
+      ? header !== "89504e470d0a1a0a"
       : kind === "gif"
-        ? !/^47494638(37|39)61/.test(signature)
-        : !signature.startsWith("ffd8ff")
+        ? !GIF_MAGIC_RE.test(header)
+        : !header.startsWith("ffd8ff")
   ) {
     return "";
   }
 
+  if (notificationIconCache.size >= MAX_NOTIFICATION_ICON_CACHE) {
+    const oldest = notificationIconCache.keys().next().value;
+    if (oldest !== undefined) {
+      notificationIconCache.delete(oldest);
+    }
+  }
+
+  notificationIconCache.set(value, raw);
   return raw;
 }
 
@@ -108,7 +151,7 @@ export function desktopAlerts(onEvent: (id: string, event: Event) => void) {
   function idle() {
     clearTimeout(timer);
     if (!requests.size && !active.size && child) {
-      timer = setTimeout(stop, 1000);
+      timer = setTimeout(stop, 60_000);
     }
   }
 

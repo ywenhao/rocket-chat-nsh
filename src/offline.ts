@@ -9,12 +9,29 @@ import type { WorkspaceCache } from "./cache";
 const directory =
   process.platform === "linux" && process.dataDir ? process.dataDir + "/offline" : "";
 
+const pathCache = new Map<string, string>();
+let dirReady = false;
+const archivedRooms = new Map<string, Map<string, string>>();
+
 async function file(account: string) {
+  let cached = pathCache.get(account);
+  if (cached) {
+    return cached;
+  }
+
   const key = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(account));
-  return directory + "/" + Buffer.from(key).toString("hex") + ".db";
+  cached = directory + "/" + Buffer.from(key).toString("hex") + ".db";
+  pathCache.set(account, cached);
+  return cached;
 }
 
 export async function clearDatabase(account?: string) {
+  if (account) {
+    archivedRooms.delete(account);
+  } else {
+    archivedRooms.clear();
+  }
+
   if (!directory) {
     return;
   }
@@ -45,6 +62,8 @@ function text(value: string) {
 }
 
 const schema = `
+PRAGMA journal_mode=WAL;
+PRAGMA synchronous=NORMAL;
 PRAGMA foreign_keys=ON;
 PRAGMA trusted_schema=OFF;
 BEGIN IMMEDIATE;
@@ -54,9 +73,15 @@ CREATE INDEX IF NOT EXISTS timeline ON messages(rid,stamp DESC,mid DESC);
 PRAGMA user_version=1;
 `;
 
-export function snapshotSQL(cache: WorkspaceCache, changes: Message[]) {
-  const statements = [schema, "CREATE TEMP TABLE keep(rid TEXT PRIMARY KEY);"];
+export function snapshotSQL(
+  cache: WorkspaceCache,
+  changes: Message[],
+  previousRooms?: ReadonlyMap<string, string>,
+) {
   const rooms = new Set<string>();
+  const nextSignatures = new Map<string, string>();
+  const roomStatements: string[] = [];
+  let roomSetChanged = !previousRooms;
 
   for (const room of cache.rooms) {
     if (room.encrypted) {
@@ -64,21 +89,30 @@ export function snapshotSQL(cache: WorkspaceCache, changes: Message[]) {
     }
 
     rooms.add(room.id);
-    const rid = text(room.id);
-    statements.push(
-      "INSERT OR IGNORE INTO keep VALUES(" + rid + ");",
-      "INSERT INTO rooms VALUES (" +
-        [
-          rid,
-          text(JSON.stringify(room)),
-          Number(cache.checkpoints?.[room.id]) || 0,
-          Number(cache.savedAt) || 0,
-        ].join(",") +
-        ") ON CONFLICT(rid) DO UPDATE SET payload=excluded.payload, checkpoint=excluded.checkpoint,saved=excluded.saved;",
-    );
+    const payload = JSON.stringify(room);
+    const checkpoint = Number(cache.checkpoints?.[room.id]) || 0;
+    const signature = checkpoint + "\0" + payload;
+    nextSignatures.set(room.id, signature);
+
+    if (!previousRooms || !previousRooms.has(room.id)) {
+      roomSetChanged = true;
+    }
+
+    if (!previousRooms || previousRooms.get(room.id) !== signature) {
+      const rid = text(room.id);
+      roomStatements.push(
+        "INSERT INTO rooms VALUES (" +
+          [rid, text(payload), checkpoint, Number(cache.savedAt) || 0].join(",") +
+          ") ON CONFLICT(rid) DO UPDATE SET payload=excluded.payload, checkpoint=excluded.checkpoint,saved=excluded.saved;",
+      );
+    }
   }
 
-  statements.push("DELETE FROM rooms WHERE rid NOT IN (SELECT rid FROM keep);");
+  if (previousRooms && !roomSetChanged && previousRooms.size !== nextSignatures.size) {
+    roomSetChanged = true;
+  }
+
+  const messageStatements: string[] = [];
 
   for (const m of changes) {
     if (
@@ -97,7 +131,7 @@ export function snapshotSQL(cache: WorkspaceCache, changes: Message[]) {
       continue;
     }
 
-    statements.push(
+    messageStatements.push(
       "INSERT INTO messages VALUES(" +
         [text(m.rid), text(m.id), Number(m.time) || 0, Number(m.updated) || 0, text(item)].join(
           ",",
@@ -106,7 +140,26 @@ export function snapshotSQL(cache: WorkspaceCache, changes: Message[]) {
     );
   }
 
-  statements.push("COMMIT;");
+  if (previousRooms && !roomSetChanged && !roomStatements.length && !messageStatements.length) {
+    return "";
+  }
+
+  const statements = [schema];
+
+  if (roomSetChanged) {
+    statements.push("CREATE TEMP TABLE keep(rid TEXT PRIMARY KEY);");
+    for (const id of rooms) {
+      statements.push("INSERT OR IGNORE INTO keep VALUES(" + text(id) + ");");
+    }
+  }
+
+  statements.push(...roomStatements);
+
+  if (roomSetChanged) {
+    statements.push("DELETE FROM rooms WHERE rid NOT IN (SELECT rid FROM keep);");
+  }
+
+  statements.push(...messageStatements, "COMMIT;");
   return statements.join("\n");
 }
 
@@ -131,13 +184,37 @@ export async function archive(account: string, cache: WorkspaceCache, changes: M
     return;
   }
 
-  await mkdir(directory, { mode: 0o700, recursive: true });
+  if (!dirReady) {
+    await mkdir(directory, { mode: 0o700, recursive: true });
+    dirReady = true;
+  }
+
   const path = await file(account);
-  const existing = await stat(path).catch(() => undefined);
+  const previous = archivedRooms.get(account);
+  const existing = previous ? true : !!(await stat(path).catch(() => undefined));
   const items = existing ? changes : [...Object.values(cache.messages).flat(), ...changes];
+  const query = snapshotSQL(cache, items, existing ? previous : undefined);
+
+  if (!query) {
+    return;
+  }
+
   try {
-    await sql(path, snapshotSQL(cache, items));
+    await sql(path, query);
+    const next = new Map<string, string>();
+
+    for (const room of cache.rooms) {
+      if (room.encrypted) {
+        continue;
+      }
+
+      const checkpoint = Number(cache.checkpoints?.[room.id]) || 0;
+      next.set(room.id, checkpoint + "\0" + JSON.stringify(room));
+    }
+
+    archivedRooms.set(account, next);
   } catch (e) {
+    archivedRooms.delete(account);
     if ((e as { code?: string }).code === "ENOENT") {
       unavailable = true;
     }

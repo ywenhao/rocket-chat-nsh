@@ -82,19 +82,31 @@ export function parseAuthReturn(
   try {
     const url = new URL(raw);
     const params = url.searchParams;
+    const proto = url.protocol.toLowerCase();
+    const urlHost = url.host.toLowerCase();
+    const pathname = url.pathname.replace(/\/+$/, "").toLowerCase();
 
-    if (
-      url.protocol !== "rocketchat:" ||
-      url.host !== "auth" ||
-      !["", "/"].includes(url.pathname) ||
-      url.username ||
-      url.password ||
-      url.hash
-    ) {
+    const validSchemeAuth =
+      proto === "rocketchat:" &&
+      ((urlHost === "auth" && pathname === "") || (urlHost === "" && pathname === "/auth"));
+    const validUniversalAuth =
+      proto === "https:" && urlHost === "go.rocket.chat" && pathname === "/auth";
+
+    if ((!validSchemeAuth && !validUniversalAuth) || url.username || url.password || url.hash) {
       return;
     }
 
-    const host = workspaceURL(params.get("host") ?? "");
+    const rawHost = params.get("host") ?? "";
+    const secureParam = params.get("secure")?.toLowerCase();
+    if (secureParam !== undefined && secureParam !== "yes" && secureParam !== "no") {
+      return;
+    }
+
+    const hostInput =
+      secureParam === "no" && rawHost && !/^[a-z][a-z0-9+.-]*:\/\//i.test(rawHost)
+        ? "http://" + rawHost
+        : rawHost;
+    const host = workspaceURL(hostInput);
     if (host !== expected && host !== new URL(expected).origin) {
       return;
     }
@@ -104,7 +116,9 @@ export function parseAuthReturn(
       return;
     }
 
-    const keys = saml ? ["host", "type", "credentialToken"] : ["host", "token", "userId"];
+    const keys = saml
+      ? ["host", "type", "credentialToken", "secure"]
+      : ["host", "token", "userId", "secure"];
 
     for (const key of params.keys()) {
       if (!keys.includes(key) || params.getAll(key).length !== 1) {

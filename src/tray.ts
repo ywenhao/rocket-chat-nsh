@@ -327,35 +327,60 @@ export function setupTray(
     };
   });
 
-  // Reuse the two fixed PNGs. Numeric badges are generated on demand.
-  const frames: Partial<Record<"transparent" | "dot", Promise<string>>> = {};
+  // Bounded LRU cache of rasterized PNG frames (dot, transparent, and 1..99).
+  const frames = new Map<Exclude<TrayFrame, "plain">, Promise<string>>();
+
+  function cachedTrayFrame(frame: Exclude<TrayFrame, "plain">) {
+    let image = frames.get(frame);
+
+    if (image) {
+      frames.delete(frame);
+      frames.set(frame, image);
+      return image;
+    }
+
+    image = drawTrayIcon(frame).catch((e) => {
+      frames.delete(frame);
+      throw e;
+    });
+
+    if (frames.size >= 48) {
+      const oldest = frames.keys().next().value;
+      if (oldest !== undefined) {
+        frames.delete(oldest);
+      }
+    }
+
+    frames.set(frame, image);
+    return image;
+  }
+
   // KDE Plasma's DBusMenuImporter treats `children-display`, `type` and
   // `toggle-type` as immutable per item ID and does not refresh submenu
   // children on root LayoutUpdated(rev, 0). Re-register the tray item on Linux
   // whenever the menu structure, presence, status permissions or language
   // changes (while keeping unread/blink icon updates flicker-free).
   let lastMenuKey: string | null = null;
+  let lastAppliedIcon: typeof icon | string | null = null;
+  let lastAppliedTooltip: string | null = null;
   const host = signal(0);
   const unwatch = watchTrayHost(() => {
     if (!stopped()) {
       Tray.set(null);
       lastMenuKey = null;
+      lastAppliedIcon = null;
+      lastAppliedTooltip = null;
       host.update((n) => n + 1);
     }
   });
 
-  effect(() => {
-    if (stopped()) {
-      return;
-    }
-
-    host();
-    const display = hasTrayIndicator ? (mode() ?? "off") : "off";
-    const total = hasTrayIndicator ? (display === "off" ? 0 : unread()) : unread();
-    const frame = trayFrame(display, total, blinkOn());
+  const menuState = computed(() => {
     const workspace = active();
+    const icons = statusIcons();
+    const iconsReady = presences.map((status) => (icons[status] ? "1" : "0")).join("");
     const menuKey = workspace
       ? [
+          iconsReady,
           workspace.presence(),
           ...presences.map(
             (status) =>
@@ -366,37 +391,73 @@ export function setupTray(
           t("tray.quit"),
         ].join("|")
       : ["none", t("tray.show"), t("tray.quit")].join("|");
+
+    const menu: NonNullable<TrayOptions["menu"]> = [
+      ...(workspace
+        ? [
+            {
+              ...statusItem(workspace.presence(), true),
+              submenu: presences.map((status) => ({
+                ...statusItem(status),
+                checked: workspace.presence() === status,
+                disabled: !workspace.canSetStatus(status),
+                onSelect: () => {
+                  const target = active();
+                  if (target && target.presence() !== status && target.canSetStatus(status)) {
+                    void target.changeStatus({ status });
+                  }
+                },
+              })),
+            },
+
+            { type: "separator" as const },
+          ]
+        : []),
+      { label: t("tray.show"), onSelect: showFromMenu },
+      { type: "separator" },
+      { label: t("tray.quit"), role: "quit" },
+    ];
+
+    return { menuKey, menu };
+  });
+
+  const tooltipText = computed(() => {
+    const display = hasTrayIndicator ? (mode() ?? "off") : "off";
+    const total = hasTrayIndicator ? (display === "off" ? 0 : unread()) : unread();
+    return traySummary(spaces(), total, hasTrayIndicator ? display !== "off" : true);
+  });
+
+  const currentFrame = computed(() => {
+    const display = hasTrayIndicator ? (mode() ?? "off") : "off";
+    const total = hasTrayIndicator ? (display === "off" ? 0 : unread()) : unread();
+    return trayFrame(display, total, blinkOn());
+  });
+
+  effect(() => {
+    if (stopped()) {
+      return;
+    }
+
+    host();
+    const frame = currentFrame();
+    const { menuKey, menu } = menuState();
+    const tooltip = tooltipText();
     const options: TrayOptions = {
       onClick: show,
-      tooltip: traySummary(spaces(), total, hasTrayIndicator ? display !== "off" : true),
-      menu: [
-        ...(workspace
-          ? [
-              {
-                ...statusItem(workspace.presence(), true),
-                submenu: presences.map((status) => ({
-                  ...statusItem(status),
-                  checked: workspace.presence() === status,
-                  disabled: !workspace.canSetStatus(status),
-                  onSelect: () => {
-                    if (active() === workspace && workspace.presence() !== status) {
-                      void workspace.changeStatus({ status });
-                    }
-                  },
-                })),
-              },
-
-              { type: "separator" as const },
-            ]
-          : []),
-        { label: t("tray.show"), onSelect: showFromMenu },
-        { type: "separator" },
-        { label: t("tray.quit"), role: "quit" },
-      ],
+      tooltip,
+      menu,
     };
 
     const apply = (iconData: typeof icon | string) => {
       if (stopped()) {
+        return;
+      }
+
+      if (
+        lastMenuKey === menuKey &&
+        lastAppliedIcon === iconData &&
+        lastAppliedTooltip === tooltip
+      ) {
         return;
       }
 
@@ -406,6 +467,8 @@ export function setupTray(
 
       Tray.set({ ...options, icon: iconData });
       lastMenuKey = menuKey;
+      lastAppliedIcon = iconData;
+      lastAppliedTooltip = tooltip;
     };
 
     if (frame === "plain") {
@@ -415,14 +478,7 @@ export function setupTray(
 
     // A late rasterization must never overwrite a newer unread count.
     let current = true;
-    const image =
-      typeof frame === "number"
-        ? drawTrayIcon(frame)
-        : (frames[frame] ??= drawTrayIcon(frame).catch((e) => {
-            delete frames[frame];
-            throw e;
-          }));
-    void image
+    void cachedTrayFrame(frame)
       .catch(() => icon)
       .then((result) => {
         if (current) {
@@ -444,6 +500,8 @@ export function setupTray(
     setMainTipsSuppressed(false);
     unwatch();
     lastMenuKey = null;
+    lastAppliedIcon = null;
+    lastAppliedTooltip = null;
     Tray.set(null);
   }
 

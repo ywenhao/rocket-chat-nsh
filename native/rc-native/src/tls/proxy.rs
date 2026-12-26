@@ -164,13 +164,14 @@ async fn connect_proxy_transport(
     .await
     .map_err(|_| "Proxy connection timed out".to_string())?
     .map_err(|e| format!("Proxy connection failed: {e}"))?;
+    let _ = tcp.set_nodelay(true);
 
     if scheme == "https" {
         let mut proxy_tls = SiteTlsConfig::default();
         proxy_tls.trusted_pems = tls_for_proxy.trusted_pems.clone();
         proxy_tls.revoked_fingerprints = tls_for_proxy.revoked_fingerprints.clone();
         proxy_tls.skip_system_roots = tls_for_proxy.skip_system_roots;
-        let (cfg, _) = build_tls_config(&proxy_tls, false)?;
+        let (cfg, _) = build_tls_config(&proxy_tls, false).await?;
         let connector = TlsConnector::from(cfg);
         let server_name = server_name_from_host(&proxy_connect_host)?;
         let tls_stream = timeout(
@@ -256,6 +257,7 @@ pub(super) async fn open_target_stream(
             .await
             .map_err(|_| "Connection timed out".to_string())?
             .map_err(|e| format!("Connection failed: {e}"))?;
+        let _ = tcp.set_nodelay(true);
         TransportStream::Plain(tcp)
     };
 
@@ -263,14 +265,14 @@ pub(super) async fn open_target_stream(
         return Ok((base, None));
     }
 
-    let (cfg, outcome) = build_tls_config(tls, inspect_only)?;
+    let (cfg, outcome) = build_tls_config(tls, inspect_only).await?;
     let connector = TlsConnector::from(cfg);
     let server_name = server_name_from_host(connect_host)?;
     let tls_stream = timeout(CONNECT_TIMEOUT, connector.connect(server_name, base))
         .await
         .map_err(|_| "TLS handshake timed out".to_string())?
         .map_err(|e| format!("TLS handshake failed: {e}"))?;
-    Ok((TransportStream::Tls(Box::new(tls_stream)), Some(outcome)))
+    Ok((TransportStream::Tls(Box::new(tls_stream)), outcome))
 }
 
 pub async fn inspect_certificate(

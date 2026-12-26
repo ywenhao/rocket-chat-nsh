@@ -126,6 +126,20 @@ pub enum TransportStream {
     Tls(Box<tokio_rustls::client::TlsStream<TransportStream>>),
 }
 
+impl TransportStream {
+    pub(super) fn peer_leaf_fingerprint(&self) -> Option<String> {
+        match self {
+            TransportStream::Plain(_) => None,
+            TransportStream::Tls(s) => s
+                .get_ref()
+                .1
+                .peer_certificates()
+                .and_then(|certs| certs.first())
+                .map(|cert| verify::sha256_fingerprint(cert.as_ref())),
+        }
+    }
+}
+
 impl AsyncRead for TransportStream {
     fn poll_read(
         self: std::pin::Pin<&mut Self>,
@@ -392,6 +406,37 @@ mod tests {
         };
 
         assert!(inspect_certificate(&url, &pin_tls).await.unwrap().verified);
+
+        let wrong_pin_with_ca = SiteTlsConfig {
+            trusted_pems: vec![ca_pem.clone()],
+            trusted_fingerprints: vec![
+                "00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF"
+                    .to_string(),
+            ],
+            skip_system_roots: true,
+            ..Default::default()
+        };
+
+        assert!(
+            !inspect_certificate(&url, &wrong_pin_with_ca)
+                .await
+                .unwrap()
+                .verified
+        );
+        assert!(
+            http_request(HttpRequestParams {
+                url: url.clone(),
+                method: "GET".into(),
+                headers: HashMap::new(),
+                body: None,
+                body_base64: false,
+                response_base64: false,
+                timeout_ms: Some(5000),
+                tls: wrong_pin_with_ca,
+            })
+            .await
+            .is_err()
+        );
 
         let revoked_tls = SiteTlsConfig {
             trusted_pems: vec![ca_pem.clone()],

@@ -1,5 +1,7 @@
 import { formatLocalTime } from "./language";
 import {
+  batch,
+  cleanup,
   Clipboard,
   computed,
   effect,
@@ -198,61 +200,117 @@ interface SidebarBlock {
   group?: SidebarGroup;
 }
 
+const nameCollator = new Intl.Collator();
+let lastSidebarGroupArgs:
+  | {
+      rooms: Room[];
+      custom: SidebarGroup[];
+      searching: boolean;
+      sortBy: string;
+      groupUnread: boolean;
+      groupFavorites: boolean;
+      groupTypes: boolean;
+      result: SidebarBlock[];
+    }
+  | undefined;
+
 export function groupSidebarRooms(
   rooms: Room[],
   custom: SidebarGroup[] = [],
   searching = false,
 ): SidebarBlock[] {
+  const sortBy = sidebarSortBy();
+  const groupUnread = sidebarGroupUnread();
+  const groupFavorites = sidebarGroupFavorites();
+  const groupTypes = sidebarGroupTypes();
+
+  if (
+    lastSidebarGroupArgs &&
+    lastSidebarGroupArgs.rooms === rooms &&
+    lastSidebarGroupArgs.custom === custom &&
+    lastSidebarGroupArgs.searching === searching &&
+    lastSidebarGroupArgs.sortBy === sortBy &&
+    lastSidebarGroupArgs.groupUnread === groupUnread &&
+    lastSidebarGroupArgs.groupFavorites === groupFavorites &&
+    lastSidebarGroupArgs.groupTypes === groupTypes
+  ) {
+    return lastSidebarGroupArgs.result;
+  }
+
   const list = [...rooms];
 
-  if (sidebarSortBy() === "alphabetical") {
-    list.sort((a, b) => a.name.localeCompare(b.name));
+  if (sortBy === "alphabetical") {
+    list.sort((a, b) => nameCollator.compare(a.name, b.name));
   } else {
     list.sort((a, b) => (b.lastMessageTime ?? 0) - (a.lastMessageTime ?? 0));
   }
 
   const out: SidebarBlock[] = [];
-  const claimed = new Set<string>();
+  const customOwner = new Map<string, number>();
+  const customBuckets: Room[][] = custom.map(() => []);
 
-  for (const group of custom) {
-    const ids = new Set(group.roomIds);
-    const matching = list.filter((room) => !claimed.has(room.id) && ids.has(room.id));
+  for (let i = 0; i < custom.length; i++) {
+    const ids = custom[i].roomIds;
+    for (let j = 0; j < ids.length; j++) {
+      if (!customOwner.has(ids[j])) {
+        customOwner.set(ids[j], i);
+      }
+    }
+  }
+
+  const unread: Room[] = [];
+  const favs: Room[] = [];
+  const remaining: Room[] = [];
+  const byType: Record<(typeof typedSections)[number], Room[]> = {
+    teams: [],
+    channels: [],
+    direct: [],
+  };
+
+  for (let i = 0; i < list.length; i++) {
+    const room = list[i];
+    const owner = customOwner.get(room.id);
+
+    if (owner !== undefined) {
+      customBuckets[owner].push(room);
+      continue;
+    }
+
+    if (groupUnread && isSidebarRoomUnread(room)) {
+      unread.push(room);
+      continue;
+    }
+
+    if (groupFavorites && room.favorite) {
+      favs.push(room);
+      continue;
+    }
+
+    if (groupTypes) {
+      byType[room.section].push(room);
+    } else {
+      remaining.push(room);
+    }
+  }
+
+  for (let i = 0; i < custom.length; i++) {
+    const matching = customBuckets[i];
     if (!searching || matching.length) {
-      out.push({ section: `custom/${group.id}`, rooms: matching, group });
-    }
-
-    for (const room of matching) {
-      claimed.add(room.id);
+      out.push({ section: `custom/${custom[i].id}`, rooms: matching, group: custom[i] });
     }
   }
 
-  if (sidebarGroupUnread()) {
-    const unread = list.filter((r) => !claimed.has(r.id) && isSidebarRoomUnread(r));
-
-    if (unread.length) {
-      out.push({ section: "unread", rooms: unread });
-      for (const r of unread) {
-        claimed.add(r.id);
-      }
-    }
+  if (unread.length) {
+    out.push({ section: "unread", rooms: unread });
   }
 
-  if (sidebarGroupFavorites()) {
-    const favs = list.filter((r) => !claimed.has(r.id) && r.favorite);
-
-    if (favs.length) {
-      out.push({ section: "favorites", rooms: favs });
-      for (const r of favs) {
-        claimed.add(r.id);
-      }
-    }
+  if (favs.length) {
+    out.push({ section: "favorites", rooms: favs });
   }
 
-  const remaining = list.filter((r) => !claimed.has(r.id));
-
-  if (sidebarGroupTypes()) {
+  if (groupTypes) {
     for (const section of typedSections) {
-      const subset = remaining.filter((r) => r.section === section);
+      const subset = byType[section];
       if (subset.length) {
         out.push({ section, rooms: subset });
       }
@@ -260,6 +318,17 @@ export function groupSidebarRooms(
   } else if (remaining.length) {
     out.push({ section: "conversations", rooms: remaining });
   }
+
+  lastSidebarGroupArgs = {
+    rooms,
+    custom,
+    searching,
+    sortBy,
+    groupUnread,
+    groupFavorites,
+    groupTypes,
+    result: out,
+  };
 
   return out;
 }
@@ -273,7 +342,9 @@ function peerPresenceLabel(
 }
 
 function RoomTypeGlyph(p: { workspace: Workspace; room: Room; size?: number; color: string }) {
-  const info = () => p.workspace.peerStatusOf(p.room);
+  const info = computed(() => p.workspace.peerStatusOf(p.room), {
+    equals: (a, b) => a.status === b.status && a.statusText === b.statusText,
+  });
 
   return (
     <If
@@ -633,6 +704,26 @@ export function Sidebar(p: {
   const layoutTick = signal(0);
   const groupOffsets = new Map<string, number>();
   const roomFrames = new Map<string, { y: number; h: number }>();
+  let layoutAlive = true;
+  let layoutQueued = false;
+
+  cleanup(() => {
+    layoutAlive = false;
+  });
+
+  function bumpLayout() {
+    if (layoutQueued) {
+      return;
+    }
+
+    layoutQueued = true;
+    queueMicrotask(() => {
+      layoutQueued = false;
+      if (layoutAlive) {
+        layoutTick.update((n) => n + 1);
+      }
+    });
+  }
 
   let lastLayoutKey = "";
   let lastResetKey = "";
@@ -657,12 +748,12 @@ export function Sidebar(p: {
     lastLayoutKey = key;
     groupOffsets.clear();
     roomFrames.clear();
-    layoutTick.update((n) => n + 1);
+    bumpLayout();
   });
 
   const laidOutRooms = computed(() => {
     if (layoutTick() < 0) {
-      return { items: [], totalHeight: 0 };
+      return { items: [], unreadItems: [], totalHeight: 0 };
     }
 
     const rowHeight =
@@ -670,6 +761,7 @@ export function Sidebar(p: {
     const headerHeight = 31;
     let cursor = 6;
     const items: { room: Room; top: number; height: number }[] = [];
+    const unreadItems: { room: Room; top: number; height: number }[] = [];
 
     for (const group of groups()) {
       const closed = !p.query && folded().includes(group.section);
@@ -681,7 +773,12 @@ export function Sidebar(p: {
           const frame = roomFrames.get(room.id);
           const top = groupTop + (frame ? frame.y : relCursor);
           const height = frame ? frame.h : rowHeight;
-          items.push({ room, top, height });
+          const entry = { room, top, height };
+          items.push(entry);
+          if (isSidebarRoomUnread(room) || hasSidebarRoomMention(room)) {
+            unreadItems.push(entry);
+          }
+
           relCursor = frame ? frame.y + frame.h : relCursor + height;
         }
       }
@@ -689,16 +786,35 @@ export function Sidebar(p: {
       cursor = groupTop + relCursor;
     }
 
-    return { items, totalHeight: cursor + 12 };
+    return { items, unreadItems, totalHeight: cursor + 12 };
   });
 
-  const offscreenUnreads = computed(() => {
-    const laid = laidOutRooms();
-    const vh = viewportHeight();
-    const maxScroll = Math.max(0, Math.max(contentHeight(), laid.totalHeight) - vh);
-    const effectiveY = Math.min(scrollY(), maxScroll);
-    return findSidebarOffscreenUnreads(laid.items, effectiveY, vh);
-  });
+  const sameTarget = (a: SidebarUnreadTarget | null, b: SidebarUnreadTarget | null) =>
+    a === b ||
+    (!!a &&
+      !!b &&
+      a.roomId === b.roomId &&
+      a.mention === b.mention &&
+      a.top === b.top &&
+      a.height === b.height);
+
+  const offscreenUnreads = computed(
+    () => {
+      const laid = laidOutRooms();
+      if (!laid.unreadItems.length) {
+        return { previous: null, next: null };
+      }
+
+      const vh = viewportHeight();
+      const maxScroll = Math.max(0, Math.max(contentHeight(), laid.totalHeight) - vh);
+      const effectiveY = Math.min(scrollY(), maxScroll);
+      return findSidebarOffscreenUnreads(laid.unreadItems, effectiveY, vh);
+    },
+
+    {
+      equals: (a, b) => sameTarget(a.previous, b.previous) && sameTarget(a.next, b.next),
+    },
+  );
 
   function scrollToUnread(target: SidebarUnreadTarget) {
     const vh = viewportHeight();
@@ -777,6 +893,7 @@ export function Sidebar(p: {
           ref={(node) => (listRef = node)}
           testID="sidebar-list"
           smoothWheel
+          scrollEventThrottle={50}
           style={{ flex: 1 }}
           contentStyle={{ paddingTop: 6, paddingBottom: 12 }}
           onLayout={(e) => {
@@ -788,17 +905,19 @@ export function Sidebar(p: {
             }
           }}
           onScroll={(e) => {
-            scrollY.set(Math.max(0, e.offset.y));
-            if (e.size.height > 0 && Math.abs(viewportHeight() - e.size.height) > 0.5) {
-              viewportHeight.set(e.size.height);
-            }
+            batch(() => {
+              scrollY.set(Math.max(0, e.offset.y));
+              if (e.size.height > 0 && Math.abs(viewportHeight() - e.size.height) > 0.5) {
+                viewportHeight.set(e.size.height);
+              }
 
-            if (
-              e.contentSize.height > 0 &&
-              Math.abs(contentHeight() - e.contentSize.height) > 0.5
-            ) {
-              contentHeight.set(e.contentSize.height);
-            }
+              if (
+                e.contentSize.height > 0 &&
+                Math.abs(contentHeight() - e.contentSize.height) > 0.5
+              ) {
+                contentHeight.set(e.contentSize.height);
+              }
+            });
           }}
         >
           <Each of={groups()} key={(g) => g.section}>
@@ -826,7 +945,7 @@ export function Sidebar(p: {
 
                     if (prev === undefined || Math.abs(prev - e.bounds.origin.y) > 0.5) {
                       groupOffsets.set(key, e.bounds.origin.y);
-                      layoutTick.update((n) => n + 1);
+                      bumpLayout();
                     }
                   }}
                 >
@@ -905,10 +1024,15 @@ export function Sidebar(p: {
                   <If when={!closed()}>
                     <Each of={group().rooms} key={(r) => r.id}>
                       {(room) => {
-                        const active = () => p.workspace.selected() === room().id;
+                        const active = computed(() => p.workspace.selected() === room().id);
                         const hovered = signal(false);
-                        const highlighted = () =>
-                          !!p.query.trim() && p.highlightedKey === "room:" + room().id;
+                        const highlighted = computed(
+                          () => !!p.query.trim() && p.highlightedKey === "room:" + room().id,
+                        );
+
+                        const hasDraft = computed(() => p.workspace.hasDraft(room().id));
+                        const unread = computed(() => isSidebarRoomUnread(room()));
+                        const avatarSrc = computed(() => p.workspace.roomAvatarOf(room()));
                         const badgeTone = (): "danger" | "warning" | "muted" =>
                           (room().userMentions ?? 0) > 0
                             ? "danger"
@@ -934,7 +1058,7 @@ export function Sidebar(p: {
                                   h: e.bounds.size.height,
                                 });
 
-                                layoutTick.update((n) => n + 1);
+                                bumpLayout();
                               }
                             }}
                             onPress={() => p.choose(room().id)}
@@ -981,7 +1105,7 @@ export function Sidebar(p: {
                             <If when={!sidebarHideAvatars()}>
                               <Avatar
                                 name={room().name}
-                                src={p.workspace.roomAvatarOf(room())}
+                                src={avatarSrc()}
                                 size={
                                   sidebarViewMode() === "extended"
                                     ? 32
@@ -1007,13 +1131,12 @@ export function Sidebar(p: {
                                   fontSize: sidebarViewMode() === "condensed" ? 13 : 14,
                                   numberOfLines: 1,
                                   color:
-                                    active() || isSidebarRoomUnread(room())
+                                    active() || unread()
                                       ? "#fff"
                                       : room().muted
                                         ? c().railMuted
                                         : c().railText,
-                                  fontWeight:
-                                    active() || isSidebarRoomUnread(room()) ? 600 : 400,
+                                  fontWeight: active() || unread() ? 600 : 400,
                                 }}
                               >
                                 {room().name}
@@ -1044,7 +1167,7 @@ export function Sidebar(p: {
                               </If>
                             </View>
 
-                            <If when={p.workspace.hasDraft(room().id)}>
+                            <If when={hasDraft()}>
                               <View
                                 testID={"room-draft-" + room().id}
                                 tooltip={<Tip text={t("nav.draft")} placement="top" />}

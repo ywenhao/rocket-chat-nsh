@@ -442,9 +442,16 @@ export function SignIn(p: {
           (e.challenge === "totp" || e.challenge === "email")
         ) {
           keepSecretFor2FA = true;
-          const alreadyPrompted = twoFactor() !== null;
+          const prevChallenge = twoFactor();
+          const alreadyPrompted = prevChallenge !== null;
           batch(() => {
-            twoFactor.set(e.challenge === "email" ? "email" : "totp");
+            twoFactor.set(
+              e.challenge === "email"
+                ? "email"
+                : prevChallenge === "email" && e.key === "error.verification"
+                  ? "email"
+                  : "totp",
+            );
             code.set("");
             error.set(alreadyPrompted ? reason(e) : null);
           });

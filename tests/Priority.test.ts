@@ -31,6 +31,25 @@ test("trusted login origin and path, challenge payloads and private callback dia
   const raw =
     "rocketchat://auth?type=saml&host=host.example:8800/team&credentialToken=single%2Fvalue";
   expect(parseAuthReturn(raw, base, "saml")).toEqual({ kind: "saml", token: "single/value" });
+  expect(
+    parseAuthReturn(
+      "https://go.rocket.chat/auth?type=saml&host=host.example:8800/team&credentialToken=single%2Fvalue",
+      base,
+      "saml",
+    ),
+  ).toEqual({ kind: "saml", token: "single/value" });
+  expect(
+    parseAuthReturn(
+      "rocketchat:///AUTH?host=host.example:8800/team&token=tok1&userId=u1&secure=yes",
+      base,
+    ),
+  ).toEqual({ kind: "resume", token: "tok1", uid: "u1" });
+  expect(
+    parseAuthReturn(
+      "rocketchat://auth?host=local.test:3000&token=tok2&userId=u2&secure=no",
+      "http://local.test:3000",
+    ),
+  ).toEqual({ kind: "resume", token: "tok2", uid: "u2" });
 
   for (const url of [
     raw + "&token=extra",

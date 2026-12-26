@@ -111,17 +111,19 @@ export async function calendarDayList(request: Request, date: Date, signal: Abor
   const day = calendarDay(date);
   const start = new Date(day.start);
   const end = new Date(day.end);
+  const overlapsDay = (e: CalendarEvent) =>
+    e.startTime < day.next && (e.endTime ? e.endTime > day.start : e.startTime >= day.start);
   const first = await calendarList(request, start, signal);
 
   if (start.toISOString().slice(0, 10) === end.toISOString().slice(0, 10)) {
-    return first;
+    return first.filter(overlapsDay);
   }
 
   const second = await calendarList(request, end, signal);
   const merged = new Map<string, CalendarEvent>();
 
   for (const e of [...first, ...second]) {
-    if (!merged.has(e.id)) {
+    if (overlapsDay(e) && !merged.has(e.id)) {
       merged.set(e.id, e);
     }
   }

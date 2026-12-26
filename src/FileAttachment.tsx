@@ -1,4 +1,4 @@
-import { cleanup, Clipboard, effect, Image, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, Image, signal, Text, View } from "nsh";
 import { openPath, revealPath } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { openDocument } from "./DesktopDialogs";
@@ -26,9 +26,10 @@ import type { Workspace } from "./workspace";
 
 export function FileIcon(p: { file: File }) {
   const src = signal("");
+  const currentFile = computed(() => p.file);
 
   effect(() => {
-    const file = p.file;
+    const file = currentFile();
     const type = imageType(file.type);
     src.set("");
     if (!type || file.size > maxAttachmentBytes) {
@@ -83,10 +84,11 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
     clearTimeout(timer);
   });
 
-  const canDownload = () => !!imageURL(p.w.client.base, p.file.url);
-  const canPreview = () => canDownload() && isPreviewableDocument(p.file);
-  const isMedia = () =>
-    canDownload() && (isAudioAttachment(p.file) || isVideoAttachment(p.file));
+  const canDownload = computed(() => !!imageURL(p.w.client.base, p.file.url));
+  const canPreview = computed(() => canDownload() && isPreviewableDocument(p.file));
+  const isMedia = computed(
+    () => canDownload() && (isAudioAttachment(p.file) || isVideoAttachment(p.file)),
+  );
 
   async function download() {
     if (downloadInFlight || !canDownload()) {
@@ -351,7 +353,8 @@ export function SealedAttachment(p: { w: Workspace; rid: string; file: SealedFil
       } else {
         const bytes = await load();
         if (valid()) {
-          preview.set("data:" + type + ";base64," + Buffer.from(bytes).toString("base64"));
+          const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+          preview.set("data:" + type + ";base64," + buf.toString("base64"));
         }
       }
     } catch (e) {

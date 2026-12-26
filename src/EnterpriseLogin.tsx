@@ -80,15 +80,21 @@ export function EnterpriseLogin(p: {
       }
 
       if (e instanceof RequestError && (e.challenge === "totp" || e.challenge === "email")) {
-        if (challenge()) {
+        const prevChallenge = challenge();
+        if (prevChallenge) {
           error.set(reason(e));
         }
 
-        challenge.set(e.challenge);
+        challenge.set(
+          prevChallenge === "email" && e.challenge === "totp" && e.key === "error.verification"
+            ? "email"
+            : e.challenge,
+        );
       } else {
         error.set(reason(e));
         if (login.kind !== "cas") {
           credential.set(null);
+          challenge.set(null);
         }
       }
     } finally {

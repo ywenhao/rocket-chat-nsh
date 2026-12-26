@@ -7,13 +7,15 @@ mod screen;
 mod tls;
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::io::{BufWriter, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use serde::Deserialize;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -39,7 +41,7 @@ struct DaemonState {
 
 async fn close_ws_gracefully(ws: tls::WsHandle) {
     let tls::WsHandle { tx, mut task } = ws;
-    let _ = tx.send(WsMessage::Close(None));
+    let _ = tx.try_send(WsMessage::Close(None));
     drop(tx);
 
     if tokio::time::timeout(GRACEFUL_CLOSE_TIMEOUT, &mut task)
@@ -88,44 +90,93 @@ impl DaemonState {
     }
 
     async fn shutdown_all(&self) {
-        for (_, (_, handle)) in self.in_flight.lock().await.drain() {
-            handle.abort();
+        if let Ok(mut guard) = self.in_flight.lock() {
+            for (_, (_, handle)) in guard.drain() {
+                handle.abort();
+            }
         }
 
         let ws_list: Vec<_> = self
             .websockets
             .lock()
-            .await
-            .drain()
-            .map(|(_, v)| v)
-            .collect();
-        let peer_list: Vec<_> = self.peers.lock().await.drain().map(|(_, v)| v).collect();
-        let lk_list: Vec<_> = self.livekits.lock().await.drain().map(|(_, v)| v).collect();
+            .map(|mut g| g.drain().map(|(_, v)| v).collect())
+            .unwrap_or_default();
+        let peer_list: Vec<_> = self
+            .peers
+            .lock()
+            .map(|mut g| g.drain().map(|(_, v)| v).collect())
+            .unwrap_or_default();
+        let lk_list: Vec<_> = self
+            .livekits
+            .lock()
+            .map(|mut g| g.drain().map(|(_, v)| v).collect())
+            .unwrap_or_default();
 
-        for ws in ws_list {
-            close_ws_gracefully(ws).await;
-        }
-
-        for peer in peer_list {
-            close_peer_gracefully(peer).await;
-        }
-
-        for lk in lk_list {
-            close_livekit_gracefully(lk).await;
-        }
+        let ws_futs = join_all(ws_list.into_iter().map(close_ws_gracefully));
+        let peer_futs = join_all(peer_list.into_iter().map(close_peer_gracefully));
+        let lk_futs = join_all(lk_list.into_iter().map(close_livekit_gracefully));
+        tokio::join!(ws_futs, peer_futs, lk_futs);
     }
 
-    async fn prune_finished(&self) {
-        self.websockets
-            .lock()
-            .await
-            .retain(|_, v| !v.task.is_finished());
-        self.peers.lock().await.retain(|_, v| !v.task.is_finished());
-        self.livekits
-            .lock()
-            .await
-            .retain(|_, v| !v.task.is_finished());
+    fn prune_finished(&self) {
+        if let Ok(mut g) = self.websockets.lock() {
+            g.retain(|_, v| !v.task.is_finished());
+        }
+
+        if let Ok(mut g) = self.peers.lock() {
+            g.retain(|_, v| !v.task.is_finished());
+        }
+
+        if let Ok(mut g) = self.livekits.lock() {
+            g.retain(|_, v| !v.task.is_finished());
+        }
     }
+}
+
+fn frame_to_value(frame: screen::CapturedFrame) -> serde_json::Value {
+    let mut map = serde_json::Map::with_capacity(5);
+    map.insert(
+        "dataUrl".to_string(),
+        serde_json::Value::String(frame.data_url),
+    );
+    map.insert("width".to_string(), serde_json::Value::from(frame.width));
+    map.insert("height".to_string(), serde_json::Value::from(frame.height));
+    map.insert(
+        "jpegBytes".to_string(),
+        serde_json::Value::from(frame.jpeg_bytes),
+    );
+    map.insert(
+        "sourceName".to_string(),
+        match frame.source_name {
+            Some(s) => serde_json::Value::String(s),
+            None => serde_json::Value::Null,
+        },
+    );
+    serde_json::Value::Object(map)
+}
+
+fn http_response_to_value(resp: tls::HttpResponsePayload) -> serde_json::Value {
+    let mut hdrs = serde_json::Map::with_capacity(resp.headers.len());
+    for (k, v) in resp.headers {
+        hdrs.insert(k, serde_json::Value::String(v));
+    }
+
+    let mut map = serde_json::Map::with_capacity(5);
+    map.insert("status".to_string(), serde_json::Value::from(resp.status));
+    map.insert("headers".to_string(), serde_json::Value::Object(hdrs));
+    map.insert("body".to_string(), serde_json::Value::String(resp.body));
+    map.insert(
+        "bodyBase64".to_string(),
+        serde_json::Value::Bool(resp.body_base64),
+    );
+    map.insert(
+        "peerFingerprint".to_string(),
+        match resp.peer_fingerprint {
+            Some(fp) => serde_json::Value::String(fp),
+            None => serde_json::Value::Null,
+        },
+    );
+    serde_json::Value::Object(map)
 }
 
 fn ok_response(id: Option<String>, result: serde_json::Value) -> serde_json::Value {
@@ -170,10 +221,10 @@ async fn handle_command(
     out_tx: mpsc::UnboundedSender<serde_json::Value>,
 ) {
     let id = req.id.clone();
-    state.prune_finished().await;
 
     match req.cmd.as_str() {
         "ping" => {
+            state.prune_finished();
             let _ = out_tx.send(ok_response(
                 id,
                 serde_json::json!({ "version": VERSION, "platform": std::env::consts::OS }),
@@ -183,8 +234,10 @@ async fn handle_command(
         "cancel" => {
             let target_id = req.params["id"].as_str().unwrap_or("").to_string();
 
-            if let Some((_, handle)) = state.in_flight.lock().await.remove(&target_id) {
-                handle.abort();
+            if let Ok(mut guard) = state.in_flight.lock() {
+                if let Some((_, handle)) = guard.remove(&target_id) {
+                    handle.abort();
+                }
             }
 
             let _ = out_tx.send(ok_response(id, serde_json::json!({ "cancelled": true })));
@@ -227,10 +280,7 @@ async fn handle_command(
 
             match screen::capture_frame(source.as_ref(), max_width, quality).await {
                 Ok(frame) => {
-                    let _ = out_tx.send(ok_response(
-                        id,
-                        serde_json::to_value(frame).unwrap_or_default(),
-                    ));
+                    let _ = out_tx.send(ok_response(id, frame_to_value(frame)));
                 }
 
                 Err(screen::CaptureError::Cancelled) => {
@@ -271,10 +321,7 @@ async fn handle_command(
         "http-request" => match serde_json::from_value::<tls::HttpRequestParams>(req.params) {
             Ok(params) => match tls::http_request(params).await {
                 Ok(resp) => {
-                    let _ = out_tx.send(ok_response(
-                        id,
-                        serde_json::to_value(resp).unwrap_or_default(),
-                    ));
+                    let _ = out_tx.send(ok_response(id, http_response_to_value(resp)));
                 }
 
                 Err(e) => {
@@ -296,7 +343,11 @@ async fn handle_command(
 
                 match tls::open_websocket(params, out_tx.clone()).await {
                     Ok(handle) => {
-                        let old = state.websockets.lock().await.insert(ws_id, handle);
+                        let old = state
+                            .websockets
+                            .lock()
+                            .ok()
+                            .and_then(|mut g| g.insert(ws_id, handle));
 
                         if let Some(old) = old {
                             close_ws_gracefully(old).await;
@@ -319,22 +370,45 @@ async fn handle_command(
         "ws-send" => {
             let ws_id = req.params["id"].as_str().unwrap_or("");
             let text = req.params["text"].as_str().unwrap_or("").to_string();
-            let sent = if let Some(ws) = state.websockets.lock().await.get(ws_id) {
-                ws.tx.send(WsMessage::Text(text.into())).is_ok()
-            } else {
-                false
-            };
+            let tx = state
+                .websockets
+                .lock()
+                .ok()
+                .and_then(|g| g.get(ws_id).map(|ws| ws.tx.clone()));
 
-            if sent {
-                let _ = out_tx.send(ok_response(id, serde_json::json!({ "sent": true })));
-            } else {
-                let _ = out_tx.send(err_response(id, "WebSocket not open"));
+            match tx {
+                Some(tx) => {
+                    match tokio::time::timeout(
+                        Duration::from_secs(10),
+                        tx.send(WsMessage::Text(text.into())),
+                    )
+                    .await
+                    {
+                        Ok(Ok(())) => {
+                            let _ =
+                                out_tx.send(ok_response(id, serde_json::json!({ "sent": true })));
+                        }
+                        Ok(Err(_)) => {
+                            let _ = out_tx.send(err_response(id, "WebSocket not open"));
+                        }
+                        Err(_) => {
+                            let _ = out_tx.send(err_response(id, "WebSocket send timed out"));
+                        }
+                    }
+                }
+                None => {
+                    let _ = out_tx.send(err_response(id, "WebSocket not open"));
+                }
             }
         }
 
         "ws-close" => {
             let ws_id = req.params["id"].as_str().unwrap_or("");
-            let old = state.websockets.lock().await.remove(ws_id);
+            let old = state
+                .websockets
+                .lock()
+                .ok()
+                .and_then(|mut g| g.remove(ws_id));
 
             if let Some(ws) = old {
                 close_ws_gracefully(ws).await;
@@ -349,7 +423,11 @@ async fn handle_command(
 
                 match media::spawn_peer(params, out_tx.clone()).await {
                     Ok(handle) => {
-                        let old = state.peers.lock().await.insert(sid, handle);
+                        let old = state
+                            .peers
+                            .lock()
+                            .ok()
+                            .and_then(|mut g| g.insert(sid, handle));
 
                         if let Some(old) = old {
                             close_peer_gracefully(old).await;
@@ -375,7 +453,11 @@ async fn handle_command(
             let audio = req.params["audio"].as_bool().unwrap_or(true);
             let video = req.params["video"].as_bool().unwrap_or(false);
             let screen = req.params["screen"].as_bool().unwrap_or(false);
-            let tx = state.peers.lock().await.get(&sid).map(|p| p.cmd_tx.clone());
+            let tx = state
+                .peers
+                .lock()
+                .ok()
+                .and_then(|g| g.get(&sid).map(|p| p.cmd_tx.clone()));
 
             match tx {
                 Some(cmd_tx) => {
@@ -414,7 +496,11 @@ async fn handle_command(
         "rtc-accept-offer" => {
             let sid = req.params["sessionId"].as_str().unwrap_or("").to_string();
             let sdp = req.params["sdp"].as_str().unwrap_or("").to_string();
-            let tx = state.peers.lock().await.get(&sid).map(|p| p.cmd_tx.clone());
+            let tx = state
+                .peers
+                .lock()
+                .ok()
+                .and_then(|g| g.get(&sid).map(|p| p.cmd_tx.clone()));
 
             match tx {
                 Some(cmd_tx) => {
@@ -448,7 +534,11 @@ async fn handle_command(
         "rtc-accept-answer" => {
             let sid = req.params["sessionId"].as_str().unwrap_or("").to_string();
             let sdp = req.params["sdp"].as_str().unwrap_or("").to_string();
-            let tx = state.peers.lock().await.get(&sid).map(|p| p.cmd_tx.clone());
+            let tx = state
+                .peers
+                .lock()
+                .ok()
+                .and_then(|g| g.get(&sid).map(|p| p.cmd_tx.clone()));
 
             match tx {
                 Some(cmd_tx) => {
@@ -479,7 +569,11 @@ async fn handle_command(
         "rtc-add-candidate" => {
             let sid = req.params["sessionId"].as_str().unwrap_or("").to_string();
             let candidate = req.params["candidate"].as_str().unwrap_or("").to_string();
-            let tx = state.peers.lock().await.get(&sid).map(|p| p.cmd_tx.clone());
+            let tx = state
+                .peers
+                .lock()
+                .ok()
+                .and_then(|g| g.get(&sid).map(|p| p.cmd_tx.clone()));
 
             if let Some(cmd_tx) = tx {
                 let (rtx, rrx) = oneshot::channel();
@@ -508,7 +602,11 @@ async fn handle_command(
 
         "rtc-ice-restart" => {
             let sid = req.params["sessionId"].as_str().unwrap_or("").to_string();
-            let tx = state.peers.lock().await.get(&sid).map(|p| p.cmd_tx.clone());
+            let tx = state
+                .peers
+                .lock()
+                .ok()
+                .and_then(|g| g.get(&sid).map(|p| p.cmd_tx.clone()));
 
             if let Some(cmd_tx) = tx {
                 let (rtx, rrx) = oneshot::channel();
@@ -540,12 +638,16 @@ async fn handle_command(
             let muted = req.params["muted"].as_bool().unwrap_or(false);
             let held = req.params["held"].as_bool();
 
-            if let Some(p) = state.peers.lock().await.get(sid) {
-                let _ = p.cmd_tx.send(media::PeerCommand::SetMute { muted, held });
+            if let Ok(g) = state.peers.lock() {
+                if let Some(p) = g.get(sid) {
+                    let _ = p.cmd_tx.send(media::PeerCommand::SetMute { muted, held });
+                }
             }
 
-            if let Some(lk) = state.livekits.lock().await.get(sid) {
-                let _ = lk.cmd_tx.send(livekit::LiveKitCommand::SetMute { muted });
+            if let Ok(g) = state.livekits.lock() {
+                if let Some(lk) = g.get(sid) {
+                    let _ = lk.cmd_tx.send(livekit::LiveKitCommand::SetMute { muted });
+                }
             }
 
             let _ = out_tx.send(ok_response(id, serde_json::json!({ "muted": muted })));
@@ -556,17 +658,21 @@ async fn handle_command(
             let enabled = req.params["enabled"].as_bool().unwrap_or(false);
             let device = req.params["device"].as_str().map(|s| s.to_string());
 
-            if let Some(p) = state.peers.lock().await.get(sid) {
-                let _ = p.cmd_tx.send(media::PeerCommand::SetCamera {
-                    enabled,
-                    device: device.clone(),
-                });
+            if let Ok(g) = state.peers.lock() {
+                if let Some(p) = g.get(sid) {
+                    let _ = p.cmd_tx.send(media::PeerCommand::SetCamera {
+                        enabled,
+                        device: device.clone(),
+                    });
+                }
             }
 
-            if let Some(lk) = state.livekits.lock().await.get(sid) {
-                let _ = lk
-                    .cmd_tx
-                    .send(livekit::LiveKitCommand::SetCamera { enabled, device });
+            if let Ok(g) = state.livekits.lock() {
+                if let Some(lk) = g.get(sid) {
+                    let _ = lk
+                        .cmd_tx
+                        .send(livekit::LiveKitCommand::SetCamera { enabled, device });
+                }
             }
 
             let _ = out_tx.send(ok_response(id, serde_json::json!({ "enabled": enabled })));
@@ -585,17 +691,21 @@ async fn handle_command(
 
             let fps = req.params["fps"].as_u64().unwrap_or(2) as u32;
 
-            if let Some(p) = state.peers.lock().await.get(sid) {
-                let _ = p.cmd_tx.send(media::PeerCommand::SetScreen {
-                    source: source.clone(),
-                    fps,
-                });
+            if let Ok(g) = state.peers.lock() {
+                if let Some(p) = g.get(sid) {
+                    let _ = p.cmd_tx.send(media::PeerCommand::SetScreen {
+                        source: source.clone(),
+                        fps,
+                    });
+                }
             }
 
-            if let Some(lk) = state.livekits.lock().await.get(sid) {
-                let _ = lk
-                    .cmd_tx
-                    .send(livekit::LiveKitCommand::SetScreen { source, fps });
+            if let Ok(g) = state.livekits.lock() {
+                if let Some(lk) = g.get(sid) {
+                    let _ = lk
+                        .cmd_tx
+                        .send(livekit::LiveKitCommand::SetScreen { source, fps });
+                }
             }
 
             let _ = out_tx.send(ok_response(id, serde_json::json!({ "ok": true })));
@@ -607,20 +717,24 @@ async fn handle_command(
             let speaker = req.params["speakerDevice"].as_str().map(|s| s.to_string());
             let camera = req.params["cameraDevice"].as_str().map(|s| s.to_string());
 
-            if let Some(p) = state.peers.lock().await.get(sid) {
-                let _ = p.cmd_tx.send(media::PeerCommand::SetDevices {
-                    mic_device: mic.clone(),
-                    speaker_device: speaker.clone(),
-                    camera_device: camera.clone(),
-                });
+            if let Ok(g) = state.peers.lock() {
+                if let Some(p) = g.get(sid) {
+                    let _ = p.cmd_tx.send(media::PeerCommand::SetDevices {
+                        mic_device: mic.clone(),
+                        speaker_device: speaker.clone(),
+                        camera_device: camera.clone(),
+                    });
+                }
             }
 
-            if let Some(lk) = state.livekits.lock().await.get(sid) {
-                let _ = lk.cmd_tx.send(livekit::LiveKitCommand::SetDevices {
-                    mic,
-                    speaker,
-                    camera,
-                });
+            if let Ok(g) = state.livekits.lock() {
+                if let Some(lk) = g.get(sid) {
+                    let _ = lk.cmd_tx.send(livekit::LiveKitCommand::SetDevices {
+                        mic,
+                        speaker,
+                        camera,
+                    });
+                }
             }
 
             let _ = out_tx.send(ok_response(id, serde_json::json!({ "ok": true })));
@@ -630,7 +744,11 @@ async fn handle_command(
             let sid = req.params["sessionId"].as_str().unwrap_or("").to_string();
             let digit = req.params["digit"].as_str().unwrap_or("").to_string();
             let duration_ms = req.params["durationMs"].as_u64().unwrap_or(140) as u32;
-            let tx = state.peers.lock().await.get(&sid).map(|p| p.cmd_tx.clone());
+            let tx = state
+                .peers
+                .lock()
+                .ok()
+                .and_then(|g| g.get(&sid).map(|p| p.cmd_tx.clone()));
 
             if let Some(cmd_tx) = tx {
                 let (rtx, rrx) = oneshot::channel();
@@ -660,13 +778,13 @@ async fn handle_command(
 
         "rtc-close" => {
             let sid = req.params["sessionId"].as_str().unwrap_or("");
-            let old_peer = state.peers.lock().await.remove(sid);
+            let old_peer = state.peers.lock().ok().and_then(|mut g| g.remove(sid));
 
             if let Some(peer) = old_peer {
                 close_peer_gracefully(peer).await;
             }
 
-            let old_lk = state.livekits.lock().await.remove(sid);
+            let old_lk = state.livekits.lock().ok().and_then(|mut g| g.remove(sid));
 
             if let Some(lk) = old_lk {
                 close_livekit_gracefully(lk).await;
@@ -681,7 +799,11 @@ async fn handle_command(
 
                 match livekit::join_livekit(params, out_tx.clone()).await {
                     Ok(handle) => {
-                        let old = state.livekits.lock().await.insert(sid, handle);
+                        let old = state
+                            .livekits
+                            .lock()
+                            .ok()
+                            .and_then(|mut g| g.insert(sid, handle));
 
                         if let Some(old) = old {
                             close_livekit_gracefully(old).await;
@@ -718,7 +840,7 @@ async fn handle_command(
 async fn read_rpc_line<R: AsyncBufReadExt + Unpin>(
     reader: &mut R,
     buf: &mut Vec<u8>,
-) -> Result<Option<Result<String, String>>, std::io::Error> {
+) -> Result<Option<Result<(), String>>, std::io::Error> {
     buf.clear();
     let mut oversized = false;
 
@@ -767,11 +889,7 @@ async fn read_rpc_line<R: AsyncBufReadExt + Unpin>(
         return Ok(Some(Err("RPC line exceeded 64 MiB limit".to_string())));
     }
 
-    match String::from_utf8(std::mem::take(buf)) {
-        Ok(line) => Ok(Some(Ok(line))),
-
-        Err(_) => Ok(Some(Err("RPC line is not valid UTF-8".to_string()))),
-    }
+    Ok(Some(Ok(())))
 }
 
 async fn run_daemon() {
@@ -779,18 +897,32 @@ async fn run_daemon() {
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<serde_json::Value>();
     let (writer_done_tx, mut writer_done_rx) = oneshot::channel::<()>();
 
-    let writer = tokio::spawn(async move {
-        let mut stdout = tokio::io::stdout();
+    let writer = tokio::task::spawn_blocking(move || {
+        let stdout = std::io::stdout();
+        let mut out = BufWriter::with_capacity(64 * 1024, stdout.lock());
 
-        while let Some(value) = out_rx.recv().await {
-            if let Ok(mut line) = serde_json::to_string(&value) {
-                line.push('\n');
-
-                if stdout.write_all(line.as_bytes()).await.is_err() {
-                    break;
+        while let Some(first) = out_rx.blocking_recv() {
+            let mut write_one = |val: serde_json::Value| -> bool {
+                if serde_json::to_writer(&mut out, &val).is_err() {
+                    return false;
                 }
 
-                let _ = stdout.flush().await;
+                out.write_all(b"\n").is_ok()
+            };
+
+            if !write_one(first) {
+                break;
+            }
+
+            while let Ok(next) = out_rx.try_recv() {
+                if !write_one(next) {
+                    let _ = writer_done_tx.send(());
+                    return;
+                }
+            }
+
+            if out.flush().is_err() {
+                break;
             }
         }
 
@@ -798,8 +930,8 @@ async fn run_daemon() {
     });
 
     let stdin = tokio::io::stdin();
-    let mut reader = BufReader::new(stdin);
-    let mut line_buf = Vec::new();
+    let mut reader = BufReader::with_capacity(64 * 1024, stdin);
+    let mut line_buf = Vec::with_capacity(4096);
 
     loop {
         let next = tokio::select! {
@@ -813,11 +945,16 @@ async fn run_daemon() {
             Ok(None) | Err(_) => break,
         };
 
-        let line = match line_result {
+        if let Err(err) = line_result {
+            let _ = out_tx.send(err_response(None, err));
+            continue;
+        }
+
+        let line = match std::str::from_utf8(&line_buf) {
             Ok(s) => s,
 
-            Err(err) => {
-                let _ = out_tx.send(err_response(None, err));
+            Err(_) => {
+                let _ = out_tx.send(err_response(None, "RPC line is not valid UTF-8"));
                 continue;
             }
         };
@@ -844,22 +981,29 @@ async fn run_daemon() {
                 let gen_id = state.next_gen.fetch_add(1, Ordering::Relaxed);
                 let st = state.clone();
                 let tx = out_tx.clone();
-                let mut in_flight = state.in_flight.lock().await;
-                let task = tokio::spawn(async move {
-                    let cleanup_id = req.id.clone();
-                    handle_command(req, st.clone(), tx).await;
-
-                    if let Some(tid) = cleanup_id {
-                        let mut guard = st.in_flight.lock().await;
-
-                        if guard.get(&tid).is_some_and(|(g, _)| *g == gen_id) {
-                            guard.remove(&tid);
-                        }
-                    }
-                });
 
                 if let Some(tid) = req_id {
+                    let mut in_flight = state
+                        .in_flight
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let task = tokio::spawn(async move {
+                        let cleanup_id = req.id.clone();
+                        handle_command(req, st.clone(), tx).await;
+
+                        if let Some(cid) = cleanup_id {
+                            if let Ok(mut guard) = st.in_flight.lock() {
+                                if guard.get(&cid).is_some_and(|(g, _)| *g == gen_id) {
+                                    guard.remove(&cid);
+                                }
+                            }
+                        }
+                    });
                     in_flight.insert(tid, (gen_id, task.abort_handle()));
+                } else {
+                    tokio::spawn(async move {
+                        handle_command(req, st, tx).await;
+                    });
                 }
             }
 

@@ -269,82 +269,6 @@ export function messageSource(doc: Node | null): string {
   return doc && hasText(doc) ? blockSource(doc).trim() : "";
 }
 
-// Supply structured blocks directly. Re-parsing Rocket.Chat as CommonMark
-// would turn *bold* into italic and could load images from a message.
-function displayInline(node: Node): TextViewInline {
-  if (node.type === "hardBreak") {
-    return { type: "break" };
-  }
-
-  const value = node.text ?? "";
-  const marks = node.marks ?? [];
-  const hasCode = marks.some((m) => m.type === "code");
-  let span: TextViewInline = hasCode
-    ? { type: "code", code: value }
-    : { type: "text", text: shortnameToUnicode(value) };
-  for (const mark of marks) {
-    switch (mark.type) {
-      case "code":
-        break;
-      case "link": {
-        const url = webLink(mark.attrs?.href);
-        if (url) {
-          span = { type: "link", url, content: [span] };
-        }
-
-        break;
-      }
-
-      case "bold":
-      case "italic":
-      case "strike":
-        span = {
-          type:
-            mark.type === "bold"
-              ? "strong"
-              : mark.type === "italic"
-                ? "emphasis"
-                : "strikethrough",
-          content: [span],
-        };
-    }
-  }
-
-  return span;
-}
-
-function displayBlock(node: Node): TextViewBlock {
-  const children = node.content ?? [];
-
-  switch (node.type) {
-    case "codeBlock":
-      return {
-        type: "codeBlock",
-        code: children.map((n) => n.text).join(""),
-        language: codeLanguage(node.attrs?.language),
-        wrap: true,
-      };
-    case "blockquote":
-      return { type: "blockquote", children: children.map(displayBlock) };
-    case "orderedList":
-    case "bulletList":
-      return {
-        type: "list",
-        ordered: node.type === "orderedList",
-        start: Number(node.attrs?.start ?? 1),
-        items: children.map((item) => ({ children: (item.content ?? []).map(displayBlock) })),
-      };
-    case "heading":
-      return {
-        type: "heading",
-        level: node.attrs?.level as 1 | 2 | 3 | 4,
-        content: children.map(displayInline),
-      };
-    default:
-      return { type: "paragraph", content: children.map(displayInline) };
-  }
-}
-
 function wrapMarks(
   span: TextViewInline,
   marks: readonly ("bold" | "italic" | "strike" | { link: string })[],
@@ -366,14 +290,22 @@ function wrapMarks(
   return out;
 }
 
+// Stop at prose punctuation and allow balanced parentheses in paths and brackets around IPv6 hosts.
+const DISPLAY_URL_RE =
+  /\b(?:mailto:|sms:|geo:|xmpp:|https?:\/\/)(?:[^\s<>"'`()[\]（）【】《》“”‘’，。；：！？、…]+|\([^()\s<>]*\)|（[^（）\s<>]*）|\[[0-9a-f:.]+\])+/gi;
+const APP_SCHEME_RE = /\b(?:geo|mailto|sms|xmpp):/i;
+const TRAILING_PUNCT_RE = /[.,;:!?]+$/;
+const DISPLAY_CACHE_MAX = 512;
+const DISPLAY_CACHE_MAX_LEN = 16384;
+const displayCache = new Map<string, TextViewDocument>();
+
 function linkifyDisplayText(value: string): TextViewInline[] {
   const spans: TextViewInline[] = [];
   let offset = 0;
-  // Stop at prose punctuation and allow balanced parentheses in paths and brackets around IPv6 hosts.
-  const urls =
-    /\b(?:mailto:|sms:|geo:|xmpp:|https?:\/\/)(?:[^\s<>"'`()[\]（）【】《》“”‘’，。；：！？、…]+|\([^()\s<>]*\)|（[^（）\s<>]*）|\[[0-9a-f:.]+\])+/gi;
-  for (const match of value.matchAll(urls)) {
-    const raw = match[0].replace(/[.,;:!?]+$/, "");
+  DISPLAY_URL_RE.lastIndex = 0;
+
+  for (const match of value.matchAll(DISPLAY_URL_RE)) {
+    const raw = match[0].replace(TRAILING_PUNCT_RE, "");
     const url = webLink(raw) ?? appLink(raw);
     if (!url) {
       continue;
@@ -406,8 +338,9 @@ function displayAstInlines(
       case "PLAIN_TEXT":
         if (
           linkBareUrls ||
-          (!marks.some((m) => typeof m === "object") &&
-            /\b(?:geo|mailto|sms|xmpp):/i.test(node.value))
+          (node.value.includes(":") &&
+            !marks.some((m) => typeof m === "object") &&
+            APP_SCHEME_RE.test(node.value))
         ) {
           out.push(...linkifyDisplayText(node.value).map((span) => wrapMarks(span, marks)));
         } else if (node.value) {
@@ -604,27 +537,61 @@ export function displayMessage(
   source: string,
   { linkBareUrls = false } = {},
 ): TextViewDocument {
+  const cacheable = source.length <= DISPLAY_CACHE_MAX_LEN;
+  const cacheKey = cacheable ? (linkBareUrls ? "1:" : "0:") + source : "";
+
+  if (cacheable) {
+    const cached = displayCache.get(cacheKey);
+    if (cached) {
+      displayCache.delete(cacheKey);
+      displayCache.set(cacheKey, cached);
+      return cached;
+    }
+  }
+
+  let doc: TextViewDocument | undefined;
+
   try {
     const blocks = parse(source, { colors: false, emoticons: false }).map((block) =>
       displayAstBlock(block, linkBareUrls),
     );
 
     if (blocks.length) {
-      return { blocks: joinDisplayParagraphs(blocks) };
+      doc = { blocks: joinDisplayParagraphs(blocks) };
     }
   } catch {
     // Fall back to safe plain-text block conversion for malformed or unsupported AST nodes.
   }
 
-  if (linkBareUrls) {
-    return {
-      blocks: source
-        .split(/\r?\n/)
-        .map((line) => ({ type: "paragraph", content: linkifyDisplayText(line) })),
-    };
+  if (!doc) {
+    if (linkBareUrls) {
+      doc = {
+        blocks: source
+          .split(/\r?\n/)
+          .map((line) => ({ type: "paragraph", content: linkifyDisplayText(line) })),
+      };
+    } else {
+      doc = {
+        blocks: source.split(/\r?\n/).map((line) => ({
+          type: "paragraph",
+          content: line ? [{ type: "text", text: shortnameToUnicode(line) }] : [],
+        })),
+      };
+    }
   }
 
-  return { blocks: (messageDocument(source).content ?? []).map(displayBlock) };
+  if (cacheable) {
+    if (displayCache.size >= DISPLAY_CACHE_MAX) {
+      const oldest = displayCache.keys().next().value;
+      if (oldest !== undefined) {
+        displayCache.delete(oldest);
+      }
+    }
+
+    displayCache.set(cacheKey, doc);
+  }
+
+  return doc;
 }
 
 export function taskUpdate(source: string, index: number, checked: boolean) {

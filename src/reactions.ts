@@ -33,25 +33,56 @@ export function reactionGlyph(shortcode: string): string {
   return emojiShortcodeMap()[key] ?? shortcode;
 }
 
+const SHORTCODE_RE = /:([a-zA-Z0-9_+-]+):/g;
+const QUERY_EDGE_COLON_RE = /^:|:$/g;
+const QUERY_SPACE_RE = /[_\s]+/g;
+const QUERY_HYPHEN_RE = /(\p{L})-(?=\p{L})/gu;
+const EXT_RE = /^[a-z0-9]+$/i;
+const EMPTY_REACTIONS: ReactionItem[] = [];
+
+type CustomEmojiEntry = {
+  name: string;
+  aliases: string[];
+  extension: string;
+  version?: string;
+};
+
+let searchIndex: { entry: PickerEmoji; code: string; keywords: string }[] | undefined;
+
+function pickerSearchIndex() {
+  if (!searchIndex) {
+    searchIndex = allPickerEmojis().map((entry) => ({
+      entry,
+      code: emojiQuery(entry.code),
+      keywords: emojiQuery(entry.keywords),
+    }));
+  }
+
+  return searchIndex;
+}
+
+const customEmojiCache = new WeakMap<
+  readonly CustomEmojiEntry[],
+  { base: string; map: Map<string, string> }
+>();
+
 export function shortnameToUnicode(text: string): string {
-  if (!text.includes(":")) {
+  const first = text.indexOf(":");
+  if (first < 0 || text.indexOf(":", first + 1) < 0) {
     return text;
   }
 
   const map = emojiShortcodeMap();
-  return text.replace(
-    /:([a-zA-Z0-9_+-]+):/g,
-    (match, code: string) => map[code.toLowerCase()] ?? match,
-  );
+  return text.replace(SHORTCODE_RE, (match, code: string) => map[code.toLowerCase()] ?? match);
 }
 
 export function emojiQuery(query: string): string {
   return query
     .trim()
-    .replace(/^:|:$/g, "")
+    .replace(QUERY_EDGE_COLON_RE, "")
     .toLowerCase()
-    .replace(/[_\s]+/g, " ")
-    .replace(/(\p{L})-(?=\p{L})/gu, "$1 ")
+    .replace(QUERY_SPACE_RE, " ")
+    .replace(QUERY_HYPHEN_RE, "$1 ")
     .trim();
 }
 
@@ -66,25 +97,34 @@ export function searchPickerEmojis(query: string, limit?: number): readonly Pick
   const exact: PickerEmoji[] = [];
   const starts: PickerEmoji[] = [];
   const contains: PickerEmoji[] = [];
+  const index = pickerSearchIndex();
 
-  for (const entry of all) {
-    const code = emojiQuery(entry.code);
-    if (code === q || entry.glyph === q) {
-      exact.push(entry);
-    } else if (code.startsWith(q)) {
-      starts.push(entry);
-    } else if (code.includes(q) || emojiQuery(entry.keywords).includes(q)) {
-      contains.push(entry);
+  for (let i = 0; i < index.length; i++) {
+    const item = index[i];
+    if (item.code === q || item.entry.glyph === q) {
+      exact.push(item.entry);
+
+      if (limit !== undefined && exact.length >= limit) {
+        return exact.slice(0, limit);
+      }
+    } else if (item.code.startsWith(q)) {
+      starts.push(item.entry);
+    } else if (
+      (limit === undefined || exact.length + starts.length + contains.length < limit) &&
+      (item.code.includes(q) || item.keywords.includes(q))
+    ) {
+      contains.push(item.entry);
     }
   }
 
-  return [...exact, ...starts, ...contains].slice(0, limit);
+  const combined = [...exact, ...starts, ...contains];
+  return limit === undefined ? combined : combined.slice(0, limit);
 }
 
 export function customEmojiUrl(
   base: string,
   shortcode: string,
-  list: readonly { name: string; aliases: string[]; extension: string; version?: string }[],
+  list: readonly CustomEmojiEntry[],
 ): string | undefined {
   if (!base || !list.length) {
     return undefined;
@@ -96,20 +136,39 @@ export function customEmojiUrl(
     return undefined;
   }
 
-  const match = list.find(
-    (item) =>
-      item.name.toLowerCase() === target ||
-      item.aliases.some((alias) => alias.toLowerCase() === target),
-  );
+  const normalizedBase = base.replace(/\/+$/, "");
+  let cached = customEmojiCache.get(list);
 
-  if (!match?.extension || !/^[a-z0-9]+$/i.test(match.extension)) {
-    return undefined;
+  if (!cached || cached.base !== normalizedBase) {
+    const map = new Map<string, string>();
+
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
+      const validUrl =
+        item.extension && EXT_RE.test(item.extension)
+          ? `${normalizedBase}/emoji-custom/${encodeURIComponent(item.name)}.${encodeURIComponent(item.extension)}` +
+            (item.version ? "?_dc=" + encodeURIComponent(item.version) : "")
+          : "";
+      const nameKey = item.name.toLowerCase();
+
+      if (!map.has(nameKey)) {
+        map.set(nameKey, validUrl);
+      }
+
+      for (let j = 0; j < item.aliases.length; j++) {
+        const aliasKey = item.aliases[j].toLowerCase();
+        if (!map.has(aliasKey)) {
+          map.set(aliasKey, validUrl);
+        }
+      }
+    }
+
+    cached = { base: normalizedBase, map };
+    customEmojiCache.set(list, cached);
   }
 
-  return (
-    `${base.replace(/\/+$/, "")}/emoji-custom/${encodeURIComponent(match.name)}.${encodeURIComponent(match.extension)}` +
-    (match.version ? "?_dc=" + encodeURIComponent(match.version) : "")
-  );
+  const found = cached.map.get(target);
+  return found || undefined;
 }
 
 function unsafeReactionKey(key: string): boolean {
@@ -172,7 +231,7 @@ export function reactionList(
   selfUsername: string,
 ): ReactionItem[] {
   if (!reactions) {
-    return [];
+    return EMPTY_REACTIONS;
   }
 
   const list: ReactionItem[] = [];
@@ -198,7 +257,7 @@ export function reactionList(
     list.push(item);
   }
 
-  return list;
+  return list.length ? list : EMPTY_REACTIONS;
 }
 
 export function toggleReactionMap(
@@ -255,7 +314,8 @@ export function formatReactionTooltip(
   resolveName: (username: string) => string | undefined,
   copy: ReactionTooltipCopy,
 ): string {
-  const others: string[] = [];
+  const shownList: string[] = [];
+  let extra = 0;
 
   for (let i = 0; i < item.usernames.length; i++) {
     const username = item.usernames[i];
@@ -263,13 +323,17 @@ export function formatReactionTooltip(
       continue;
     }
 
-    const named = item.names?.[i]?.trim() || resolveName(username)?.trim();
-    others.push(named || "@" + username);
+    if (shownList.length < 10) {
+      const named = item.names?.[i]?.trim() || resolveName(username)?.trim();
+      shownList.push(named || "@" + username);
+    } else {
+      extra++;
+    }
   }
 
   const emoji = item.emoji;
 
-  if (others.length === 0) {
+  if (shownList.length === 0) {
     if (item.reacted) {
       return copy.you(emoji);
     }
@@ -277,14 +341,13 @@ export function formatReactionTooltip(
     return copy.users(item.usernames.map((u) => "@" + u).join(", "), emoji);
   }
 
-  if (others.length > 10) {
-    const shown = others.slice(0, 10).join(", ");
-    const extra = others.length - 10;
+  const shown = shownList.join(", ");
+
+  if (extra > 0) {
     return item.reacted
       ? copy.youAndMore(shown, extra, emoji)
       : copy.usersAndMore(shown, extra, emoji);
   }
 
-  const shown = others.join(", ");
   return item.reacted ? copy.youAndUsers(shown, emoji) : copy.users(shown, emoji);
 }

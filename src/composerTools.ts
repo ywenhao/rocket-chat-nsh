@@ -8,50 +8,138 @@ import type { SidebarGroup } from "./sessions";
 import type { Room } from "./protocol";
 import { webLink } from "./richText";
 
-export function mentionGroups(groups: SidebarGroup[], rooms: Room[], self: string) {
-  const peers = new Map(
-    rooms
-      .filter(
-        (r) =>
-          r.section === "direct" &&
-          r.username &&
-          r.username !== self &&
-          /^[\p{L}\p{M}\p{N}_.-]+$/u.test(r.username) &&
-          !/^(all|here)$/i.test(r.username),
-      )
-      .map((r) => [r.id, "@" + r.username]),
-  );
+const VALID_MENTION_USER_RE = /^[\p{L}\p{M}\p{N}_.-]+$/u;
+const RESERVED_MENTION_RE = /^(all|here)$/i;
+const SPELL_WORD_RE = /^[a-zA-Z]{2,48}$/;
+const SPELL_LINE_RE = /^& [^\n]+? \d+ \d+: (.+)$/m;
+const SPELL_ITEM_RE = /^[\p{L}\p{M}' -]{1,72}$/u;
+const SPELL_CACHE_MAX = 256;
+const spellCache = new Map<string, string[]>();
+let hunspellMissing = false;
 
-  return groups.flatMap((g) => {
-    const members = [
-      ...new Set(g.roomIds.map((id) => peers.get(id)).filter((v): v is string => !!v)),
-    ];
+type MentionGroupItem = {
+  kind: "mention";
+  value: string;
+  label: string;
+  insert: string;
+  detail: string;
+  team: true;
+};
+
+let lastMentionKey:
+  | { groups: SidebarGroup[]; rooms: Room[]; self: string; result: MentionGroupItem[] }
+  | undefined;
+
+export function mentionGroups(groups: SidebarGroup[], rooms: Room[], self: string) {
+  if (!groups.length || !rooms.length) {
+    return [];
+  }
+
+  if (
+    lastMentionKey &&
+    lastMentionKey.groups === groups &&
+    lastMentionKey.rooms === rooms &&
+    lastMentionKey.self === self
+  ) {
+    return lastMentionKey.result;
+  }
+
+  const peers = new Map<string, string>();
+
+  for (let i = 0; i < rooms.length; i++) {
+    const r = rooms[i];
+    if (
+      r.section === "direct" &&
+      r.username &&
+      r.username !== self &&
+      VALID_MENTION_USER_RE.test(r.username) &&
+      !RESERVED_MENTION_RE.test(r.username)
+    ) {
+      peers.set(r.id, "@" + r.username);
+    }
+  }
+
+  const result: MentionGroupItem[] = [];
+
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i];
+    const seen = new Set<string>();
+    const members: string[] = [];
+
+    for (let j = 0; j < g.roomIds.length; j++) {
+      const handle = peers.get(g.roomIds[j]);
+      if (handle && !seen.has(handle)) {
+        seen.add(handle);
+        members.push(handle);
+      }
+    }
 
     if (!members.length) {
-      return [];
+      continue;
     }
 
     const insert = members.join(" ");
-    return [
-      {
-        kind: "mention" as const,
-        value: "group-" + g.id,
-        label: "@" + g.name,
-        insert: insert + " ",
-        detail: insert,
-        team: true,
-      },
-    ];
-  });
+    result.push({
+      kind: "mention",
+      value: "group-" + g.id,
+      label: "@" + g.name,
+      insert: insert + " ",
+      detail: insert,
+      team: true,
+    });
+  }
+
+  lastMentionKey = { groups, rooms, self, result };
+  return result;
 }
 
 export function spellings(output: string) {
-  const match = /^& [^\n]+? \d+ \d+: (.+)$/m.exec(output);
+  const match = SPELL_LINE_RE.exec(output);
   return match
-    ? [
-        ...new Set(match[1].split(", ").filter((s) => /^[\p{L}\p{M}' -]{1,72}$/u.test(s))),
-      ].slice(0, 10)
+    ? [...new Set(match[1].split(", ").filter((s) => SPELL_ITEM_RE.test(s)))].slice(0, 10)
     : [];
+}
+
+async function lookupSpellings(word: string): Promise<string[]> {
+  if (hunspellMissing) {
+    return [];
+  }
+
+  const cached = spellCache.get(word);
+  if (cached) {
+    spellCache.delete(word);
+    spellCache.set(word, cached);
+    return cached;
+  }
+
+  try {
+    const r = await runPrivate(
+      "/usr/bin/hunspell",
+      ["-a", "-i", "UTF-8"],
+      "^" + word + "\n",
+      undefined,
+      900,
+    );
+
+    const list = spellings(r.output);
+
+    if (spellCache.size >= SPELL_CACHE_MAX) {
+      const oldest = spellCache.keys().next().value;
+      if (oldest !== undefined) {
+        spellCache.delete(oldest);
+      }
+    }
+
+    spellCache.set(word, list);
+    return list;
+  } catch (e) {
+    const code = (e as { code?: string })?.code;
+    if (code === "ENOENT" || code === "ERR_ACCESS_DENIED") {
+      hunspellMissing = true;
+    }
+
+    return [];
+  }
 }
 
 export async function editorMenu(
@@ -74,16 +162,8 @@ export async function editorMenu(
   const url = webLink((editor.getAttributes("link") as { href?: string } | null)?.href);
   let list: string[] = [];
 
-  if (spell && editable() && process.platform === "linux" && /^[a-zA-Z]{2,48}$/.test(text)) {
-    list = await runPrivate(
-      "/usr/bin/hunspell",
-      ["-a", "-i", "UTF-8"],
-      "^" + text + "\n",
-      undefined,
-      900,
-    )
-      .then((r) => spellings(r.output))
-      .catch(() => []);
+  if (spell && editable() && process.platform === "linux" && SPELL_WORD_RE.test(text)) {
+    list = await lookupSpellings(text);
   }
 
   if (!valid()) {

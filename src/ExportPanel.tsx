@@ -386,7 +386,8 @@ export function ExportPanel(p: {
   const query = signal("");
   const emails = signal("");
   const subject = signal<string | null>(null);
-  const subjectText = () => subject() ?? t("export.defaultSubject", { room: room().name });
+  const roomName = computed(() => room().name);
+  const subjectText = () => subject() ?? t("export.defaultSubject", { room: roomName() });
   const notice = signal<Notice | null>(null);
   const saved = signal("");
   const parts = signal<ExportPart[]>([]);
@@ -416,7 +417,7 @@ export function ExportPanel(p: {
   const output = () => (formats().some((item) => item.value === format()) ? format() : "json");
   const visible = () => p.visible.filter((m) => selectable(m, room().id));
   const state = () =>
-    method() === "email" ? [users(), query(), emails(), subjectText()] : [from(), to()];
+    method() === "email" ? [users(), query(), emails(), subject()] : [from(), to()];
   effect(() => {
     // Clear status only on a form change, not on the next incoming message.
     method();

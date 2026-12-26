@@ -289,6 +289,32 @@ export function formatBytes(bytes?: number) {
   return localNumber(bytes / (1024 * 1024), 1) + " MB";
 }
 
+const workspaceUrlCache = new Map<string, { origin: string; prefix: string } | null>();
+
+function parsedBaseUrl(base: string) {
+  let cached = workspaceUrlCache.get(base);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  try {
+    const workspace = new URL(base);
+    cached = { origin: workspace.origin, prefix: workspace.pathname.replace(/\/+$/, "") };
+  } catch {
+    cached = null;
+  }
+
+  if (workspaceUrlCache.size >= 32) {
+    const oldest = workspaceUrlCache.keys().next().value;
+    if (oldest !== undefined) {
+      workspaceUrlCache.delete(oldest);
+    }
+  }
+
+  workspaceUrlCache.set(base, cached);
+  return cached;
+}
+
 // Rebuild only the workspace's file route. Never forward credentials to a URL
 // chosen by message text, another tenant, or an attachment's download link.
 export function imageURL(base: string, source: string) {
@@ -301,9 +327,13 @@ export function imageURL(base: string, source: string) {
     return;
   }
 
+  const workspace = parsedBaseUrl(base);
+  if (!workspace) {
+    return;
+  }
+
   try {
-    const workspace = new URL(base);
-    const prefix = workspace.pathname.replace(/\/+$/, "");
+    const prefix = workspace.prefix;
     const path = source.startsWith("/file-upload/") ? prefix + source : source;
     const url = new URL(path, base + "/");
 
@@ -369,7 +399,13 @@ export async function readImage(response: Response, maxBytes = maxAttachmentByte
     throw new Error("Empty image");
   }
 
-  return "data:" + type + ";base64," + Buffer.concat(chunks, size).toString("base64");
+  const buf =
+    chunks.length === 1
+      ? Buffer.from(chunks[0].buffer, chunks[0].byteOffset, chunks[0].byteLength)
+      : Buffer.concat(chunks, size);
+  chunks.length = 0;
+
+  return "data:" + type + ";base64," + buf.toString("base64");
 }
 
 export async function readBinary(
@@ -414,5 +450,11 @@ export async function readBinary(
     throw new Error("Truncated download");
   }
 
-  return new Uint8Array(Buffer.concat(chunks, size));
+  if (chunks.length === 1) {
+    return chunks[0];
+  }
+
+  const buf = Buffer.concat(chunks, size);
+  chunks.length = 0;
+  return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
 }

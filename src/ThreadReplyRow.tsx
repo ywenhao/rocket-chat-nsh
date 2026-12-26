@@ -1,5 +1,5 @@
 import { localStamp, formatLocalTime } from "./language";
-import { cleanup, Clipboard, computed, Image, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, Image, signal, Text, View } from "nsh";
 import { Popover, TextView } from "nsh/base";
 import { t } from "nsh/i18n";
 import { EmojiPicker, emojiPopupStyle } from "./EmojiPicker";
@@ -7,6 +7,7 @@ import { openMessageLink } from "./ExternalLinks";
 import { FileAttachment, ImageAttachment, SealedAttachment } from "./ImageAttachment";
 import { imageURL } from "./images";
 import { MessageInline } from "./MessageInline";
+import { useDismiss } from "./overlay";
 import { copyableMessageText } from "./permissions";
 import { customEmojiUrl, reactionList } from "./reactions";
 import { displayMessage } from "./richText";
@@ -30,19 +31,21 @@ export function ThreadBody(p: {
   w: Workspace;
   openUser?: (username: string) => void;
 }) {
+  const document = computed(() => displayMessage(p.text));
+  const editable = computed(() => p.w.canEdit(p.message));
+  const handleTaskPress = (e: { index: number; checked: boolean }) => {
+    void p.w.toggleTask(p.message, e.index, e.checked);
+  };
+
   async function open(url: string) {
     await openMessageLink(p.w, url);
   }
 
   return (
     <TextView
-      document={displayMessage(p.text)}
+      document={document()}
       contextMenu={[{ id: "copy" }, { id: "copyLink" }, { id: "openLink" }]}
-      onTaskPress={
-        p.w.canEdit(p.message)
-          ? (e) => void p.w.toggleTask(p.message, e.index, e.checked)
-          : undefined
-      }
+      onTaskPress={editable() ? handleTaskPress : undefined}
       links="report"
       onLinkPress={(e) => void open(e.url)}
       renderCustom={(node) => (
@@ -81,6 +84,12 @@ export function ThreadMessageAttachments(p: { w: Workspace; message: Message }) 
     return p.message.files ? p.message.files.filter((file) => imageURL(base, file.url)) : [];
   });
 
+  const threadGallery = () => {
+    const root = p.w.activeThread();
+    const replies = p.w.threadItems();
+    return root ? [root, ...replies] : replies;
+  };
+
   return (
     <>
       <Each of={p.message.sealed ?? []} key={(file) => file.fileId}>
@@ -88,7 +97,7 @@ export function ThreadMessageAttachments(p: { w: Workspace; message: Message }) 
       </Each>
 
       <Each of={images()} key={(img) => img.url}>
-        {(img) => <ImageAttachment w={p.w} image={img()} />}
+        {(img) => <ImageAttachment w={p.w} image={img()} gallery={threadGallery} />}
       </Each>
 
       <Each of={files()} key={(file) => file.url}>
@@ -112,6 +121,7 @@ export function ThreadReplyRow(p: {
 
   useMainPopup(reacting, () => reacting.set(false));
   const confirmingDelete = signal(false);
+  useDismiss(confirmingDelete, () => confirmingDelete.set(false), 10);
   const copied = signal(false);
   let copyTimer: number | undefined;
   let alive = true;
@@ -122,6 +132,11 @@ export function ThreadReplyRow(p: {
   });
 
   const reactions = computed(() => reactionList(p.reply.reactions, p.w.me.profile.username));
+  effect(() => {
+    if (reactions().some((r) => r.glyph === r.emoji)) {
+      void p.w.loadCustomEmojis();
+    }
+  });
   const canReact = () => !p.room.encrypted && !p.reply.placeholder && !p.reply.systemType;
   const author = () => authorName(p.reply, p.w.me);
 

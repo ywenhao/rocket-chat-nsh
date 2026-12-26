@@ -41,10 +41,9 @@ export function cleanPreviews() {
 
   cleaning ??= readdir(directory)
     .then(async (names) => {
-      for (const name of names) {
-        if (/^preview-[0-9a-f-]{36}\.(?:pdf|png)$/.test(name)) {
-          await removePreview(directory + "/" + name);
-        }
+      const stale = names.filter((name) => /^preview-[0-9a-f-]{36}\.(?:pdf|png)$/.test(name));
+      if (stale.length) {
+        await Promise.all(stale.map((name) => removePreview(directory + "/" + name)));
       }
     })
     .catch(() => {});
@@ -139,7 +138,14 @@ async function render(
     throw new RequestError(0, "error.pdfTools");
   }
 
-  if (new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") {
+  if (
+    bytes.length < 5 ||
+    bytes[0] !== 0x25 ||
+    bytes[1] !== 0x50 ||
+    bytes[2] !== 0x44 ||
+    bytes[3] !== 0x46 ||
+    bytes[4] !== 0x2d
+  ) {
     throw new RequestError(0, "error.pdfInvalid");
   }
 
@@ -165,24 +171,30 @@ async function render(
     }
 
     const single = ["-f", String(page), "-l", String(page)];
-    await command(
-      "pdftoppm",
-      [...single, "-scale-to", "1536", "-singlefile", "-png", input, prefix],
-      signal,
-    );
+    const [, urls] = await Promise.all([
+      command(
+        "pdftoppm",
+        [...single, "-scale-to", "1536", "-singlefile", "-png", input, prefix],
+        signal,
+      ),
+
+      command("pdfinfo", [...single, "-url", input], signal).catch(() => ""),
+    ]);
 
     const png = await readFile(output);
     if (png.length < 24 || png[0] !== 137 || png[1] !== 80 || png[2] !== 78 || png[3] !== 71) {
       throw new Error();
     }
 
-    const urls = await command("pdfinfo", [...single, "-url", input], signal).catch(() => "");
     signal.throwIfAborted();
+    const pngBuf = Buffer.isBuffer(png)
+      ? png
+      : Buffer.from(png.buffer, png.byteOffset, png.byteLength);
 
     return {
       page,
       pages,
-      src: "data:image/png;base64," + Buffer.from(png).toString("base64"),
+      src: "data:image/png;base64," + pngBuf.toString("base64"),
       links: pdfLinks(urls).get(page) ?? [],
     };
   } catch (e) {

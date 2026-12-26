@@ -45,35 +45,45 @@ export function preferenceFiles(directory: string, fs = io) {
     async restore() {
       let data: unknown;
       let damaged = false;
+      const slots = await Promise.all(
+        ([0, 1] as const).map((slot) =>
+          read(file(slot)).then(
+            (value) => ({ slot, ok: true as const, value }),
+            () => ({ slot, ok: false as const, value: null }),
+          ),
+        ),
+      );
 
-      for (const slot of [0, 1]) {
-        try {
-          const value = (await read(file(slot))) as {
-            revision: number;
-            preferences: unknown;
-          } | null;
-          if (!value) {
-            continue;
-          }
-
-          if (
-            !Number.isSafeInteger(value.revision) ||
-            value.revision < 1 ||
-            value.revision % 2 !== slot ||
-            !value.preferences ||
-            typeof value.preferences !== "object" ||
-            Array.isArray(value.preferences)
-          ) {
-            damaged = true;
-            continue;
-          }
-
-          if (value.revision > generation) {
-            generation = value.revision;
-            data = value.preferences;
-          }
-        } catch {
+      for (const item of slots) {
+        if (!item.ok) {
           damaged = true;
+          continue;
+        }
+
+        const value = item.value as {
+          revision: number;
+          preferences: unknown;
+        } | null;
+
+        if (!value) {
+          continue;
+        }
+
+        if (
+          !Number.isSafeInteger(value.revision) ||
+          value.revision < 1 ||
+          value.revision % 2 !== item.slot ||
+          !value.preferences ||
+          typeof value.preferences !== "object" ||
+          Array.isArray(value.preferences)
+        ) {
+          damaged = true;
+          continue;
+        }
+
+        if (value.revision > generation) {
+          generation = value.revision;
+          data = value.preferences;
         }
       }
 

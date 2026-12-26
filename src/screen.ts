@@ -82,8 +82,19 @@ function validDisplaySource(raw: unknown): raw is DisplaySource {
   return true;
 }
 
-async function enumerateFallbackLinux(kind: DisplaySource["kind"]): Promise<DisplaySource[]> {
+async function enumerateFallbackLinux(
+  kind: DisplaySource["kind"],
+  signal?: AbortSignal,
+): Promise<DisplaySource[]> {
+  if (signal?.aborted) {
+    return [];
+  }
+
   const run = async (tool: string, args: string[]) => {
+    if (signal?.aborted) {
+      throw Error("cancelled");
+    }
+
     const r = await process.run(tool, args, { timeoutMs: 2500 });
     if (r.code !== 0) {
       throw Error("source gone");
@@ -103,8 +114,16 @@ async function enumerateFallbackLinux(kind: DisplaySource["kind"]): Promise<Disp
   const list: DisplaySource[] = [];
 
   for (let i = 0; i < ids.length; i += 5) {
+    if (signal?.aborted) {
+      return [];
+    }
+
     await Promise.all(
       ids.slice(i, i + 5).map(async (id) => {
+        if (signal?.aborted) {
+          return;
+        }
+
         const names = await run("/usr/bin/xprop", [
           "-id",
           id,
@@ -131,14 +150,25 @@ async function enumerateFallbackLinux(kind: DisplaySource["kind"]): Promise<Disp
   return list.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-async function enumerate(kind: DisplaySource["kind"]): Promise<DisplaySource[]> {
+async function enumerate(
+  kind: DisplaySource["kind"],
+  signal?: AbortSignal,
+): Promise<DisplaySource[]> {
+  if (signal?.aborted) {
+    return [];
+  }
+
   if (isNativeHelperAvailable()) {
     try {
-      const items = await nativeRequest<unknown>("screen-list", { kind }, undefined, 4000);
+      const items = await nativeRequest<unknown>("screen-list", { kind }, signal, 4000);
       if (Array.isArray(items)) {
         return items.filter(validDisplaySource);
       }
     } catch {
+      if (signal?.aborted) {
+        return [];
+      }
+
       if (isNativeHelperAvailable() && process.platform !== "linux") {
         return [];
       }
@@ -146,7 +176,7 @@ async function enumerate(kind: DisplaySource["kind"]): Promise<DisplaySource[]> 
   }
 
   if (process.platform === "linux") {
-    return enumerateFallbackLinux(kind);
+    return enumerateFallbackLinux(kind, signal);
   }
 
   return [];
@@ -156,10 +186,14 @@ export class SourceList {
   private values = new Map<string, { at: number; items: DisplaySource[] }>();
   private pending = new Map<string, Promise<DisplaySource[]>>();
   private serial = Promise.resolve();
+  private controller = new AbortController();
   private disposed = false;
 
   constructor(
-    private readonly read = enumerate,
+    private readonly read: (
+      kind: DisplaySource["kind"],
+      signal?: AbortSignal,
+    ) => Promise<DisplaySource[]> = enumerate,
     private readonly now = () => Date.now(),
   ) {}
 
@@ -180,7 +214,7 @@ export class SourceList {
           return [];
         }
 
-        const items = await this.read(kind);
+        const items = await this.read(kind, this.controller.signal);
         if (this.disposed) {
           return [];
         }
@@ -200,6 +234,7 @@ export class SourceList {
 
   dispose() {
     this.disposed = true;
+    this.controller.abort();
     this.values.clear();
   }
 }

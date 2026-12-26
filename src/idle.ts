@@ -90,6 +90,19 @@ export class IdleTracker {
     );
   }
 
+  msUntilNextCheck(): number | null {
+    if (this.minutes <= 0) {
+      return null;
+    }
+
+    if (this.locks.size > 0) {
+      return 30_000;
+    }
+
+    const remaining = this.minutes * 60000 - (this.now() - this.lastActivity);
+    return remaining > 0 ? Math.max(1000, remaining) : 30_000;
+  }
+
   touch() {
     if (this.locks.size) {
       return;
@@ -148,6 +161,10 @@ export class IdleTracker {
   }
 
   async restoreAll() {
+    if (this.autoAway.size === 0) {
+      return;
+    }
+
     const wait: Promise<void>[] = [];
 
     for (const key of Array.from(this.autoAway)) {
@@ -225,6 +242,15 @@ function watchSystem(tracker: IdleTracker) {
             void tracker.systemEvent(service, active);
           }
         });
+        child.on("exit", () => {
+          const idx = monitors.indexOf(child);
+          if (idx >= 0) {
+            monitors.splice(idx, 1);
+          }
+
+          void tracker.systemEvent(service, false);
+          child.dispose();
+        });
       } catch {
         /* Desktop without a D-Bus session. Idle and wake detection still work. */
       }
@@ -257,6 +283,36 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
 
   let alive = true;
   let picked = false;
+  let timer: number | undefined;
+
+  function scheduleCheck() {
+    clearTimeout(timer);
+    timer = undefined;
+
+    if (!alive) {
+      return;
+    }
+
+    const delay = tracker.msUntilNextCheck();
+    if (delay === null) {
+      return;
+    }
+
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (!alive) {
+        return;
+      }
+
+      void tracker.check().finally(() => {
+        if (alive && timer === undefined) {
+          scheduleCheck();
+        }
+      });
+    }, delay);
+  }
+
+  scheduleCheck();
 
   void readPreference(STORAGE_KEY)
     .then((raw) => {
@@ -267,6 +323,7 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
       const saved = parseAutoAwayMinutes(raw);
       minutes.set(saved);
       tracker.setMinutes(saved);
+      scheduleCheck();
     })
     .catch(() => {})
     .finally(() => {
@@ -275,17 +332,12 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
       }
     });
 
-  const timer = setInterval(() => {
-    if (alive) {
-      void tracker.check();
-    }
-  }, 15_000);
-
   function stop() {
     alive = false;
     stopWatching?.();
     stopWatching = undefined;
-    clearInterval(timer);
+    clearTimeout(timer);
+    timer = undefined;
   }
 
   cleanup(stop);
@@ -299,6 +351,7 @@ export function setupIdle(spaces: Accessor<readonly IdleWorkspace[]>) {
     minutes.set(next);
     tracker.setMinutes(next);
     watch(next);
+    scheduleCheck();
     savePreference(STORAGE_KEY, String(next));
   }
 

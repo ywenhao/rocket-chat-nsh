@@ -83,8 +83,14 @@ export function formatNotification(
   return { title, body };
 }
 
+function findWorkspaceRoom(workspace: Workspace, rid: string) {
+  return typeof workspace.roomById === "function"
+    ? workspace.roomById().get(rid)
+    : workspace.rooms().find((item) => item.id === rid);
+}
+
 function allowsDesktop(workspace: Workspace, rid: string) {
-  const room = workspace.rooms().find((item) => item.id === rid);
+  const room = findWorkspaceRoom(workspace, rid);
 
   if (!room || room.muted) {
     return false;
@@ -209,7 +215,7 @@ export function notificationRoutes(options: {
 
     dismiss(id);
     options.saveTargets();
-    if (!w || w.status() === "expired" || !w.rooms().some((room) => room.id === target.rid)) {
+    if (!w || w.status() === "expired" || !findWorkspaceRoom(w, target.rid)) {
       return;
     }
 
@@ -314,7 +320,7 @@ export function notificationRoutes(options: {
 
   function restore(workspace: Workspace, saved: SavedNotification[]) {
     for (const target of saved) {
-      const room = workspace.rooms().find((r) => r.id === target.rid);
+      const room = findWorkspaceRoom(workspace, target.rid);
       const pendingAction = pendingPresses.get(target.id);
       const pendingValid =
         pendingAction === "default" ||
@@ -432,6 +438,7 @@ export function setupNotifications(options: {
   let enabledPicked = false;
   let previewPicked = false;
   let dockBadgePicked = false;
+  let lastBadgeCount: number | null = null;
   let alive = true;
   let stopPress: (() => void) | undefined;
 
@@ -446,7 +453,8 @@ export function setupNotifications(options: {
     ringing.clear();
     reply.set(null);
 
-    if (hasDockBadge) {
+    if (hasDockBadge && lastBadgeCount !== 0) {
+      lastBadgeCount = 0;
       void Notifications.setBadge(0).catch(() => {});
     }
   }
@@ -519,7 +527,7 @@ export function setupNotifications(options: {
       return false;
     }
 
-    const room = () => workspace.rooms().find((r) => r.id === incoming.rid);
+    const room = () => findWorkspaceRoom(workspace, incoming.rid);
     const canShow = () => {
       const current = room();
 
@@ -676,7 +684,10 @@ export function setupNotifications(options: {
   effect(() => {
     if (alive && hasDockBadge) {
       const count = appBadgeCount(combinedUnread(), dockBadge() === true);
-      void Notifications.setBadge(count).catch(() => {});
+      if (count !== lastBadgeCount) {
+        lastBadgeCount = count;
+        void Notifications.setBadge(count).catch(() => {});
+      }
     }
   });
 

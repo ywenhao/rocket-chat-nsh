@@ -2,7 +2,18 @@ import { AppComposer } from "./AppTools";
 import { authorLabel, messageText } from "./ChatMessageRow";
 import { editorMenu, mentionGroups } from "./composerTools";
 import { readFile, stat } from "fs/promises";
-import { computed, effect, cleanup, Picker, Scroll, signal, Text, View, windowSize } from "nsh";
+import {
+  batch,
+  computed,
+  effect,
+  cleanup,
+  Picker,
+  Scroll,
+  signal,
+  Text,
+  View,
+  windowSize,
+} from "nsh";
 import {
   Input,
   RichEditor,
@@ -175,12 +186,14 @@ export function Composer(p: {
   const address = signal("");
   const remoteSuggestions = signal<SuggestionItem[]>([]);
   const suggestionIndex = signal(0);
-  const locked = () => !w.canPost() || w.sending();
-  const disabled = () =>
-    locked() ||
-    linking() ||
-    (!w.editing() && w.collisions().has("room:" + rid)) ||
-    (!w.outgoing() && !w.file() && !w.extraFiles().length);
+  const locked = computed(() => !w.canPost() || w.sending());
+  const disabled = computed(
+    () =>
+      locked() ||
+      linking() ||
+      (!w.editing() && w.collisions().has("room:" + rid)) ||
+      (!w.outgoing() && !w.file() && !w.extraFiles().length),
+  );
   const revision = signal(0);
   const contentHeight = signal(0);
   let composing = false;
@@ -399,7 +412,21 @@ export function Composer(p: {
     );
   }
 
+  const inCodeBlock = computed(() => {
+    revision();
+    return editor.isActive("codeBlock");
+  });
+
+  const isLinkActive = computed(() => {
+    revision();
+    return editor.isActive("link");
+  });
+
   const language = computed(() => {
+    if (!inCodeBlock()) {
+      return "";
+    }
+
     revision();
     const attrs = editor.getAttributes("codeBlock") as { language?: string } | null;
     return codeLanguage(attrs?.language);
@@ -482,9 +509,13 @@ export function Composer(p: {
     const seen = new Set<string>();
     const list: SuggestionItem[] = [];
     const push = (item: SuggestionItem) => {
+      if (list.length >= 8) {
+        return false;
+      }
+
       const key = item.value.toLowerCase();
       if (!key || seen.has(key)) {
-        return;
+        return true;
       }
 
       if (
@@ -493,54 +524,66 @@ export function Composer(p: {
         !item.label.toLowerCase().includes(q) &&
         !(item.detail ?? "").toLowerCase().includes(q)
       ) {
-        return;
+        return true;
       }
 
       seen.add(key);
       list.push(item);
+      return list.length < 8;
     };
 
     if (current.kind === "canned") {
       for (const item of remoteSuggestions()) {
-        if (item.kind === "canned") {
-          push(item);
+        if (item.kind === "canned" && !push(item)) {
+          break;
         }
       }
     } else if (current.kind === "mention") {
       if (q) {
         for (const group of mentionGroups(w.groups(), w.rooms(), w.me.profile.username)) {
           // A member name alone must never select the entire group.
-          if (group.label.slice(1).toLowerCase().includes(q)) {
-            push(group);
+          if (group.label.slice(1).toLowerCase().includes(q) && !push(group)) {
+            break;
           }
         }
       }
 
       for (const item of remoteSuggestions()) {
-        if (item.kind === "mention") {
-          push(item);
+        if (item.kind === "mention" && !push(item)) {
+          break;
         }
       }
 
-      for (const m of w.items()) {
-        if (m.username) {
-          push({
-            kind: "mention",
-            value: m.username,
-            label: "@" + m.username,
-            detail: m.author && m.author !== m.username ? m.author : undefined,
-          });
+      if (list.length < 8) {
+        for (const m of w.items()) {
+          if (
+            m.username &&
+            !push({
+              kind: "mention",
+              value: m.username,
+              label: "@" + m.username,
+              detail: m.author && m.author !== m.username ? m.author : undefined,
+            })
+          ) {
+            break;
+          }
         }
       }
 
-      for (const r of w.rooms()) {
-        if (r.section === "direct" && r.username) {
-          push({
-            kind: "mention",
-            value: r.username,
-            label: "@" + r.username,
-            detail: r.name && r.name !== r.username ? r.name : undefined,
-          });
+      if (list.length < 8) {
+        for (const r of w.rooms()) {
+          if (
+            r.section === "direct" &&
+            r.username &&
+            !push({
+              kind: "mention",
+              value: r.username,
+              label: "@" + r.username,
+              detail: r.name && r.name !== r.username ? r.name : undefined,
+            })
+          ) {
+            break;
+          }
         }
       }
 
@@ -548,34 +591,45 @@ export function Composer(p: {
       push({ kind: "mention", value: "here", label: "@here", detail: t("mention.here") });
     } else if (current.kind === "command") {
       for (const cmd of w.commands()) {
-        push({
-          kind: "command",
-          value: cmd.command,
-          label: "/" + cmd.command + (cmd.params ? " " + cmd.params : ""),
-          detail: cmd.description || undefined,
-        });
+        if (
+          !push({
+            kind: "command",
+            value: cmd.command,
+            label: "/" + cmd.command + (cmd.params ? " " + cmd.params : ""),
+            detail: cmd.description || undefined,
+          })
+        ) {
+          break;
+        }
       }
     } else if (current.kind === "emoji") {
       for (const { code: name, glyph } of searchPickerEmojis(q, 8)) {
-        push({
-          kind: "emoji",
-          value: name,
-          label: `${glyph} :${name}:`,
-          insert: glyph,
-        });
+        if (
+          !push({
+            kind: "emoji",
+            value: name,
+            label: `${glyph} :${name}:`,
+            insert: glyph,
+          })
+        ) {
+          break;
+        }
       }
 
-      for (const custom of w.customEmojis()) {
-        if (
-          custom.name.toLowerCase().includes(q) ||
-          custom.aliases.some((a) => a.toLowerCase().includes(q))
-        ) {
-          push({
-            kind: "emoji",
-            value: custom.name,
-            label: `:${custom.name}:`,
-            insert: `:${custom.name}: `,
-          });
+      if (list.length < 8) {
+        for (const custom of w.customEmojis()) {
+          if (
+            (custom.name.toLowerCase().includes(q) ||
+              custom.aliases.some((a) => a.toLowerCase().includes(q))) &&
+            !push({
+              kind: "emoji",
+              value: custom.name,
+              label: `:${custom.name}:`,
+              insert: `:${custom.name}: `,
+            })
+          ) {
+            break;
+          }
         }
       }
     } else {
@@ -585,23 +639,29 @@ export function Composer(p: {
         }
 
         const slug = r.slug || r.name;
-        push({
-          kind: "channel",
-          value: slug,
-          label: "#" + slug,
-          detail: r.name !== slug ? r.name : r.topic || undefined,
-          privateRoom: r.private,
-        });
+        if (
+          !push({
+            kind: "channel",
+            value: slug,
+            label: "#" + slug,
+            detail: r.name !== slug ? r.name : r.topic || undefined,
+            privateRoom: r.private,
+          })
+        ) {
+          break;
+        }
       }
 
-      for (const item of remoteSuggestions()) {
-        if (item.kind === "channel") {
-          push(item);
+      if (list.length < 8) {
+        for (const item of remoteSuggestions()) {
+          if (item.kind === "channel" && !push(item)) {
+            break;
+          }
         }
       }
     }
 
-    return list.slice(0, 8);
+    return list;
   });
 
   function applySuggestion(item: SuggestionItem) {
@@ -622,8 +682,11 @@ export function Composer(p: {
       editor.run(replaceSuggestion(item.insert ?? prefix + item.value + " ", item.kind));
     }
 
-    remoteSuggestions.set([]);
-    suggestionIndex.set(0);
+    batch(() => {
+      remoteSuggestions.set([]);
+      suggestionIndex.set(0);
+    });
+
     sync(true);
     editor.focus();
   }
@@ -633,6 +696,7 @@ export function Composer(p: {
 
     if (!current) {
       clearTimeout(lookupTimer);
+      ++lookupVersion;
       lastLookupKey = "";
       remoteSuggestions.set([]);
       suggestionIndex.set(0);
@@ -640,13 +704,22 @@ export function Composer(p: {
     }
 
     if (current.kind === "command") {
+      clearTimeout(lookupTimer);
+      ++lookupVersion;
+      lastLookupKey = "";
+      remoteSuggestions.set([]);
+      suggestionIndex.set(0);
       void w.loadCommands();
       return;
     }
 
     if (current.kind === "emoji") {
-      void w.loadCustomEmojis();
+      clearTimeout(lookupTimer);
+      ++lookupVersion;
+      lastLookupKey = "";
+      remoteSuggestions.set([]);
       suggestionIndex.set(0);
+      void w.loadCustomEmojis();
       return;
     }
 
@@ -755,7 +828,12 @@ export function Composer(p: {
         void w.client
           .autocompleteRooms(q)
           .then((rooms) => {
-            if (!alive || req !== lookupVersion) {
+            if (
+              !alive ||
+              req !== lookupVersion ||
+              w.selected() !== rid ||
+              activeSuggestion()?.kind !== "channel"
+            ) {
               return;
             }
 
@@ -1683,29 +1761,38 @@ export function Composer(p: {
             contentStyle={{ flexDirection: "row", alignItems: "center" }}
           >
             <Each of={formats}>
-              {(f) => (
-                <Tool
-                  id={"format-" + f().icon}
-                  icon={f().icon}
-                  label={t(`format.${f().icon}`)}
-                  active={active(f().type)}
-                  disabled={
-                    locked() || linking() || (f().type !== "codeBlock" && active("codeBlock"))
-                  }
-                  action={() => {
-                    editor.run(f().command);
-                    editor.focus();
-                  }}
-                />
-              )}
+              {(f) => {
+                const isActive = computed(() => {
+                  revision();
+                  return editor.isActive(f().type);
+                });
+
+                const isDisabled = computed(
+                  () => locked() || linking() || (f().type !== "codeBlock" && inCodeBlock()),
+                );
+
+                return (
+                  <Tool
+                    id={"format-" + f().icon}
+                    icon={f().icon}
+                    label={t(`format.${f().icon}`)}
+                    active={isActive()}
+                    disabled={isDisabled()}
+                    action={() => {
+                      editor.run(f().command);
+                      editor.focus();
+                    }}
+                  />
+                );
+              }}
             </Each>
 
             <Tool
               id="format-link"
               icon="link"
               label={t("format.link")}
-              active={linking() || active("link")}
-              disabled={locked() || active("codeBlock")}
+              active={linking() || isLinkActive()}
+              disabled={locked() || inCodeBlock()}
               action={openLink}
             />
           </Scroll>

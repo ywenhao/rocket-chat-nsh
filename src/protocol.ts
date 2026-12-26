@@ -77,6 +77,7 @@ export {
   type SpotlightResult,
   type Status,
   type UserProfileInfo,
+  type Verification,
   type VerificationMethod,
   type VideoConferenceCallConfig,
   type VideoConferenceCapabilities,

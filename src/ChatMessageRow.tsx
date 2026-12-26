@@ -1,6 +1,6 @@
 import { MessageBlocks } from "./AppTools";
 import { localStamp, formatLocalTime, formatLocalDate } from "./language";
-import { Clipboard, Image, computed, effect, cleanup, signal, Text, View } from "nsh";
+import { batch, Clipboard, Image, computed, effect, cleanup, signal, Text, View } from "nsh";
 import { Popover, TextView, type TextViewDocument } from "nsh/base";
 import { displayMessage, webLink } from "./richText";
 import { EmojiPicker, emojiPopupStyle } from "./EmojiPicker";
@@ -56,6 +56,10 @@ function Body(p: {
   openUser?: (username: string) => void;
 }) {
   const document = computed(() => displayMessage(p.text));
+  const editable = computed(() => p.w.canEdit(p.message));
+  const handleTaskPress = (e: { index: number; checked: boolean }) => {
+    void p.w.toggleTask(p.message, e.index, e.checked);
+  };
 
   async function open(url: string) {
     await openMessageLink(p.w, url);
@@ -65,11 +69,7 @@ function Body(p: {
     <TextView
       document={document()}
       contextMenu={[{ id: "copy" }, { id: "copyLink" }, { id: "openLink" }]}
-      onTaskPress={
-        p.w.canEdit(p.message)
-          ? (e) => void p.w.toggleTask(p.message, e.index, e.checked)
-          : undefined
-      }
+      onTaskPress={editable() ? handleTaskPress : undefined}
       links="report"
       onLinkPress={(e) => void open(e.url)}
       renderCustom={(node) => (
@@ -312,6 +312,10 @@ export function InlineLinkText(p: {
   );
 }
 
+const EMPTY_IMAGES: NonNullable<Message["images"]> = [];
+const EMPTY_FILES: NonNullable<Message["files"]> = [];
+const EMPTY_QUOTES: ReturnType<typeof messageQuotes> = [];
+
 export function Row(p: {
   message: Message;
   room: Room;
@@ -331,21 +335,39 @@ export function Row(p: {
   onReceipts: (message: Message) => void;
   onDiscuss: (message: Message) => void;
 }) {
-  const author = () => authorLabel(p.message, p.w);
-  const messageTime = () => (p.message.time ? formatLocalTime(p.message.time) : "");
+  const author = computed(() => authorLabel(p.message, p.w));
+  const messageTime = computed(() => (p.message.time ? formatLocalTime(p.message.time) : ""));
+  const avatarSrc = computed(() =>
+    p.message.uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(p.message.username),
+  );
+
   const images = computed(() => {
+    const raw = p.message.images;
+    if (!raw?.length) {
+      return EMPTY_IMAGES;
+    }
+
     const base = p.w.client.base;
-    return p.message.images
-      ? p.message.images.filter((image) => imageURL(base, image.url))
-      : [];
+    const list = raw.filter((image) => imageURL(base, image.url));
+    return list.length ? list : EMPTY_IMAGES;
   });
 
   const files = computed(() => {
+    const raw = p.message.files;
+    if (!raw?.length) {
+      return EMPTY_FILES;
+    }
+
     const base = p.w.client.base;
-    return p.message.files ? p.message.files.filter((file) => imageURL(base, file.url)) : [];
+    const list = raw.filter((file) => imageURL(base, file.url));
+    return list.length ? list : EMPTY_FILES;
   });
 
-  const quotes = computed(() => messageQuotes(p.message));
+  const quotes = computed(() => {
+    const list = messageQuotes(p.message);
+    return list.length ? list : EMPTY_QUOTES;
+  });
+
   const reactions = computed(() => reactionList(p.message.reactions, p.w.me.profile.username));
   const showTranslated = signal(false);
   const translating = signal(false);
@@ -371,7 +393,7 @@ export function Row(p: {
     return messageText(p.message);
   };
 
-  const displayText = () => (quotes().length ? stripLeadingQuote(text()) : text());
+  const displayText = computed(() => (quotes().length ? stripLeadingQuote(text()) : text()));
   const copyText = () => copyableMessageText(p.message, displayText());
   const hover = signal(false);
   const reacting = signal(false);
@@ -391,12 +413,14 @@ export function Row(p: {
     if (id !== lastMessageId) {
       lastMessageId = id;
       clearTimeout(timeout);
-      showTranslated.set(false);
-      translating.set(false);
-      hover.set(false);
-      reacting.set(false);
-      moreOpen.set(false);
-      copied.set(false);
+      batch(() => {
+        showTranslated.set(false);
+        translating.set(false);
+        hover.set(false);
+        reacting.set(false);
+        moreOpen.set(false);
+        copied.set(false);
+      });
     }
   });
 
@@ -818,14 +842,7 @@ export function Row(p: {
             onPress={p.message.username ? () => p.openUser(p.message.username!) : undefined}
             style={{ cursor: p.message.username ? "pointer" : "default" }}
           >
-            <Avatar
-              name={author()}
-              size={37}
-              square
-              src={
-                p.message.uid === p.w.me.id ? p.w.avatar() : p.w.avatarOf(p.message.username)
-              }
-            />
+            <Avatar name={author()} size={37} square src={avatarSrc()} />
           </View>
 
           <View style={{ flex: 1, gap: 3, minWidth: 0 }} selectable>
@@ -1331,11 +1348,13 @@ export function Row(p: {
               >
                 <Each of={reactions()} key={(r) => r.emoji}>
                   {(r) => {
-                    const customUrl = () =>
+                    const customUrl = computed(() =>
                       r().glyph === r().emoji
                         ? customEmojiUrl(p.w.client.base, r().emoji, p.w.customEmojis())
-                        : undefined;
-                    const tipText = () =>
+                        : undefined,
+                    );
+
+                    const tipText = computed(() =>
                       formatReactionTooltip(
                         r(),
                         p.w.me.profile.username,
@@ -1350,7 +1369,8 @@ export function Row(p: {
                           usersAndMore: (users, count, emoji) =>
                             t("message.reactionUsersAndMore", { users, count, emoji }),
                         },
-                      );
+                      ),
+                    );
                     return (
                       <View
                         role="button"

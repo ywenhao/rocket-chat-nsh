@@ -825,11 +825,101 @@ export function decodeMessage(m: WireMessage): Message {
   };
 }
 
+function shouldReplaceMessage(prior: Message, incoming: Message): boolean {
+  // A cached removal is final even if an old page or send acknowledgement arrives later.
+  if (
+    prior.systemType === "rm" &&
+    (incoming.systemType !== "rm" || (prior.removedBy && !incoming.removedBy))
+  ) {
+    return false;
+  }
+
+  const incomingEncryptedStub =
+    incoming.placeholder === "message.encrypted" && !incoming.decrypted;
+  if (prior.decrypted && incomingEncryptedStub && incoming.updated <= prior.updated) {
+    return false;
+  }
+
+  return (
+    incoming.updated > prior.updated ||
+    (incoming.updated === prior.updated && (incoming.decrypted || !prior.decrypted))
+  );
+}
+
 // HTTP history, send acknowledgements and DDP echoes can arrive in any order.
 export function mergeMessages(current: Message[], incoming: Message[], rid: string) {
-  const byID = new Map(current.map((m) => [m.id, m]));
+  if (!incoming.length) {
+    return current;
+  }
 
-  for (const m of incoming) {
+  // Dominant live DDP path: single message append or recent-tail update.
+  if (incoming.length === 1) {
+    const m = incoming[0];
+    if (m.rid !== rid || !m.id) {
+      return current;
+    }
+
+    const len = current.length;
+    if (len === 0) {
+      return [m];
+    }
+
+    let existingIdx = -1;
+
+    for (let i = len - 1; i >= 0; i--) {
+      if (current[i].id === m.id) {
+        existingIdx = i;
+        break;
+      }
+    }
+
+    if (existingIdx >= 0) {
+      const prior = current[existingIdx];
+      if (!shouldReplaceMessage(prior, m)) {
+        return current;
+      }
+
+      const next = current.slice();
+      next[existingIdx] = m;
+
+      if (m.time !== prior.time) {
+        next.sort((a, b) => a.time - b.time);
+      }
+
+      return next;
+    }
+
+    if (m.time >= current[len - 1].time) {
+      return [...current, m];
+    }
+
+    const next = current.slice();
+    let lo = 0;
+    let hi = len;
+
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (next[mid].time <= m.time) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+
+    next.splice(lo, 0, m);
+    return next;
+  }
+
+  const byID = new Map<string, Message>();
+
+  for (let i = 0; i < current.length; i++) {
+    byID.set(current[i].id, current[i]);
+  }
+
+  let changed = false;
+
+  for (let i = 0; i < incoming.length; i++) {
+    const m = incoming[i];
     if (m.rid !== rid || !m.id) {
       continue;
     }
@@ -838,28 +928,18 @@ export function mergeMessages(current: Message[], incoming: Message[], rid: stri
 
     if (!prior) {
       byID.set(m.id, m);
+      changed = true;
       continue;
     }
 
-    // A cached removal is final even if an old page or send acknowledgement arrives later.
-    if (
-      prior.systemType === "rm" &&
-      (m.systemType !== "rm" || (prior.removedBy && !m.removedBy))
-    ) {
-      continue;
-    }
-
-    const incomingEncryptedStub = m.placeholder === "message.encrypted" && !m.decrypted;
-    if (prior.decrypted && incomingEncryptedStub && m.updated <= prior.updated) {
-      continue;
-    }
-
-    if (
-      m.updated > prior.updated ||
-      (m.updated === prior.updated && (m.decrypted || !prior.decrypted))
-    ) {
+    if (shouldReplaceMessage(prior, m)) {
       byID.set(m.id, m);
+      changed = true;
     }
+  }
+
+  if (!changed) {
+    return current;
   }
 
   return [...byID.values()].sort((a, b) => a.time - b.time);

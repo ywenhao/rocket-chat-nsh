@@ -66,6 +66,15 @@ impl std::fmt::Display for CaptureError {
     }
 }
 
+fn jpeg_data_url(jpeg: &[u8]) -> String {
+    const PREFIX: &str = "data:image/jpeg;base64,";
+    let b64_len = jpeg.len().div_ceil(3) * 4;
+    let mut out = String::with_capacity(PREFIX.len() + b64_len);
+    out.push_str(PREFIX);
+    BASE64.encode_string(jpeg, &mut out);
+    out
+}
+
 pub fn encode_rgb_jpeg(
     img: RgbImage,
     max_width: u32,
@@ -82,7 +91,7 @@ pub fn encode_rgb_jpeg(
 
     let width = resized.width();
     let height = resized.height();
-    let mut jpeg = Vec::new();
+    let mut jpeg = Vec::with_capacity(((width as usize * height as usize) / 6).max(8192));
     let mut enc = JpegEncoder::new_with_quality(&mut jpeg, quality.clamp(30, 95));
     enc.encode(resized.as_raw(), width, height, ColorType::Rgb8.into())
         .map_err(|e| CaptureError::Failed(format!("JPEG encode failed: {e}")))?;
@@ -93,7 +102,7 @@ pub fn encode_rgb_jpeg(
     }
 
     let jpeg_bytes = jpeg.len();
-    let data_url = format!("data:image/jpeg;base64,{}", BASE64.encode(&jpeg));
+    let data_url = jpeg_data_url(&jpeg);
     Ok(CapturedFrame {
         data_url,
         width,
@@ -115,11 +124,12 @@ pub fn encode_raw_jpeg_bytes(
         return Err(CaptureError::Failed("JPEG frame too large".to_string()));
     }
 
-    let (width, height) = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
-        .map(|i| (i.width(), i.height()))
-        .unwrap_or((480, 270));
+    let (width, height) =
+        image::ImageReader::with_format(std::io::Cursor::new(jpeg), image::ImageFormat::Jpeg)
+            .into_dimensions()
+            .unwrap_or((480, 270));
     Ok(CapturedFrame {
-        data_url: format!("data:image/jpeg;base64,{}", BASE64.encode(jpeg)),
+        data_url: jpeg_data_url(jpeg),
         width,
         height,
         jpeg_bytes: jpeg.len(),

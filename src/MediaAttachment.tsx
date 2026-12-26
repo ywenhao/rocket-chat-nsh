@@ -229,7 +229,8 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
       }
 
       const mime = p.file.type || (isAudio ? "audio/mpeg" : "video/mp4");
-      const encoded = `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`;
+      const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const encoded = `data:${mime};base64,${buf.toString("base64")}`;
       if (alive && abort === controller) {
         dataUrl.set(encoded);
       }
@@ -300,7 +301,10 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
 
       instance.on("progress", (prog) => {
         if (alive && player === instance) {
-          position.set(prog.currentTime);
+          const sec = Math.floor(prog.currentTime);
+          if (sec !== position()) {
+            position.set(sec);
+          }
         }
       });
 

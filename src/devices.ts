@@ -79,7 +79,21 @@ export async function chooseDevice(kind: keyof Devices, id: string) {
   await Storage.setItem(key, JSON.stringify(next));
 }
 
-export async function listDevices() {
+let listingDevices: Promise<{
+  microphone: string[];
+  speaker: string[];
+  camera: string[];
+}> | null = null;
+
+export function listDevices() {
+  if (!supportsCapture) {
+    return Promise.resolve({ microphone: [], speaker: [], camera: [] });
+  }
+
+  if (listingDevices) {
+    return listingDevices;
+  }
+
   const audio = async (kind: "sources" | "sinks") => {
     const result = await process.run("/usr/bin/pactl", ["list", "short", kind], {
       timeoutMs: 3000,
@@ -103,13 +117,24 @@ export async function listDevices() {
       ),
     ])
     .catch(() => [] as string[]);
-  const [microphone, speaker, camera] = await Promise.all([
+
+  const job = Promise.all([
     audio("sources").catch(() => []),
     audio("sinks").catch(() => []),
     video,
-  ]);
+  ]).then(([microphone, speaker, camera]) => ({
+    microphone,
+    speaker,
+    camera: camera.filter((id) => validDevice("camera", id)),
+  }));
 
-  return { microphone, speaker, camera: camera.filter((id) => validDevice("camera", id)) };
+  const run = job.finally(() => {
+    if (listingDevices === run) {
+      listingDevices = null;
+    }
+  });
+  listingDevices = run;
+  return run;
 }
 
 const directory = process.dataDir ? (process.cacheDir ?? process.dataDir) + "/capture" : "";
@@ -123,10 +148,9 @@ export function clearCaptures() {
 
   clearing ??= readdir(directory)
     .then(async (files) => {
-      for (const f of files) {
-        if (/^take-[\da-f-]{36}\.(wav|webm)$/.test(f)) {
-          await unlink(directory + "/" + f).catch(() => {});
-        }
+      const targets = files.filter((f) => /^take-[\da-f-]{36}\.(wav|webm)$/.test(f));
+      if (targets.length) {
+        await Promise.all(targets.map((f) => unlink(directory + "/" + f).catch(() => {})));
       }
     })
     .catch(() => {});

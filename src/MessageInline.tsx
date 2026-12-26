@@ -452,9 +452,11 @@ export function MessageInline(p: {
     );
   }
 
-  const mention = () =>
-    p.mentions?.find(({ username }) => username.replace(/^@/, "") === value);
-  const username = () => mention()?.username ?? value;
+  const mention = computed(() =>
+    p.mentions?.find(({ username }) => username.replace(/^@/, "") === value),
+  );
+
+  const username = computed(() => mention()?.username ?? value);
 
   if (mention()?.teamId) {
     return (
@@ -472,13 +474,13 @@ export function MessageInline(p: {
     );
   }
 
-  const displayName = () => {
+  const displayName = computed(() => {
     if (username() === p.w.me.profile.username) {
       return p.w.me.name;
     }
 
     return mention()?.name || p.w.displayNameOf(username());
-  };
+  });
 
   const open = signal(false);
   const close = () => open.set(false);

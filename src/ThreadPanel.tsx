@@ -1,6 +1,7 @@
 import { AppComposer } from "./AppTools";
 import { localStamp } from "./language";
 import {
+  batch,
   cleanup,
   computed,
   effect,
@@ -109,6 +110,22 @@ export function ThreadPanel(p: {
     });
   });
 
+  let rowsQueued = false;
+
+  function bumpRows() {
+    if (rowsQueued) {
+      return;
+    }
+
+    rowsQueued = true;
+    queueMicrotask(() => {
+      rowsQueued = false;
+      if (alive) {
+        rowsVersion.update((v) => v + 1);
+      }
+    });
+  }
+
   function measureReply(reply: Message, y: number, height: number) {
     if (!currentThreadId || reply.tmid !== currentThreadId) {
       return;
@@ -116,9 +133,9 @@ export function ThreadPanel(p: {
 
     const prev = rows.get(reply.id);
 
-    if (!prev || prev.y !== y || prev.height !== height) {
+    if (!prev || Math.abs(prev.y - y) > 0.5 || Math.abs(prev.height - height) > 0.5) {
       rows.set(reply.id, { y, height });
-      rowsVersion.update((v) => v + 1);
+      bumpRows();
     }
 
     if (!pendingPosition || p.focusedReply || p.w.threadLoading()) {
@@ -155,17 +172,38 @@ export function ThreadPanel(p: {
     });
   }
 
-  const locked = () =>
-    (!editingReply() && p.w.collisions().has("thread:" + p.w.activeThread()?.id)) ||
-    !p.w.canPost() ||
-    (p.room.encrypted && !p.w.roomKeyReady()) ||
-    p.w.threadSending() ||
-    savingEdit();
+  const locked = computed(
+    () =>
+      (!editingReply() && p.w.collisions().has("thread:" + p.w.activeThread()?.id)) ||
+      !p.w.canPost() ||
+      (p.room.encrypted && !p.w.roomKeyReady()) ||
+      p.w.threadSending() ||
+      savingEdit(),
+  );
+
+  const canSend = computed(() => !locked() && !!draft().trim());
+  const inputHeight = computed(() => {
+    const text = draft();
+    let lines = 1;
+
+    for (let i = 0; i < text.length; i++) {
+      if (text.charCodeAt(i) === 10) {
+        lines++;
+        if (lines >= 5) {
+          break;
+        }
+      }
+    }
+
+    return Math.min(104, 36 + 18 * (lines - 1));
+  });
+
+  const unreadThreadSet = computed(() => new Set(p.room.unreadThreads ?? []));
 
   const filteredThreads = computed(() => {
     const q = listSearch().trim().toLowerCase();
     const filter = listFilter();
-    const unread = new Set(p.room.unreadThreads ?? []);
+    const unread = unreadThreadSet();
     return p.w.threadList().filter((item) => {
       if (filter === "following" && !(item.replies ?? []).includes(p.w.me.id)) {
         return false;
@@ -198,15 +236,18 @@ export function ThreadPanel(p: {
 
       currentThreadId = nextId;
       rows.clear();
-      rowsVersion.update((v) => v + 1);
-      scrollTop.set(0);
       pendingPosition = nextId && !p.focusedReply ? p.w.threadPosition(nextId) : undefined;
       atEnd = !pendingPosition && !p.focusedReply;
-      emojiOpen.set(false);
-      editingReply.set(null);
-      draft.set(root ? p.w.threadDraft(root.id) : "");
-      alsoSend.set(false);
       lastReplyCount = 0;
+
+      batch(() => {
+        rowsVersion.update((v) => v + 1);
+        scrollTop.set(0);
+        emojiOpen.set(false);
+        editingReply.set(null);
+        draft.set(root ? p.w.threadDraft(root.id) : "");
+        alsoSend.set(false);
+      });
     }
   });
 
@@ -218,6 +259,8 @@ export function ThreadPanel(p: {
       const live = replies.find((m) => m.id === editing.id);
       if (!live || live.systemType === "rm" || !p.w.canEdit(live)) {
         editingReply.set(null);
+        const root = p.w.activeThread();
+        draft.set(root ? p.w.threadDraft(root.id) : "");
       }
     }
 
@@ -961,7 +1004,7 @@ export function ThreadPanel(p: {
                   style={{
                     flex: 1,
                     minWidth: 0,
-                    height: Math.min(104, 36 + 18 * (draft().split("\n").length - 1)),
+                    height: inputHeight(),
                     paddingVertical: 7,
                     borderWidth: 1,
                     borderColor: c().line,
@@ -979,8 +1022,8 @@ export function ThreadPanel(p: {
                   id="thread-send"
                   label={t("composer.send")}
                   icon="send"
-                  disabled={locked() || !draft().trim()}
-                  color={locked() || !draft().trim() ? c().muted : c().accent}
+                  disabled={!canSend()}
+                  color={!canSend() ? c().muted : c().accent}
                   action={() => void send()}
                 />
               </View>

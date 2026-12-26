@@ -126,6 +126,16 @@ export class LiveConnection {
   }
 
   select(rid: string, roomKeyId?: string) {
+    if (
+      rid &&
+      this.authenticated &&
+      this.roomSub &&
+      this.rid === rid &&
+      this.roomKeyId === roomKeyId
+    ) {
+      return;
+    }
+
     if (this.roomSub) {
       this.write({ msg: "unsub", id: this.roomSub });
     }
@@ -446,7 +456,6 @@ export class LiveConnection {
         });
       }
 
-      this.events.authenticated();
       this.write({
         msg: "sub",
         name: "stream-notify-user",
@@ -540,6 +549,7 @@ export class LiveConnection {
         params: ["user-status", false],
       });
 
+      this.events.authenticated();
       this.select(this.rid, this.roomKeyId);
     }
 

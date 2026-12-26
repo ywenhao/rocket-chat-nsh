@@ -302,7 +302,11 @@ test("WA-029, WR-017, SHARE-05 & E2E-23: conference lifecycle, reconnect, cross-
     expect(wsB.mediaUse.active()).toEqual([]);
 
     // 7. Shared window closes (`source-gone`) -> screen share stops and releases `screen` mediaUse.
-    native.emit({ event: "rtc-screen-ended", sessionId: sid, reason: "source-gone" });
+    native.emit({
+      event: "rtc-screen-ended",
+      sessionId: conf.state()!.sessionId,
+      reason: "source-gone",
+    });
     expect(conf.state()?.screenShare).toBe(null);
     expect(conf.state()?.screenEndedReason).toBe("source-gone");
     expect(wsA.mediaUse.active()).toEqual(["microphone", "camera"]);
@@ -681,5 +685,45 @@ test("Global incoming call predicate blocks cross-workspace internal user dial",
   } finally {
     setGlobalIncomingPredicate(null);
     controller.close();
+  }
+});
+
+test("ConferenceController releases camera on rtc-camera-ended and applies initial camera/mute on LiveKit join", async () => {
+  const native = createNativeMock();
+  setNativeBridgeTransport(native.transport);
+  const ws = fakeWorkspace("lk-cam", "https://lk.chat");
+  const conf = new ConferenceController();
+
+  try {
+    await conf.join(ws.w, "room-1", "call-lk-1", {
+      cam: true,
+      mic: false,
+      title: "Standup",
+    });
+
+    const sid = conf.state()!.sessionId;
+    expect(
+      native.calls.some(
+        (c) =>
+          c.cmd === "rtc-set-mute" && c.params.sessionId === sid && c.params.muted === true,
+      ),
+    ).toBe(true);
+    expect(
+      native.calls.some(
+        (c) =>
+          c.cmd === "rtc-set-camera" && c.params.sessionId === sid && c.params.enabled === true,
+      ),
+    ).toBe(true);
+    expect(ws.mediaUse.active()).toEqual(["camera"]);
+
+    native.emit({ event: "rtc-camera-ended", sessionId: sid });
+    expect(conf.state()?.cameraEnabled).toBe(false);
+    expect(conf.state()?.localCameraFrame).toBe("");
+    expect(ws.mediaUse.active()).toEqual([]);
+
+    await conf.leave(false);
+  } finally {
+    conf.dispose();
+    setNativeBridgeTransport(null);
   }
 });

@@ -24,7 +24,7 @@ import {
   transformTransition,
 } from "./motion";
 import { useDismiss } from "./overlay";
-import { reason, type Client } from "./protocol";
+import { reason, type Client, type Message } from "./protocol";
 import { palette as c } from "./theme";
 import { Action, Icon, Tip, Tool } from "./ui";
 import type { Workspace } from "./workspace";
@@ -58,17 +58,86 @@ function LoadButton(p: { retry?: boolean; load: () => void }) {
   );
 }
 
-// The row owns the request and decoded source. Leaving the room, recycling
-// the row, or collapsing the attachment releases both.
+const IMAGE_CACHE_MAX_BYTES = 24 * 1024 * 1024;
+const IMAGE_CACHE_MAX_ITEM = 4 * 1024 * 1024;
+
+type ClientImageCache = {
+  entries: Map<string, string>;
+  bytes: number;
+};
+
+const clientImageCaches = new WeakMap<Client, ClientImageCache>();
+
+function getClientImageCache(client: Client): ClientImageCache {
+  let cache = clientImageCaches.get(client);
+
+  if (!cache) {
+    cache = { entries: new Map(), bytes: 0 };
+    clientImageCaches.set(client, cache);
+  }
+
+  return cache;
+}
+
+function readCachedImage(client: Client, url: string) {
+  const cache = clientImageCaches.get(client);
+  const hit = cache?.entries.get(url);
+
+  if (hit && cache) {
+    cache.entries.delete(url);
+    cache.entries.set(url, hit);
+  }
+
+  return hit;
+}
+
+function storeCachedImage(client: Client, url: string, data: string) {
+  if (data.length > IMAGE_CACHE_MAX_ITEM) {
+    return;
+  }
+
+  const cache = getClientImageCache(client);
+  const prev = cache.entries.get(url);
+
+  if (prev !== undefined) {
+    cache.bytes -= prev.length;
+    cache.entries.delete(url);
+  }
+
+  while (cache.entries.size > 0 && cache.bytes + data.length > IMAGE_CACHE_MAX_BYTES) {
+    const oldest = cache.entries.entries().next().value;
+    if (!oldest) {
+      break;
+    }
+
+    cache.entries.delete(oldest[0]);
+    cache.bytes -= oldest[1].length;
+  }
+
+  cache.entries.set(url, data);
+  cache.bytes += data.length;
+}
+
+export function clearImageCache(client: Client) {
+  const cache = clientImageCaches.get(client);
+  if (cache) {
+    cache.entries.clear();
+    cache.bytes = 0;
+  }
+}
+
+// Per-client bounded LRU avoids repeated downloads/base64 decoding while scrolling
+// or stepping through the lightbox, while capping RAM strictly per workspace.
 function ImageRequest(p: {
   image: AttachmentImage;
   client: Client;
   retry: () => void;
   preview: (src: string) => void;
 }) {
+  const cached = readCachedImage(p.client, p.image.url);
   const abort = new AbortController();
-  const src = signal("");
-  const state = signal<"loading" | "ready" | "failed">("loading");
+  const src = signal(cached ?? "");
+  const state = signal<"loading" | "ready" | "failed">(cached ? "ready" : "loading");
 
   cleanup(() => abort.abort());
   const fail = () => {
@@ -77,14 +146,17 @@ function ImageRequest(p: {
     }
   };
 
-  void p.client
-    .image(p.image.url, abort.signal)
-    .then((data) => {
-      if (!abort.signal.aborted) {
-        src.set(data);
-      }
-    })
-    .catch(fail);
+  if (!cached) {
+    void p.client
+      .image(p.image.url, abort.signal)
+      .then((data) => {
+        storeCachedImage(p.client, p.image.url, data);
+        if (!abort.signal.aborted) {
+          src.set(data);
+        }
+      })
+      .catch(fail);
+  }
   return (
     <If when={state() !== "failed"} else={<LoadButton retry load={p.retry} />}>
       <If when={state() === "loading" && p.image.preview}>
@@ -187,7 +259,11 @@ export function imagePanCursor(
   return zoom > 1 ? (dragging ? "grabbing" : "grab") : "default";
 }
 
-export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
+export function ImageAttachment(p: {
+  w: Workspace;
+  image: AttachmentImage;
+  gallery?: () => readonly Message[];
+}) {
   const expanded = signal<boolean | null>(null);
   const open = () =>
     expanded() ??
@@ -272,36 +348,45 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
     },
   });
 
-  const gallery = () => {
+  const collectGallery = () => {
     const all: AttachmentImage[] = [];
+    const base = p.w.client.base;
+    const source = p.gallery ? p.gallery() : p.w.items();
 
-    for (const m of p.w.items()) {
+    for (const m of source) {
       for (const img of m.images ?? []) {
-        all.push(img);
+        if (imageURL(base, img.url)) {
+          all.push(img);
+        }
       }
     }
 
     return all;
   };
 
+  const gallery = computed(() => (lightboxUrl() ? collectGallery() : []));
   const activeIndex = signal(-1);
-  const lightboxIndex = () => {
+  const lightboxIndex = computed(() => {
+    const url = lightboxUrl();
+    if (!url) {
+      return -1;
+    }
+
     const all = gallery();
     const idx = activeIndex();
-    if (idx >= 0 && idx < all.length && all[idx].url === lightboxUrl()) {
+    if (idx >= 0 && idx < all.length && all[idx].url === url) {
       return idx;
     }
 
-    const url = lightboxUrl();
-    return url ? all.findIndex((i) => i.url === url) : -1;
-  };
+    return all.findIndex((i) => i.url === url);
+  });
 
-  const currentImage = () => {
+  const currentImage = computed(() => {
     const all = gallery();
     const idx = lightboxIndex();
 
     return (idx >= 0 ? all[idx] : undefined) ?? p.image;
-  };
+  });
 
   const closeLightbox = () => {
     stepAbort?.abort();
@@ -318,7 +403,7 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
     savedPath.set("");
     saveError.set(null);
     imageCopied.set(false);
-    const all = gallery();
+    const all = collectGallery();
     const exact = all.indexOf(p.image);
     activeIndex.set(exact >= 0 ? exact : all.findIndex((i) => i.url === p.image.url));
     lightboxTitle.set(p.image.title || t("message.attachment"));
@@ -358,8 +443,9 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
     stepAbort?.abort();
     const controller = new AbortController();
     stepAbort = controller;
+    const cached = readCachedImage(p.w.client, target.url);
     activeIndex.set(nextIdx);
-    lightbox.set("");
+    lightbox.set(cached ?? "");
     lightboxUrl.set(target.url);
     lightboxTitle.set(target.title || t("message.attachment"));
     resetView();
@@ -367,8 +453,13 @@ export function ImageAttachment(p: { w: Workspace; image: AttachmentImage }) {
     saveError.set(null);
     imageCopied.set(false);
 
+    if (cached) {
+      return;
+    }
+
     try {
       const nextSrc = await p.w.client.image(target.url, controller.signal);
+      storeCachedImage(p.w.client, target.url, nextSrc);
 
       if (
         alive &&

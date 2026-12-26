@@ -202,19 +202,21 @@ async function commit() {
       continue;
     }
 
-    for (const [key, value] of writes) {
-      if (pending.has(key)) {
-        continue;
-      }
+    await Promise.all(
+      writes.map(async ([key, value]) => {
+        if (pending.has(key)) {
+          return;
+        }
 
-      try {
-        await Storage.setItem(key, value);
-        failed.delete(key);
-      } catch {
-        failed.set(key, value);
-        logEvent("warn", "app", "Could not save preference " + key);
-      }
-    }
+        try {
+          await Storage.setItem(key, value);
+          failed.delete(key);
+        } catch {
+          failed.set(key, value);
+          logEvent("warn", "app", "Could not save preference " + key);
+        }
+      }),
+    );
 
     hasUnsavedPreferences.set(failed.size > 0);
     preferenceError.set(migrationError || failed.size > 0);
@@ -236,6 +238,10 @@ function schedule() {
 
 export function savePreference(key: PreferenceKey, value: string) {
   if (managed(key) || !valid(key, value)) {
+    return;
+  }
+
+  if (personal[key] === value && !failed.has(key) && !pending.has(key)) {
     return;
   }
 
@@ -332,30 +338,40 @@ export async function prepareLocalStore(
     migrationError = true;
   }
 
-  const entries = await Promise.all(
-    keys.map(async (key) => {
-      try {
-        return [key, await Storage.getItem(key)] as const;
-      } catch {
-        migrationError = true;
-        return [key, null] as const;
-      }
-    }),
-  );
+  const [entries, restored, loadedPolicy] = await Promise.all([
+    Promise.all(
+      keys.map(async (key) => {
+        try {
+          return [key, await Storage.getItem(key)] as const;
+        } catch {
+          migrationError = true;
+          return [key, null] as const;
+        }
+      }),
+    ),
+
+    files ? files.restore() : Promise.resolve(null),
+    files
+      ? files.policy().then(
+          (value) => ({ ok: true as const, value }),
+          () => ({ ok: false as const, value: undefined }),
+        )
+      : Promise.resolve(null),
+  ]);
 
   Object.assign(personal, parsePreferences(Object.fromEntries(entries)));
 
-  if (files) {
-    const { data, damaged } = await files.restore();
+  if (files && restored) {
+    const { data, damaged } = restored;
     Object.assign(personal, parsePreferences(data));
     if (damaged) {
       logEvent("warn", "app", "A desktop preferences snapshot was unavailable");
     }
 
-    try {
-      policyActions = await files.policy();
+    if (loadedPolicy?.ok) {
+      policyActions = loadedPolicy.value;
       Object.assign(localPolicy, parsePreferences(policyActions));
-    } catch {
+    } else if (loadedPolicy) {
       logEvent("warn", "app", "Invalid desktop preferences policy");
     }
 
@@ -364,6 +380,9 @@ export async function prepareLocalStore(
     preferenceError.set(migrationError);
   }
 
-  calendarMinutes.set(Number((await readPreference("calendarMinutes")) ?? 60));
-  documentLimit.set(Number((await readPreference("documentLimit")) ?? 8));
+  const resolveSync = (key: PreferenceKey) =>
+    packaged[key] ?? localPolicy[key] ?? personal[key] ?? null;
+
+  calendarMinutes.set(Number(resolveSync("calendarMinutes") ?? 60));
+  documentLimit.set(Number(resolveSync("documentLimit") ?? 8));
 }

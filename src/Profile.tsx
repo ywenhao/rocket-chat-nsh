@@ -9,6 +9,7 @@ import {
   type PersonalAccessToken,
   type Profile,
   type SessionDevice,
+  type Verification,
   type VerificationMethod,
 } from "./protocol";
 import { palette as c } from "./theme";
@@ -31,6 +32,9 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
   const confirm = signal("");
   const code = signal("");
   const method = signal<VerificationMethod | null>(null);
+  const pendingSecAction = signal<{
+    run: (verification?: Verification) => Promise<void>;
+  } | null>(null);
   const busy = signal(false);
   const saved = signal(false);
   const error = signal<Notice | null>(null);
@@ -101,12 +105,16 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
   });
 
   const disabled = () =>
-    locked() ||
     busy() ||
-    !!invalid() ||
-    !!conflicts().length ||
-    (p.security ? !password() || password() !== confirm() : !Object.keys(changes()).length) ||
-    (!!method() && !(method() === "password" ? code() : code().trim()));
+    (pendingSecAction()
+      ? !(method() === "password" ? code() : code().trim())
+      : locked() ||
+        !!invalid() ||
+        !!conflicts().length ||
+        (p.security
+          ? !password() || password() !== confirm()
+          : !Object.keys(changes()).length) ||
+        (!!method() && !(method() === "password" ? code() : code().trim())));
 
   function edited() {
     saved.set(false);
@@ -114,6 +122,7 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
   }
 
   function cancelVerification() {
+    pendingSecAction.set(null);
     method.set(null);
     code.set("");
     edited();
@@ -125,6 +134,45 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
     }
 
     const verification = method();
+    const secAction = pendingSecAction();
+
+    if (secAction && verification) {
+      busy.set(true);
+      edited();
+
+      try {
+        await secAction.run({
+          method: verification,
+          code: verification === "password" ? code() : code().trim(),
+        });
+
+        if (active) {
+          cancelVerification();
+        }
+      } catch (e) {
+        if (!active) {
+          return;
+        }
+
+        if (e instanceof RequestError && e.challenge) {
+          method.set(e.challenge);
+          if (e.key === "error.verification") {
+            error.set(reason(e));
+          }
+        } else {
+          cancelVerification();
+          secNotice.set(reason(e));
+        }
+      } finally {
+        if (active) {
+          code.set("");
+          busy.set(false);
+        }
+      }
+
+      return;
+    }
+
     const data = p.security ? { newPassword: password() } : changes();
     busy.set(true);
     edited();
@@ -293,25 +341,27 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
     }
   }
 
-  async function createPat() {
-    if (!patName().trim() || secBusy()) {
+  async function runSecuredAction(op: (verification?: Verification) => Promise<void>) {
+    if (secBusy() || busy()) {
       return;
     }
 
     secBusy.set(true);
     secNotice.set(null);
-    generatedPat.set("");
 
     try {
-      const token = await w.client.generatePAT(patName());
-
-      if (active) {
-        generatedPat.set(token);
-        patName.set("");
-        await loadPats(true);
-      }
+      await op(undefined);
     } catch (e) {
-      if (active) {
+      if (!active) {
+        return;
+      }
+
+      if (e instanceof RequestError && e.challenge) {
+        pendingSecAction.set({ run: op });
+        method.set(e.challenge);
+        code.set("");
+        error.set(null);
+      } else {
         secNotice.set(reason(e));
       }
     } finally {
@@ -319,6 +369,24 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
         secBusy.set(false);
       }
     }
+  }
+
+  async function createPat() {
+    const name = patName().trim();
+    if (!name || secBusy()) {
+      return;
+    }
+
+    generatedPat.set("");
+    await runSecuredAction(async (verification) => {
+      const token = await w.client.generatePAT(name, false, verification);
+
+      if (active) {
+        generatedPat.set(token);
+        patName.set("");
+        await loadPats(true);
+      }
+    });
   }
 
   return (
@@ -438,9 +506,15 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
                   primary
                   label={t(w.e2e.state() === "uninitialized" ? "e2e.initialize" : "e2e.unlock")}
                   action={() => {
-                    void w.syncE2EState().then(() => {
-                      if (active) {
+                    void w.syncE2EState().then((ok) => {
+                      if (!active) {
+                        return;
+                      }
+
+                      if (ok) {
                         showE2E.set(true);
+                      } else {
+                        secNotice.set({ key: "error.network" });
                       }
                     });
                   }}
@@ -460,29 +534,12 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
                 label={t("e2e.reset")}
                 disabled={secBusy()}
                 action={() => {
-                  if (secBusy()) {
-                    return;
-                  }
-
-                  secBusy.set(true);
-                  secNotice.set(null);
-                  void w
-                    .resetE2E()
-                    .then(() => {
-                      if (active) {
-                        secInfo.set(t("e2e.resetDone"));
-                      }
-                    })
-                    .catch((e: unknown) => {
-                      if (active) {
-                        secNotice.set(reason(e));
-                      }
-                    })
-                    .finally(() => {
-                      if (active) {
-                        secBusy.set(false);
-                      }
-                    });
+                  void runSecuredAction(async (verification) => {
+                    await w.resetE2E(verification);
+                    if (active) {
+                      secInfo.set(t("e2e.resetDone"));
+                    }
+                  });
                 }}
               />
             </View>
@@ -682,25 +739,13 @@ export function AccountForm(p: { w: Workspace; security: boolean }) {
                           disabled={secBusy()}
                           label={t("security.revoke")}
                           action={() => {
-                            if (secBusy()) {
-                              return;
-                            }
-
-                            secBusy.set(true);
-                            secNotice.set(null);
-                            void w.client
-                              .removePAT(tk().name)
-                              .then(() => (active ? loadPats(true) : undefined))
-                              .catch((e: unknown) => {
-                                if (active) {
-                                  secNotice.set(reason(e));
-                                }
-                              })
-                              .finally(() => {
-                                if (active) {
-                                  secBusy.set(false);
-                                }
-                              });
+                            const name = tk().name;
+                            void runSecuredAction(async (verification) => {
+                              await w.client.removePAT(name, verification);
+                              if (active) {
+                                await loadPats(true);
+                              }
+                            });
                           }}
                         />
                       </View>

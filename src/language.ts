@@ -55,10 +55,57 @@ export function noticeText(notice: Notice | null) {
   return notice.room ? notice.room + " · " + text : text;
 }
 
+const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+const timeFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function getDateFormatter(loc: string, long: boolean) {
+  const key = (long ? "L:" : "S:") + loc;
+  let fmt = dateFormatters.get(key);
+
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(loc, {
+      year: "numeric",
+      month: long ? "long" : "numeric",
+      day: "numeric",
+    });
+
+    if (dateFormatters.size >= 16) {
+      dateFormatters.clear();
+    }
+
+    dateFormatters.set(key, fmt);
+  }
+
+  return fmt;
+}
+
+function getTimeFormatter(loc: string, seconds: boolean, hourCycle?: Intl.LocaleHourCycleKey) {
+  const key = `${seconds ? "S" : "M"}:${hourCycle ?? ""}:${loc}`;
+  let fmt = timeFormatters.get(key);
+
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(loc, {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: seconds ? "2-digit" : undefined,
+      hourCycle,
+    });
+
+    if (timeFormatters.size >= 16) {
+      timeFormatters.clear();
+    }
+
+    timeFormatters.set(key, fmt);
+  }
+
+  return fmt;
+}
+
 function formatLocale() {
   const active = locale();
+  const prefix = active.split("-")[0].toLowerCase() + "-";
   const system = localeSettings().languages.find((lang) =>
-    lang.toLowerCase().startsWith(active.split("-")[0].toLowerCase() + "-"),
+    lang.toLowerCase().startsWith(prefix),
   );
 
   return system || active;
@@ -71,11 +118,15 @@ export function formatLocalDate(time: number | string | Date, long = false) {
     return "";
   }
 
-  return date.toLocaleDateString(formatLocale(), {
-    year: "numeric",
-    month: long ? "long" : "numeric",
-    day: "numeric",
-  });
+  try {
+    return getDateFormatter(formatLocale(), long).format(date);
+  } catch {
+    return date.toLocaleDateString(formatLocale(), {
+      year: "numeric",
+      month: long ? "long" : "numeric",
+      day: "numeric",
+    });
+  }
 }
 
 export function formatLocalTime(time: number | string | Date, seconds = false) {
@@ -85,12 +136,16 @@ export function formatLocalTime(time: number | string | Date, seconds = false) {
     return "";
   }
 
-  return date.toLocaleTimeString(formatLocale(), {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: seconds ? "2-digit" : undefined,
-    hourCycle: localeSettings().hourCycle,
-  });
+  try {
+    return getTimeFormatter(formatLocale(), seconds, localeSettings().hourCycle).format(date);
+  } catch {
+    return date.toLocaleTimeString(formatLocale(), {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: seconds ? "2-digit" : undefined,
+      hourCycle: localeSettings().hourCycle,
+    });
+  }
 }
 
 export function localStamp(time: number | string | Date) {

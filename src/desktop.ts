@@ -1,14 +1,16 @@
 import { managed, readPreference, savePreference } from "./preferences";
 import { platform } from "os";
 import config from "../nsh.json";
-import { cleanup, effect, setFontScale, signal, Storage, type Size } from "nsh";
+import { batch, cleanup, effect, setFontScale, signal, Storage, type Size } from "nsh";
 import {
   Application,
   currentWindow,
   isAvailable,
   Menu,
+  windows,
   type MenuItem,
   type WindowPlacement,
+  type WindowRef,
 } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { logEvent } from "./logger";
@@ -193,100 +195,106 @@ export function updateFontScale(next: FontScaleOption) {
 }
 
 export function initDesktopPreferences() {
+  const safeRead = (key: Parameters<typeof readPreference>[0]) =>
+    readPreference(key).catch(() => null);
+
   return Promise.all([
-    readPreference(navigationKey)
-      .then((value) => {
+    safeRead(navigationKey),
+    safeRead(densityKey),
+    safeRead(sidebarViewKey).then((saved) =>
+      saved === "extended" || saved === "medium" || saved === "condensed"
+        ? { saved, legacy: null as string | null }
+        : safeRead(sidebarExtendedKey).then((legacy) => ({ saved, legacy })),
+    ),
+    safeRead(sidebarHideAvatarsKey),
+    safeRead(sidebarSortKey),
+    safeRead(sidebarGroupUnreadKey),
+    safeRead(sidebarGroupFavoritesKey),
+    safeRead(sidebarGroupTypesKey),
+    safeRead(fontScaleKey),
+  ]).then(
+    ([
+      navValue,
+      densitySaved,
+      sidebarSaved,
+      hideAvatarsSaved,
+      sortSaved,
+      groupUnreadSaved,
+      groupFavoritesSaved,
+      groupTypesSaved,
+      fontScaleSaved,
+    ]) => {
+      let applyScale: FontScaleOption | undefined;
+
+      batch(() => {
         if (
           !navigationTouched &&
-          (value === "tabs" || value === "hidden" || value === "rail")
+          (navValue === "tabs" || navValue === "hidden" || navValue === "rail")
         ) {
-          workspaceNavigation.set(value);
-        }
-      })
-      .catch(() => {}),
-    readPreference(densityKey)
-      .then((saved) => {
-        if (!densityTouched && (saved === "compact" || saved === "comfortable")) {
-          density.set(saved);
-        }
-      })
-      .catch(() => {}),
-    readPreference(sidebarViewKey)
-      .then((saved) => {
-        if (sidebarTouched) {
-          return;
+          workspaceNavigation.set(navValue);
         }
 
-        if (saved === "extended" || saved === "medium" || saved === "condensed") {
-          viewMode.set(saved);
-          return;
+        if (!densityTouched && (densitySaved === "compact" || densitySaved === "comfortable")) {
+          density.set(densitySaved);
         }
 
-        return readPreference(sidebarExtendedKey).then((legacy) => {
-          if (!sidebarTouched && legacy === "1") {
+        if (!sidebarTouched) {
+          if (
+            sidebarSaved.saved === "extended" ||
+            sidebarSaved.saved === "medium" ||
+            sidebarSaved.saved === "condensed"
+          ) {
+            viewMode.set(sidebarSaved.saved);
+          } else if (sidebarSaved.legacy === "1") {
             viewMode.set("extended");
           }
-        });
-      })
-      .catch(() => {}),
-    readPreference(sidebarHideAvatarsKey)
-      .then((saved) => {
-        if (!hideAvatarsTouched && (saved === "1" || saved === "0")) {
-          hideAvatars.set(saved === "1");
-        }
-      })
-      .catch(() => {}),
-    readPreference(sidebarSortKey)
-      .then((saved) => {
-        if (!sortByTouched && (saved === "activity" || saved === "alphabetical")) {
-          sortBy.set(saved);
-        }
-      })
-      .catch(() => {}),
-    readPreference(sidebarGroupUnreadKey)
-      .then((saved) => {
-        if (!groupUnreadTouched && (saved === "1" || saved === "0")) {
-          groupUnread.set(saved === "1");
-        }
-      })
-      .catch(() => {}),
-    readPreference(sidebarGroupFavoritesKey)
-      .then((saved) => {
-        if (!groupFavoritesTouched && (saved === "1" || saved === "0")) {
-          groupFavorites.set(saved === "1");
-        }
-      })
-      .catch(() => {}),
-    readPreference(sidebarGroupTypesKey)
-      .then((saved) => {
-        if (!groupTypesTouched && (saved === "1" || saved === "0")) {
-          groupTypes.set(saved === "1");
-        }
-      })
-      .catch(() => {}),
-    readPreference(fontScaleKey)
-      .then((saved) => {
-        if (fontScaleTouched) {
-          return;
         }
 
-        const value = Number(saved);
-        const valid = fontScales.find((v) => v === value);
+        if (!hideAvatarsTouched && (hideAvatarsSaved === "1" || hideAvatarsSaved === "0")) {
+          hideAvatars.set(hideAvatarsSaved === "1");
+        }
 
-        if (valid) {
-          fontScale.set(valid);
+        if (!sortByTouched && (sortSaved === "activity" || sortSaved === "alphabetical")) {
+          sortBy.set(sortSaved);
+        }
 
-          if (valid !== 1) {
-            try {
-              setFontScale(valid);
-            } catch {
-              // ignore
+        if (!groupUnreadTouched && (groupUnreadSaved === "1" || groupUnreadSaved === "0")) {
+          groupUnread.set(groupUnreadSaved === "1");
+        }
+
+        if (
+          !groupFavoritesTouched &&
+          (groupFavoritesSaved === "1" || groupFavoritesSaved === "0")
+        ) {
+          groupFavorites.set(groupFavoritesSaved === "1");
+        }
+
+        if (!groupTypesTouched && (groupTypesSaved === "1" || groupTypesSaved === "0")) {
+          groupTypes.set(groupTypesSaved === "1");
+        }
+
+        if (!fontScaleTouched) {
+          const value = Number(fontScaleSaved);
+          const valid = fontScales.find((v) => v === value);
+
+          if (valid) {
+            fontScale.set(valid);
+            if (valid !== 1) {
+              applyScale = valid;
             }
           }
         }
-      })
-      .catch(() => {}),
-  ]);
+      });
+
+      if (applyScale !== undefined) {
+        try {
+          setFontScale(applyScale);
+        } catch {
+          // ignore
+        }
+      }
+    },
+  );
 }
 
 export function parsePlacement(raw: string | null): WindowPlacement | null {
@@ -365,14 +373,32 @@ export function gtkRestorePlacement(saved: WindowPlacement, initial: Size): Wind
   };
 }
 
+let placementRevision = 0;
+let mainWindow: WindowRef | null = null;
+
+function resolveMainWindow(): WindowRef | null {
+  if (mainWindow) {
+    return mainWindow;
+  }
+
+  try {
+    return windows().find((w) => w.main) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function setupWindowPlacement() {
   if (!isAvailable) {
     return;
   }
 
   const win = currentWindow();
+  mainWindow = win;
   let active = true;
   let loaded = false;
+  let lastSaved = "";
+  let savedRev = -1;
   const pending = signal<WindowPlacement | null>(null);
 
   effect(() => {
@@ -405,7 +431,13 @@ export function setupWindowPlacement() {
       (raw) => {
         loaded = true;
         if (active) {
-          pending.set(parsePlacement(raw));
+          const parsed = parsePlacement(raw);
+          if (parsed && raw) {
+            lastSaved = raw;
+            savedRev = placementRevision;
+          }
+
+          pending.set(parsed);
         }
       },
 
@@ -413,6 +445,18 @@ export function setupWindowPlacement() {
         loaded = true;
       },
     );
+
+  const persistPlacement = (placement: WindowPlacement) => {
+    const serialized = JSON.stringify(placement);
+    if (savedRev === placementRevision && serialized === lastSaved) {
+      return undefined;
+    }
+
+    lastSaved = serialized;
+    savedRev = placementRevision;
+    return Storage.setItem(placementKey, serialized).catch(() => {});
+  };
+
   let timer: number | undefined;
   const scheduleSave = () => {
     if (!loaded || pending()) {
@@ -430,7 +474,7 @@ export function setupWindowPlacement() {
         return;
       }
 
-      void Storage.setItem(placementKey, JSON.stringify(state.placement)).catch(() => {});
+      void persistPlacement(state.placement);
     }, 300);
   };
 
@@ -444,13 +488,15 @@ export function setupWindowPlacement() {
 
     const state = win.state();
     logEvent("info", "app", "Saving window placement on exit");
-    return state?.placement
-      ? Storage.setItem(placementKey, JSON.stringify(state.placement)).catch(() => {})
-      : undefined;
+    return state?.placement ? persistPlacement(state.placement) : undefined;
   });
 
   cleanup(() => {
     active = false;
+    if (mainWindow === win) {
+      mainWindow = null;
+    }
+
     clearTimeout(timer);
     stopBounds();
     stopMode();
@@ -459,6 +505,7 @@ export function setupWindowPlacement() {
 }
 
 export function resetWindowPlacement() {
+  placementRevision++;
   void Storage.removeItem(placementKey).catch(() => {});
   void Storage.removeItem("windowPlacement").catch(() => {});
 
@@ -467,7 +514,11 @@ export function resetWindowPlacement() {
   }
 
   try {
-    const win = currentWindow();
+    const win = resolveMainWindow();
+    if (!win) {
+      return;
+    }
+
     win.setMode("normal");
     win.setBounds({ size: config.window.defaultSize });
     win.center();
@@ -482,8 +533,8 @@ export function requestWindowAttention() {
   }
 
   try {
-    const win = currentWindow();
-    if (!win.state()?.focused) {
+    const win = resolveMainWindow();
+    if (win && !win.state()?.focused) {
       win.requestAttention({ critical: false });
     }
   } catch {
@@ -506,19 +557,37 @@ export function setupApplicationMenu(actions: {
     return;
   }
 
+  let lastMenuKey = "";
+  const selectByKey = new Map<string, () => void>();
+
   effect(() => {
     const ws = actions.workspaces();
+    const canDir = actions.canOpenDirectory();
+    const appLabel = t("menu.app");
+    selectByKey.clear();
+
+    let key = appLabel + "\0" + (canDir ? "1" : "0");
+    for (const item of ws) {
+      selectByKey.set(item.key, item.select);
+      key += "\0" + item.key + "\x1f" + item.name + "\x1f" + (item.active ? "1" : "0");
+    }
+
+    if (key === lastMenuKey) {
+      return;
+    }
+
+    lastMenuKey = key;
     const workspaceItems: (MenuItem | false)[] = ws.map((item, idx) => ({
       label: item.name,
       checked: item.active,
       shortcut: idx < 9 ? `mod+${idx + 1}` : undefined,
-      onSelect: item.select,
+      onSelect: () => selectByKey.get(item.key)?.(),
     }));
 
     try {
       Menu.setApplicationMenu([
         {
-          label: t("menu.app"),
+          label: appLabel,
           submenu: [
             { label: t("menu.about"), onSelect: actions.openAbout },
             {
@@ -557,7 +626,7 @@ export function setupApplicationMenu(actions: {
           label: t("menu.workspaces"),
           submenu: [
             { label: t("nav.add"), shortcut: "mod+n", onSelect: actions.addWorkspace },
-            actions.canOpenDirectory() && {
+            canDir && {
               label: t("directory.title"),
               onSelect: actions.openDirectory,
             },

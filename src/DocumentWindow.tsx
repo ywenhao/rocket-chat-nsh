@@ -114,6 +114,7 @@ function DocumentContent(p: { request: DocumentRequest }) {
   const active = () => !controller.signal.aborted && documentRequest()?.id === p.request.id;
   let pdfBytes: Uint8Array | undefined;
   const page = signal<PdfPage | null>(null);
+  const pageCache = new Map<number, PdfPage>();
   const rendering = signal(false);
   const room = p.request.room;
   const sealed = p.request.sealed;
@@ -126,6 +127,7 @@ function DocumentContent(p: { request: DocumentRequest }) {
       pdfBytes?.fill(0);
     }
 
+    pageCache.clear();
     pdfBytes = undefined;
     page.set(null);
     content.set(null);
@@ -136,12 +138,32 @@ function DocumentContent(p: { request: DocumentRequest }) {
       return;
     }
 
+    const cached = pageCache.get(number);
+    if (cached) {
+      pageCache.delete(number);
+      pageCache.set(number, cached);
+      error.set(null);
+      page.set(cached);
+      return;
+    }
+
     rendering.set(true);
     error.set(null);
 
     try {
       const next = await renderPdf(pdfBytes, number, controller.signal, page()?.pages);
       if (active() && allowed()) {
+        if (!sealed) {
+          if (pageCache.size >= 4) {
+            const oldest = pageCache.keys().next().value;
+            if (oldest !== undefined) {
+              pageCache.delete(oldest);
+            }
+          }
+
+          pageCache.set(number, next);
+        }
+
         page.set(next);
       }
     } catch (e) {

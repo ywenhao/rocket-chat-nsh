@@ -33,16 +33,21 @@ let daemonUnavailable = false;
 let seq = 0;
 const pending = new Map<string, PendingRequest>();
 let writeQueue: string[] = [];
+let writeHead = 0;
+let writeOffset = 0;
 let writeTimer: number | undefined;
+let listenerSnapshot: ((event: NativeEvent) => void)[] | null = null;
 
 export function nativeHelperCommand() {
   return process.platform === "windows" ? "asset:/rc-native.exe" : "asset:/rc-native";
 }
 
 function broadcastEvent(ev: NativeEvent) {
-  for (const listener of Array.from(listeners)) {
+  const list = (listenerSnapshot ??= Array.from(listeners));
+
+  for (let i = 0; i < list.length; i++) {
     try {
-      listener(ev);
+      list[i](ev);
     } catch {
       /* Isolate event listener failures. */
     }
@@ -50,7 +55,7 @@ function broadcastEvent(ev: NativeEvent) {
 }
 
 export function setNativeBridgeTransport(transport: NativeTransport | null) {
-  stopNativeBridge();
+  void stopNativeBridge();
   customTransport = transport;
   daemonUnavailable = false;
 
@@ -71,9 +76,11 @@ export function isNativeHelperAvailable() {
 
 export function onNativeEvent(listener: (event: NativeEvent) => void) {
   listeners.add(listener);
+  listenerSnapshot = null;
 
   return () => {
     listeners.delete(listener);
+    listenerSnapshot = null;
   };
 }
 
@@ -92,17 +99,48 @@ function rejectAllPending(message: string) {
   }
 }
 
+const WRITE_CHUNK_CHARS = 65536;
+
+function resetWriteQueue() {
+  writeQueue = [];
+  writeHead = 0;
+  writeOffset = 0;
+
+  if (writeTimer !== undefined) {
+    clearTimeout(writeTimer);
+    writeTimer = undefined;
+  }
+}
+
 function flushWrites() {
-  if (!daemon || !writeQueue.length) {
+  if (!daemon || writeHead >= writeQueue.length) {
     return;
   }
 
-  while (writeQueue.length) {
-    const line = writeQueue[0];
+  while (writeHead < writeQueue.length) {
+    const line = writeQueue[writeHead];
 
     try {
-      daemon.write(line);
-      writeQueue.shift();
+      if (line.length <= WRITE_CHUNK_CHARS && writeOffset === 0) {
+        daemon.write(line);
+        writeHead++;
+      } else {
+        while (writeOffset < line.length) {
+          let end = Math.min(writeOffset + WRITE_CHUNK_CHARS, line.length);
+          if (end < line.length) {
+            const lastCode = line.charCodeAt(end - 1);
+            if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+              end--;
+            }
+          }
+
+          daemon.write(line.slice(writeOffset, end));
+          writeOffset = end;
+        }
+
+        writeHead++;
+        writeOffset = 0;
+      }
     } catch (error) {
       const code = (error as { code?: string })?.code;
 
@@ -117,8 +155,19 @@ function flushWrites() {
         return;
       }
 
+      // Drop broken pipe queue to avoid head-of-line poisoning.
+      resetWriteQueue();
       break;
     }
+  }
+
+  if (writeHead >= writeQueue.length) {
+    writeQueue = [];
+    writeHead = 0;
+    writeOffset = 0;
+  } else if (writeHead > 64 && writeHead * 2 >= writeQueue.length) {
+    writeQueue = writeQueue.slice(writeHead);
+    writeHead = 0;
   }
 }
 
@@ -128,15 +177,13 @@ function sendLine(payload: object) {
 }
 
 function handleOutputLine(line: string) {
-  const trimmed = line.trim();
-
-  if (!trimmed) {
+  if (!line || (line.length <= 32 && !line.trim())) {
     return;
   }
 
   let parsed: Record<string, unknown>;
   try {
-    parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    parsed = JSON.parse(line) as Record<string, unknown>;
   } catch {
     return;
   }
@@ -216,12 +263,7 @@ function ensureDaemon(): ChildProcess {
 
     if (isCurrent) {
       daemon = null;
-      writeQueue = [];
-
-      if (writeTimer !== undefined) {
-        clearTimeout(writeTimer);
-        writeTimer = undefined;
-      }
+      resetWriteQueue();
 
       if (result.errorCode === "ENOENT") {
         daemonUnavailable = true;
@@ -317,13 +359,8 @@ export function nativeRequest<T = unknown>(
   });
 }
 
-export function stopNativeBridge() {
-  if (writeTimer !== undefined) {
-    clearTimeout(writeTimer);
-    writeTimer = undefined;
-  }
-
-  writeQueue = [];
+export function stopNativeBridge(): Promise<void> {
+  resetWriteQueue();
 
   if (customTransport) {
     customTransport.close();
@@ -331,18 +368,46 @@ export function stopNativeBridge() {
 
   const child = daemon;
   daemon = null;
+  rejectAllPending("Native helper stopped");
 
-  if (child) {
+  if (!child) {
+    return Promise.resolve();
+  }
+
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = (forceKill: boolean) => {
+      if (settled) {
+        return;
+      }
+
+      settled = true;
+      clearTimeout(graceTimer);
+      if (forceKill) {
+        try {
+          child.kill();
+        } catch {
+          /* Ignore kill failure on already-exited child. */
+        }
+      }
+
+      try {
+        child.dispose();
+      } catch {
+        /* Ignore double dispose. */
+      }
+
+      resolve();
+    };
+
+    const graceTimer = setTimeout(() => finish(true), 750);
+    child.on("exit", () => finish(false));
+
     try {
       child.write(JSON.stringify({ cmd: "shutdown" }) + "\n");
       child.end();
     } catch {
-      /* Ignore shutdown write failures. */
+      finish(true);
     }
-
-    child.kill();
-    child.dispose();
-  }
-
-  rejectAllPending("Native helper stopped");
+  });
 }

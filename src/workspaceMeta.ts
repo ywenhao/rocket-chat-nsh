@@ -17,8 +17,9 @@ import {
   type MessageDeletion,
   withoutAttachments,
   type Room,
+  type Verification,
 } from "./protocol";
-import { WorkspaceBase } from "./workspaceBase";
+import { mapIfChanged, WorkspaceBase } from "./workspaceBase";
 import { sameReceipt } from "./workspaceBase";
 
 export class WorkspaceMeta extends WorkspaceBase {
@@ -82,18 +83,18 @@ export class WorkspaceMeta extends WorkspaceBase {
       return;
     }
 
-    this.loading.set(false);
-    if (!this.cachedOffline() || version !== this.cacheVersion || this.room()?.encrypted) {
-      return;
-    }
+    batch(() => {
+      this.loading.set(false);
+      if (this.cachedOffline() && version === this.cacheVersion && !this.room()?.encrypted) {
+        if (page) {
+          this.localCursor = page.messages.at(-1);
+          this.items.set(mergeMessages(this.items(), page.messages.slice().reverse(), rid));
+          this.previous.set(page.hasMore && this.localCursor ? "offline" : "");
+        }
 
-    if (page) {
-      this.localCursor = page.messages.at(-1);
-      this.items.set(mergeMessages(this.items(), page.messages.slice().reverse(), rid));
-      this.previous.set(page.hasMore && this.localCursor ? "offline" : "");
-    }
-
-    this.historyReady.set(true);
+        this.historyReady.set(true);
+      }
+    });
   }
 
   protected clearThreadTyping() {
@@ -105,7 +106,9 @@ export class WorkspaceMeta extends WorkspaceBase {
     clearTimeout(this.threadTypingStop);
     this.lastThreadTypingAt = 0;
     this.lastThreadTypingId = "";
-    this.threadTyping.set([]);
+    if (this.threadTyping().length) {
+      this.threadTyping.set([]);
+    }
   }
 
   protected receiveThreadActivity(tmid: string, args: unknown) {
@@ -120,6 +123,7 @@ export class WorkspaceMeta extends WorkspaceBase {
     }
 
     const isTyping = actions.includes("user-typing");
+    const had = this.threadTypingTimers.has(name);
     clearTimeout(this.threadTypingTimers.get(name));
 
     if (isTyping) {
@@ -134,7 +138,9 @@ export class WorkspaceMeta extends WorkspaceBase {
       this.threadTypingTimers.delete(name);
     }
 
-    this.threadTyping.set([...this.threadTypingTimers.keys()]);
+    if (isTyping !== had) {
+      this.threadTyping.set([...this.threadTypingTimers.keys()]);
+    }
   }
 
   publishThreadTyping(tmid: string, typing: boolean) {
@@ -623,6 +629,8 @@ export class WorkspaceMeta extends WorkspaceBase {
     }
   }
 
+  private readonly unreadThreadsOrigin = new WeakMap<readonly string[], readonly string[]>();
+
   async markThreadRead(tmid: string) {
     const room = this.room();
 
@@ -636,6 +644,7 @@ export class WorkspaceMeta extends WorkspaceBase {
       return;
     }
 
+    const origin = this.unreadThreadsOrigin.get(room.unreadThreads) ?? room.unreadThreads;
     this.readingThreads.add(tmid);
 
     try {
@@ -645,11 +654,16 @@ export class WorkspaceMeta extends WorkspaceBase {
       }
 
       const live = this.rooms().find((item) => item.id === room.id);
+      const liveOrigin = live?.unreadThreads
+        ? (this.unreadThreadsOrigin.get(live.unreadThreads) ?? live.unreadThreads)
+        : undefined;
 
-      if (live?.unreadThreads === room.unreadThreads) {
+      if (live?.unreadThreads && liveOrigin === origin) {
+        const nextUnread = live.unreadThreads.filter((id) => id !== tmid);
+        this.unreadThreadsOrigin.set(nextUnread, origin);
         this.patchRoom(room.id, {
-          unreadThreads: room.unreadThreads.filter((id) => id !== tmid),
-          mentionedThreads: room.mentionedThreads?.filter((id) => id !== tmid),
+          unreadThreads: nextUnread,
+          mentionedThreads: live.mentionedThreads?.filter((id) => id !== tmid),
         });
 
         this.hooks?.onDismissNotifications?.(this.self(), room.id, new Set([tmid]));
@@ -849,13 +863,18 @@ export class WorkspaceMeta extends WorkspaceBase {
   }
 
   lockE2E() {
+    this.e2eKeyRequest++;
     this.e2e.lock();
     this.roomKeyReady.set(false);
+    let draftRemoved = false;
 
     for (const room of this.rooms()) {
       if (room.encrypted) {
         this.quotes.delete(room.id);
-        this.drafts.delete(room.id);
+        if (this.drafts.delete(room.id)) {
+          draftRemoved = true;
+        }
+
         this.cursors.delete(room.id);
         this.uploadControllers.get(room.id)?.abort();
 
@@ -865,6 +884,10 @@ export class WorkspaceMeta extends WorkspaceBase {
           }
         }
       }
+    }
+
+    if (draftRemoved) {
+      this.syncDraftRoomIds();
     }
 
     const room = this.room();
@@ -891,10 +914,29 @@ export class WorkspaceMeta extends WorkspaceBase {
     }
   }
 
-  async resetE2E() {
-    await this.client.resetOwnE2EKey();
+  async resetE2E(verification?: Verification) {
+    await this.client.resetOwnE2EKey(verification);
+    if (this.disposed) {
+      return;
+    }
+
+    this.rooms.update((list) =>
+      mapIfChanged(list, (r) =>
+        r.encrypted && (r.e2eKey || r.suggestedE2EKey || r.oldRoomKeys?.length)
+          ? {
+              ...r,
+              e2eKey: undefined,
+              suggestedE2EKey: undefined,
+              oldRoomKeys: undefined,
+            }
+          : r,
+      ),
+    );
     this.lockE2E();
     this.e2e.markHasServerKeys(false);
+    await this.self()
+      .refreshRooms()
+      .catch(() => {});
   }
 
   protected validUpload(room: Room, file: File) {
@@ -918,11 +960,18 @@ export class WorkspaceMeta extends WorkspaceBase {
       return;
     }
 
-    this.items.update((list) => list.map((m) => (m.id === updated.id ? updated : m)));
-    this.threadItems.update((list) => list.map((m) => (m.id === updated.id ? updated : m)));
-    if (this.activeThread()?.id === updated.id) {
-      this.activeThread.set(updated);
-    }
+    batch(() => {
+      this.items.update((list) =>
+        mapIfChanged(list, (m) => (m.id === updated.id ? updated : m)),
+      );
+      this.threadItems.update((list) =>
+        mapIfChanged(list, (m) => (m.id === updated.id ? updated : m)),
+      );
+
+      if (this.activeThread()?.id === updated.id) {
+        this.activeThread.set(updated);
+      }
+    });
 
     this.scheduleCacheSave();
   }
@@ -936,6 +985,7 @@ export class WorkspaceMeta extends WorkspaceBase {
     const affected = new Set<string>();
     const untouched = new Set<string>();
     const update = (messages: Message[]) => {
+      let changed = false;
       const next: Message[] = [];
 
       for (const m of messages) {
@@ -945,6 +995,7 @@ export class WorkspaceMeta extends WorkspaceBase {
           continue;
         }
 
+        changed = true;
         affected.add(m.id);
 
         if (filesOnly) {
@@ -956,7 +1007,7 @@ export class WorkspaceMeta extends WorkspaceBase {
         }
       }
 
-      return next;
+      return changed ? next : messages;
     };
 
     batch(() => {
@@ -1112,8 +1163,9 @@ export class WorkspaceMeta extends WorkspaceBase {
       return;
     }
 
+    const prevItems = this.items();
     const recalled = accepted.filter((m) => m.systemType === "rm" && !this.removed.has(m.id));
-    const merged = mergeMessages(this.items(), accepted, id);
+    const merged = mergeMessages(prevItems, accepted, id);
 
     if (!room.encrypted && !this.cachePaused && !this.cachedOffline()) {
       for (const m of accepted) {
@@ -1132,35 +1184,64 @@ export class WorkspaceMeta extends WorkspaceBase {
       }
     }
 
-    this.items.set(merged);
-    const quoted = this.quotes.get(id);
+    batch(() => {
+      let namesChanged = false;
 
-    if (quoted?.length) {
-      const byId = new Map(accepted.map((m) => [m.id, m]));
+      for (let i = 0; i < accepted.length; i++) {
+        const m = accepted[i];
 
-      if (quoted.some((m) => byId.has(m.id))) {
-        const next = quoted.map((m) => byId.get(m.id) ?? m);
-        this.quotes.set(id, next);
-        if (this.quoting()) {
-          this.quoting.set(next[0]);
+        if (m.username && m.author && m.author !== m.username) {
+          if (this.knownNames.get(m.username) !== m.author) {
+            this.knownNames.delete(m.username);
+            this.knownNames.set(m.username, m.author);
+            namesChanged = true;
+          }
         }
       }
-    }
 
-    if (recalled.length) {
-      this.receiveRemovals(recalled);
-    }
-
-    const currentThread = this.activeThread();
-
-    if (currentThread && accepted.some((m) => m.id === currentThread.id)) {
-      const updatedRoot = merged.find((m) => m.id === currentThread.id);
-      if (updatedRoot) {
-        this.activeThread.set(updatedRoot);
+      while (this.knownNames.size > 2048) {
+        this.knownNames.delete(this.knownNames.keys().next().value!);
       }
-    }
 
-    this.scheduleCacheSave();
+      if (namesChanged) {
+        this.namesVersion.update((v) => v + 1);
+      }
+
+      if (merged !== prevItems) {
+        this.items.set(merged);
+      }
+
+      const quoted = this.quotes.get(id);
+
+      if (quoted?.length) {
+        const byId = new Map(accepted.map((m) => [m.id, m]));
+
+        if (quoted.some((m) => byId.has(m.id))) {
+          const next = quoted.map((m) => byId.get(m.id) ?? m);
+          this.quotes.set(id, next);
+          if (this.quoting()) {
+            this.quoting.set(next[0]);
+          }
+        }
+      }
+
+      if (recalled.length) {
+        this.receiveRemovals(recalled);
+      }
+
+      const currentThread = this.activeThread();
+
+      if (currentThread && accepted.some((m) => m.id === currentThread.id)) {
+        const updatedRoot = merged.find((m) => m.id === currentThread.id);
+        if (updatedRoot && updatedRoot !== currentThread) {
+          this.activeThread.set(updatedRoot);
+        }
+      }
+    });
+
+    if (merged !== prevItems || recalled.length) {
+      this.scheduleCacheSave();
+    }
   }
 
   async ensureRoomE2EKey(room: Room): Promise<boolean> {

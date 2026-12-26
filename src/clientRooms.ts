@@ -535,10 +535,13 @@ export class ClientRooms extends ClientBase {
       return [];
     }
 
-    const out: { id: string; username?: string; status: Presence; statusText: string }[] = [];
+    const chunks: string[][] = [];
 
     for (let i = 0; i < unique.length; i += 50) {
-      const chunk = unique.slice(i, i + 50);
+      chunks.push(unique.slice(i, i + 50));
+    }
+
+    const fetchChunk = async (chunk: string[]) => {
       const params = new URLSearchParams();
       // Use repeated `ids` parameters (?ids=a&ids=b) rather than comma-separated
       // values: Rocket.Chat 8.0-8.4 OpenAPI coercion breaks comma-separated `ids`,
@@ -550,8 +553,12 @@ export class ClientRooms extends ClientBase {
       const res = await this.request<{
         users?: { _id?: string; username?: string; status?: string; statusText?: string }[];
       }>("v1/users.presence?" + params.toString());
+
+      const list: { id: string; username?: string; status: Presence; statusText: string }[] =
+        [];
+
       if (!Array.isArray(res.users)) {
-        continue;
+        return list;
       }
 
       for (const u of res.users) {
@@ -559,12 +566,23 @@ export class ClientRooms extends ClientBase {
           continue;
         }
 
-        out.push({
+        list.push({
           id: u._id,
           username: typeof u.username === "string" ? u.username : undefined,
           status: presences.find((p) => p === u.status) ?? "offline",
           statusText: typeof u.statusText === "string" ? u.statusText : "",
         });
+      }
+
+      return list;
+    };
+
+    const out: { id: string; username?: string; status: Presence; statusText: string }[] = [];
+
+    for (let i = 0; i < chunks.length; i += 4) {
+      const results = await Promise.all(chunks.slice(i, i + 4).map(fetchChunk));
+      for (const part of results) {
+        out.push(...part);
       }
     }
 
