@@ -39,12 +39,14 @@ function buttonId(b: AppButton) {
 export function AppComposer(p: {
   w: Workspace;
   room: Room;
-  value: string;
+  value?: string;
+  getValue?: () => string;
   thread?: string;
   disabled: boolean;
 }) {
   const choose = signal(false);
   const items = () => p.w.apps.available("messageBoxAction", p.room, !!p.thread);
+  const currentValue = () => (p.getValue ? p.getValue() : (p.value ?? ""));
   useDismissIfOpen(choose);
 
   return (
@@ -69,9 +71,9 @@ export function AppComposer(p: {
           <Scroll contentStyle={{ gap: 8 }}>
             <Text style={body()}>{t("integrated.app")}</Text>
 
-            <If when={!!p.value}>
+            <If when={!!currentValue()}>
               <Text style={note()}>{t("integrated.share")}</Text>
-              <Text style={{ ...body(), numberOfLines: 3 }}>{p.value}</Text>
+              <Text style={{ ...body(), numberOfLines: 3 }}>{currentValue()}</Text>
             </If>
 
             <Each of={items()} key={buttonId}>
@@ -82,7 +84,7 @@ export function AppComposer(p: {
                   disabled={p.disabled || p.w.apps.busy()}
                   action={() => {
                     const action = item();
-                    const value = p.value;
+                    const value = currentValue();
                     choose.set(false);
                     void p.w.apps.start(action, p.room.id, undefined, value, p.thread);
                   }}

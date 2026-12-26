@@ -73,14 +73,18 @@ export function parseLoginLink(input: string, base: string): LoginLink | undefin
 
 const submitted = new Set<string>();
 
-export async function reserveLoginLink(base: string, token: string) {
-  // Only a fingerprint is retained in memory. The server consumes the token.
-  const key = Buffer.from(
+async function loginLinkKey(base: string, token: string) {
+  return Buffer.from(
     await crypto.subtle.digest(
       "SHA-256",
       new TextEncoder().encode(JSON.stringify([base, token])),
     ),
   ).toString("hex");
+}
+
+export async function reserveLoginLink(base: string, token: string) {
+  // Only a fingerprint is retained in memory. The server consumes the token.
+  const key = await loginLinkKey(base, token);
 
   if (submitted.has(key)) {
     return false;
@@ -92,6 +96,10 @@ export async function reserveLoginLink(base: string, token: string) {
 
   submitted.add(key);
   return true;
+}
+
+export async function releaseLoginLink(base: string, token: string) {
+  submitted.delete(await loginLinkKey(base, token));
 }
 
 export function mailRequest(input: string, base: string, userId: string) {

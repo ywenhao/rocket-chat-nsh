@@ -641,7 +641,7 @@ export function MeetingPanel(p: { item: Meeting; onClosed?: (item: Meeting) => v
                 </View>
               </View>
 
-              <If when={session().remoteScreenFrame}>
+              <If when={conference.remoteScreenFrame()}>
                 <View style={card()}>
                   <Text style={note()}>
                     {t("call.remoteScreen", {
@@ -651,7 +651,7 @@ export function MeetingPanel(p: { item: Meeting; onClosed?: (item: Meeting) => v
 
                   <Image
                     testID="remote-screen-frame"
-                    src={session().remoteScreenFrame}
+                    src={conference.remoteScreenFrame()}
                     style={{
                       width: "100%",
                       height: 220,
@@ -662,12 +662,12 @@ export function MeetingPanel(p: { item: Meeting; onClosed?: (item: Meeting) => v
                 </View>
               </If>
 
-              <If when={session().remoteVideoFrame}>
+              <If when={conference.remoteVideoFrame()}>
                 <View style={card()}>
                   <Text style={note()}>{t("call.remoteVideo")}</Text>
                   <Image
                     testID="remote-video-frame"
-                    src={session().remoteVideoFrame}
+                    src={conference.remoteVideoFrame()}
                     style={{
                       width: "100%",
                       height: 180,
@@ -678,12 +678,12 @@ export function MeetingPanel(p: { item: Meeting; onClosed?: (item: Meeting) => v
                 </View>
               </If>
 
-              <If when={session().localCameraFrame}>
+              <If when={conference.localCameraFrame()}>
                 <View style={card()}>
                   <Text style={note()}>{t("call.localVideo")}</Text>
                   <Image
                     testID="local-camera-frame"
-                    src={session().localCameraFrame}
+                    src={conference.localCameraFrame()}
                     style={{
                       width: "100%",
                       height: 150,

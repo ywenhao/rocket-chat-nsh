@@ -1,6 +1,6 @@
 import { conference } from "./conference";
 import { batch } from "nsh";
-import { reserveLoginLink, type LoginLink } from "./accountLinks";
+import { releaseLoginLink, reserveLoginLink, type LoginLink } from "./accountLinks";
 import { clearWorkspaceCache, loadWorkspaceCache, type WorkspaceCache } from "./cache";
 import {
   clearWorkspaceDrafts,
@@ -15,6 +15,7 @@ import {
   Client,
   reason,
   RequestError,
+  WorkspaceDestination,
   workspaceURL,
   type AccountPolicy,
   type Identity,
@@ -545,6 +546,7 @@ export class Workspace extends WorkspaceActions {
         }
 
         if (status === "reconnecting") {
+          workspace.syncedRoomId = "";
           workspace.activity.leave();
           workspace.mediaCall.onDisconnected();
         }
@@ -738,9 +740,11 @@ export class Workspace extends WorkspaceActions {
       statusOptionsChanged: () => void workspace.loadCustomStatuses(),
       accessChanged: (rid, badgesOnly) => workspace.invalidateAccess(rid, badgesOnly),
       ready: () => {
+        const activeId = workspace.selected();
         if (
           !workspace.reconnectingRoom &&
-          !(workspace.loading() && workspace.selectingRoom === workspace.selected())
+          workspace.syncedRoomId !== activeId &&
+          !(workspace.loading() && workspace.selectingRoom === activeId)
         ) {
           void workspace.load();
         }
@@ -812,6 +816,13 @@ export class Workspace extends WorkspaceActions {
 
       return await Workspace.connect(client, me, link.rid);
     } catch (error) {
+      if (
+        error instanceof WorkspaceDestination ||
+        (error instanceof RequestError && (error.status === 0 || error.status >= 500))
+      ) {
+        await releaseLoginLink(address, link.token);
+      }
+
       if (!(error instanceof AccountSetupRequired)) {
         void client.logout().catch(() => {});
       }
@@ -1041,6 +1052,7 @@ export class Workspace extends WorkspaceActions {
     }
 
     logEvent("info", "ddp", "Manual workspace reconnect requested", this.client.base);
+    this.syncedRoomId = "";
     this.connection?.reconnect();
     void this.refresh();
   }

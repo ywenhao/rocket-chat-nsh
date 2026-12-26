@@ -158,7 +158,7 @@ export class SupportApi {
           {
             ...(id ? { _id: id } : {}),
             tagData: { name, description },
-            ...(departments.length ? { tagDepartments: departments } : {}),
+            ...(id || departments.length ? { tagDepartments: departments } : {}),
           },
 
           cancel,

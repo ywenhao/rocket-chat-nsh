@@ -144,17 +144,32 @@ export function watchTrayHost(restart: () => void) {
   }
 
   let watcher: ChildProcess | undefined;
+  let disposed = false;
+
+  const disposeOnce = (proc: ChildProcess) => {
+    if (disposed) {
+      return;
+    }
+
+    disposed = true;
+    try {
+      proc.dispose();
+    } catch {
+      /* Already disposed. */
+    }
+  };
 
   try {
-    watcher = process.spawn(
+    const proc = process.spawn(
       "/usr/bin/gdbus",
       ["monitor", "--session", "--dest", "org.kde.StatusNotifierWatcher"],
       { lines: true },
     );
 
+    watcher = proc;
     let last = "";
     let initial = true;
-    watcher.on("stdout", (line) => {
+    proc.on("stdout", (line) => {
       if (
         !line.includes("org.kde.StatusNotifierWatcher") ||
         line.startsWith("/") ||
@@ -171,14 +186,28 @@ export function watchTrayHost(restart: () => void) {
       last = owner ?? "";
       initial = false;
     });
+
+    proc.on("exit", () => {
+      if (watcher === proc) {
+        watcher = undefined;
+      }
+
+      disposeOnce(proc);
+    });
   } catch {
     /* Host without an SNI watcher */
   }
 
   return () => {
-    watcher?.kill();
-    watcher?.dispose();
+    const proc = watcher;
     watcher = undefined;
+    if (proc) {
+      try {
+        proc.kill();
+      } catch {
+        disposeOnce(proc);
+      }
+    }
   };
 }
 

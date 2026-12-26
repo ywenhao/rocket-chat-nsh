@@ -172,6 +172,35 @@ type SuggestionItem = {
   team?: boolean;
 };
 
+function docStartsWithSlash(
+  doc: { content?: { type?: string; text?: string; content?: unknown[] }[] } | null,
+): boolean {
+  const firstBlock = doc?.content?.find((node) => {
+    if (node.type !== "paragraph") {
+      return true;
+    }
+
+    return Boolean(node.content?.length);
+  });
+
+  if (!firstBlock || firstBlock.type !== "paragraph") {
+    return false;
+  }
+
+  for (const inline of (firstBlock.content ?? []) as { type?: string; text?: string }[]) {
+    if (inline.type === "text" && inline.text) {
+      const trimmed = inline.text.trimStart();
+      if (trimmed) {
+        return trimmed.startsWith("/");
+      }
+    } else if (inline.type && inline.type !== "hardBreak") {
+      return false;
+    }
+  }
+
+  return false;
+}
+
 export function Composer(p: {
   w: Workspace;
   room: Room;
@@ -210,10 +239,6 @@ export function Composer(p: {
   };
 
   const seenKeys = { mention: 0, channel: 0, command: 0, emoji: 0, canned: 0 };
-  const active = (type: string) => {
-    revision();
-    return editor.isActive(type);
-  };
 
   const submit = new RichEditorPlugin("chat-submit").captureKeys(
     ["Enter", "Escape", "ArrowUp"],
@@ -267,6 +292,11 @@ export function Composer(p: {
 
         if (picker()) {
           picker.set(false);
+          return true;
+        }
+
+        if (w.editing() && !w.sending()) {
+          w.cancelEdit();
           return true;
         }
 
@@ -487,7 +517,7 @@ export function Composer(p: {
     }
 
     const command = editor.suggestion("command");
-    if (command?.active && messageSource(editor.doc).trimStart().startsWith("/")) {
+    if (command?.active && docStartsWithSlash(editor.doc)) {
       return { kind: "command" as const, state: command };
     }
 
@@ -978,6 +1008,11 @@ export function Composer(p: {
   }
 
   useDismiss(() => linking(), closeLink, 10);
+  useDismiss(
+    () => Boolean(w.editing()) && !w.sending(),
+    () => w.cancelEdit(),
+    10,
+  );
 
   function applyLink() {
     const href = webLink(address().trim());
@@ -1447,6 +1482,7 @@ export function Composer(p: {
                 disabled={locked()}
                 action={() => {
                   p.w.file.set(null);
+                  p.w.fileName.set("");
                   p.w.fileCaption.set("");
                 }}
               />
@@ -1526,7 +1562,7 @@ export function Composer(p: {
           )}
         </Each>
 
-        <If when={active("codeBlock")}>
+        <If when={inCodeBlock()}>
           <View
             style={{
               flexDirection: "row",
@@ -1700,7 +1736,7 @@ export function Composer(p: {
                 }}
               />
 
-              <If when={active("link")}>
+              <If when={isLinkActive()}>
                 <Action
                   id="unlink"
                   label={t("format.unlink")}
@@ -1800,7 +1836,7 @@ export function Composer(p: {
           <AppComposer
             w={w}
             room={p.room}
-            value={w.outgoing()}
+            getValue={() => w.outgoing()}
             disabled={locked() || !!w.editing()}
           />
 
@@ -1821,13 +1857,14 @@ export function Composer(p: {
           <If
             when={
               windowSize().width > 940 ||
-              (p.w.sending() && (p.w.file() || p.w.extraFiles().length > 0))
+              (p.w.sending() &&
+                (p.w.uploading()?.rid === rid || p.w.file() || p.w.extraFiles().length > 0))
             }
           >
             <Text style={{ fontSize: 11, color: c().muted, marginRight: 9 }}>
               {p.w.sending()
                 ? t(
-                    p.w.file() || p.w.extraFiles().length > 0
+                    p.w.uploading()?.rid === rid || p.w.file() || p.w.extraFiles().length > 0
                       ? "composer.uploading"
                       : "composer.sending",
                   )

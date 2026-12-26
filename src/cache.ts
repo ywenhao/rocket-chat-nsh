@@ -241,13 +241,27 @@ export function parseWorkspaceCache(raw: string | null): WorkspaceCache | null {
   }
 }
 
+const sanitizedRoomCache = new WeakMap<Room, Room | null>();
+
+function sanitizeRoomCached(room: Room): Room | null {
+  if (sanitizedRoomCache.has(room)) {
+    return sanitizedRoomCache.get(room) ?? null;
+  }
+
+  const clean = sanitizeRoom(room);
+  sanitizedRoomCache.set(room, clean);
+  return clean;
+}
+
 export function buildWorkspaceCache(
   rooms: Room[],
   existing: WorkspaceCache | null,
   activeRoom?: { id: string; encrypted: boolean; messages: Message[]; checkpoint?: number },
   siteName?: string,
 ): WorkspaceCache {
-  const safeRooms = rooms.map((r) => sanitizeRoom(r)).filter((r): r is Room => r !== null);
+  const safeRooms = rooms
+    .map((r) => sanitizeRoomCached(r))
+    .filter((r): r is Room => r !== null);
   const encrypted = new Set(safeRooms.filter((r) => r.encrypted).map((r) => r.id));
   const validRoomIds = new Set(safeRooms.map((r) => r.id));
   const messages: Record<string, Message[]> = {};
@@ -539,7 +553,47 @@ export function dropLocalMessages(key: string, rid: string, ids?: Set<string>) {
       }
     }
 
-    pendingSaves.delete(key);
+    const existingList = pending.cache.messages[rid];
+
+    if (!ids) {
+      if (existingList) {
+        const nextMessages = { ...pending.cache.messages };
+        delete nextMessages[rid];
+        const nextCheckpoints = pending.cache.checkpoints
+          ? { ...pending.cache.checkpoints }
+          : undefined;
+        if (nextCheckpoints) {
+          delete nextCheckpoints[rid];
+        }
+
+        pending.cache = {
+          ...pending.cache,
+          roomOrder: pending.cache.roomOrder.filter((id) => id !== rid),
+          messages: nextMessages,
+          checkpoints: nextCheckpoints,
+        };
+      }
+    } else if (existingList?.length) {
+      const filtered = existingList.filter((msg) => !ids.has(msg.id));
+
+      if (filtered.length !== existingList.length) {
+        const nextMessages = { ...pending.cache.messages };
+
+        if (filtered.length) {
+          nextMessages[rid] = filtered;
+        } else {
+          delete nextMessages[rid];
+        }
+
+        pending.cache = {
+          ...pending.cache,
+          roomOrder: filtered.length
+            ? pending.cache.roomOrder
+            : pending.cache.roomOrder.filter((id) => id !== rid),
+          messages: nextMessages,
+        };
+      }
+    }
   }
 
   return enqueueCacheOp(async () => {

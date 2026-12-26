@@ -12,7 +12,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use url::Url;
 
-use crate::media::{self, PeerCommand, RtcCreateParams};
+use crate::media::{self, IceServerSpec, PeerCommand, RtcCreateParams};
 use crate::screen::DisplaySource;
 use crate::tls::{self, SiteTlsConfig, WsOpenParams};
 
@@ -272,6 +272,52 @@ fn parse_participant(bytes: &[u8]) -> Option<(LiveKitParticipant, u64)> {
     ))
 }
 
+fn parse_ice_server(bytes: &[u8]) -> Option<IceServerSpec> {
+    let mut urls = Vec::new();
+    let mut username = None;
+    let mut credential = None;
+
+    for (num, wire, data, _) in decode_fields(bytes) {
+        if wire == 2 {
+            match num {
+                1 => {
+                    let u = String::from_utf8_lossy(&data).into_owned();
+                    if !u.is_empty() {
+                        urls.push(u);
+                    }
+                }
+                2 => {
+                    let u = String::from_utf8_lossy(&data).into_owned();
+                    if !u.is_empty() {
+                        username = Some(u);
+                    }
+                }
+                3 => {
+                    let c = String::from_utf8_lossy(&data).into_owned();
+                    if !c.is_empty() {
+                        credential = Some(c);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if urls.is_empty() {
+        None
+    } else {
+        Some(IceServerSpec {
+            urls,
+            username,
+            credential,
+        })
+    }
+}
+
+async fn send_ws_critical(tx: &mpsc::Sender<WsMessage>, msg: WsMessage) {
+    let _ = tokio::time::timeout(Duration::from_secs(5), tx.send(msg)).await;
+}
+
 pub fn build_livekit_rtc_url(server_url: &str, token: &str) -> Result<String, String> {
     let mut parsed =
         Url::parse(server_url.trim()).map_err(|e| format!("Invalid LiveKit URL: {e}"))?;
@@ -326,35 +372,20 @@ pub async fn join_livekit(
     )
     .await?;
 
-    let peer = media::spawn_peer(
-        RtcCreateParams {
-            session_id: session_id.clone(),
-            audio: true,
-            video: params.video,
-            screen: false,
-            ice_servers: vec![],
-            mic_device: params.mic_device.clone(),
-            speaker_device: params.speaker_device.clone(),
-            camera_device: params.camera_device.clone(),
-            synthetic_audio: false,
-        },
-        emit.clone(),
-    )
-    .await?;
-
-    if !params.audio {
-        let _ = peer.cmd_tx.send(PeerCommand::SetMute {
-            muted: true,
-            held: None,
-        });
-    }
-
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<LiveKitCommand>();
     let room_name = params.room_name.clone().unwrap_or_default();
 
     let task = tokio::spawn(async move {
         let mut ping_interval = tokio::time::interval(Duration::from_secs(15));
         let mut participants: HashMap<String, LiveKitParticipant> = HashMap::new();
+        let mut peer: Option<media::PeerHandle> = None;
+        let mut pending_publisher_offer = false;
+        let mut desired_muted = !params.audio;
+        let mut desired_video = params.video;
+        let mut desired_mic = params.mic_device.clone();
+        let mut desired_speaker = params.speaker_device.clone();
+        let mut desired_camera = params.camera_device.clone();
+        let mut desired_screen: Option<(Option<DisplaySource>, u32)> = None;
 
         let _ = emit.send(serde_json::json!({
             "event": "livekit-state",
@@ -399,13 +430,19 @@ pub async fn join_livekit(
 
                                 match field_num {
                                     1 => {
-                                        // JoinResponse: extract other_participants (field 3)
+                                        // JoinResponse: extract other_participants (field 3) and ice_servers (field 5)
+                                        let mut ice_servers = Vec::new();
+
                                         for (jf, jw, jdata, _) in decode_fields(&data) {
                                             if jw == 2 && jf == 3 {
                                                 if let Some((p, state)) = parse_participant(&jdata) {
                                                     if state != 3 {
                                                         participants.insert(p.sid.clone(), p);
                                                     }
+                                                }
+                                            } else if jw == 2 && jf == 5 {
+                                                if let Some(ice) = parse_ice_server(&jdata) {
+                                                    ice_servers.push(ice);
                                                 }
                                             }
                                         }
@@ -417,50 +454,121 @@ pub async fn join_livekit(
                                             "roomName": room_name,
                                             "participants": participants.values().cloned().collect::<Vec<_>>(),
                                         }));
-                                        // Publish our str0m offer to LiveKit
-                                        let (otx, orx) = oneshot::channel();
-                                        let _ = peer.cmd_tx.send(PeerCommand::CreateOffer {
-                                            audio: true,
-                                            video: params.video,
-                                            screen: false,
-                                            reply: otx,
-                                        });
 
-                                        if let Ok(Ok(offer)) = orx.await {
-                                            let frame = encode_signal_sdp(1, "offer", &offer.sdp);
-                                            let _ = ws.tx.try_send(WsMessage::Binary(frame.into()));
+                                        if peer.is_none() {
+                                            match media::spawn_peer(
+                                                RtcCreateParams {
+                                                    session_id: session_id.clone(),
+                                                    audio: true,
+                                                    video: desired_video,
+                                                    screen: false,
+                                                    ice_servers,
+                                                    mic_device: desired_mic.clone(),
+                                                    speaker_device: desired_speaker.clone(),
+                                                    camera_device: desired_camera.clone(),
+                                                    synthetic_audio: false,
+                                                },
+                                                emit.clone(),
+                                            )
+                                            .await
+                                            {
+                                                Ok(p) => {
+                                                    if desired_muted {
+                                                        let _ = p.cmd_tx.send(PeerCommand::SetMute {
+                                                            muted: true,
+                                                            held: None,
+                                                        });
+                                                    }
+
+                                                    if let Some((src, fps)) = desired_screen.take() {
+                                                        let _ = p.cmd_tx.send(PeerCommand::SetScreen {
+                                                            source: src,
+                                                            fps,
+                                                        });
+                                                    }
+
+                                                    peer = Some(p);
+                                                }
+                                                Err(err) => {
+                                                    let _ = emit.send(serde_json::json!({
+                                                        "event": "livekit-state",
+                                                        "sessionId": session_id,
+                                                        "state": "disconnected",
+                                                        "reason": err,
+                                                    }));
+                                                    server_left = true;
+                                                    break;
+                                                }
+                                            }
+                                        }
+
+                                        // Publish our str0m offer to LiveKit
+                                        if let Some(ref p) = peer {
+                                            let (otx, orx) = oneshot::channel();
+                                            let _ = p.cmd_tx.send(PeerCommand::CreateOffer {
+                                                audio: true,
+                                                video: desired_video,
+                                                screen: false,
+                                                reply: otx,
+                                            });
+
+                                            if let Ok(Ok(offer)) = orx.await {
+                                                pending_publisher_offer = true;
+                                                let frame = encode_signal_sdp(1, "offer", &offer.sdp);
+                                                send_ws_critical(&ws.tx, WsMessage::Binary(frame.into())).await;
+                                            }
                                         }
                                     }
 
                                     2 => {
                                         // Answer from LiveKit SFU
-                                        if let Some((_, sdp)) = parse_sdp_message(&data) {
-                                            let (rtx, _) = oneshot::channel();
-                                            let _ = peer.cmd_tx.send(PeerCommand::AcceptAnswer { sdp, reply: rtx });
+                                        if let (Some(p), Some((_, sdp))) =
+                                            (peer.as_ref(), parse_sdp_message(&data))
+                                        {
+                                            let (rtx, rrx) = oneshot::channel();
+                                            let _ = p.cmd_tx.send(PeerCommand::AcceptAnswer { sdp, reply: rtx });
+                                            if matches!(rrx.await, Ok(Ok(()))) {
+                                                pending_publisher_offer = false;
+                                            }
                                         }
                                     }
 
                                     3 => {
-                                        // Offer from LiveKit SFU
-                                        if let Some((_, sdp)) = parse_sdp_message(&data) {
-                                            let (atx, arx) = oneshot::channel();
-                                            let _ = peer.cmd_tx.send(PeerCommand::AcceptOffer { sdp, reply: atx });
+                                        // Offer from LiveKit SFU; avoid colliding with an uncommitted publisher offer.
+                                        if !pending_publisher_offer {
+                                            if let (Some(p), Some((_, sdp))) =
+                                                (peer.as_ref(), parse_sdp_message(&data))
+                                            {
+                                                let (atx, arx) = oneshot::channel();
+                                                let _ = p.cmd_tx.send(PeerCommand::AcceptOffer { sdp, reply: atx });
 
-                                            if let Ok(Ok(answer)) = arx.await {
-                                                let frame = encode_signal_sdp(2, "answer", &answer.sdp);
-                                                let _ = ws.tx.try_send(WsMessage::Binary(frame.into()));
+                                                if let Ok(Ok(answer)) = arx.await {
+                                                    let frame = encode_signal_sdp(2, "answer", &answer.sdp);
+                                                    send_ws_critical(&ws.tx, WsMessage::Binary(frame.into())).await;
+                                                }
                                             }
                                         }
                                     }
 
                                     4 => {
-                                        // TrickleResponse { candidate_init(1) JSON }
-                                        for (tf, tw, tdata, _) in decode_fields(&data) {
+                                        // TrickleResponse { candidate_init(1) JSON, target(2) enum: 0=PUBLISHER, 1=SUBSCRIBER }
+                                        let mut target: u64 = 0;
+                                        let mut cand_json: Option<Vec<u8>> = None;
+
+                                        for (tf, tw, tdata, tval) in decode_fields(&data) {
                                             if tw == 2 && tf == 1 {
+                                                cand_json = Some(tdata);
+                                            } else if tw == 0 && tf == 2 {
+                                                target = tval;
+                                            }
+                                        }
+
+                                        if target == 0 {
+                                            if let (Some(p), Some(tdata)) = (peer.as_ref(), cand_json) {
                                                 if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&tdata) {
                                                     if let Some(cand) = v["candidate"].as_str() {
                                                         let (ctx, _) = oneshot::channel();
-                                                        let _ = peer.cmd_tx.send(PeerCommand::AddCandidate {
+                                                        let _ = p.cmd_tx.send(PeerCommand::AddCandidate {
                                                             candidate: cand.to_string(),
                                                             reply: ctx,
                                                         });
@@ -518,27 +626,55 @@ pub async fn join_livekit(
 
                     match cmd {
                         LiveKitCommand::SetMute { muted } => {
-                            let _ = peer.cmd_tx.send(PeerCommand::SetMute { muted, held: None });
+                            desired_muted = muted;
+                            if let Some(ref p) = peer {
+                                let _ = p.cmd_tx.send(PeerCommand::SetMute { muted, held: None });
+                            }
                         }
 
                         LiveKitCommand::SetCamera { enabled, device } => {
-                            let _ = peer.cmd_tx.send(PeerCommand::SetCamera { enabled, device });
+                            desired_video = enabled;
+                            if let Some(ref d) = device {
+                                desired_camera = d.clone();
+                            }
+
+                            if let Some(ref p) = peer {
+                                let _ = p.cmd_tx.send(PeerCommand::SetCamera { enabled, device });
+                            }
                         }
 
                         LiveKitCommand::SetScreen { source, fps } => {
-                            let _ = peer.cmd_tx.send(PeerCommand::SetScreen { source, fps });
+                            if let Some(ref p) = peer {
+                                let _ = p.cmd_tx.send(PeerCommand::SetScreen { source, fps });
+                            } else {
+                                desired_screen = Some((source, fps));
+                            }
                         }
 
                         LiveKitCommand::SetDevices { mic, speaker, camera } => {
-                            let _ = peer.cmd_tx.send(PeerCommand::SetDevices {
-                                mic_device: mic,
-                                speaker_device: speaker,
-                                camera_device: camera,
-                            });
+                            if let Some(ref m) = mic {
+                                desired_mic = m.clone();
+                            }
+
+                            if let Some(ref s) = speaker {
+                                desired_speaker = s.clone();
+                            }
+
+                            if let Some(ref c) = camera {
+                                desired_camera = c.clone();
+                            }
+
+                            if let Some(ref p) = peer {
+                                let _ = p.cmd_tx.send(PeerCommand::SetDevices {
+                                    mic_device: mic,
+                                    speaker_device: speaker,
+                                    camera_device: camera,
+                                });
+                            }
                         }
 
                         LiveKitCommand::Leave => {
-                            let _ = ws.tx.try_send(WsMessage::Binary(encode_signal_leave().into()));
+                            send_ws_critical(&ws.tx, WsMessage::Binary(encode_signal_leave().into())).await;
                             let _ = ws.tx.try_send(WsMessage::Close(None));
                             break;
                         }
@@ -551,14 +687,8 @@ pub async fn join_livekit(
             tx: ws_tx,
             task: mut ws_task,
         } = ws;
-        let media::PeerHandle {
-            cmd_tx: peer_tx,
-            task: mut peer_task,
-        } = peer;
         let _ = ws_tx.try_send(WsMessage::Close(None));
         drop(ws_tx);
-        let _ = peer_tx.send(PeerCommand::Close);
-        drop(peer_tx);
 
         if tokio::time::timeout(Duration::from_millis(500), &mut ws_task)
             .await
@@ -567,11 +697,20 @@ pub async fn join_livekit(
             ws_task.abort();
         }
 
-        if tokio::time::timeout(Duration::from_millis(800), &mut peer_task)
-            .await
-            .is_err()
+        if let Some(media::PeerHandle {
+            cmd_tx: peer_tx,
+            task: mut peer_task,
+        }) = peer
         {
-            peer_task.abort();
+            let _ = peer_tx.send(PeerCommand::Close);
+            drop(peer_tx);
+
+            if tokio::time::timeout(Duration::from_millis(800), &mut peer_task)
+                .await
+                .is_err()
+            {
+                peer_task.abort();
+            }
         }
     });
 

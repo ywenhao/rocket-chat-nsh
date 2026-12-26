@@ -1,4 +1,5 @@
 import { scheduleStatus, weekdays } from "../src/management";
+import { schedulesEqual } from "../src/managementTypes";
 import { WorkspaceE2E, generateRoomSessionKey, wrapRoomKeyForPublicKey } from "../src/e2e";
 import { expect, test } from "nsh/test";
 import {
@@ -1789,6 +1790,59 @@ test("bug audit regressions: mid-edit room switch, concurrent thread reads, E2EE
   expect(w.displayNameOf("bob")).toBe("Bob Ross");
   w.recordName("u-bob", "bob", "bob");
   expect(w.displayNameOf("bob")).toBe(undefined);
+
+  // 6. Per-room staged attachments are preserved across room switches without leaking across rooms.
+  w.select(room.id);
+  const f1 = new File(["hello"], "report.txt", { type: "text/plain" });
+  w.stageFile(f1);
+  expect(w.file()?.name).toBe("report.txt");
+  w.select(roomB.id);
+  expect(w.file()).toBe(null);
+  w.select(room.id);
+  expect(w.file()?.name).toBe("report.txt");
+
+  // 7. Disjoint historical jump replaces timeline window cleanly instead of concatenating a gapped island.
+  w.items.set([
+    { ...root, id: "latest-1", time: 5000, updated: 5000, text: "Latest 1" },
+    { ...root, id: "latest-2", time: 6000, updated: 6000, text: "Latest 2" },
+  ]);
+  w.client.getMessage = async () => ({
+    ...root,
+    id: "old-mid",
+    time: 1000,
+    updated: 1000,
+    text: "Old target",
+  });
+  w.client.historyAround = async () => [
+    { ...root, id: "old-1", time: 900, updated: 900, text: "Old 1" },
+    { ...root, id: "old-mid", time: 1000, updated: 1000, text: "Old target" },
+    { ...root, id: "old-2", time: 1100, updated: 1100, text: "Old 2" },
+  ];
+  expect(await w.loadMessageContext("old-mid")).toBe(true);
+  expect(w.historicalJump()).toBe(true);
+  expect(w.items().map((m) => m.id)).toEqual(["old-1", "old-mid", "old-2"]);
+  expect(w.previous()).toBe("900");
+
+  // 8. schedulesEqual ignores unused times on closed days and scheduleStatus accepts 24:00 finish.
+  const schedA = {
+    id: "bh-1",
+    name: "Default",
+    active: true,
+    timezone: "UTC",
+    departments: "",
+    days: weekdays.map((day) => ({
+      day,
+      open: day === "Monday",
+      start: "00:00",
+      finish: "24:00",
+    })),
+  };
+  const schedB = {
+    ...schedA,
+    days: schedA.days.map((d) => (d.open ? d : { ...d, start: "09:00", finish: "17:00" })),
+  };
+  expect(schedulesEqual(schedA, schedB)).toBe(true);
+  expect(scheduleStatus(schedA, new Date("2025-01-06T23:59:00Z"))).toBe(true);
 
   w.close();
 });

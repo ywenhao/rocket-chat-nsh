@@ -20,6 +20,7 @@ import { EmojiPickerButton } from "./EmojiPicker";
 import { panelWidth } from "./ExportPanel";
 import { RemovalNotice } from "./MessageInline";
 import { colorTransition, panelMotion, TypingDots } from "./motion";
+import { useDismiss } from "./overlay";
 import type { Message, Room } from "./protocol";
 import { palette as c } from "./theme";
 import { Action, authorName, Avatar, Icon, Tip, Tool } from "./ui";
@@ -52,6 +53,16 @@ export function ThreadPanel(p: {
   const emojiOpen = signal(false);
   const editingReply = signal<Message | null>(null);
   const savingEdit = signal(false);
+
+  useDismiss(
+    () => Boolean(editingReply()) && !savingEdit(),
+    () => {
+      editingReply.set(null);
+      const root = p.w.activeThread();
+      draft.set(root ? p.w.threadDraft(root.id) : "");
+    },
+    12,
+  );
   let threadScroll: ScrollRef | undefined;
   let input: InputRef | undefined;
   let lastReplyCount = 0;
@@ -808,6 +819,11 @@ export function ThreadPanel(p: {
 
                         editingReply.set(m);
                         draft.set(m.text);
+                        queueMicrotask(() => {
+                          if (alive && !locked()) {
+                            input?.focus();
+                          }
+                        });
                       }}
                     />
                   </If>
@@ -903,7 +919,7 @@ export function ThreadPanel(p: {
                   w={p.w}
                   room={p.room}
                   thread={root().id}
-                  value={draft()}
+                  getValue={() => draft()}
                   disabled={locked() || !!editingReply()}
                 />
 

@@ -155,7 +155,49 @@ fn frame_to_value(frame: screen::CapturedFrame) -> serde_json::Value {
     serde_json::Value::Object(map)
 }
 
+fn raw_headers_to_value(raw_headers: Vec<(String, String)>) -> serde_json::Value {
+    serde_json::Value::Array(
+        raw_headers
+            .into_iter()
+            .map(|(k, v)| {
+                serde_json::Value::Array(vec![
+                    serde_json::Value::String(k),
+                    serde_json::Value::String(v),
+                ])
+            })
+            .collect(),
+    )
+}
+
 fn http_response_to_value(resp: tls::HttpResponsePayload) -> serde_json::Value {
+    let mut hdrs = serde_json::Map::with_capacity(resp.headers.len());
+    for (k, v) in resp.headers {
+        hdrs.insert(k, serde_json::Value::String(v));
+    }
+
+    let mut map = serde_json::Map::with_capacity(6);
+    map.insert("status".to_string(), serde_json::Value::from(resp.status));
+    map.insert("headers".to_string(), serde_json::Value::Object(hdrs));
+    map.insert(
+        "rawHeaders".to_string(),
+        raw_headers_to_value(resp.raw_headers),
+    );
+    map.insert("body".to_string(), serde_json::Value::String(resp.body));
+    map.insert(
+        "bodyBase64".to_string(),
+        serde_json::Value::Bool(resp.body_base64),
+    );
+    map.insert(
+        "peerFingerprint".to_string(),
+        match resp.peer_fingerprint {
+            Some(fp) => serde_json::Value::String(fp),
+            None => serde_json::Value::Null,
+        },
+    );
+    serde_json::Value::Object(map)
+}
+
+fn http_download_to_value(resp: tls::HttpDownloadPayload) -> serde_json::Value {
     let mut hdrs = serde_json::Map::with_capacity(resp.headers.len());
     for (k, v) in resp.headers {
         hdrs.insert(k, serde_json::Value::String(v));
@@ -164,10 +206,13 @@ fn http_response_to_value(resp: tls::HttpResponsePayload) -> serde_json::Value {
     let mut map = serde_json::Map::with_capacity(5);
     map.insert("status".to_string(), serde_json::Value::from(resp.status));
     map.insert("headers".to_string(), serde_json::Value::Object(hdrs));
-    map.insert("body".to_string(), serde_json::Value::String(resp.body));
     map.insert(
-        "bodyBase64".to_string(),
-        serde_json::Value::Bool(resp.body_base64),
+        "rawHeaders".to_string(),
+        raw_headers_to_value(resp.raw_headers),
+    );
+    map.insert(
+        "bytesWritten".to_string(),
+        serde_json::Value::from(resp.bytes_written),
     );
     map.insert(
         "peerFingerprint".to_string(),
@@ -333,6 +378,25 @@ async fn handle_command(
                 let _ = out_tx.send(err_response(
                     id,
                     format!("Invalid http-request params: {e}"),
+                ));
+            }
+        },
+
+        "http-download" => match serde_json::from_value::<tls::HttpDownloadParams>(req.params) {
+            Ok(params) => match tls::http_download(params, out_tx.clone()).await {
+                Ok(resp) => {
+                    let _ = out_tx.send(ok_response(id, http_download_to_value(resp)));
+                }
+
+                Err(e) => {
+                    let _ = out_tx.send(err_response(id, e));
+                }
+            },
+
+            Err(e) => {
+                let _ = out_tx.send(err_response(
+                    id,
+                    format!("Invalid http-download params: {e}"),
                 ));
             }
         },
@@ -975,6 +1039,65 @@ async fn run_daemon() {
                 if req.cmd == "cancel" {
                     handle_command(req, state.clone(), out_tx.clone()).await;
                     continue;
+                }
+
+                if req.cmd == "ws-send" {
+                    // Dispatch WebSocket writes in strict FIFO order on the stdin reader loop.
+                    let ws_id = req.params["id"].as_str().unwrap_or("");
+                    let text = req.params["text"].as_str().unwrap_or("").to_string();
+                    let tx = state
+                        .websockets
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.get(ws_id).map(|ws| ws.tx.clone()));
+
+                    match tx {
+                        Some(ws_tx) => match ws_tx.try_send(WsMessage::Text(text.into())) {
+                            Ok(()) => {
+                                let _ = out_tx
+                                    .send(ok_response(req.id, serde_json::json!({ "sent": true })));
+                                continue;
+                            }
+                            Err(mpsc::error::TrySendError::Closed(_)) => {
+                                let _ = out_tx.send(err_response(req.id, "WebSocket not open"));
+                                continue;
+                            }
+                            Err(mpsc::error::TrySendError::Full(msg)) => {
+                                let resp_id = req.id;
+                                let out = out_tx.clone();
+                                tokio::spawn(async move {
+                                    match tokio::time::timeout(
+                                        Duration::from_secs(10),
+                                        ws_tx.send(msg),
+                                    )
+                                    .await
+                                    {
+                                        Ok(Ok(())) => {
+                                            let _ = out.send(ok_response(
+                                                resp_id,
+                                                serde_json::json!({ "sent": true }),
+                                            ));
+                                        }
+                                        Ok(Err(_)) => {
+                                            let _ = out
+                                                .send(err_response(resp_id, "WebSocket not open"));
+                                        }
+                                        Err(_) => {
+                                            let _ = out.send(err_response(
+                                                resp_id,
+                                                "WebSocket send timed out",
+                                            ));
+                                        }
+                                    }
+                                });
+                                continue;
+                            }
+                        },
+                        None => {
+                            let _ = out_tx.send(err_response(req.id, "WebSocket not open"));
+                            continue;
+                        }
+                    }
                 }
 
                 let req_id = req.id.clone();

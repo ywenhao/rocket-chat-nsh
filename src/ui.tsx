@@ -610,29 +610,35 @@ export function MentionBadge(p: {
   showTooltip?: boolean;
   onPress?: () => void;
 }) {
-  const isAll = p.kind === "user" && p.value === "all";
-  const isHere = p.kind === "user" && p.value === "here";
-  const isSpecial = isAll || isHere;
-  const isSelf =
+  const isAll = () => p.kind === "user" && p.value === "all";
+  const isHere = () => p.kind === "user" && p.value === "here";
+  const isSpecial = () => isAll() || isHere();
+  const isSelf = () =>
     p.kind === "user" &&
     !!p.selfUsername &&
     p.value.toLowerCase() === p.selfUsername.toLowerCase();
   const label = () =>
-    isAll
+    isAll()
       ? "@all"
-      : isHere
-        ? "here"
+      : isHere()
+        ? "@here"
         : p.kind === "user"
           ? "@" + (p.displayName || p.value)
           : "#" + p.value;
   const tipText = () =>
-    isAll ? t("mention.allTooltip") : isHere ? t("mention.hereTooltip") : label();
+    isAll() ? t("mention.allTooltip") : isHere() ? t("mention.hereTooltip") : label();
   const bg = () =>
-    isSpecial ? c().mentionAllBg : isSelf ? c().tint : p.kind === "user" ? c().info : c().panel;
+    isSpecial()
+      ? c().mentionAllBg
+      : isSelf()
+        ? c().tint
+        : p.kind === "user"
+          ? c().info
+          : c().panel;
   const fg = () =>
-    isSpecial
+    isSpecial()
       ? c().mentionAllText
-      : isSelf
+      : isSelf()
         ? c().accent
         : p.kind === "user"
           ? c().infoText
@@ -660,7 +666,7 @@ export function MentionBadge(p: {
         style={{
           fontSize: 14,
           lineHeight: 20,
-          fontWeight: isSpecial || isSelf ? 700 : 600,
+          fontWeight: isSpecial() || isSelf() ? 700 : 600,
           color: fg(),
         }}
       >

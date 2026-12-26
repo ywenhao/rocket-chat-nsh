@@ -1112,7 +1112,9 @@
     "lock": "锁定密钥",
     "reset": "重置密钥",
     "resetDone": "已重置服务器端的个人 E2EE 密钥。",
-    "status": "当前状态：%{state}"
+    "status": "当前状态：%{state}",
+    "waitingRoomKey": "正在等待房间成员分发端到端加密密钥…",
+    "requestRoomKey": "重新请求房间密钥"
   },
   "security": {
     "addTotp": "绑定验证器",

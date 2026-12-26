@@ -194,7 +194,16 @@ function inlineSource(nodes: Node[]): string {
       const trailing = value.slice(value.trimEnd().length);
       value = value.trim();
 
+      // Apply inline code innermost so bold/italic/strike wrap outside backticks.
+      if (marks.some((mark) => mark.type === "code")) {
+        value = "`" + value + "`";
+      }
+
       for (const mark of marks) {
+        if (mark.type === "code") {
+          continue;
+        }
+
         const marker = markers[mark.type];
         if (marker) {
           value = marker + value + marker;
@@ -531,6 +540,40 @@ function displayAstBlock(node: Root[number], linkBareUrls: boolean): TextViewBlo
     default:
       throw new Error("Unsupported block");
   }
+}
+
+const documentTaskCache = new WeakMap<TextViewDocument, boolean>();
+
+function blocksHaveTasks(blocks: TextViewBlock[]): boolean {
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i];
+
+    if (block.type === "blockquote" && blocksHaveTasks(block.children)) {
+      return true;
+    }
+
+    if (block.type === "list") {
+      for (let j = 0; j < block.items.length; j++) {
+        const item = block.items[j];
+        if (typeof item.checked === "boolean" || blocksHaveTasks(item.children)) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
+}
+
+export function documentHasTasks(doc: TextViewDocument): boolean {
+  const cached = documentTaskCache.get(doc);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const found = blocksHaveTasks(doc.blocks);
+  documentTaskCache.set(doc, found);
+  return found;
 }
 
 export function displayMessage(

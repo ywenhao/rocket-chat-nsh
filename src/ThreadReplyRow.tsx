@@ -10,7 +10,7 @@ import { MessageInline } from "./MessageInline";
 import { useDismiss } from "./overlay";
 import { copyableMessageText } from "./permissions";
 import { customEmojiUrl, reactionList } from "./reactions";
-import { displayMessage } from "./richText";
+import { displayMessage, documentHasTasks } from "./richText";
 import type { Message, Room } from "./protocol";
 import { linkStyle, palette as c } from "./theme";
 import { Action, authorName, Avatar, Icon, Tip, useMainPopup } from "./ui";
@@ -32,7 +32,7 @@ export function ThreadBody(p: {
   openUser?: (username: string) => void;
 }) {
   const document = computed(() => displayMessage(p.text));
-  const editable = computed(() => p.w.canEdit(p.message));
+  const editable = computed(() => documentHasTasks(document()) && p.w.canEdit(p.message));
   const handleTaskPress = (e: { index: number; checked: boolean }) => {
     void p.w.toggleTask(p.message, e.index, e.checked);
   };

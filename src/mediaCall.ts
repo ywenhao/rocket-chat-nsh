@@ -575,7 +575,7 @@ export class MediaCallController {
     }
 
     try {
-      const restarted = await nativeRequest<{ sdp: string; type: string }>(
+      await nativeRequest<{ sdp: string; type: string }>(
         "rtc-ice-restart",
         { sessionId: cur.sessionId },
         undefined,
@@ -586,18 +586,11 @@ export class MediaCallController {
         return false;
       }
 
+      // Let the server issue a fresh `request-offer` / `negotiationId` before sending local SDP.
       this.w.sendMediaSignal({
         type: "negotiation-needed",
         callId: cur.callId,
         contractId: this.contractId,
-      });
-
-      this.w.sendMediaSignal({
-        type: "local-sdp",
-        callId: cur.callId,
-        contractId: this.contractId,
-        negotiationId: this.currentNegotiationId || "ice-restart-" + Date.now(),
-        sdp: { type: "offer", sdp: restarted.sdp },
       });
 
       return true;

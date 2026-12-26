@@ -64,7 +64,7 @@ export function parseDeepLink(raw: string): DeepLinkTarget | null {
   if (action === "invite") {
     const link = inviteLink(input);
     return link
-      ? { kind: "invite", base: link.base, invitation: link.token, rawUrl: "" }
+      ? { kind: "invite", base: link.base, invitation: link.token, rawUrl: input }
       : null;
   }
 

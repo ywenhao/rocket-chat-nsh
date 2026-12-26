@@ -144,6 +144,28 @@ export function reconcileReceipts(then: Room, live: Room, incoming: Room) {
   return next;
 }
 
+const EMPTY_WORKSPACE_ROLES: string[] = [];
+const IGNORED_WORKSPACE_ROLES = new Set(["user", "livechat-agent", "livechat-manager"]);
+
+export function formatWorkspaceRole(role: string): string {
+  switch (role.toLowerCase()) {
+    case "owner":
+      return "Owner";
+    case "leader":
+      return "Leader";
+    case "moderator":
+      return "Moderator";
+    case "admin":
+      return "Admin";
+    case "bot":
+      return "Bot";
+    case "app":
+      return "App";
+    default:
+      return role.charAt(0).toUpperCase() + role.slice(1);
+  }
+}
+
 export class WorkspaceBase {
   readonly rooms = signal<Room[]>([]);
   readonly joinRequests = signal(new Map<string, JoinState>());
@@ -247,6 +269,59 @@ export class WorkspaceBase {
   });
 
   readonly currentRoom = computed(() => this.roomById().get(this.selected()));
+  readonly roomAccessContext = computed(() => this.currentRoom(), {
+    equals: (a, b) => {
+      if (a === b) {
+        return true;
+      }
+
+      if (!a || !b) {
+        return false;
+      }
+
+      if (
+        a.id !== b.id ||
+        a.section !== b.section ||
+        a.encrypted !== b.encrypted ||
+        a.readonly !== b.readonly ||
+        a.archived !== b.archived ||
+        a.private !== b.private ||
+        a.federated !== b.federated ||
+        a.livechat !== b.livechat ||
+        a.teamMain !== b.teamMain ||
+        a.teamId !== b.teamId ||
+        a.prid !== b.prid ||
+        a.e2eKeyId !== b.e2eKeyId ||
+        a.username !== b.username ||
+        a.favorite !== b.favorite ||
+        a.muted !== b.muted ||
+        a.autoTranslate !== b.autoTranslate ||
+        a.autoTranslateLanguage !== b.autoTranslateLanguage
+      ) {
+        return false;
+      }
+
+      const ar = a.roles;
+      const br = b.roles;
+      if (ar === br) {
+        return true;
+      }
+
+      if (!ar || !br || ar.length !== br.length) {
+        return false;
+      }
+
+      for (let i = 0; i < ar.length; i++) {
+        if (ar[i] !== br[i]) {
+          return false;
+        }
+      }
+
+      return true;
+    },
+  });
+
+  readonly myWorkspaceRoles: () => string[];
   readonly unreadBadge = computed(() => {
     const list = this.rooms();
     let total = 0;
@@ -306,9 +381,18 @@ export class WorkspaceBase {
   protected threadListRequest = 0;
   protected readonly avatarSignals = new Map<string, Signal<string>>();
   protected readonly avatarLoaded = new Map<string, string>();
+  protected avatarBytes = 0;
   protected readonly avatarRequests = new Map<string, Promise<string>>();
   protected avatarActiveFetches = 0;
   protected readonly avatarFetchQueue: (() => void)[] = [];
+  protected readonly draftHasTextCache = new WeakMap<RichNodeJSON, boolean>();
+  protected readonly stagedFiles = new Map<
+    string,
+    { file: File | null; fileName: string; fileCaption: string; extraFiles: StagedAttachment[] }
+  >();
+  protected readonly e2eKeyRequested = new Map<string, number>();
+  protected syncedRoomId = "";
+  protected refreshPermInFlight?: Promise<boolean>;
   protected connection?: LiveConnection;
   protected hooks?: WorkspaceHooks;
   protected generation = 0;
@@ -376,6 +460,23 @@ export class WorkspaceBase {
     this.e2e = new WorkspaceE2E(client.base);
     this.mediaCall = new MediaCallController(this as unknown as Workspace);
     this.identity = signal(me);
+    this.myWorkspaceRoles = computed(() => {
+      const roles = this.identity().roles;
+      if (!roles?.length) {
+        return EMPTY_WORKSPACE_ROLES;
+      }
+
+      const result: string[] = [];
+
+      for (let i = 0; i < roles.length; i++) {
+        const role = roles[i];
+        if (!IGNORED_WORKSPACE_ROLES.has(role.toLowerCase())) {
+          result.push(formatWorkspaceRole(role));
+        }
+      }
+
+      return result.length ? result : EMPTY_WORKSPACE_ROLES;
+    });
     this.presence.set(me.presence);
     this.statusText.set(me.statusText);
   }
@@ -962,7 +1063,7 @@ export class WorkspaceBase {
       return false;
     }
 
-    const room = this.room();
+    const room = this.roomAccessContext();
     return canPostInRoom(this.me, room, this.permissions(), this.roomE2EReady(room));
   }
 
@@ -976,7 +1077,13 @@ export class WorkspaceBase {
       return false;
     }
 
-    return canEditMessage(this.me, this.room(), message, this.policy(), this.permissions());
+    return canEditMessage(
+      this.me,
+      this.roomAccessContext(),
+      message,
+      this.policy(),
+      this.permissions(),
+    );
   }
 
   canDelete(message: Message) {
@@ -989,7 +1096,7 @@ export class WorkspaceBase {
       return false;
     }
 
-    const room = this.room();
+    const room = this.roomAccessContext();
     return canDeleteMessage(
       this.me,
       room,
@@ -1011,7 +1118,7 @@ export class WorkspaceBase {
       return false;
     }
 
-    const room = this.room();
+    const room = this.roomAccessContext();
     return canPinMessage(
       this.me,
       room,
@@ -1032,7 +1139,7 @@ export class WorkspaceBase {
       return false;
     }
 
-    const room = this.room();
+    const room = this.roomAccessContext();
     return canStarMessage(room, message, this.policy(), this.roomE2EReady(room));
   }
 
@@ -1118,7 +1225,7 @@ export class WorkspaceBase {
     this.cache = buildWorkspaceCache(
       this.rooms(),
       this.cache,
-      room
+      room && !this.historicalJump()
         ? {
             id: room.id,
             encrypted: room.encrypted,
@@ -1133,18 +1240,34 @@ export class WorkspaceBase {
   }
 
   protected async refreshPermissions() {
+    if (this.refreshPermInFlight) {
+      return this.refreshPermInFlight;
+    }
+
     const request = ++this.permissionRequest;
-    const next = await this.client.workspacePermissions().catch(() => undefined);
-    if (this.disposed || !next || request !== this.permissionRequest) {
-      return false;
-    }
+    const job = this.client
+      .workspacePermissions()
+      .catch(() => undefined)
+      .then((next) => {
+        if (this.disposed || !next || request !== this.permissionRequest) {
+          return false;
+        }
 
-    this.permissions.set(next);
-    if (this.status() === "connected" && !this.mediaCall.registered()) {
-      this.mediaCall.onConnected();
-    }
+        this.permissions.set(next);
+        if (this.status() === "connected" && !this.mediaCall.registered()) {
+          this.mediaCall.onConnected();
+        }
 
-    return true;
+        return true;
+      })
+      .finally(() => {
+        if (this.refreshPermInFlight === job) {
+          this.refreshPermInFlight = undefined;
+        }
+      });
+
+    this.refreshPermInFlight = job;
+    return job;
   }
 
   // Local downloads never call rooms.export, so recheck membership and
@@ -1181,16 +1304,38 @@ export class WorkspaceBase {
   }
 
   protected storeAvatar(key: string, image: string) {
-    this.avatarLoaded.delete(key);
-    this.avatarLoaded.set(key, image);
+    const existing = this.avatarLoaded.get(key);
+    if (existing !== undefined) {
+      this.avatarBytes -= existing.length;
+      this.avatarLoaded.delete(key);
+    }
 
-    while (this.avatarLoaded.size > 200) {
+    this.avatarLoaded.set(key, image);
+    this.avatarBytes += image.length;
+
+    const MAX_AVATAR_ENTRIES = 200;
+    const MAX_AVATAR_CHARS = 20 * 1024 * 1024;
+
+    while (
+      this.avatarLoaded.size > MAX_AVATAR_ENTRIES ||
+      (this.avatarBytes > MAX_AVATAR_CHARS && this.avatarLoaded.size > 1)
+    ) {
       const oldest = this.avatarLoaded.keys().next().value;
       if (oldest === undefined) {
         break;
       }
 
+      const oldVal = this.avatarLoaded.get(oldest);
+      if (oldVal !== undefined) {
+        this.avatarBytes -= oldVal.length;
+      }
+
       this.avatarLoaded.delete(oldest);
+      const oldSig = this.avatarSignals.get(oldest);
+      if (oldSig) {
+        oldSig.set("");
+        this.avatarSignals.delete(oldest);
+      }
     }
 
     const sig = this.avatarSignals.get(key);
@@ -1348,29 +1493,23 @@ export class WorkspaceBase {
 
     for (const key of Array.from(this.avatarLoaded.keys())) {
       if (key.startsWith(prefix)) {
+        const prev = this.avatarLoaded.get(key);
+        if (prev !== undefined) {
+          this.avatarBytes -= prev.length;
+        }
+
         this.avatarLoaded.delete(key);
       }
     }
 
-    const activeKeys: string[] = [];
-
     batch(() => {
-      for (const [key, sig] of this.avatarSignals) {
+      for (const [key, sig] of Array.from(this.avatarSignals.entries())) {
         if (key.startsWith(prefix)) {
           sig.set("");
-          activeKeys.push(key);
+          this.avatarSignals.delete(key);
         }
       }
     });
-
-    if (this.status() !== "expired") {
-      for (const key of activeKeys) {
-        const etag = key.slice(prefix.length);
-        if (etag) {
-          this.cachedAvatar(key, () => this.client.avatarForRoom(rid, etag));
-        }
-      }
-    }
   }
 
   sessionRecord(): SavedSession | null {
@@ -1620,7 +1759,13 @@ export class WorkspaceBase {
     const next = new Set<string>();
 
     for (const [rid, doc] of this.drafts) {
-      if (messageSource(doc).trim()) {
+      let hasText = this.draftHasTextCache.get(doc);
+      if (hasText === undefined) {
+        hasText = !!messageSource(doc).trim();
+        this.draftHasTextCache.set(doc, hasText);
+      }
+
+      if (hasText) {
         next.add(rid);
       }
     }
@@ -1925,7 +2070,22 @@ export class WorkspaceBase {
 
   protected patchRoom(id: string, patch: Partial<Room>) {
     this.rooms.update((rooms) =>
-      rooms.map((room) => (room.id === id ? { ...room, ...patch } : room)),
+      mapIfChanged(rooms, (room) => {
+        if (room.id !== id) {
+          return room;
+        }
+
+        let changed = false;
+
+        for (const key of Object.keys(patch) as (keyof Room)[]) {
+          if (room[key] !== patch[key]) {
+            changed = true;
+            break;
+          }
+        }
+
+        return changed ? { ...room, ...patch } : room;
+      }),
     );
   }
 

@@ -8,7 +8,7 @@ import { isPdf, isMarkdownFile } from "./MediaAttachment";
 import { type AttachmentFile } from "./images";
 import { noticeText, type Notice } from "./language";
 import { Spinner } from "./motion";
-import { renderPdf, type PdfPage } from "./pdfPreview";
+import { createPdfSession, renderPdf, type PdfPage, type PdfSession } from "./pdfPreview";
 import { documentLimit } from "./preferences";
 import { reason } from "./protocol";
 import { webLink } from "./richText";
@@ -57,7 +57,7 @@ export function closeDocument() {
   documentRequest.set(null);
 }
 
-export function DocumentWindow(p: { workspaces: Workspace[] }) {
+export function DocumentWindow(p: { workspaces: Workspace[]; onActivity?: () => void }) {
   effect(() => {
     const request = documentRequest();
 
@@ -91,13 +91,13 @@ export function DocumentWindow(p: { workspaces: Workspace[] }) {
       }}
     >
       <Each of={documentRequest() ? [documentRequest()!] : []} key={(item) => String(item.id)}>
-        {(item) => <DocumentContent request={item()} />}
+        {(item) => <DocumentContent request={item()} onActivity={p.onActivity} />}
       </Each>
     </Window>
   );
 }
 
-function DocumentContent(p: { request: DocumentRequest }) {
+function DocumentContent(p: { request: DocumentRequest; onActivity?: () => void }) {
   const { file, workspace } = p.request;
   const title = file.title || t("message.attachment");
   const pdf = isPdf(file);
@@ -113,6 +113,7 @@ function DocumentContent(p: { request: DocumentRequest }) {
   const win = currentWindow();
   const active = () => !controller.signal.aborted && documentRequest()?.id === p.request.id;
   let pdfBytes: Uint8Array | undefined;
+  let pdfSession: PdfSession | undefined;
   const page = signal<PdfPage | null>(null);
   const pageCache = new Map<number, PdfPage>();
   const rendering = signal(false);
@@ -127,6 +128,11 @@ function DocumentContent(p: { request: DocumentRequest }) {
       pdfBytes?.fill(0);
     }
 
+    if (pdfSession) {
+      void pdfSession.dispose();
+      pdfSession = undefined;
+    }
+
     pageCache.clear();
     pdfBytes = undefined;
     page.set(null);
@@ -134,7 +140,7 @@ function DocumentContent(p: { request: DocumentRequest }) {
   });
 
   async function turn(number: number) {
-    if (!pdfBytes || rendering() || !active() || !allowed()) {
+    if ((!pdfBytes && !pdfSession) || rendering() || !active() || !allowed()) {
       return;
     }
 
@@ -151,7 +157,9 @@ function DocumentContent(p: { request: DocumentRequest }) {
     error.set(null);
 
     try {
-      const next = await renderPdf(pdfBytes, number, controller.signal, page()?.pages);
+      const next = pdfSession
+        ? await pdfSession.renderPage(number, controller.signal)
+        : await renderPdf(pdfBytes!, number, controller.signal, page()?.pages);
       if (active() && allowed()) {
         if (!sealed) {
           if (pageCache.size >= 4) {
@@ -198,7 +206,12 @@ function DocumentContent(p: { request: DocumentRequest }) {
         }
 
         if (pdf) {
-          pdfBytes = bytes;
+          if (sealed) {
+            pdfBytes = bytes;
+          } else {
+            pdfSession = createPdfSession(bytes);
+          }
+
           void turn(1);
         } else {
           // Keep the native text layout bounded independently of the download limit.
@@ -270,7 +283,12 @@ function DocumentContent(p: { request: DocumentRequest }) {
   return (
     <View
       testID="document-viewer"
-      onWheel={dismissTip}
+      onWheel={() => {
+        dismissTip();
+        p.onActivity?.();
+      }}
+      onMouseMove={p.onActivity}
+      onKeyDown={p.onActivity}
       style={{ flex: 1, backgroundColor: c().paper }}
     >
       <View

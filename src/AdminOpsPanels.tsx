@@ -48,7 +48,17 @@ export function DevicePanel(p: { w: Workspace }) {
     void task.run(
       (cancel) => api.sessions(query, prev.length, cancel),
       (result) => {
-        devices.set([...prev, ...result.items]);
+        const seen = new Set(prev.map((d) => d.id));
+        const merged = prev.slice();
+
+        for (const item of result.items) {
+          if (!seen.has(item.id)) {
+            seen.add(item.id);
+            merged.push(item);
+          }
+        }
+
+        devices.set(merged);
         more.set(result.more);
       },
     );
@@ -195,7 +205,17 @@ export function AuditPanel(p: { w: Workspace; mode: AuditMode }) {
     void task.run(
       (cancel) => p.w.client.management.audit(query, prev.length, cancel),
       (result) => {
-        rows.set([...prev, ...result.items]);
+        const seen = new Set(prev.map((r) => r.id));
+        const merged = prev.slice();
+
+        for (const item of result.items) {
+          if (!seen.has(item.id)) {
+            seen.add(item.id);
+            merged.push(item);
+          }
+        }
+
+        rows.set(merged);
         more.set(result.more);
       },
     );

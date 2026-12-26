@@ -18,7 +18,8 @@ export function pickerKind(env: Record<string, string>, platform: string = proce
     return "x11";
   }
 
-  return env.XDG_SESSION_TYPE?.toLowerCase() === "x11" && !env.WAYLAND_DISPLAY && !!env.DISPLAY
+  const session = (env.XDG_SESSION_TYPE ?? "").toLowerCase();
+  return (session === "x11" || !session) && !env.WAYLAND_DISPLAY && !!env.DISPLAY
     ? "x11"
     : "portal";
 }

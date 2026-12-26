@@ -126,14 +126,12 @@ function command(name: "pdfinfo" | "pdftoppm", args: string[], signal: AbortSign
   });
 }
 
-// The native tools only receive random local filenames. Each render removes
-// its own input and output even when a document or page gets replaced.
-async function render(
-  bytes: Uint8Array,
-  page: number,
-  signal: AbortSignal,
-  knownPages?: number,
-): Promise<PdfPage> {
+export interface PdfSession {
+  renderPage(page: number, signal: AbortSignal): Promise<PdfPage>;
+  dispose(): Promise<void>;
+}
+
+function assertPdfBytes(bytes: Uint8Array) {
   if (!directory) {
     throw new RequestError(0, "error.pdfTools");
   }
@@ -148,19 +146,23 @@ async function render(
   ) {
     throw new RequestError(0, "error.pdfInvalid");
   }
+}
 
-  await cleanPreviews();
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const prefix = directory + "/preview-" + crypto.randomUUID();
-  const input = prefix + ".pdf";
-  const output = prefix + ".png";
+async function renderStagedPage(
+  input: string,
+  page: number,
+  signal: AbortSignal,
+  knownPages?: number,
+): Promise<PdfPage> {
+  const outPrefix = directory + "/preview-" + crypto.randomUUID();
+  const output = outPrefix + ".png";
 
   try {
     signal.throwIfAborted();
-    await writeFile(input, bytes);
     const pages =
       knownPages ??
       Number((await command("pdfinfo", [input], signal)).match(/^Pages:\s*(\d+)/m)?.[1]);
+
     if (
       !Number.isSafeInteger(pages) ||
       !Number.isSafeInteger(page) ||
@@ -174,7 +176,7 @@ async function render(
     const [, urls] = await Promise.all([
       command(
         "pdftoppm",
-        [...single, "-scale-to", "1536", "-singlefile", "-png", input, prefix],
+        [...single, "-scale-to", "1536", "-singlefile", "-png", input, outPrefix],
         signal,
       ),
 
@@ -203,7 +205,115 @@ async function render(
       e instanceof PdfToolError ? "error.pdfTools" : "error.pdfInvalid",
     );
   } finally {
-    await Promise.all([input, output].map(removePreview));
+    await removePreview(output);
+  }
+}
+
+export function createPdfSession(bytes: Uint8Array): PdfSession {
+  let stagedInput = "";
+  let staging: Promise<string> | undefined;
+  let knownPages: number | undefined;
+  let disposed = false;
+  let cleaningUp: Promise<void> | undefined;
+
+  async function ensureStaged(signal: AbortSignal): Promise<string> {
+    assertPdfBytes(bytes);
+    signal.throwIfAborted();
+
+    if (disposed) {
+      throw new Error("Disposed");
+    }
+
+    if (stagedInput) {
+      return stagedInput;
+    }
+
+    staging ??= (async () => {
+      await cleanPreviews();
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      const input = directory + "/preview-" + crypto.randomUUID() + ".pdf";
+      await writeFile(input, bytes);
+
+      if (disposed) {
+        await removePreview(input);
+        throw new Error("Disposed");
+      }
+
+      stagedInput = input;
+      return input;
+    })();
+
+    try {
+      return await staging;
+    } catch (e) {
+      staging = undefined;
+      throw e;
+    }
+  }
+
+  return {
+    renderPage(page: number, signal: AbortSignal) {
+      const task = (async () => {
+        const input = await ensureStaged(signal);
+        const rendered = await renderStagedPage(input, page, signal, knownPages);
+        knownPages = rendered.pages;
+        return rendered;
+      })();
+
+      active.add(task);
+      return task.finally(() => active.delete(task));
+    },
+
+    dispose() {
+      disposed = true;
+      cleaningUp ??= (async () => {
+        try {
+          if (staging) {
+            await staging.catch(() => {});
+          }
+        } finally {
+          if (stagedInput) {
+            const target = stagedInput;
+            stagedInput = "";
+            await removePreview(target);
+          }
+        }
+      })();
+
+      active.add(cleaningUp);
+      return cleaningUp.finally(() => active.delete(cleaningUp!));
+    },
+  };
+}
+
+// The native tools only receive random local filenames. Each render removes
+// its own input and output even when a document or page gets replaced.
+async function render(
+  bytes: Uint8Array,
+  page: number,
+  signal: AbortSignal,
+  knownPages?: number,
+): Promise<PdfPage> {
+  assertPdfBytes(bytes);
+  await cleanPreviews();
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const input = directory + "/preview-" + crypto.randomUUID() + ".pdf";
+
+  try {
+    signal.throwIfAborted();
+    await writeFile(input, bytes);
+    return await renderStagedPage(input, page, signal, knownPages);
+  } catch (e) {
+    if (e instanceof RequestError) {
+      throw e;
+    }
+
+    throw new RequestError(
+      0,
+      e instanceof PdfToolError ? "error.pdfTools" : "error.pdfInvalid",
+    );
+  } finally {
+    await removePreview(input);
   }
 }
 

@@ -22,6 +22,14 @@ import {
 import { mapIfChanged, WorkspaceBase } from "./workspaceBase";
 import { sameReceipt } from "./workspaceBase";
 
+function localDateYmd(ts: number) {
+  const d = new Date(ts);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 export class WorkspaceMeta extends WorkspaceBase {
   async searchOffline(rid: string, filter: OfflineQuery) {
     const version = this.cacheVersion;
@@ -51,7 +59,7 @@ export class WorkspaceMeta extends WorkspaceBase {
           (m) =>
             (!filter.query || m.text.toLowerCase().includes(filter.query.toLowerCase())) &&
             (!filter.author || m.username === filter.author.replace(/^@/, "")) &&
-            (!filter.date || new Date(m.time).toISOString().slice(0, 10) === filter.date) &&
+            (!filter.date || localDateYmd(m.time) === filter.date) &&
             (!filter.filename ||
               [
                 m.attachment ?? "",
@@ -479,28 +487,49 @@ export class WorkspaceMeta extends WorkspaceBase {
     const previous = this.persistedDrafts;
     const pending = new Map(this.collisions());
     this.persistedDrafts = next;
+    const byId = this.roomById();
+    const activeRid = this.selected();
+    const candidateRids = new Set<string>([
+      ...Object.keys(previous.rooms),
+      ...Object.keys(next.rooms),
+      ...this.drafts.keys(),
+    ]);
+    if (activeRid) {
+      candidateRids.add(activeRid);
+    }
 
-    for (const room of this.rooms()) {
-      const rid = room.id;
-      if (room.encrypted) {
+    for (const rid of candidateRids) {
+      const room = byId.get(rid);
+      if (!room || room.encrypted) {
         continue;
       }
 
-      const active = this.selected() === rid;
+      const active = activeRid === rid;
       const mine =
         active && !this.editing() ? (this.draft() ?? undefined) : this.drafts.get(rid);
       const doc = next.rooms[rid];
       const prior = previous.rooms[rid];
       const key = "room:" + rid;
-      if (JSON.stringify(doc) === JSON.stringify(mine)) {
+      if (doc === mine) {
         pending.delete(key);
-      } else if (JSON.stringify(doc) !== JSON.stringify(prior)) {
-        if (active || JSON.stringify(mine) !== JSON.stringify(prior)) {
-          pending.set(key, { rid, doc });
-        } else if (doc) {
-          this.drafts.set(rid, doc);
-        } else {
-          this.drafts.delete(rid);
+        continue;
+      }
+
+      const docJson = doc === undefined ? undefined : JSON.stringify(doc);
+      const mineJson = mine === undefined ? undefined : JSON.stringify(mine);
+
+      if (docJson === mineJson) {
+        pending.delete(key);
+      } else {
+        const priorJson = prior === undefined ? undefined : JSON.stringify(prior);
+        if (docJson !== priorJson) {
+          if (active || mineJson !== priorJson) {
+            pending.set(key, { rid, doc });
+          } else if (doc) {
+            this.drafts.set(rid, doc);
+          } else {
+            this.drafts.delete(rid);
+          }
         }
       }
     }
@@ -512,7 +541,8 @@ export class WorkspaceMeta extends WorkspaceBase {
       const remote = next.threads[id];
       const old = previous.threads[id];
       const rid = remote?.rid || old?.rid;
-      if (!rid || !this.rooms().some((r) => r.id === rid && !r.encrypted)) {
+      const room = rid ? byId.get(rid) : undefined;
+      if (!rid || !room || room.encrypted) {
         continue;
       }
 
@@ -1244,7 +1274,7 @@ export class WorkspaceMeta extends WorkspaceBase {
     }
   }
 
-  async ensureRoomE2EKey(room: Room): Promise<boolean> {
+  async ensureRoomE2EKey(room: Room, forceRequest = false): Promise<boolean> {
     const valid = () =>
       !this.disposed &&
       this.rooms().some(
@@ -1319,7 +1349,12 @@ export class WorkspaceMeta extends WorkspaceBase {
       keyStr = undefined;
     }
 
-    const suggested = !keyStr && room.suggestedE2EKey;
+    const suggested =
+      !keyStr &&
+      room.suggestedE2EKey &&
+      (!room.e2eKeyId || room.suggestedE2EKey.startsWith(room.e2eKeyId))
+        ? room.suggestedE2EKey
+        : undefined;
     if (suggested) {
       keyStr = suggested;
     }
@@ -1382,6 +1417,22 @@ export class WorkspaceMeta extends WorkspaceBase {
       } catch {
         setReady(false);
         return false;
+      }
+    }
+
+    // Already-unlocked E2EE sessions invited to a room (or after key rotation) need to
+    // trigger a peer key request so online members can distribute the room key.
+    if (room.e2eKeyId) {
+      const reqKey = room.id + ":" + room.e2eKeyId;
+      const last = this.e2eKeyRequested.get(reqKey) ?? 0;
+      const now = Date.now();
+      if (forceRequest || now - last >= 15_000) {
+        this.e2eKeyRequested.set(reqKey, now);
+        if (this.e2eKeyRequested.size > 128) {
+          this.e2eKeyRequested.delete(this.e2eKeyRequested.keys().next().value!);
+        }
+
+        void this.client.requestSubscriptionKeys().catch(() => {});
       }
     }
 

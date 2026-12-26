@@ -249,7 +249,7 @@ export function DeviceSettings(p: { w: Workspace; meeting?: string }) {
 
     try {
       if (info.revoked) {
-        await clearRevokedCertificate(info.fingerprint);
+        await clearRevokedCertificate(info.fingerprint, base);
         if (!alive || workspaceKey !== reqKey) {
           return;
         }
@@ -257,7 +257,7 @@ export function DeviceSettings(p: { w: Workspace; meeting?: string }) {
         targetWorkspace.reconnect();
         void check(t("capture.revocationCleared"));
       } else {
-        await markCertificateRevoked(info.fingerprint);
+        await markCertificateRevoked(info.fingerprint, base);
         if (!alive || workspaceKey !== reqKey) {
           return;
         }
@@ -398,12 +398,22 @@ export function DeviceSettings(p: { w: Workspace; meeting?: string }) {
         return;
       }
 
+      const existingProxy = activeNet().proxy;
+      const nextUser = proxyUser().trim() || undefined;
+      const preservedPass =
+        !proxyPass() &&
+        existingProxy &&
+        existingProxy.url === raw &&
+        existingProxy.username === nextUser
+          ? existingProxy.password
+          : undefined;
+
       await setWorkspaceProxy(
         reqBase,
         {
           url: raw,
-          username: proxyUser().trim() || undefined,
-          password: proxyPass() || undefined,
+          username: nextUser,
+          password: proxyPass() || preservedPass,
         },
 
         reqKey,

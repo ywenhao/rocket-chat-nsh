@@ -2,7 +2,7 @@ import { MessageBlocks } from "./AppTools";
 import { localStamp, formatLocalTime, formatLocalDate } from "./language";
 import { batch, Clipboard, Image, computed, effect, cleanup, signal, Text, View } from "nsh";
 import { Popover, TextView, type TextViewDocument } from "nsh/base";
-import { displayMessage, webLink } from "./richText";
+import { displayMessage, documentHasTasks, webLink } from "./richText";
 import { EmojiPicker, emojiPopupStyle } from "./EmojiPicker";
 import { FileAttachment, ImageAttachment, SealedAttachment } from "./ImageAttachment";
 import { imageURL } from "./images";
@@ -56,7 +56,7 @@ function Body(p: {
   openUser?: (username: string) => void;
 }) {
   const document = computed(() => displayMessage(p.text));
-  const editable = computed(() => p.w.canEdit(p.message));
+  const editable = computed(() => documentHasTasks(document()) && p.w.canEdit(p.message));
   const handleTaskPress = (e: { index: number; checked: boolean }) => {
     void p.w.toggleTask(p.message, e.index, e.checked);
   };
@@ -446,7 +446,9 @@ export function Row(p: {
     action: () => void;
   }
 
-  const menuSections = computed(() => {
+  const EMPTY_MENU_SECTIONS: MessageMenuEntry[][] = [];
+
+  function buildMenuSections(): MessageMenuEntry[][] {
     const closeAnd = (fn: () => void) => () => {
       moreOpen.set(false);
       fn();
@@ -620,7 +622,11 @@ export function Row(p: {
     return [communication, interaction, duplication, management].filter(
       (group) => group.length > 0,
     );
-  });
+  }
+
+  const menuSections = computed(() =>
+    hover() || moreOpen() ? buildMenuSections() : EMPTY_MENU_SECTIONS,
+  );
 
   let timeout: number | undefined;
   let alive = true;
@@ -799,7 +805,7 @@ export function Row(p: {
             hover.set(false);
           }}
           onContextMenu={() => {
-            if (p.selecting || !menuSections().length) {
+            if (p.selecting || !buildMenuSections().length) {
               return;
             }
 
@@ -1111,7 +1117,7 @@ export function Row(p: {
               </View>
             </If>
 
-            <Each of={p.message.urls ?? []} key={(u) => u.url}>
+            <Each of={p.message.urls ?? []} key={(u) => p.message.id + ":" + u.url}>
               {(preview) => {
                 const collapsed = signal(false);
 

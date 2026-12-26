@@ -80,7 +80,6 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
 
   cleanup(() => {
     alive = false;
-    abort?.abort();
     clearTimeout(timer);
   });
 
@@ -90,11 +89,14 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
     () => canDownload() && (isAudioAttachment(p.file) || isVideoAttachment(p.file)),
   );
 
-  async function download() {
-    if (downloadInFlight || !canDownload()) {
+  async function download(snapshot?: AttachmentFile) {
+    if (downloadInFlight || (!snapshot && !canDownload())) {
       return;
     }
 
+    const fileSnap: AttachmentFile = snapshot ?? { ...p.file };
+    const client = p.w.client;
+    const account = p.w.key;
     downloadInFlight = true;
     abort?.abort();
     const controller = new AbortController();
@@ -106,24 +108,24 @@ export function FileAttachment(p: { w: Workspace; file: AttachmentFile }) {
       error.set(null);
     }
 
-    const name = p.file.title || "attachment";
+    const name = fileSnap.title || "attachment";
 
     try {
-      const source = p.file.url;
+      const source = fileSnap.url;
       const path = await downloadToFile(
         {
           name,
-          workspace: p.w.client.base,
-          account: p.w.key,
-          size: p.file.size,
-          mime: p.file.type,
+          workspace: client.base,
+          account,
+          size: fileSnap.size,
+          mime: fileSnap.type,
           cancel: () => controller.abort(),
-          retry: () => void download(),
+          retry: () => void download(fileSnap),
         },
 
         controller.signal,
         (progress, path) =>
-          p.w.client.saveFile(source, path, controller.signal, progress, p.file.size),
+          client.saveFile(source, path, controller.signal, progress, fileSnap.size),
       );
 
       if (path && alive && abort === controller) {

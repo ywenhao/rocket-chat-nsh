@@ -877,6 +877,8 @@ export class WorkspaceActions extends WorkspaceSync {
     const links = messages
       .map((m) => "[ ](" + quoteLink(this.client.base, source, m.id) + ")")
       .join(" ");
+    const roomsById = new Map(rooms.map((room) => [room.id, room]));
+
     for (const rid of new Set(targets)) {
       if (
         !active() ||
@@ -889,6 +891,15 @@ export class WorkspaceActions extends WorkspaceSync {
       }
 
       const live = this.room();
+      const loadedItems = this.items();
+      const validItemIds = new Set<string>();
+
+      for (let i = 0; i < loadedItems.length; i++) {
+        const item = loadedItems[i];
+        if (!item.placeholder && !item.systemType) {
+          validItemIds.add(item.id);
+        }
+      }
 
       if (
         !live ||
@@ -898,31 +909,22 @@ export class WorkspaceActions extends WorkspaceSync {
         live.prid ||
         live.encrypted ||
         messages.some(
-          (m) =>
-            m.rid !== sourceId ||
-            m.placeholder ||
-            m.systemType ||
-            !this.items().some(
-              (item) => item.id === m.id && !item.placeholder && !item.systemType,
-            ),
+          (m) => m.rid !== sourceId || m.placeholder || m.systemType || !validItemIds.has(m.id),
         )
       ) {
         break;
       }
 
-      const target = rooms.find((room) => room.id === rid);
+      const target = roomsById.get(rid);
+      const liveTarget = this.roomById().get(rid);
 
       if (
         !target ||
         target.livechat ||
         target.encrypted ||
-        this.rooms().some((r) => r.id === rid && (r.livechat || r.encrypted)) ||
+        (liveTarget && (liveTarget.livechat || liveTarget.encrypted)) ||
         !canPostInRoom(me, target, permissions) ||
-        !canPostInRoom(
-          this.me,
-          this.rooms().find((r) => r.id === rid),
-          this.permissions(),
-        )
+        !canPostInRoom(this.me, liveTarget, this.permissions())
       ) {
         continue;
       }

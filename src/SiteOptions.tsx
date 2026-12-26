@@ -66,23 +66,25 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
     cancel();
     void task.run(
       async (token) => {
-        const list: SiteOption[] = [];
+        const results = await Promise.all(
+          ids.map(async (id): Promise<SiteOption | null> => {
+            if (token.aborted) {
+              return null;
+            }
 
-        for (const id of ids) {
-          if (token.aborted) {
-            break;
-          }
+            try {
+              return await client.siteOption(id, token);
+            } catch (e) {
+              if (e instanceof RequestError && [400, 404].includes(e.status)) {
+                return null;
+              }
 
-          try {
-            list.push(await client.siteOption(id, token));
-          } catch (e) {
-            if (!(e instanceof RequestError) || ![400, 404].includes(e.status)) {
               throw e;
             }
-          }
-        }
+          }),
+        );
 
-        return list;
+        return results.filter((item): item is SiteOption => item !== null);
       },
 
       (list) => {
@@ -107,9 +109,15 @@ export function SiteOptions(p: { w: Workspace; features?: boolean; privacy?: boo
     proof.set("");
     void task.run(
       async (token) => {
-        for (const field of edits) {
-          const current = await client.siteOption(field._id, token);
-          if (current.value !== initial().find((item) => item._id === field._id)?.value) {
+        const currentValues = await Promise.all(
+          edits.map((field) => client.siteOption(field._id, token)),
+        );
+
+        for (let i = 0; i < edits.length; i++) {
+          const field = edits[i];
+          if (
+            currentValues[i].value !== initial().find((item) => item._id === field._id)?.value
+          ) {
             return "changedSettings" as const;
           }
         }

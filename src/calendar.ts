@@ -107,24 +107,46 @@ export async function calendarList(request: Request, date: Date, signal: AbortSi
     .sort((a, b) => a.startTime.localeCompare(b.startTime));
 }
 
-export async function calendarDayList(request: Request, date: Date, signal: AbortSignal) {
+export async function calendarDayList(
+  request: Request,
+  date: Date,
+  signal: AbortSignal,
+  extraStartDates: Date[] = [],
+) {
   const day = calendarDay(date);
   const start = new Date(day.start);
   const end = new Date(day.end);
   const overlapsDay = (e: CalendarEvent) =>
     e.startTime < day.next && (e.endTime ? e.endTime > day.start : e.startTime >= day.start);
-  const first = await calendarList(request, start, signal);
 
-  if (start.toISOString().slice(0, 10) === end.toISOString().slice(0, 10)) {
-    return first.filter(overlapsDay);
+  const queryDates: Date[] = [start];
+  const seenUtcDays = new Set<string>([start.toISOString().slice(0, 10)]);
+
+  for (const candidate of [end, ...extraStartDates]) {
+    const key = candidate.toISOString().slice(0, 10);
+    if (!seenUtcDays.has(key)) {
+      seenUtcDays.add(key);
+      queryDates.push(candidate);
+    }
   }
 
-  const second = await calendarList(request, end, signal);
+  const pages: CalendarEvent[][] = [];
+
+  for (const d of queryDates) {
+    pages.push(await calendarList(request, d, signal));
+  }
+
+  if (pages.length === 1) {
+    return pages[0].filter(overlapsDay);
+  }
+
   const merged = new Map<string, CalendarEvent>();
 
-  for (const e of [...first, ...second]) {
-    if (overlapsDay(e) && !merged.has(e.id)) {
-      merged.set(e.id, e);
+  for (const list of pages) {
+    for (const e of list) {
+      if (overlapsDay(e) && !merged.has(e.id)) {
+        merged.set(e.id, e);
+      }
     }
   }
 
@@ -214,7 +236,12 @@ export async function syncCalendar(
     throw new CalendarFailure("unavailable");
   }
 
-  const local = await calendarDayList(request, date, signal);
+  const day = calendarDay(date);
+  const overnightStarts = remote
+    .filter((e) => !e.isCanceled && e.startTime < day.start)
+    .map((e) => new Date(e.startTime))
+    .filter((d) => Number.isFinite(d.getTime()));
+  const local = await calendarDayList(request, date, signal, overnightStarts);
   const changes = calendarChanges(local, remote, version, date);
   let failed = 0;
   let done = 0;

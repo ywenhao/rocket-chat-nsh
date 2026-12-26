@@ -88,8 +88,16 @@ import {
   isPreviewableDocument,
   isVideoAttachment,
 } from "../src/MediaAttachment";
+import { validDevice } from "../src/devices";
 import { selectable } from "../src/export";
-import { displayMessage, messageDocument, messageSource, taskUpdate } from "../src/richText";
+import {
+  displayMessage,
+  documentHasTasks,
+  messageDocument,
+  messageSource,
+  taskUpdate,
+} from "../src/richText";
+import { pickerKind } from "../src/screen";
 import { formatSystemMessage } from "../src/systemMessages";
 import { compareSemver, evaluateServerCompatibility } from "../src/updater";
 
@@ -2249,4 +2257,54 @@ test("audit regressions: URLs, invites, mentions, E2EE key binding, log redactio
   await tracker.restoreAll();
   expect(state).toBe("online");
   expect(tracker.isAutoAway("w1")).toBe(false);
+
+  // Additional 3-round audit regressions:
+  // 1. Log redaction scrubs PEM private key blocks, p12/proxy secrets, and truncated JSON values.
+  const pemLeak = sanitizeLogText(
+    "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQ==\n-----END PRIVATE KEY-----",
+  );
+  expect(pemLeak).not.toContain("MIIEvQIBADAN");
+  expect(pemLeak).toContain("[REDACTED_PRIVATE_KEY]");
+  const secretLeak = sanitizeLogText(
+    'Proxy-Authorization: Basic c2VjcmV0 "p12Passphrase":"my-pass" "keyPem":"abc',
+  );
+  expect(secretLeak).not.toContain("c2VjcmV0");
+  expect(secretLeak).not.toContain("my-pass");
+  expect(secretLeak).not.toContain('"abc');
+
+  // 2. Inline code mark is serialized innermost inside bold/italic marks.
+  const nestedDoc = {
+    type: "doc",
+    content: [
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            text: "fmt",
+            marks: [{ type: "bold" }, { type: "code" }],
+          },
+        ],
+      },
+    ],
+  };
+  expect(messageSource(nestedDoc)).toBe("*`fmt`*");
+
+  // 3. documentHasTasks accurately detects checklists without false positives.
+  expect(documentHasTasks(displayMessage("- [ ] Buy milk"))).toBe(true);
+  expect(documentHasTasks(displayMessage("Plain message without tasks"))).toBe(false);
+
+  // 4. Invite deep link preserves rawUrl for launch deduplication.
+  const inv = parseDeepLink("rocketchat://invite?host=chat.example.org&path=invite/abc123");
+  expect(inv?.kind).toBe("invite");
+  expect(inv?.rawUrl).toBe("rocketchat://invite?host=chat.example.org&path=invite/abc123");
+
+  // 5. X11 picker detection treats unset XDG_SESSION_TYPE + DISPLAY (no Wayland) as X11.
+  expect(pickerKind({ DISPLAY: ":0" }, "linux")).toBe("x11");
+  expect(pickerKind({ DISPLAY: ":0", WAYLAND_DISPLAY: "wayland-0" }, "linux")).toBe("portal");
+
+  // 6. Audio device validation allows PipeWire/PulseAudio characters (@, +) while blocking monitors/flags.
+  expect(validDevice("microphone", "alsa_input.usb@1+2~3")).toBe(true);
+  expect(validDevice("microphone", "alsa_output.pci.monitor")).toBe(false);
+  expect(validDevice("microphone", "--device=evil")).toBe(false);
 });

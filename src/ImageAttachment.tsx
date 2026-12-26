@@ -418,7 +418,6 @@ export function ImageAttachment(p: {
     alive = false;
     clearTimeout(copyTimer);
     stepAbort?.abort();
-    saveAbort?.abort();
   });
 
   const auto = computed(
@@ -513,6 +512,9 @@ export function ImageAttachment(p: {
       return;
     }
 
+    const imageSnap: AttachmentImage = { ...image };
+    const client = p.w.client;
+    const account = p.w.key;
     const controller = new AbortController();
     saveAbort = controller;
 
@@ -522,41 +524,44 @@ export function ImageAttachment(p: {
       saveError.set(null);
     }
 
-    const name = image.title || "image.png";
-    const link = image.downloadUrl;
+    const name = imageSnap.title || "image.png";
+    const link = imageSnap.downloadUrl;
     const source =
-      typeof link === "string" && imageURL(p.w.client.base, link) ? link : image.url;
+      typeof link === "string" && imageURL(client.base, link) ? link : imageSnap.url;
     try {
       const path = await downloadToFile(
         {
           name,
-          workspace: p.w.client.base,
-          account: p.w.key,
-          size: image.size,
+          workspace: client.base,
+          account,
+          size: imageSnap.size,
           cancel: () => controller.abort(),
-          retry: () => void downloadImage(image),
+          retry: () => void downloadImage(imageSnap),
         },
 
         controller.signal,
         (progress, path) =>
-          p.w.client.saveFile(source, path, controller.signal, progress, image.size),
+          client.saveFile(source, path, controller.signal, progress, imageSnap.size),
       );
 
-      if (path && alive && lightboxUrl() === image.url) {
+      if (path && alive && lightboxUrl() === imageSnap.url) {
         savedPath.set(path);
       }
     } catch (e) {
       const err = reason(e);
 
       if (alive && !controller.signal.aborted) {
-        if (lightboxUrl() === image.url) {
+        if (lightboxUrl() === imageSnap.url) {
           saveError.set(err);
         } else {
           p.w.error.set(err);
         }
       }
     } finally {
-      saveAbort = undefined;
+      if (saveAbort === controller) {
+        saveAbort = undefined;
+      }
+
       if (alive) {
         saving.set(false);
       }
@@ -665,7 +670,7 @@ export function ImageAttachment(p: {
             <Dialog
               testID="image-lightbox"
               animation="none"
-              accessibilityLabel={p.image.title || t("message.attachment")}
+              accessibilityLabel={lightboxTitle() || p.image.title || t("message.attachment")}
               onOpenChange={({ open: next }) => {
                 if (!next) {
                   closeLightbox();

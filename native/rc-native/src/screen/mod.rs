@@ -52,6 +52,7 @@ pub enum CaptureError {
     Cancelled,
     Denied(String),
     SourceGone,
+    ConnectionLost(String),
     Failed(String),
 }
 
@@ -61,6 +62,7 @@ impl std::fmt::Display for CaptureError {
             CaptureError::Cancelled => write!(f, "cancelled"),
             CaptureError::Denied(msg) => write!(f, "denied: {msg}"),
             CaptureError::SourceGone => write!(f, "source-gone"),
+            CaptureError::ConnectionLost(msg) => write!(f, "{msg}"),
             CaptureError::Failed(msg) => write!(f, "{msg}"),
         }
     }
@@ -137,6 +139,27 @@ pub fn encode_raw_jpeg_bytes(
     })
 }
 
+pub fn encode_raw_jpeg_fast(
+    jpeg: &[u8],
+    source_name: Option<String>,
+) -> Result<CapturedFrame, CaptureError> {
+    if jpeg.len() < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 {
+        return Err(CaptureError::Failed("Invalid JPEG output".to_string()));
+    }
+
+    if jpeg.len() > 1_048_576 {
+        return Err(CaptureError::Failed("JPEG frame too large".to_string()));
+    }
+
+    Ok(CapturedFrame {
+        data_url: jpeg_data_url(jpeg),
+        width: 0,
+        height: 0,
+        jpeg_bytes: jpeg.len(),
+        source_name,
+    })
+}
+
 pub fn list_sources(kind: &str) -> Result<Vec<DisplaySource>, CaptureError> {
     platform::list_sources(kind)
 }
@@ -148,6 +171,14 @@ pub async fn capture_frame(
 ) -> Result<CapturedFrame, CaptureError> {
     platform::capture_frame(source, max_width, quality).await
 }
+
+#[cfg(target_os = "linux")]
+pub fn clear_wayland_restore_token() {
+    platform::clear_wayland_restore_token();
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn clear_wayland_restore_token() {}
 
 #[cfg(target_os = "linux")]
 pub async fn stream_wayland_portal<F>(

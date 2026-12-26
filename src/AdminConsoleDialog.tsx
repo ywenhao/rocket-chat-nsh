@@ -101,11 +101,26 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
   const agentStatus = signal<"available" | "not-available" | null>(null);
   const forwardTarget = signal("");
   const filter = signal("");
+  const hasMore = signal(false);
   const loading = signal(false);
   const busyAction = signal(false);
   const error = signal<Notice | null>(null);
   let alive = true;
   let seq = 0;
+
+  function mergeById<T extends { id: string }>(prev: T[], next: T[]) {
+    const seen = new Set(prev.map((item) => item.id));
+    const merged = prev.slice();
+
+    for (const item of next) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        merged.push(item);
+      }
+    }
+
+    return merged;
+  }
 
   useMountDismiss(p.close, 20);
 
@@ -147,11 +162,15 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
     }
   }
 
-  async function loadTab() {
+  async function loadTab(append = false) {
     const req = ++seq;
     const activeTab = tab();
     if (!allowed(activeTab)) {
       return;
+    }
+
+    if (!append) {
+      hasMore.set(false);
     }
 
     loading.set(true);
@@ -168,19 +187,28 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
           stats.set(res);
         }
       } else if (activeTab === "users") {
-        const res = await p.w.client.adminUsers(filter());
+        const offset = append ? users().length : 0;
+        const pageSize = 25;
+        const res = await p.w.client.adminUsers(filter(), offset, pageSize);
         if (alive && req === seq) {
-          users.set(res);
+          users.set(append ? mergeById(users(), res) : res);
+          hasMore.set(res.length >= pageSize);
         }
       } else if (activeTab === "rooms") {
-        const res = await p.w.client.adminRooms(filter());
+        const offset = append ? rooms().length : 0;
+        const pageSize = 25;
+        const res = await p.w.client.adminRooms(filter(), offset, pageSize);
         if (alive && req === seq) {
-          rooms.set(res);
+          rooms.set(append ? mergeById(rooms(), res) : res);
+          hasMore.set(res.length >= pageSize);
         }
       } else if (activeTab === "settings") {
-        const res = await p.w.client.adminSettings(filter());
+        const offset = append ? settings().length : 0;
+        const pageSize = 30;
+        const res = await p.w.client.adminSettings(filter(), offset, pageSize);
         if (alive && req === seq) {
-          settings.set(res);
+          settings.set(append ? mergeById(settings(), res) : res);
+          hasMore.set(res.length >= pageSize);
         }
       } else if (activeTab === "invites") {
         const res = await p.w.client.listInvites();
@@ -193,14 +221,19 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
           reports.set(res);
         }
       } else {
+        const offset = append ? inquiries().length : 0;
+        const pageSize = 25;
         const [qList, cList] = await Promise.all([
-          p.w.client.queuedInquiries(),
-          p.w.client.cannedResponses().catch(() => []),
+          p.w.client.queuedInquiries(offset, pageSize),
+          append ? Promise.resolve(canned()) : p.w.client.cannedResponses().catch(() => []),
         ]);
 
         if (alive && req === seq) {
-          inquiries.set(qList);
-          canned.set(cList);
+          inquiries.set(append ? mergeById(inquiries(), qList) : qList);
+          hasMore.set(qList.length >= pageSize);
+          if (!append) {
+            canned.set(cList);
+          }
         }
       }
     } catch (e) {
@@ -433,6 +466,14 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
               </View>
             )}
           </Each>
+
+          <If when={hasMore() && !loading()}>
+            <Action
+              id="admin-users-more"
+              label={t("room.loadMore")}
+              action={() => void loadTab(true)}
+            />
+          </If>
         </If>
 
         <If when={tab() === "rooms"}>
@@ -471,6 +512,14 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
               </View>
             )}
           </Each>
+
+          <If when={hasMore() && !loading()}>
+            <Action
+              id="admin-rooms-more"
+              label={t("room.loadMore")}
+              action={() => void loadTab(true)}
+            />
+          </If>
         </If>
 
         <If when={tab() === "settings"}>
@@ -484,6 +533,14 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
               </View>
             )}
           </Each>
+
+          <If when={hasMore() && !loading()}>
+            <Action
+              id="admin-settings-more"
+              label={t("room.loadMore")}
+              action={() => void loadTab(true)}
+            />
+          </If>
         </If>
 
         <If when={tab() === "invites"}>
@@ -637,6 +694,14 @@ export function AdminConsoleDialog(p: { w: Workspace; close: () => void }) {
               </View>
             )}
           </Each>
+
+          <If when={hasMore() && !loading()}>
+            <Action
+              id="admin-inquiries-more"
+              label={t("room.loadMore")}
+              action={() => void loadTab(true)}
+            />
+          </If>
 
           <If when={p.w.room()?.livechat}>
             <View style={{ gap: 6, padding: 10, borderRadius: 8, backgroundColor: c().panel }}>

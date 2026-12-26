@@ -78,7 +78,19 @@ export function Departments(p: { w: Workspace }) {
     void task.run(
       (signal) => api.departments(search, archived(), list().length, signal),
       (page) => {
-        list.update((old) => [...old, ...page.departments]);
+        list.update((old) => {
+          const seen = new Set(old.map((d) => d._id));
+          const merged = old.slice();
+
+          for (const dept of page.departments) {
+            if (!seen.has(dept._id)) {
+              seen.add(dept._id);
+              merged.push(dept);
+            }
+          }
+
+          return merged;
+        });
         total.set(page.total);
       },
     );
@@ -105,7 +117,18 @@ export function Departments(p: { w: Workspace }) {
     void task.run(
       (signal) => api.departmentMembers(dept._id, offset, signal),
       (page) => {
-        members.set([...(more ? members() : []), ...page.agents]);
+        const base = more ? members() : [];
+        const seen = new Set(base.map((m) => m.agentId));
+        const merged = base.slice();
+
+        for (const m of page.agents) {
+          if (!seen.has(m.agentId)) {
+            seen.add(m.agentId);
+            merged.push(m);
+          }
+        }
+
+        members.set(merged);
         count.set(page.total);
       },
     );

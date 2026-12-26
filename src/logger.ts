@@ -24,6 +24,10 @@ const entries = signal<LogEntry[]>([]);
 let nextId = 1;
 
 const sensitivePatterns: [RegExp, string][] = [
+  [
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gi,
+    "[REDACTED_PRIVATE_KEY]",
+  ],
   [/(\/(?:login-token|saml|_saml|_cas|reset-password|invite)\/)[^?\s#/"']+/gi, "$1[REDACTED]"],
   [/(\/(?:mailer\/unsubscribe)\/)[^\s?#]+/gi, "$1[REDACTED]"],
   [
@@ -32,12 +36,12 @@ const sensitivePatterns: [RegExp, string][] = [
   ],
 
   [
-    /(\b(?:passphrase|password|ldapPass|crowdPassword|credentialSecret|secret|authToken|resumeToken|credentialToken|loginCode|loginToken|saml_idp_credentialToken|access_token|refresh_token|private_key|privateKey|suggestedE2EKey|apiKey)\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&]+)/gi,
+    /(\b(?:passphrase|p12Passphrase|p12Base64|keyPem|password|ldapPass|crowdPassword|credentialSecret|secret|authToken|resumeToken|credentialToken|loginCode|loginToken|saml_idp_credentialToken|access_token|refresh_token|private_key|privateKey|suggestedE2EKey|apiKey)\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&]+)/gi,
     "$1[REDACTED]",
   ],
 
   [
-    /(\bauthorization\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:(?:Bearer|Basic|Digest)\s+)?[^\s,;'"&]+)/gi,
+    /(\b(?:proxy-)?authorization\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:(?:Bearer|Basic|Digest)\s+)?[^\s,;'"&]+)/gi,
     "$1[REDACTED]",
   ],
 
@@ -48,7 +52,7 @@ const sensitivePatterns: [RegExp, string][] = [
   ],
 
   [
-    /("(?:authToken|token|password|ldapPass|crowdPassword|credentialSecret|newPassword|currentPassword|private_key|privateKey|passphrase|secret|code|totp|credentialToken|loginCode|loginToken|saml_idp_credentialToken|resume|E2EKey|E2ESuggestedKey|e2eKey|suggestedE2EKey|X-Amz-Security-Token)"\s*:\s*")((?:\\.|[^"\\])*)(")/gi,
+    /("(?:authToken|token|password|ldapPass|crowdPassword|credentialSecret|newPassword|currentPassword|private_key|privateKey|keyPem|p12Passphrase|p12Base64|passphrase|secret|code|totp|credentialToken|loginCode|loginToken|saml_idp_credentialToken|resume|E2EKey|E2ESuggestedKey|e2eKey|suggestedE2EKey|X-Amz-Security-Token)"\s*:\s*")((?:\\.|[^"\\])*)("|$)/gi,
     "$1[REDACTED]$3",
   ],
 
@@ -58,14 +62,14 @@ const sensitivePatterns: [RegExp, string][] = [
   ],
 
   [
-    /("(?:x-auth-token|x-2fa-code|authorization|cookie|set-cookie|access_token|refresh_token|apiKey|resumeToken|k|d|p|q|dp|dq|qi)"\s*:\s*")((?:\\.|[^"\\])*)(")/gi,
+    /("(?:x-auth-token|x-2fa-code|authorization|proxy-authorization|cookie|set-cookie|access_token|refresh_token|apiKey|resumeToken|k|d|p|q|dp|dq|qi)"\s*:\s*")((?:\\.|[^"\\])*)("|$)/gi,
     "$1[REDACTED]$3",
   ],
 
   [/((?:https?|wss?):\/\/)([^/\s]+)@/gi, "$1[REDACTED]@"],
 ];
 
-const SANITIZE_TRIGGER_RE = /[:=/]/;
+const SANITIZE_TRIGGER_RE = /[:=/]|-----BEGIN/i;
 const workspaceSanitizeCache = new Map<string, string>();
 let logDirty = false;
 
@@ -152,6 +156,7 @@ export function clearLogs() {
   logDirty = true;
   entries.set([]);
   runtimeFileStats.clear();
+  rotatedRecordCache.clear();
   const now = Date.now();
   runtimeCursor =
     runtimeCursor && runtimeCursor.time >= now
@@ -240,6 +245,10 @@ let runtimeCursor: RuntimeLogCursor | null = null;
 let runtimeCursorLoaded = false;
 let runtimeSyncInFlight: Promise<number> | null = null;
 const runtimeFileStats = new Map<string, { size: number; mtimeMs: number }>();
+const rotatedRecordCache = new Map<
+  string,
+  { size: number; mtimeMs: number; records: ParsedRuntimeError[] }
+>();
 
 export function runtimeLogPath(): string | null {
   return typeof process.logFile === "string" && process.logFile.trim() ? process.logFile : null;
@@ -301,10 +310,9 @@ export function parseRuntimeLogErrors(content: string, now = Date.now()): Parsed
       return;
     }
 
-    const time = Math.min(parsedTime, now);
     const joined = current.lines.join(" | ");
     results.push({
-      time,
+      time: parsedTime,
       target: current.target,
       message: sanitizeLogText(`[runtime:${current.target}] ${joined}`),
     });
@@ -387,8 +395,10 @@ function appendRuntimeEntries(records: readonly ParsedRuntimeError[]) {
   }
 
   const list = entries().slice();
+  const maxNow = Date.now();
 
   for (const record of records) {
+    const entryTime = Math.min(record.time, maxNow);
     const last = list[list.length - 1];
 
     if (
@@ -400,7 +410,7 @@ function appendRuntimeEntries(records: readonly ParsedRuntimeError[]) {
     ) {
       list[list.length - 1] = {
         ...last,
-        time: Math.max(last.time, record.time),
+        time: Math.max(last.time, entryTime),
         count: last.count + 1,
       };
       continue;
@@ -408,7 +418,7 @@ function appendRuntimeEntries(records: readonly ParsedRuntimeError[]) {
 
     list.push({
       id: nextId++,
-      time: record.time,
+      time: entryTime,
       level: "error",
       category: "app",
       message: record.message,
@@ -435,7 +445,6 @@ async function runRuntimeLogSync(options?: {
   }
 
   const generation = logGeneration;
-  const now = options?.now ?? Date.now();
   let cursor: RuntimeLogCursor;
 
   if (options?.cursor) {
@@ -508,20 +517,43 @@ async function runRuntimeLogSync(options?: {
   const records: ParsedRuntimeError[] = [];
 
   if (rotatedStat) {
-    try {
-      const content = await readFile(rotated, "utf8");
-      runtimeFileStats.set(rotated, rotatedStat);
-      records.push(...parseRuntimeLogErrors(content, now));
-    } catch {
-      /* Ignore unreadable rotated log. */
+    const cachedRotated = rotatedRecordCache.get(rotated);
+
+    if (
+      cachedRotated &&
+      cachedRotated.size === rotatedStat.size &&
+      cachedRotated.mtimeMs === rotatedStat.mtimeMs
+    ) {
+      const checkNow = options?.now ?? Date.now();
+      for (const rec of cachedRotated.records) {
+        if (rec.time >= checkNow - maxAge && rec.time <= checkNow + 60_000) {
+          records.push(rec);
+        }
+      }
+    } else {
+      try {
+        const content = await readFile(rotated, "utf8");
+        const nowAfterRead = options?.now ?? Date.now();
+        const parsedRotated = parseRuntimeLogErrors(content, nowAfterRead);
+        runtimeFileStats.set(rotated, rotatedStat);
+        rotatedRecordCache.set(rotated, {
+          size: rotatedStat.size,
+          mtimeMs: rotatedStat.mtimeMs,
+          records: parsedRotated,
+        });
+        records.push(...parsedRotated);
+      } catch {
+        /* Ignore unreadable rotated log. */
+      }
     }
   }
 
   if (currentStat) {
     try {
       const content = await readFile(targetFile, "utf8");
+      const nowAfterRead = options?.now ?? Date.now();
       runtimeFileStats.set(targetFile, currentStat);
-      records.push(...parseRuntimeLogErrors(content, now));
+      records.push(...parseRuntimeLogErrors(content, nowAfterRead));
     } catch {
       /* Ignore unreadable active log. */
     }
@@ -757,6 +789,7 @@ export function setupLogHistory() {
   runtimeCursorLoaded = false;
   runtimeSyncInFlight = null;
   runtimeFileStats.clear();
+  rotatedRecordCache.clear();
   void Storage.getItem(logStorageKey)
     .then((raw) => {
       if (!capturing || generation !== logGeneration) {
@@ -802,5 +835,6 @@ export function setupLogHistory() {
     runtimeCursorLoaded = false;
     runtimeSyncInFlight = null;
     runtimeFileStats.clear();
+    rotatedRecordCache.clear();
   });
 }

@@ -875,7 +875,8 @@ export class Client extends ClientRooms {
     return this.request("v1/livechat/agent.status", { status });
   }
 
-  async queuedInquiries(): Promise<LivechatInquiry[]> {
+  async queuedInquiries(offset = 0, count = 25): Promise<LivechatInquiry[]> {
+    const params = new URLSearchParams({ count: String(count), offset: String(offset) });
     const res = await this.request<{
       inquiries?: {
         _id: string;
@@ -887,7 +888,7 @@ export class Client extends ClientRooms {
         slaId?: string;
         estimatedWaitingTimeQueue?: number;
       }[];
-    }>("v1/livechat/inquiries.queuedForUser?count=25");
+    }>("v1/livechat/inquiries.queuedForUser?" + params.toString());
     return Array.isArray(res.inquiries)
       ? res.inquiries.map((q) => ({
           id: q._id,
@@ -937,11 +938,16 @@ export class Client extends ClientRooms {
   }
 
   async adminUsers(query = "", offset = 0, count = 25): Promise<AdminUserItem[]> {
-    const q = query.trim().toLowerCase();
+    const raw = query.trim();
+    const q = raw.toLowerCase();
     const params = new URLSearchParams({
-      count: String(q ? Math.max(count, 100) : count),
+      count: String(count),
       offset: String(offset),
     });
+
+    if (raw) {
+      params.set("searchTerm", raw);
+    }
 
     const res = await this.request<{
       users?: {
@@ -1004,11 +1010,17 @@ export class Client extends ClientRooms {
   }
 
   async adminSettings(filter = "", offset = 0, count = 30): Promise<AdminSettingItem[]> {
-    const q = filter.trim().toLowerCase();
+    const raw = filter.trim();
+    const q = raw.toLowerCase();
     const params = new URLSearchParams({
-      count: String(q ? Math.max(count, 200) : count),
+      count: String(count),
       offset: String(offset),
     });
+
+    if (raw) {
+      const escaped = raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      params.set("query", JSON.stringify({ _id: { $regex: escaped, $options: "i" } }));
+    }
 
     const res = await this.request<{
       settings?: { _id: string; type?: string; value?: unknown }[];

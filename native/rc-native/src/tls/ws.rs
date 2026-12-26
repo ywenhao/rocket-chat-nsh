@@ -77,9 +77,28 @@ pub async fn open_websocket(
                 outgoing = rx.recv() => {
                     match outgoing {
                         Some(msg) => {
-                            let closing = matches!(msg, WsMessage::Close(_));
+                            let mut closing = matches!(msg, WsMessage::Close(_));
 
-                            if sink.send(msg).await.is_err() || closing {
+                            if sink.feed(msg).await.is_err() {
+                                break;
+                            }
+
+                            let mut batched = 0usize;
+                            while !closing && batched < 64 {
+                                match rx.try_recv() {
+                                    Ok(next) => {
+                                        closing = matches!(next, WsMessage::Close(_));
+                                        if sink.feed(next).await.is_err() {
+                                            closing = true;
+                                            break;
+                                        }
+                                        batched += 1;
+                                    }
+                                    Err(_) => break,
+                                }
+                            }
+
+                            if sink.flush().await.is_err() || closing {
                                 break;
                             }
                         }

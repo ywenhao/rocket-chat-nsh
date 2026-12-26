@@ -44,7 +44,13 @@ import {
   type WireMessage,
 } from "./protocolTypes";
 import { loginPayload, passwordPayload, type ExternalLogin } from "./sso";
-import { fileValidator, largeDownload, uploadStream, type Progress } from "./transfers";
+import {
+  fileValidator,
+  largeDownload,
+  largeNativeDownload,
+  uploadStream,
+  type Progress,
+} from "./transfers";
 import { evaluateServerCompatibility } from "./updater";
 
 const multipartEncoder = new TextEncoder();
@@ -122,6 +128,27 @@ async function encodeMultipartFormData(form: FormData) {
   };
 }
 
+function buildResponseHeaders(
+  headers: Record<string, string>,
+  rawHeaders?: [string, string][],
+) {
+  const out = new Headers();
+
+  if (Array.isArray(rawHeaders) && rawHeaders.length) {
+    for (const [k, v] of rawHeaders) {
+      try {
+        out.append(k, v);
+      } catch {
+        /* Ignore invalid header pairs. */
+      }
+    }
+
+    return out;
+  }
+
+  return new Headers(headers);
+}
+
 export class ClientBase {
   protected token = "";
   protected uid = "";
@@ -154,7 +181,7 @@ export class ClientBase {
       nativeRes.status === 204 || nativeRes.status === 205 || nativeRes.status === 304;
     return new Response(nullBody ? null : bytes, {
       status: nativeRes.status,
-      headers: new Headers(nativeRes.headers),
+      headers: buildResponseHeaders(nativeRes.headers, nativeRes.rawHeaders),
     });
   }
 
@@ -315,7 +342,7 @@ export class ClientBase {
 
         status = nativeRes.status;
         ok = status >= 200 && status < 300;
-        responseHeaders = new Headers(nativeRes.headers);
+        responseHeaders = buildResponseHeaders(nativeRes.headers, nativeRes.rawHeaders);
         onHeaders?.(responseHeaders);
         text = nativeRes.body;
       } else {
@@ -396,25 +423,27 @@ export class ClientBase {
     return body;
   }
 
-  async probe(input: string) {
+  async probe(input: string, scope?: string) {
     const url = this.base + "/api/info";
     let response: Response;
     const fallback = shortNameTarget(input);
+    const probeScope = scope || this.workspaceScope();
 
     try {
       // No authentication headers, cookies or automatic redirects on discovery.
       const probeSignal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(15000)]);
 
-      if (workspaceUsesNativeNetwork(this.base)) {
+      if (workspaceUsesNativeNetwork(this.base, probeScope)) {
         const nativeRes = await nativeHttpFetch(url, {
           method: "GET",
           signal: probeSignal,
           timeoutMs: 15000,
+          workspaceKey: probeScope,
         });
 
         response = new Response(nativeRes.body, {
           status: nativeRes.status,
-          headers: nativeRes.headers,
+          headers: buildResponseHeaders(nativeRes.headers, nativeRes.rawHeaders),
         });
       } else {
         response = await fetch(url, {
@@ -504,11 +533,10 @@ export class ClientBase {
   }
 
   async externalLogin(login: ExternalLogin, code?: string) {
-    await this.probe(this.base);
-    return this.signIn(
-      loginPayload(login, code),
-      login.kind === "resume" ? login.uid : undefined,
-    );
+    const resumeUid = login.kind === "resume" ? login.uid : undefined;
+    const resumeScope = resumeUid ? this.base + "|" + resumeUid : undefined;
+    await this.probe(this.base, resumeScope);
+    return this.signIn(loginPayload(login, code), resumeUid);
   }
 
   async loginWithLink(token: string) {
@@ -1036,6 +1064,7 @@ export class ClientBase {
     initial: string,
     cancel: AbortSignal,
     destination?: (url: string) => void,
+    method: "GET" | "HEAD" = "GET",
   ) {
     // The first URL was reconstructed from our own /file-upload/ route. A signed
     // object-storage URL is a separate, unauthenticated request, even on the same host.
@@ -1046,11 +1075,13 @@ export class ClientBase {
       const original = target === initial;
       const response = workspaceUsesNativeNetwork(target, this.workspaceScope())
         ? await this.nativeFetchResponse(target, {
+            method,
             headers: original ? this.mediaHeaders() : {},
             signal: cancel,
             timeoutMs: 60000,
           })
         : await fetch(target, {
+            method,
             redirect: "manual",
             ...(original ? {} : { credentials: "omit" as const }),
             headers: original ? this.mediaHeaders() : {},
@@ -1158,6 +1189,9 @@ export class ClientBase {
     }
 
     const cancel = AbortSignal.any([this.abort.signal, signal]);
+    const useNative = workspaceUsesNativeNetwork(url, this.workspaceScope());
+    const probeMethod: "HEAD" | "GET" =
+      useNative || (expected !== undefined && expected > maxDownloadBytes) ? "HEAD" : "GET";
     let target = url;
     let response: Response;
 
@@ -1168,7 +1202,24 @@ export class ClientBase {
         (value) => {
           target = value;
         },
+        probeMethod,
       );
+
+      if (probeMethod === "HEAD" && (response.status === 405 || response.status === 501)) {
+        await response.body?.cancel();
+
+        if (!useNative) {
+          target = url;
+          response = await this.attachmentResponse(
+            url,
+            AbortSignal.any([cancel, AbortSignal.timeout(60000)]),
+            (value) => {
+              target = value;
+            },
+            "GET",
+          );
+        }
+      }
     } catch (error) {
       if (error instanceof RequestError) {
         throw error;
@@ -1177,7 +1228,12 @@ export class ClientBase {
       throw new RequestError(0, "error.network");
     }
 
-    if (!response.ok) {
+    const headFallbackToNative =
+      probeMethod === "HEAD" &&
+      useNative &&
+      (response.status === 405 || response.status === 501);
+
+    if (!response.ok && !headFallbackToNative) {
       await response.body?.cancel();
       throw new RequestError(
         response.status,
@@ -1186,13 +1242,28 @@ export class ClientBase {
     }
 
     const size = Number(response.headers.get("content-length")) || expected || 0;
+    const targetUsesNative = workspaceUsesNativeNetwork(target, this.workspaceScope());
+
+    // Stream directly to disk via rc-native whenever native TLS/proxy is active
+    // (avoids NSH's 8 MiB stdout line limit and enables >8 MiB enterprise downloads).
+    if (targetUsesNative) {
+      await response.body?.cancel();
+      return largeNativeDownload({
+        account: this.base + "|" + this.uid,
+        source: url,
+        target,
+        headers: target === url ? this.mediaHeaders() : {},
+        destination: path,
+        size,
+        validator: headFallbackToNative ? "" : fileValidator(response.headers),
+        signal: cancel,
+        progress,
+        workspaceKey: this.workspaceScope(),
+      });
+    }
 
     if (size > maxDownloadBytes) {
       await response.body?.cancel();
-      if (workspaceUsesNativeNetwork(target, this.workspaceScope())) {
-        throw new RequestError(0, "error.downloadSize");
-      }
-
       return largeDownload({
         account: this.base + "|" + this.uid,
         source: url,
@@ -1204,6 +1275,24 @@ export class ClientBase {
         signal: cancel,
         progress,
       });
+    }
+
+    if (probeMethod === "HEAD") {
+      await response.body?.cancel();
+      response = await this.attachmentResponse(
+        target,
+        AbortSignal.any([cancel, AbortSignal.timeout(60000)]),
+        undefined,
+        "GET",
+      );
+
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new RequestError(
+          response.status,
+          response.status === 403 ? "error.forbidden" : "error.http",
+        );
+      }
     }
 
     return readBinary(response, maxDownloadBytes, progress).catch((e) => {
@@ -1397,11 +1486,28 @@ export class ClientBase {
       page(new URLSearchParams({ type, next, count: "50" }));
     const legacyPage = () =>
       page(new URLSearchParams({ lastUpdate: new Date(start).toISOString() }));
-    const decoded = (updated: WireMessage[], deleted: SyncPage["deleted"]) => ({
-      updated: updated.filter((m) => !m.tmid || m.tshow).map(decodeMessage),
-      replies: updated.filter((m) => m.tmid).map(decodeMessage),
-      deleted: [...new Set(deleted.map((m) => m._id))],
-    });
+    const decoded = (updated: WireMessage[], deleted: SyncPage["deleted"]) => {
+      const main: Message[] = [];
+      const replies: Message[] = [];
+
+      for (let i = 0; i < updated.length; i++) {
+        const raw = updated[i];
+        const msg = decodeMessage(raw);
+        if (!raw.tmid || raw.tshow) {
+          main.push(msg);
+        }
+
+        if (raw.tmid) {
+          replies.push(msg);
+        }
+      }
+
+      return {
+        updated: main,
+        replies,
+        deleted: [...new Set(deleted.map((m) => m._id))],
+      };
+    };
 
     let initial: [SyncPage, SyncPage];
 

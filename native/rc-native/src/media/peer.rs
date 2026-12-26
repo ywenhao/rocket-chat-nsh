@@ -1,4 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
@@ -19,8 +21,177 @@ use super::stun_dtmf::{
 };
 
 use super::{
-    AbortOnDrop, ControlPacket, PeerCommand, PeerHandle, RtcCreateParams, SdpResult, StreamTag,
+    AbortOnDrop, ControlPacket, IceServerSpec, PeerCommand, PeerHandle, RtcCreateParams, SdpResult,
+    StreamTag,
 };
+
+async fn gather_local_candidates(
+    rtc: &mut Rtc,
+    socket: &UdpSocket,
+    local_dest: SocketAddr,
+    ice_servers: &[IceServerSpec],
+) -> SocketAddr {
+    let lan_dest =
+        discover_local_ipv4().map(|ip| SocketAddr::new(IpAddr::V4(ip), local_dest.port()));
+
+    if let Some(lan_addr) = lan_dest {
+        if let Ok(c) = Candidate::host(lan_addr, "udp") {
+            rtc.add_local_candidate(c);
+        }
+    }
+
+    let srflx_base = lan_dest.unwrap_or(local_dest);
+
+    'ice: for ice in ice_servers {
+        for url in &ice.urls {
+            if let Some(srflx) = stun_reflexive_addr(socket, url).await {
+                if let Ok(c) = Candidate::server_reflexive(srflx, srflx_base, "udp") {
+                    rtc.add_local_candidate(c);
+                    break 'ice;
+                }
+            }
+        }
+    }
+
+    srflx_base
+}
+
+fn start_camera_task(
+    session_id: String,
+    device: String,
+    emit: mpsc::UnboundedSender<serde_json::Value>,
+    internal_tx: mpsc::UnboundedSender<PeerCommand>,
+    channel_open: Arc<AtomicBool>,
+) -> Option<AbortOnDrop> {
+    #[cfg(target_os = "linux")]
+    {
+        Some(AbortOnDrop(tokio::spawn(async move {
+            use tokio::io::AsyncReadExt;
+
+            let Some(node) = valid_camera_node(&device) else {
+                let _ = internal_tx.send(PeerCommand::CameraEnded);
+                return;
+            };
+
+            let mut cmd = tokio::process::Command::new("/usr/bin/ffmpeg");
+            cmd.args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "v4l2",
+                "-i",
+                &node,
+                "-vf",
+                "fps=2,scale=480:-2",
+                "-f",
+                "image2pipe",
+                "-vcodec",
+                "mjpeg",
+                "pipe:1",
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+
+            if let Ok(mut child) = cmd.spawn() {
+                if let Some(mut stdout) = child.stdout.take() {
+                    let mut buf = Vec::with_capacity(65_536);
+                    let mut chunk = [0u8; 16_384];
+                    let mut scan_pos = 0usize;
+
+                    'cam: loop {
+                        let n = match tokio::time::timeout(
+                            Duration::from_secs(6),
+                            stdout.read(&mut chunk),
+                        )
+                        .await
+                        {
+                            Ok(Ok(n)) if n > 0 => n,
+                            _ => break,
+                        };
+
+                        buf.extend_from_slice(&chunk[..n]);
+
+                        if buf.len() > 2 * 1024 * 1024 {
+                            buf.clear();
+                            scan_pos = 0;
+                            continue;
+                        }
+
+                        loop {
+                            if buf.len() < 4 {
+                                break;
+                            }
+
+                            if !(buf[0] == 0xFF && buf[1] == 0xD8) {
+                                if let Some(soi) = buf.windows(2).position(|w| w == [0xFF, 0xD8]) {
+                                    buf.drain(..soi);
+                                    scan_pos = 2;
+                                } else {
+                                    let keep = usize::from(buf.last() == Some(&0xFF));
+                                    buf.drain(..buf.len() - keep);
+                                    scan_pos = 0;
+                                    break;
+                                }
+                            }
+
+                            let start = scan_pos.max(2).min(buf.len());
+                            if let Some(eoi_rel) =
+                                buf[start..].windows(2).position(|w| w == [0xFF, 0xD9])
+                            {
+                                let end = start + eoi_rel + 2;
+                                let framed = screen::encode_raw_jpeg_fast(
+                                    &buf[..end],
+                                    Some("Camera".to_string()),
+                                );
+                                buf.drain(..end);
+                                scan_pos = 2;
+
+                                if let Ok(frame) = framed {
+                                    let data_url = frame.data_url;
+                                    let send_remote = channel_open.load(Ordering::Relaxed);
+                                    let _ = emit.send(serde_json::json!({
+                                        "event": "rtc-local-frame",
+                                        "sessionId": session_id,
+                                        "kind": "video",
+                                        "dataUrl": &data_url,
+                                    }));
+
+                                    if send_remote
+                                        && internal_tx
+                                            .send(PeerCommand::SendFrame {
+                                                kind: "video".into(),
+                                                data_url,
+                                                source_name: Some("Camera".into()),
+                                            })
+                                            .is_err()
+                                    {
+                                        break 'cam;
+                                    }
+                                }
+                            } else {
+                                scan_pos = buf.len().saturating_sub(1).max(2);
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+            }
+
+            let _ = internal_tx.send(PeerCommand::CameraEnded);
+        })))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (session_id, device, emit, internal_tx, channel_open);
+        None
+    }
+}
 
 pub async fn spawn_peer(
     params: RtcCreateParams,
@@ -41,29 +212,8 @@ pub async fn spawn_peer(
         rtc.add_local_candidate(c);
     }
 
-    let lan_ip = discover_local_ipv4();
-    let lan_dest = lan_ip.map(|ip| SocketAddr::new(IpAddr::V4(ip), local_port));
-
-    if let Some(lan_addr) = lan_dest {
-        if let Ok(c) = Candidate::host(lan_addr, "udp") {
-            rtc.add_local_candidate(c);
-        }
-    }
-
-    let srflx_base = lan_dest.unwrap_or(local_dest);
-
-    'ice: for ice in &params.ice_servers {
-        for url in &ice.urls {
-            if url.starts_with("stun:") {
-                if let Some(srflx) = stun_reflexive_addr(&socket, url).await {
-                    if let Ok(c) = Candidate::server_reflexive(srflx, srflx_base, "udp") {
-                        rtc.add_local_candidate(c);
-                        break 'ice;
-                    }
-                }
-            }
-        }
-    }
+    let ice_servers = params.ice_servers.clone();
+    let mut srflx_base = gather_local_candidates(&mut rtc, &socket, local_dest, &ice_servers).await;
 
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<PeerCommand>();
     let session_id = params.session_id.clone();
@@ -74,6 +224,7 @@ pub async fn spawn_peer(
         let mut video_mid: Option<Mid> = None;
         let mut channel_id: Option<ChannelId> = None;
         let mut channel_open = false;
+        let channel_open_flag = Arc::new(AtomicBool::new(false));
         let mut muted = false;
         let mut held = false;
         let mut camera_enabled = params.video;
@@ -88,6 +239,7 @@ pub async fn spawn_peer(
         let mut audio_tick = tokio::time::interval(Duration::from_millis(20));
         audio_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut rtp_ts: u64 = 0;
+        let mut rx_media_packets: u64 = 0;
 
         let (internal_tx, mut internal_rx) = mpsc::unbounded_channel::<PeerCommand>();
 
@@ -158,6 +310,7 @@ pub async fn spawn_peer(
                         Event::ChannelOpen(cid, _label) => {
                             channel_id = Some(cid);
                             channel_open = true;
+                            channel_open_flag.store(true, Ordering::Relaxed);
                             send_channel_packet(
                                 &mut rtc,
                                 channel_id,
@@ -173,6 +326,7 @@ pub async fn spawn_peer(
                         Event::ChannelClose(cid) => {
                             if channel_id == Some(cid) {
                                 channel_open = false;
+                                channel_open_flag.store(false, Ordering::Relaxed);
                             }
                         }
 
@@ -227,12 +381,8 @@ pub async fn spawn_peer(
 
                         Event::MediaData(md) => {
                             if !md.data.is_empty() {
-                                let _ = emit.send(serde_json::json!({
-                                    "event": "rtc-media-packet",
-                                    "sessionId": session_id,
-                                    "mid": md.mid.to_string(),
-                                    "bytes": md.data.len(),
-                                }));
+                                rx_media_packets = rx_media_packets.wrapping_add(1);
+                                let _ = rx_media_packets;
                             }
                         }
 
@@ -410,6 +560,13 @@ pub async fn spawn_peer(
                         }
 
                         PeerCommand::IceRestart { reply } => {
+                            srflx_base = gather_local_candidates(
+                                &mut rtc,
+                                &socket,
+                                local_dest,
+                                &ice_servers,
+                            )
+                            .await;
                             let mut change = rtc.sdp_api();
                             change.ice_restart(true);
 
@@ -465,147 +622,28 @@ pub async fn spawn_peer(
                                 camera_device = d;
                             }
 
-                            camera_enabled = enabled;
                             stop_camera(&mut camera_task);
 
-                            if camera_enabled {
-                                let sid = session_id.clone();
-                                let dev = camera_device.clone();
-                                let emit_cam = emit.clone();
-                                let tx_cam = internal_tx.clone();
-                                camera_task = Some(AbortOnDrop(tokio::spawn(async move {
-                                    #[cfg(target_os = "linux")]
-                                    {
-                                        use tokio::io::AsyncReadExt;
+                            if enabled {
+                                camera_task = start_camera_task(
+                                    session_id.clone(),
+                                    camera_device.clone(),
+                                    emit.clone(),
+                                    internal_tx.clone(),
+                                    channel_open_flag.clone(),
+                                );
 
-                                        let Some(node) = valid_camera_node(&dev) else {
-                                            let _ = tx_cam.send(PeerCommand::CameraEnded);
-                                            return;
-                                        };
-
-                                        let mut cmd =
-                                            tokio::process::Command::new("/usr/bin/ffmpeg");
-                                        cmd.args([
-                                            "-hide_banner",
-                                            "-loglevel",
-                                            "error",
-                                            "-f",
-                                            "v4l2",
-                                            "-i",
-                                            &node,
-                                            "-vf",
-                                            "fps=2,scale=480:-2",
-                                            "-f",
-                                            "image2pipe",
-                                            "-vcodec",
-                                            "mjpeg",
-                                            "pipe:1",
-                                        ])
-                                        .stdin(std::process::Stdio::null())
-                                        .stdout(std::process::Stdio::piped())
-                                        .stderr(std::process::Stdio::null())
-                                        .kill_on_drop(true);
-
-                                        if let Ok(mut child) = cmd.spawn() {
-                                            if let Some(mut stdout) = child.stdout.take() {
-                                                let mut buf = Vec::with_capacity(65_536);
-                                                let mut chunk = [0u8; 16_384];
-                                                let mut scan_pos = 0usize;
-
-                                                'cam: loop {
-                                                    let n = match tokio::time::timeout(
-                                                        Duration::from_secs(6),
-                                                        stdout.read(&mut chunk),
-                                                    )
-                                                    .await
-                                                    {
-                                                        Ok(Ok(n)) if n > 0 => n,
-                                                        _ => break,
-                                                    };
-
-                                                    buf.extend_from_slice(&chunk[..n]);
-
-                                                    if buf.len() > 2 * 1024 * 1024 {
-                                                        buf.clear();
-                                                        scan_pos = 0;
-                                                        continue;
-                                                    }
-
-                                                    loop {
-                                                        if buf.len() < 4 {
-                                                            break;
-                                                        }
-
-                                                        if !(buf[0] == 0xFF && buf[1] == 0xD8) {
-                                                            if let Some(soi) = buf
-                                                                .windows(2)
-                                                                .position(|w| w == [0xFF, 0xD8])
-                                                            {
-                                                                buf.drain(..soi);
-                                                                scan_pos = 2;
-                                                            } else {
-                                                                let keep = usize::from(
-                                                                    buf.last() == Some(&0xFF),
-                                                                );
-                                                                buf.drain(..buf.len() - keep);
-                                                                scan_pos = 0;
-                                                                break;
-                                                            }
-                                                        }
-
-                                                        let start = scan_pos.max(2).min(buf.len());
-                                                        if let Some(eoi_rel) = buf[start..]
-                                                            .windows(2)
-                                                            .position(|w| w == [0xFF, 0xD9])
-                                                        {
-                                                            let end = start + eoi_rel + 2;
-                                                            let framed =
-                                                                screen::encode_raw_jpeg_bytes(
-                                                                    &buf[..end],
-                                                                    Some("Camera".to_string()),
-                                                                );
-                                                            buf.drain(..end);
-                                                            scan_pos = 2;
-
-                                                            if let Ok(frame) = framed {
-                                                                let _ =
-                                                                    emit_cam.send(serde_json::json!({
-                                                                        "event": "rtc-local-frame",
-                                                                        "sessionId": sid,
-                                                                        "kind": "video",
-                                                                        "dataUrl": frame.data_url,
-                                                                    }));
-
-                                                                if tx_cam
-                                                                    .send(PeerCommand::SendFrame {
-                                                                        kind: "video".into(),
-                                                                        data_url: frame.data_url,
-                                                                        source_name: Some(
-                                                                            "Camera".into(),
-                                                                        ),
-                                                                    })
-                                                                    .is_err()
-                                                                {
-                                                                    break 'cam;
-                                                                }
-                                                            }
-                                                        } else {
-                                                            scan_pos =
-                                                                buf.len().saturating_sub(1).max(2);
-                                                            break;
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        let _ = tx_cam.send(PeerCommand::CameraEnded);
-                                    }
-                                    #[cfg(not(target_os = "linux"))]
-                                    {
-                                        let _ = (sid, dev, emit_cam, tx_cam);
-                                    }
-                                })));
+                                if camera_task.is_some() {
+                                    camera_enabled = true;
+                                } else {
+                                    camera_enabled = false;
+                                    let _ = emit.send(serde_json::json!({
+                                        "event": "rtc-camera-ended",
+                                        "sessionId": session_id,
+                                    }));
+                                }
+                            } else {
+                                camera_enabled = false;
                             }
 
                             if channel_open {
@@ -635,11 +673,16 @@ pub async fn spawn_peer(
                         PeerCommand::SetScreen { source, fps } => {
                             stop_screen(&mut screen_task, &mut screen_source);
 
+                            if source.is_none() {
+                                screen::clear_wayland_restore_token();
+                            }
+
                             if let Some(src) = source {
                                 screen_source = Some(src.clone());
                                 let sid = session_id.clone();
                                 let emit_scr = emit.clone();
                                 let tx_scr = internal_tx.clone();
+                                let ch_open_scr = channel_open_flag.clone();
                                 let interval_ms = (1000 / fps.clamp(1, 10) as u64).max(100);
                                 screen_task = Some(AbortOnDrop(tokio::spawn(async move {
                                     if src.id == "portal-stream" {
@@ -648,21 +691,28 @@ pub async fn spawn_peer(
                                                 .source_name
                                                 .clone()
                                                 .unwrap_or_else(|| src.name.clone());
+                                            let data_url = frame.data_url;
+                                            let send_remote = ch_open_scr.load(Ordering::Relaxed);
                                             let _ = emit_scr.send(serde_json::json!({
                                                 "event": "rtc-local-frame",
                                                 "sessionId": sid,
                                                 "kind": "screen",
-                                                "dataUrl": frame.data_url,
+                                                "dataUrl": &data_url,
                                                 "sourceId": src.id,
-                                                "sourceName": label,
+                                                "sourceName": &label,
                                             }));
-                                            tx_scr
-                                                .send(PeerCommand::SendFrame {
-                                                    kind: "screen".into(),
-                                                    data_url: frame.data_url,
-                                                    source_name: Some(label),
-                                                })
-                                                .is_ok()
+
+                                            if send_remote {
+                                                tx_scr
+                                                    .send(PeerCommand::SendFrame {
+                                                        kind: "screen".into(),
+                                                        data_url,
+                                                        source_name: Some(label),
+                                                    })
+                                                    .is_ok()
+                                            } else {
+                                                !tx_scr.is_closed()
+                                            }
                                         })
                                         .await;
 
@@ -695,23 +745,30 @@ pub async fn spawn_peer(
 
                                         match screen::capture_frame(Some(&src), 960, 72).await {
                                             Ok(frame) => {
+                                                let data_url = frame.data_url;
+                                                let send_remote =
+                                                    ch_open_scr.load(Ordering::Relaxed);
                                                 let _ = emit_scr.send(serde_json::json!({
                                                     "event": "rtc-local-frame",
                                                     "sessionId": sid,
                                                     "kind": "screen",
-                                                    "dataUrl": frame.data_url,
+                                                    "dataUrl": &data_url,
                                                     "sourceId": src.id,
-                                                    "sourceName": src.name,
+                                                    "sourceName": &src.name,
                                                 }));
 
-                                                if tx_scr
-                                                    .send(PeerCommand::SendFrame {
-                                                        kind: "screen".into(),
-                                                        data_url: frame.data_url,
-                                                        source_name: Some(src.name.clone()),
-                                                    })
-                                                    .is_err()
-                                                {
+                                                if send_remote {
+                                                    if tx_scr
+                                                        .send(PeerCommand::SendFrame {
+                                                            kind: "screen".into(),
+                                                            data_url,
+                                                            source_name: Some(src.name.clone()),
+                                                        })
+                                                        .is_err()
+                                                    {
+                                                        break;
+                                                    }
+                                                } else if tx_scr.is_closed() {
                                                     break;
                                                 }
                                             }
@@ -787,8 +844,28 @@ pub async fn spawn_peer(
                                 speaker_device = s;
                             }
 
+                            let mut camera_changed = false;
+
                             if let Some(c) = cam {
-                                camera_device = c;
+                                if c != camera_device {
+                                    camera_device = c;
+                                    camera_changed = true;
+                                }
+                            }
+
+                            if camera_changed && camera_enabled {
+                                stop_camera(&mut camera_task);
+                                camera_task = start_camera_task(
+                                    session_id.clone(),
+                                    camera_device.clone(),
+                                    emit.clone(),
+                                    internal_tx.clone(),
+                                    channel_open_flag.clone(),
+                                );
+
+                                if camera_task.is_none() {
+                                    camera_enabled = false;
+                                }
                             }
 
                             let _ = emit.send(serde_json::json!({

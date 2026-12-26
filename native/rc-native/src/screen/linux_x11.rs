@@ -14,7 +14,7 @@ use x11rb::rust_connection::RustConnection;
 use super::{CaptureError, CapturedFrame, DisplaySource, encode_rgb_jpeg};
 
 fn map_conn_err(e: ConnectionError) -> CaptureError {
-    CaptureError::Failed(format!("X11 connection error: {e}"))
+    CaptureError::ConnectionLost(format!("X11 connection error: {e}"))
 }
 
 fn map_reply_err(e: ReplyError) -> CaptureError {
@@ -24,11 +24,85 @@ fn map_reply_err(e: ReplyError) -> CaptureError {
     }
 }
 
-static X11_CONN: Mutex<Option<(String, RustConnection, usize)>> = Mutex::new(None);
+#[derive(Clone, Copy)]
+struct X11Atoms {
+    net_client_stack: u32,
+    net_client_list: u32,
+    net_wm_name: u32,
+    utf8_string: u32,
+    net_wm_type: u32,
+    net_wm_state: u32,
+    type_dock: u32,
+    type_desktop: u32,
+    state_hidden: u32,
+}
+
+struct X11Session {
+    display: String,
+    conn: RustConnection,
+    screen_num: usize,
+    atoms: X11Atoms,
+}
+
+fn intern_x11_atoms(conn: &RustConnection) -> Result<X11Atoms, CaptureError> {
+    let c_stack = conn
+        .intern_atom(false, b"_NET_CLIENT_LIST_STACKING")
+        .map_err(map_conn_err)?;
+    let c_list = conn
+        .intern_atom(false, b"_NET_CLIENT_LIST")
+        .map_err(map_conn_err)?;
+    let c_wm_name = conn
+        .intern_atom(false, b"_NET_WM_NAME")
+        .map_err(map_conn_err)?;
+    let c_utf8 = conn
+        .intern_atom(false, b"UTF8_STRING")
+        .map_err(map_conn_err)?;
+    let c_wm_type = conn
+        .intern_atom(false, b"_NET_WM_WINDOW_TYPE")
+        .map_err(map_conn_err)?;
+    let c_wm_state = conn
+        .intern_atom(false, b"_NET_WM_STATE")
+        .map_err(map_conn_err)?;
+    let c_dock = conn
+        .intern_atom(false, b"_NET_WM_WINDOW_TYPE_DOCK")
+        .map_err(map_conn_err)?;
+    let c_desktop = conn
+        .intern_atom(false, b"_NET_WM_WINDOW_TYPE_DESKTOP")
+        .map_err(map_conn_err)?;
+    let c_hidden = conn
+        .intern_atom(false, b"_NET_WM_STATE_HIDDEN")
+        .map_err(map_conn_err)?;
+
+    Ok(X11Atoms {
+        net_client_stack: c_stack.reply().map_err(map_reply_err)?.atom,
+        net_client_list: c_list.reply().map_err(map_reply_err)?.atom,
+        net_wm_name: c_wm_name.reply().map_err(map_reply_err)?.atom,
+        utf8_string: c_utf8.reply().map_err(map_reply_err)?.atom,
+        net_wm_type: c_wm_type.reply().map_err(map_reply_err)?.atom,
+        net_wm_state: c_wm_state.reply().map_err(map_reply_err)?.atom,
+        type_dock: c_dock.reply().map_err(map_reply_err)?.atom,
+        type_desktop: c_desktop.reply().map_err(map_reply_err)?.atom,
+        state_hidden: c_hidden.reply().map_err(map_reply_err)?.atom,
+    })
+}
+
+fn connect_x11_session(display: String) -> Result<X11Session, CaptureError> {
+    let (conn, screen_num) = RustConnection::connect(None)
+        .map_err(|e| CaptureError::Failed(format!("X11 connect failed: {e}")))?;
+    let atoms = intern_x11_atoms(&conn)?;
+    Ok(X11Session {
+        display,
+        conn,
+        screen_num,
+        atoms,
+    })
+}
+
+static X11_CONN: Mutex<Option<X11Session>> = Mutex::new(None);
 
 fn with_x11_conn<T, F>(mut f: F) -> Result<T, CaptureError>
 where
-    F: FnMut(&RustConnection, usize) -> Result<T, CaptureError>,
+    F: FnMut(&X11Session) -> Result<T, CaptureError>,
 {
     let display = std::env::var("DISPLAY").unwrap_or_default();
     let mut guard = X11_CONN
@@ -37,29 +111,23 @@ where
 
     if guard
         .as_ref()
-        .is_some_and(|(cached_display, _, _)| *cached_display != display)
+        .is_some_and(|session| session.display != display)
     {
         *guard = None;
     }
 
     if guard.is_none() {
-        let (conn, screen_num) = RustConnection::connect(None)
-            .map_err(|e| CaptureError::Failed(format!("X11 connect failed: {e}")))?;
-        *guard = Some((display.clone(), conn, screen_num));
+        *guard = Some(connect_x11_session(display.clone())?);
     }
 
-    let (_, conn, screen_num) = guard.as_ref().unwrap();
-    match f(conn, *screen_num) {
+    match f(guard.as_ref().unwrap()) {
         Ok(val) => Ok(val),
-        Err(CaptureError::SourceGone) => Err(CaptureError::SourceGone),
-        Err(_) => {
+        Err(CaptureError::ConnectionLost(_)) => {
             *guard = None;
-            let (conn, screen_num) = RustConnection::connect(None)
-                .map_err(|e| CaptureError::Failed(format!("X11 connect failed: {e}")))?;
-            *guard = Some((display, conn, screen_num));
-            let (_, conn, screen_num) = guard.as_ref().unwrap();
-            f(conn, *screen_num)
+            *guard = Some(connect_x11_session(display)?);
+            f(guard.as_ref().unwrap())
         }
+        Err(err) => Err(err),
     }
 }
 
@@ -69,7 +137,22 @@ fn is_x11_session() -> bool {
         .to_ascii_lowercase();
     let wayland = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
     let display = std::env::var("DISPLAY").unwrap_or_default();
-    session == "x11" && wayland.is_empty() && !display.is_empty()
+    !display.is_empty() && wayland.is_empty() && (session == "x11" || session.is_empty())
+}
+
+fn clean_window_name(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() {
+        return None;
+    }
+
+    let text = String::from_utf8_lossy(bytes)
+        .trim_matches('\0')
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(150)
+        .collect::<String>();
+    if text.is_empty() { None } else { Some(text) }
 }
 
 fn get_u32_list(conn: &RustConnection, win: Window, atom: u32) -> Vec<u32> {
@@ -78,37 +161,6 @@ fn get_u32_list(conn: &RustConnection, win: Window, atom: u32) -> Vec<u32> {
         .and_then(|c| c.reply().ok())
         .and_then(|r| r.value32().map(|it| it.collect::<Vec<_>>()))
         .unwrap_or_default()
-}
-
-fn get_window_name(
-    conn: &RustConnection,
-    win: Window,
-    net_wm_name: u32,
-    utf8_string: u32,
-) -> Option<String> {
-    for (prop, ty) in [
-        (net_wm_name, utf8_string),
-        (AtomEnum::WM_NAME.into(), AtomEnum::STRING.into()),
-    ] {
-        if let Ok(cookie) = conn.get_property(false, win, prop, ty, 0, 256) {
-            if let Ok(reply) = cookie.reply() {
-                if !reply.value.is_empty() {
-                    let text = String::from_utf8_lossy(&reply.value)
-                        .trim_matches('\0')
-                        .trim()
-                        .chars()
-                        .filter(|c| !c.is_control())
-                        .take(150)
-                        .collect::<String>();
-                    if !text.is_empty() {
-                        return Some(text);
-                    }
-                }
-            }
-        }
-    }
-
-    None
 }
 
 struct ChannelSpec {
@@ -214,14 +266,16 @@ pub fn list_sources(kind: &str) -> Result<Vec<DisplaySource>, CaptureError> {
         return Ok(Vec::new());
     }
 
-    with_x11_conn(|conn, screen_num| list_sources_on_conn(conn, screen_num, kind))
+    with_x11_conn(|session| list_sources_on_conn(session, kind))
 }
 
 fn list_sources_on_conn(
-    conn: &RustConnection,
-    screen_num: usize,
+    session: &X11Session,
     kind: &str,
 ) -> Result<Vec<DisplaySource>, CaptureError> {
+    let conn = &session.conn;
+    let screen_num = session.screen_num;
+    let atoms = session.atoms;
     let screen = &conn.setup().roots[screen_num];
     let root = screen.root;
 
@@ -284,82 +338,18 @@ fn list_sources_on_conn(
         return Ok(out);
     }
 
-    let c_stack = conn
-        .intern_atom(false, b"_NET_CLIENT_LIST_STACKING")
-        .map_err(|e| CaptureError::Failed(format!("X11 intern failed: {e}")))?;
-    let c_list = conn
-        .intern_atom(false, b"_NET_CLIENT_LIST")
-        .map_err(|e| CaptureError::Failed(format!("X11 intern failed: {e}")))?;
-    let c_wm_name = conn
-        .intern_atom(false, b"_NET_WM_NAME")
-        .map_err(|e| CaptureError::Failed(format!("X11 intern failed: {e}")))?;
-    let c_utf8 = conn
-        .intern_atom(false, b"UTF8_STRING")
-        .map_err(|e| CaptureError::Failed(format!("X11 intern failed: {e}")))?;
-    let c_wm_type = conn
-        .intern_atom(false, b"_NET_WM_WINDOW_TYPE")
-        .map_err(|e| CaptureError::Failed(format!("X11 intern failed: {e}")))?;
-    let c_wm_state = conn
-        .intern_atom(false, b"_NET_WM_STATE")
-        .map_err(|e| CaptureError::Failed(format!("X11 intern failed: {e}")))?;
-    let c_dock = conn
-        .intern_atom(false, b"_NET_WM_WINDOW_TYPE_DOCK")
-        .map_err(|e| CaptureError::Failed(format!("X11 intern failed: {e}")))?;
-    let c_desktop = conn
-        .intern_atom(false, b"_NET_WM_WINDOW_TYPE_DESKTOP")
-        .map_err(|e| CaptureError::Failed(format!("X11 intern failed: {e}")))?;
-    let c_hidden = conn
-        .intern_atom(false, b"_NET_WM_STATE_HIDDEN")
-        .map_err(|e| CaptureError::Failed(format!("X11 intern failed: {e}")))?;
-
-    let net_client_stack = c_stack
-        .reply()
-        .map_err(|e| CaptureError::Failed(format!("X11 intern reply failed: {e}")))?
-        .atom;
-    let net_client_list = c_list
-        .reply()
-        .map_err(|e| CaptureError::Failed(format!("X11 intern reply failed: {e}")))?
-        .atom;
-    let net_wm_name = c_wm_name
-        .reply()
-        .map_err(|e| CaptureError::Failed(format!("X11 intern reply failed: {e}")))?
-        .atom;
-    let utf8_string = c_utf8
-        .reply()
-        .map_err(|e| CaptureError::Failed(format!("X11 intern reply failed: {e}")))?
-        .atom;
-    let net_wm_type = c_wm_type
-        .reply()
-        .map_err(|e| CaptureError::Failed(format!("X11 intern reply failed: {e}")))?
-        .atom;
-    let net_wm_state = c_wm_state
-        .reply()
-        .map_err(|e| CaptureError::Failed(format!("X11 intern reply failed: {e}")))?
-        .atom;
-    let type_dock = c_dock
-        .reply()
-        .map_err(|e| CaptureError::Failed(format!("X11 intern reply failed: {e}")))?
-        .atom;
-    let type_desktop = c_desktop
-        .reply()
-        .map_err(|e| CaptureError::Failed(format!("X11 intern reply failed: {e}")))?
-        .atom;
-    let state_hidden = c_hidden
-        .reply()
-        .map_err(|e| CaptureError::Failed(format!("X11 intern reply failed: {e}")))?
-        .atom;
-
-    let mut ids = get_u32_list(conn, root, net_client_stack);
+    let mut ids = get_u32_list(conn, root, atoms.net_client_stack);
 
     if ids.is_empty() {
-        ids = get_u32_list(conn, root, net_client_list);
+        ids = get_u32_list(conn, root, atoms.net_client_list);
     }
 
     ids.reverse();
 
     let mut seen = HashSet::new();
-    let mut windows = Vec::new();
+    let mut pending = Vec::new();
 
+    // Pipeline all window queries in one flush before reading replies.
     for win in ids.into_iter().take(120) {
         if win == 0 || !seen.insert(win) {
             continue;
@@ -367,13 +357,26 @@ fn list_sources_on_conn(
 
         let attrs_c = conn.get_window_attributes(win).ok();
         let types_c = conn
-            .get_property(false, win, net_wm_type, AtomEnum::ANY, 0, 1024)
+            .get_property(false, win, atoms.net_wm_type, AtomEnum::ANY, 0, 1024)
             .ok();
         let states_c = conn
-            .get_property(false, win, net_wm_state, AtomEnum::ANY, 0, 1024)
+            .get_property(false, win, atoms.net_wm_state, AtomEnum::ANY, 0, 1024)
             .ok();
         let geom_c = conn.get_geometry(win).ok();
+        let net_name_c = conn
+            .get_property(false, win, atoms.net_wm_name, atoms.utf8_string, 0, 256)
+            .ok();
+        let wm_name_c = conn
+            .get_property(false, win, AtomEnum::WM_NAME, AtomEnum::STRING, 0, 256)
+            .ok();
+        pending.push((
+            win, attrs_c, types_c, states_c, geom_c, net_name_c, wm_name_c,
+        ));
+    }
 
+    let mut windows = Vec::new();
+
+    for (win, attrs_c, types_c, states_c, geom_c, net_name_c, wm_name_c) in pending {
         let Some(attrs) = attrs_c.and_then(|c| c.reply().ok()) else {
             continue;
         };
@@ -387,7 +390,7 @@ fn list_sources_on_conn(
             .and_then(|r| r.value32().map(|it| it.collect()))
             .unwrap_or_default();
 
-        if types.contains(&type_dock) || types.contains(&type_desktop) {
+        if types.contains(&atoms.type_dock) || types.contains(&atoms.type_desktop) {
             continue;
         }
 
@@ -396,7 +399,7 @@ fn list_sources_on_conn(
             .and_then(|r| r.value32().map(|it| it.collect()))
             .unwrap_or_default();
 
-        if states.contains(&state_hidden) {
+        if states.contains(&atoms.state_hidden) {
             continue;
         }
 
@@ -408,7 +411,16 @@ fn list_sources_on_conn(
             continue;
         }
 
-        if let Some(name) = get_window_name(conn, win, net_wm_name, utf8_string) {
+        let name = net_name_c
+            .and_then(|c| c.reply().ok())
+            .and_then(|r| clean_window_name(&r.value))
+            .or_else(|| {
+                wm_name_c
+                    .and_then(|c| c.reply().ok())
+                    .and_then(|r| clean_window_name(&r.value))
+            });
+
+        if let Some(name) = name {
             windows.push(DisplaySource {
                 kind: "window".to_string(),
                 id: format!("0x{win:x}"),
@@ -423,23 +435,33 @@ fn list_sources_on_conn(
     Ok(windows)
 }
 
+struct RawX11Capture {
+    data: Vec<u8>,
+    width: usize,
+    height: usize,
+    bpp: usize,
+    stride: usize,
+    msb_first: bool,
+    r_mask: u32,
+    g_mask: u32,
+    b_mask: u32,
+}
+
 pub fn capture_x11_frame(
     source: &DisplaySource,
     max_width: u32,
     quality: u8,
 ) -> Result<CapturedFrame, CaptureError> {
-    with_x11_conn(|conn, screen_num| {
-        capture_x11_frame_on_conn(conn, screen_num, source, max_width, quality)
-    })
+    let raw = with_x11_conn(|session| fetch_x11_pixels_on_conn(session, source))?;
+    encode_x11_capture(raw, source, max_width, quality)
 }
 
-fn capture_x11_frame_on_conn(
-    conn: &RustConnection,
-    screen_num: usize,
+fn fetch_x11_pixels_on_conn(
+    session: &X11Session,
     source: &DisplaySource,
-    max_width: u32,
-    quality: u8,
-) -> Result<CapturedFrame, CaptureError> {
+) -> Result<RawX11Capture, CaptureError> {
+    let conn = &session.conn;
+    let screen_num = session.screen_num;
     let screen = &conn.setup().roots[screen_num];
     let root = screen.root;
     let root_geom = conn
@@ -576,6 +598,34 @@ fn capture_x11_frame_on_conn(
         .map(|v| (v.red_mask, v.green_mask, v.blue_mask))
         .unwrap_or((0x00FF_0000, 0x0000_FF00, 0x0000_00FF));
 
+    Ok(RawX11Capture {
+        data: reply.data,
+        width: w,
+        height: h,
+        bpp,
+        stride,
+        msb_first,
+        r_mask,
+        g_mask,
+        b_mask,
+    })
+}
+
+fn encode_x11_capture(
+    raw: RawX11Capture,
+    source: &DisplaySource,
+    max_width: u32,
+    quality: u8,
+) -> Result<CapturedFrame, CaptureError> {
+    let w = raw.width;
+    let h = raw.height;
+    let width = w as u32;
+    let height = h as u32;
+    let stride = raw.stride;
+    let bpp = raw.bpp;
+    let msb_first = raw.msb_first;
+    let (r_mask, g_mask, b_mask) = (raw.r_mask, raw.g_mask, raw.b_mask);
+
     let fast_32_order = if bpp == 4 && !msb_first {
         if (r_mask, g_mask, b_mask) == (0x00FF_0000, 0x0000_FF00, 0x0000_00FF) {
             Some((2usize, 1usize, 0usize))
@@ -589,10 +639,10 @@ fn capture_x11_frame_on_conn(
     };
 
     if let Some((ri, gi, bi)) = fast_32_order {
-        if (width as u32) > max_width && max_width >= 64 {
+        if width > max_width && max_width >= 64 {
             let dst_w = max_width as usize;
             let dst_h = ((h as u64 * max_width as u64) / w.max(1) as u64).max(1) as usize;
-            let rgb = downscale_32bpp_to_rgb(&reply.data, stride, w, h, dst_w, dst_h, ri, gi, bi);
+            let rgb = downscale_32bpp_to_rgb(&raw.data, stride, w, h, dst_w, dst_h, ri, gi, bi);
             let img = RgbImage::from_raw(dst_w as u32, dst_h as u32, rgb).ok_or_else(|| {
                 CaptureError::Failed("Failed to construct captured image".to_string())
             })?;
@@ -601,7 +651,7 @@ fn capture_x11_frame_on_conn(
 
         let mut rgb = Vec::with_capacity(w * h * 3);
         for row_idx in 0..h {
-            let row_slice = &reply.data[row_idx * stride..row_idx * stride + w * 4];
+            let row_slice = &raw.data[row_idx * stride..row_idx * stride + w * 4];
             for px in row_slice.chunks_exact(4) {
                 rgb.push(px[ri]);
                 rgb.push(px[gi]);
@@ -609,7 +659,7 @@ fn capture_x11_frame_on_conn(
             }
         }
 
-        let img = RgbImage::from_raw(width as u32, height as u32, rgb).ok_or_else(|| {
+        let img = RgbImage::from_raw(width, height, rgb).ok_or_else(|| {
             CaptureError::Failed("Failed to construct captured image".to_string())
         })?;
         return encode_rgb_jpeg(img, max_width, quality, Some(source.name.clone()));
@@ -621,7 +671,7 @@ fn capture_x11_frame_on_conn(
     let mut rgb = Vec::with_capacity(w * h * 3);
 
     for row_idx in 0..h {
-        let row_slice = &reply.data[row_idx * stride..row_idx * stride + w * bpp];
+        let row_slice = &raw.data[row_idx * stride..row_idx * stride + w * bpp];
 
         for px in row_slice.chunks_exact(bpp) {
             let pixel = match (bpp, msb_first) {
@@ -640,7 +690,7 @@ fn capture_x11_frame_on_conn(
         }
     }
 
-    let img = RgbImage::from_raw(width as u32, height as u32, rgb)
+    let img = RgbImage::from_raw(width, height, rgb)
         .ok_or_else(|| CaptureError::Failed("Failed to construct captured image".to_string()))?;
     encode_rgb_jpeg(img, max_width, quality, Some(source.name.clone()))
 }

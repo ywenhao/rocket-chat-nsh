@@ -68,13 +68,13 @@ export function saveQueuedMessages(
   const safe = list.filter((item) => !encryptedRooms.has(item.rid)).slice(-maxQueued);
 
   if (!safe.length) {
-    void writeAccountData(keyFor(workspaceKey), null);
+    void writeAccountData(keyFor(workspaceKey), null).catch(() => {});
     return;
   }
 
-  void writeAccountData(keyFor(workspaceKey), JSON.stringify(safe));
+  void writeAccountData(keyFor(workspaceKey), JSON.stringify(safe)).catch(() => {});
 }
 
 export function clearQueuedMessages(workspaceKey: string) {
-  void writeAccountData(keyFor(workspaceKey), null);
+  void writeAccountData(keyFor(workspaceKey), null).catch(() => {});
 }

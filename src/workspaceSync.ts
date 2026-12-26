@@ -164,6 +164,7 @@ export class WorkspaceSync extends WorkspaceMeta {
 
           this.lastHistory = Math.max(since, result.checkpoint);
           this.historyReady.set(true);
+          this.syncedRoomId = room.id;
         }
 
         if (this.selectingRoom === room.id) {
@@ -204,9 +205,16 @@ export class WorkspaceSync extends WorkspaceMeta {
     }
 
     // An invite may have arrived before we published our public key.
-    if (
-      this.rooms().some((r) => r.encrypted && r.e2eKeyId && !r.e2eKey && !r.suggestedE2EKey)
-    ) {
+    const missingKeyRooms = this.rooms().filter(
+      (r) => r.encrypted && r.e2eKeyId && !r.e2eKey && !r.suggestedE2EKey,
+    );
+
+    if (missingKeyRooms.length) {
+      const now = Date.now();
+      for (const r of missingKeyRooms) {
+        this.e2eKeyRequested.set(r.id + ":" + r.e2eKeyId, now);
+      }
+
       void this.client.requestSubscriptionKeys().catch(() => {});
     }
 
@@ -247,6 +255,26 @@ export class WorkspaceSync extends WorkspaceMeta {
     await this.resumeE2E();
   }
 
+  protected applyJumpWindow(rid: string, list: Message[]) {
+    const cleaned = mergeMessages([], list, rid);
+    if (!cleaned.length) {
+      return;
+    }
+
+    const current = this.items();
+    const disjoint = current.length > 0 && cleaned[cleaned.length - 1].time < current[0].time;
+
+    if (disjoint) {
+      batch(() => {
+        this.items.set(cleaned);
+        this.previous.set(cleaned[0].time > 0 ? String(cleaned[0].time) : "");
+        this.historicalJump.set(true);
+      });
+    } else {
+      this.receive(cleaned);
+      this.historicalJump.set(true);
+    }
+  }
   async loadMessageContext(msgId: string): Promise<boolean> {
     const room = this.room();
 
@@ -312,8 +340,7 @@ export class WorkspaceSync extends WorkspaceMeta {
         return false;
       }
 
-      this.receive(finalList);
-      this.historicalJump.set(true);
+      this.applyJumpWindow(room.id, finalList);
       return this.items().some((m) => m.id === msgId);
     } catch {
       return false;
@@ -361,8 +388,7 @@ export class WorkspaceSync extends WorkspaceMeta {
           return;
         }
 
-        this.receive(nearby);
-        this.historicalJump.set(true);
+        this.applyJumpWindow(room.id, nearby);
         return nearby.reduce((a, b) => (b.time > a.time ? b : a)).id;
       }
     }
@@ -405,8 +431,7 @@ export class WorkspaceSync extends WorkspaceMeta {
         return null;
       }
 
-      this.receive(finalList);
-      this.historicalJump.set(true);
+      this.applyJumpWindow(room.id, finalList);
       return finalList[finalList.length - 1].id;
     } catch {
       return null;
@@ -415,7 +440,15 @@ export class WorkspaceSync extends WorkspaceMeta {
 
   async returnToLatest() {
     ++this.jumpRequest;
-    this.historicalJump.set(false);
+    const room = this.room();
+    const cached = room && !room.encrypted ? (this.cache?.messages[room.id] ?? []) : [];
+    batch(() => {
+      this.historicalJump.set(false);
+      this.historyReady.set(false);
+      this.previous.set("");
+      this.items.set(cached);
+    });
+    this.syncedRoomId = "";
     await this.load(false);
   }
 
@@ -1156,11 +1189,7 @@ export class WorkspaceSync extends WorkspaceMeta {
       return [];
     }
 
-    const ignored = new Set(["user", "livechat-agent", "livechat-manager"]);
-
-    return (this.me.roles ?? [])
-      .filter((r) => !ignored.has(r.toLowerCase()))
-      .map((r) => WorkspaceSync.formatRole(r));
+    return this.myWorkspaceRoles();
   }
 
   protected bumpRoomRoles(rid: string) {
@@ -1175,6 +1204,30 @@ export class WorkspaceSync extends WorkspaceMeta {
       this.editing.set(null);
       this.quoting.set(null);
       this.draft.set(null);
+      this.file.set(null);
+      this.fileName.set("");
+      this.fileCaption.set("");
+      this.extraFiles.set([]);
+    }
+
+    this.stagedFiles.delete(rid);
+
+    if (this.cache?.messages[rid]) {
+      const nextMessages = { ...this.cache.messages };
+      delete nextMessages[rid];
+      const nextCheckpoints = this.cache.checkpoints
+        ? { ...this.cache.checkpoints }
+        : undefined;
+      if (nextCheckpoints) {
+        delete nextCheckpoints[rid];
+      }
+
+      this.cache = {
+        ...this.cache,
+        roomOrder: this.cache.roomOrder.filter((id) => id !== rid),
+        messages: nextMessages,
+        checkpoints: nextCheckpoints,
+      };
     }
 
     for (const [key, m] of this.archiveChanges) {
@@ -1351,6 +1404,21 @@ export class WorkspaceSync extends WorkspaceMeta {
       this.quotes.delete(old);
     }
 
+    if (old && previousRoom) {
+      const f = this.file();
+      const extras = this.extraFiles();
+      if (f || extras.length) {
+        this.stagedFiles.set(old, {
+          file: f,
+          fileName: this.fileName(),
+          fileCaption: this.fileCaption(),
+          extraFiles: extras,
+        });
+      } else {
+        this.stagedFiles.delete(old);
+      }
+    }
+
     this.loadAbort?.abort();
     this.loadAbort = undefined;
     this.generation++;
@@ -1361,6 +1429,7 @@ export class WorkspaceSync extends WorkspaceMeta {
     this.removed.clear();
     this.removedFiles.clear();
     this.reconnectingRoom = "";
+    this.syncedRoomId = "";
     this.selectingRoom = id;
     const targetRoom = this.roomById().get(id);
     const cachedItems =
@@ -1396,10 +1465,11 @@ export class WorkspaceSync extends WorkspaceMeta {
       this.cancelEdit();
       this.syncDraftRoomIds();
       this.threadParticipants.set({});
-      this.file.set(null);
-      this.fileName.set("");
-      this.fileCaption.set("");
-      this.extraFiles.set([]);
+      const nextStaged = this.stagedFiles.get(id);
+      this.file.set(nextStaged?.file ?? null);
+      this.fileName.set(nextStaged?.fileName ?? "");
+      this.fileCaption.set(nextStaged?.fileCaption ?? "");
+      this.extraFiles.set(nextStaged?.extraFiles ?? []);
       this.roomKeyReady.set(false);
       this.historicalJump.set(false);
       this.clearThreadTyping();

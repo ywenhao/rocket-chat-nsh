@@ -403,7 +403,19 @@ function Operators(p: { w: Workspace; role: "agent" | "manager" }) {
     void task.run(
       (cancel) => api.operators(p.role, applied, only(), users().length, cancel),
       (res) => {
-        users.update((list) => [...list, ...res.users]);
+        users.update((list) => {
+          const seen = new Set(list.map((u) => u._id));
+          const merged = list.slice();
+
+          for (const u of res.users) {
+            if (!seen.has(u._id)) {
+              seen.add(u._id);
+              merged.push(u);
+            }
+          }
+
+          return merged;
+        });
         total.set(res.total);
       },
     );

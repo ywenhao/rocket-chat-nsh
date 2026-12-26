@@ -499,13 +499,27 @@ export function VisitorPanel(p: { w: Workspace; licensed: boolean; close: () => 
       more.set(false);
     }
 
+    function mergeById<T extends { id: string }>(prev: T[], next: T[]) {
+      const seen = new Set(prev.map((item) => item.id));
+      const merged = prev.slice();
+
+      for (const item of next) {
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          merged.push(item);
+        }
+      }
+
+      return merged;
+    }
+
     if (tab() === "chats") {
       const prev = chats();
       const filter = { ...filters, agent: manager() ? filters.agent : p.w.me.id };
       void task.run(
         (cancel) => api.chats(filter, prev.length, cancel),
         (result) => {
-          chats.set([...prev, ...result.items]);
+          chats.set(mergeById(prev, result.items));
           more.set(result.more);
         },
       );
@@ -514,7 +528,7 @@ export function VisitorPanel(p: { w: Workspace; licensed: boolean; close: () => 
       void task.run(
         (cancel) => api.visitors(filters.term, prev.length, cancel),
         (result) => {
-          visitors.set([...prev, ...result.items]);
+          visitors.set(mergeById(prev, result.items));
           more.set(result.more);
         },
       );
@@ -735,17 +749,25 @@ export function VisitorPanel(p: { w: Workspace; licensed: boolean; close: () => 
               primary={closed()}
               disabled={task.busy()}
               action={() => {
-                closed.set(!closed());
+                const nextClosed = !closed();
+                closed.set(nextClosed);
+                if (nextClosed) {
+                  held.set(false);
+                }
+
                 load();
               }}
             />
 
             <Action
               id="omni-held"
-              disabled={closed()}
+              disabled={closed() || task.busy()}
               primary={held()}
               label={t("admin.filterHeld")}
-              action={() => held.set(!held())}
+              action={() => {
+                held.set(!held());
+                load();
+              }}
             />
           </If>
 

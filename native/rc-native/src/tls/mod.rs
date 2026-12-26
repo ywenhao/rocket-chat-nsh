@@ -13,13 +13,14 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 
-pub use http::http_request;
+pub use http::{http_download, http_request};
 pub use proxy::inspect_certificate;
 #[cfg(test)]
 pub use verify::sha256_fingerprint;
 pub use ws::{WsHandle, open_websocket};
 
 pub(super) const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
+pub(super) const MAX_INLINE_BASE64_BYTES: usize = 5_500_000;
 pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -105,8 +106,39 @@ fn default_method() -> String {
 pub struct HttpResponsePayload {
     pub status: u16,
     pub headers: HashMap<String, String>,
+    pub raw_headers: Vec<(String, String)>,
     pub body: String,
     pub body_base64: bool,
+    pub peer_fingerprint: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HttpDownloadParams {
+    pub id: Option<String>,
+    pub url: String,
+    #[serde(default = "default_method")]
+    pub method: String,
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
+    pub output_path: String,
+    #[serde(default)]
+    pub offset: u64,
+    #[serde(default)]
+    pub max_bytes: u64,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub tls: SiteTlsConfig,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HttpDownloadPayload {
+    pub status: u16,
+    pub headers: HashMap<String, String>,
+    pub raw_headers: Vec<(String, String)>,
+    pub bytes_written: u64,
     pub peer_fingerprint: Option<String>,
 }
 
@@ -574,5 +606,117 @@ mod tests {
         .unwrap();
         assert_eq!(mtls_resp.status, 200);
         mtls_srv.abort();
+    }
+
+    #[tokio::test]
+    async fn http_preserves_multi_headers_and_streams_downloads_with_resume() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let payload = b"0123456789abcdefghijklmnopqrstuvwxyz".to_vec();
+        let payload_srv = payload.clone();
+
+        let srv = tokio::spawn(async move {
+            while let Ok((mut tcp, _)) = listener.accept().await {
+                let data = payload_srv.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let n = tcp.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+
+                    if req.starts_with("GET /cookies ") {
+                        let resp = concat!(
+                            "HTTP/1.1 200 OK\r\n",
+                            "Set-Cookie: a=1; Path=/\r\n",
+                            "Set-Cookie: b=2; Path=/\r\n",
+                            "X-Multi: one\r\n",
+                            "X-Multi: two\r\n",
+                            "Content-Length: 2\r\n",
+                            "Connection: close\r\n\r\n",
+                            "ok"
+                        );
+                        let _ = tcp.write_all(resp.as_bytes()).await;
+                    } else if req.contains("Range: bytes=10-") {
+                        let part = &data[10..];
+                        let head = format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 10-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            data.len() - 1,
+                            data.len(),
+                            part.len()
+                        );
+                        let _ = tcp.write_all(head.as_bytes()).await;
+                        let _ = tcp.write_all(part).await;
+                    } else {
+                        let head = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            data.len()
+                        );
+                        let _ = tcp.write_all(head.as_bytes()).await;
+                        let _ = tcp.write_all(&data).await;
+                    }
+
+                    let _ = tcp.shutdown().await;
+                });
+            }
+        });
+
+        let resp = http_request(HttpRequestParams {
+            url: format!("http://127.0.0.1:{port}/cookies"),
+            method: "GET".into(),
+            headers: HashMap::new(),
+            body: None,
+            body_base64: false,
+            response_base64: false,
+            timeout_ms: Some(5000),
+            tls: SiteTlsConfig::default(),
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(resp.status, 200);
+        assert_eq!(
+            resp.headers.get("x-multi").map(String::as_str),
+            Some("one, two")
+        );
+        let cookies: Vec<&str> = resp
+            .raw_headers
+            .iter()
+            .filter(|(k, _)| k == "set-cookie")
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert_eq!(cookies, vec!["a=1; Path=/", "b=2; Path=/"]);
+
+        let tmp = std::env::temp_dir().join(format!("rc-native-dl-test-{port}.bin"));
+        tokio::fs::write(&tmp, &payload[..10]).await.unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut range_hdr = HashMap::new();
+        range_hdr.insert("Range".to_string(), "bytes=10-".to_string());
+
+        let dl = http_download(
+            HttpDownloadParams {
+                id: Some("dl-resume".into()),
+                url: format!("http://127.0.0.1:{port}/file"),
+                method: "GET".into(),
+                headers: range_hdr,
+                output_path: tmp.to_string_lossy().into_owned(),
+                offset: 10,
+                max_bytes: payload.len() as u64,
+                timeout_ms: Some(5000),
+                tls: SiteTlsConfig::default(),
+            },
+            tx,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(dl.status, 206);
+        assert_eq!(dl.bytes_written, (payload.len() - 10) as u64);
+        let final_bytes = tokio::fs::read(&tmp).await.unwrap();
+        assert_eq!(final_bytes, payload);
+        let progress = rx.try_recv().unwrap();
+        assert_eq!(progress["event"], "http-download-progress");
+        assert_eq!(progress["received"], payload.len() as u64);
+
+        let _ = tokio::fs::remove_file(&tmp).await;
+        srv.abort();
     }
 }

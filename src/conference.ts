@@ -116,6 +116,10 @@ function parseIceServers(raw?: string) {
 
 export class ConferenceController {
   readonly state = signal<ConferenceState | null>(null);
+  readonly localCameraFrame = signal("");
+  readonly remoteVideoFrame = signal("");
+  readonly remoteScreenFrame = signal("");
+  readonly localScreenPreview = signal("");
 
   private activeWorkspace: Workspace | null = null;
   private activeConfig: VideoConferenceCallConfig | null = null;
@@ -178,13 +182,55 @@ export class ConferenceController {
     this.ringingPeerUid = "";
   }
 
+  private resetFrameSignals() {
+    batch(() => {
+      this.localCameraFrame.set("");
+      this.remoteVideoFrame.set("");
+      this.remoteScreenFrame.set("");
+      this.localScreenPreview.set("");
+    });
+  }
+
+  private withFrameGetters(next: ConferenceState): ConferenceState {
+    const share = next.screenShare
+      ? Object.defineProperty({ ...next.screenShare }, "preview", {
+          enumerable: true,
+          configurable: true,
+          get: () => this.localScreenPreview(),
+        })
+      : null;
+    const obj: ConferenceState = { ...next, screenShare: share };
+    Object.defineProperties(obj, {
+      localCameraFrame: {
+        enumerable: true,
+        configurable: true,
+        get: () => this.localCameraFrame(),
+      },
+      remoteVideoFrame: {
+        enumerable: true,
+        configurable: true,
+        get: () => this.remoteVideoFrame(),
+      },
+      remoteScreenFrame: {
+        enumerable: true,
+        configurable: true,
+        get: () => this.remoteScreenFrame(),
+      },
+    });
+    return obj;
+  }
+
+  private setState(next: ConferenceState | null) {
+    this.state.set(next ? this.withFrameGetters(next) : null);
+  }
+
   private patch(updater: (current: ConferenceState) => ConferenceState) {
     const cur = this.state();
     if (!cur) {
       return;
     }
 
-    this.state.set(updater(cur));
+    this.setState(updater(cur));
   }
 
   async startAndJoin(
@@ -244,7 +290,8 @@ export class ConferenceController {
     this.activeWorkspace = w;
     this.ringingPeerUid = peerUid;
     this.ringAttempts = 0;
-    this.state.set({
+    this.resetFrameSignals();
+    this.setState({
       sessionId,
       workspaceKey: w.key,
       callId,
@@ -352,6 +399,7 @@ export class ConferenceController {
     this.clearMediaReleases();
     this.activeWorkspace = null;
     this.activeConfig = null;
+    this.resetFrameSignals();
     this.state.set(null);
   }
 
@@ -405,8 +453,9 @@ export class ConferenceController {
     const wantMic = options.mic ?? true;
     const wantCam = options.cam ?? false;
     this.activeWorkspace = w;
+    this.resetFrameSignals();
 
-    this.state.set({
+    this.setState({
       sessionId,
       workspaceKey: w.key,
       callId,
@@ -484,7 +533,7 @@ export class ConferenceController {
             micDevice: devices.microphone,
             speakerDevice: devices.speaker,
             cameraDevice: devices.camera,
-            tls: buildSiteTlsPayload(w.client.base, w.key),
+            tls: buildSiteTlsPayload(config.livekit.serverUrl, w.key),
           },
 
           undefined,
@@ -573,6 +622,7 @@ export class ConferenceController {
       this.clearMediaReleases();
       this.activeWorkspace = null;
       this.activeConfig = null;
+      this.resetFrameSignals();
       this.state.set(null);
       if (isNativeHelperAvailable()) {
         void nativeRequest("rtc-close", { sessionId }).catch(() => {});
@@ -642,10 +692,6 @@ export class ConferenceController {
         await w.client.heartbeatVideoConference(cur.callId).catch(() => {});
         if (!isCurrent()) {
           return;
-        }
-
-        if (isNativeHelperAvailable()) {
-          await nativeRequest("rtc-ice-restart", { sessionId: sid }).catch(() => {});
         }
 
         if (isCurrent()) {
@@ -762,7 +808,7 @@ export class ConferenceController {
           micDevice: devices.microphone,
           speakerDevice: devices.speaker,
           cameraDevice: devices.camera,
-          tls: buildSiteTlsPayload(w.client.base, w.key),
+          tls: buildSiteTlsPayload(lk.serverUrl, w.key),
         },
 
         undefined,
@@ -849,10 +895,13 @@ export class ConferenceController {
       this.camRelease = undefined;
     }
 
+    if (!enabled) {
+      this.localCameraFrame.set("");
+    }
+
     this.patch((s) => ({
       ...s,
       cameraEnabled: enabled,
-      localCameraFrame: enabled ? s.localCameraFrame : "",
     }));
 
     if (isNativeHelperAvailable()) {
@@ -899,6 +948,7 @@ export class ConferenceController {
       this.screenRelease = w.mediaUse.begin(["screen"], cur.callId);
     }
 
+    this.localScreenPreview.set(initialPreview);
     this.patch((s) => ({
       ...s,
       screenEndedReason: "",
@@ -948,6 +998,7 @@ export class ConferenceController {
   private clearScreenShare(reasonText: string) {
     this.screenRelease?.();
     this.screenRelease = undefined;
+    this.localScreenPreview.set("");
     this.patch((s) => ({
       ...s,
       screenShare: null,
@@ -964,6 +1015,7 @@ export class ConferenceController {
     this.clearMediaReleases();
     this.activeWorkspace = null;
     this.activeConfig = null;
+    this.resetFrameSignals();
     this.state.set(null);
 
     if (!cur) {
@@ -1050,31 +1102,32 @@ export class ConferenceController {
       }));
     } else if (ev.event === "rtc-local-frame" && typeof ev.dataUrl === "string") {
       if (ev.kind === "screen") {
-        this.patch((s) =>
-          s.screenShare
-            ? { ...s, screenShare: { ...s.screenShare, preview: ev.dataUrl as string } }
-            : s,
-        );
+        if (cur.screenShare) {
+          this.localScreenPreview.set(ev.dataUrl);
+        }
       } else if (ev.kind === "video") {
-        this.patch((s) => ({ ...s, localCameraFrame: ev.dataUrl as string }));
+        this.localCameraFrame.set(ev.dataUrl);
       }
     } else if (ev.event === "rtc-remote-frame" && typeof ev.dataUrl === "string") {
       if (ev.kind === "screen") {
-        this.patch((s) => ({
-          ...s,
-          remoteScreenFrame: ev.dataUrl as string,
-          remoteScreenSourceName:
-            typeof ev.sourceName === "string" ? ev.sourceName : s.remoteScreenSourceName,
-        }));
+        this.remoteScreenFrame.set(ev.dataUrl);
+        const nextSource = typeof ev.sourceName === "string" ? ev.sourceName : "";
+        if (nextSource && nextSource !== cur.remoteScreenSourceName) {
+          this.patch((s) => ({
+            ...s,
+            remoteScreenSourceName: nextSource,
+          }));
+        }
       } else if (ev.kind === "video") {
-        this.patch((s) => ({ ...s, remoteVideoFrame: ev.dataUrl as string }));
+        this.remoteVideoFrame.set(ev.dataUrl);
       }
     } else if (ev.event === "rtc-screen-ended") {
       this.clearScreenShare(typeof ev.reason === "string" ? ev.reason : "source-gone");
     } else if (ev.event === "rtc-camera-ended") {
       this.camRelease?.();
       this.camRelease = undefined;
-      this.patch((s) => ({ ...s, cameraEnabled: false, localCameraFrame: "" }));
+      this.localCameraFrame.set("");
+      this.patch((s) => ({ ...s, cameraEnabled: false }));
     } else if (ev.event === "rtc-closed") {
       if (cur.transport === "livekit") {
         this.patch((s) => ({ ...s, phase: "reconnecting" }));

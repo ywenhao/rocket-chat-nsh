@@ -1,5 +1,4 @@
 import { mkdir, readdir, unlink, writeFile } from "fs/promises";
-import { platform } from "os";
 import process from "process";
 import { logEvent } from "./logger";
 import { AudioPlayer, cleanup, signal, Text, Video, View } from "nsh";
@@ -62,12 +61,23 @@ function formatSeconds(sec: number): string {
 
 const activeMedia = new Set<() => void>();
 
-// GTK treats a data URI as a file name. Keep authenticated playback copies
-// private, with opaque names, and wait for pending file operations at exit.
-const playbackRoot =
-  platform() === "linux" && process.dataDir
-    ? (process.cacheDir ?? process.dataDir) + "/playback"
-    : null;
+// Keep authenticated playback copies private with opaque names across all desktop
+// platforms, avoiding synchronous full-file Base64 encoding of large video/audio files.
+const playbackRoot = process.dataDir
+  ? (process.cacheDir ?? process.dataDir) + "/playback"
+  : null;
+
+function localPathToFileUrl(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, "/");
+  const prefix = normalized.startsWith("/") ? "file://" : "file:///";
+  return (
+    prefix +
+    normalized
+      .split("/")
+      .map((seg, idx) => (idx === 0 && /^[A-Za-z]:$/.test(seg) ? seg : encodeURIComponent(seg)))
+      .join("/")
+  );
+}
 const pendingFiles = new Set<Promise<unknown>>();
 
 function trackFile<T>(task: Promise<T>) {
@@ -217,7 +227,7 @@ export function MediaAttachment(p: { w: Workspace; file: AttachmentFile }) {
               }
 
               tempPath = path;
-              const src = "file://" + path.split("/").map(encodeURIComponent).join("/");
+              const src = localPathToFileUrl(path);
               dataUrl.set(src);
               return src;
             } catch (e) {

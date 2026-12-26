@@ -46,7 +46,7 @@ export function validDevice(kind: keyof Devices, id: unknown): id is string {
     (!id ||
       (kind === "camera"
         ? /^video\d{1,3}$/.test(id)
-        : /^[a-zA-Z0-9_.:~-]{1,240}$/.test(id) &&
+        : /^[a-zA-Z0-9_.:@+~-]{1,240}$/.test(id) &&
           !id.startsWith("-") &&
           !id.endsWith(".monitor")))
   );
@@ -79,15 +79,28 @@ export async function chooseDevice(kind: keyof Devices, id: string) {
   await Storage.setItem(key, JSON.stringify(next));
 }
 
+const DEVICE_LIST_TTL_MS = 3000;
+let cachedDevices: {
+  at: number;
+  value: {
+    microphone: string[];
+    speaker: string[];
+    camera: string[];
+  };
+} | null = null;
 let listingDevices: Promise<{
   microphone: string[];
   speaker: string[];
   camera: string[];
 }> | null = null;
 
-export function listDevices() {
+export function listDevices(forceRefresh = false) {
   if (!supportsCapture) {
     return Promise.resolve({ microphone: [], speaker: [], camera: [] });
+  }
+
+  if (!forceRefresh && cachedDevices && Date.now() - cachedDevices.at < DEVICE_LIST_TTL_MS) {
+    return Promise.resolve(cachedDevices.value);
   }
 
   if (listingDevices) {
@@ -122,11 +135,15 @@ export function listDevices() {
     audio("sources").catch(() => []),
     audio("sinks").catch(() => []),
     video,
-  ]).then(([microphone, speaker, camera]) => ({
-    microphone,
-    speaker,
-    camera: camera.filter((id) => validDevice("camera", id)),
-  }));
+  ]).then(([microphone, speaker, camera]) => {
+    const value = {
+      microphone,
+      speaker,
+      camera: camera.filter((id) => validDevice("camera", id)),
+    };
+    cachedDevices = { at: Date.now(), value };
+    return value;
+  });
 
   const run = job.finally(() => {
     if (listingDevices === run) {

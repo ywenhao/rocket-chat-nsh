@@ -458,22 +458,6 @@ export function MessageInline(p: {
 
   const username = computed(() => mention()?.username ?? value);
 
-  if (mention()?.teamId) {
-    return (
-      <MentionBadge
-        kind="user"
-        value={value}
-        selfUsername={p.w.me.profile.username}
-        onPress={() => {
-          const team = p.w.rooms().find((r) => r.teamMain && r.teamId === mention()?.teamId);
-          if (team) {
-            p.w.select(team.id);
-          }
-        }}
-      />
-    );
-  }
-
   const displayName = computed(() => {
     if (username() === p.w.me.profile.username) {
       return p.w.me.name;
@@ -494,40 +478,59 @@ export function MessageInline(p: {
   }
 
   return (
-    <HoverCard
-      open={open()}
-      onOpenChange={(event) => open.set(event.open)}
-      openDelay={350}
-      placement="top"
-      align="start"
-      offset={5}
-      margin={8}
-      popupStyle={{
-        width: Math.min(400, windowSize().width - 16),
-        backgroundColor: c().paper,
-        borderRadius: 9,
-        borderWidth: 1,
-        borderColor: c().border,
-        boxShadow: "0 4px 16px #11182724",
-      }}
-      trigger={
+    <If
+      when={mention()?.teamId}
+      else={
+        <HoverCard
+          open={open()}
+          onOpenChange={(event) => open.set(event.open)}
+          openDelay={350}
+          placement="top"
+          align="start"
+          offset={5}
+          margin={8}
+          popupStyle={{
+            width: Math.min(400, windowSize().width - 16),
+            backgroundColor: c().paper,
+            borderRadius: 9,
+            borderWidth: 1,
+            borderColor: c().border,
+            boxShadow: "0 4px 16px #11182724",
+          }}
+          trigger={
+            <MentionBadge
+              kind="user"
+              value={value}
+              displayName={displayName()}
+              selfUsername={p.w.me.profile.username}
+              showTooltip={false}
+              onPress={p.openUser ? () => openProfile(username()) : undefined}
+            />
+          }
+        >
+          <MentionProfile
+            w={p.w}
+            username={username()}
+            displayName={displayName()}
+            openProfile={p.openUser ? openProfile : undefined}
+            close={close}
+          />
+        </HoverCard>
+      }
+    >
+      {(teamId) => (
         <MentionBadge
           kind="user"
           value={value}
-          displayName={displayName()}
           selfUsername={p.w.me.profile.username}
-          showTooltip={false}
-          onPress={p.openUser ? () => openProfile(username()) : undefined}
+          onPress={() => {
+            const team = p.w.rooms().find((r) => r.teamMain && r.teamId === teamId());
+            if (team) {
+              p.w.select(team.id);
+            }
+          }}
         />
-      }
-    >
-      <MentionProfile
-        w={p.w}
-        username={username()}
-        displayName={displayName()}
-        openProfile={p.openUser ? openProfile : undefined}
-        close={close}
-      />
-    </HoverCard>
+      )}
+    </If>
   );
 }

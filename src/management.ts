@@ -13,6 +13,7 @@ import {
   importSelection,
   safeSetting,
   schedulePayload,
+  schedulesEqual,
   scheduleStatus,
   validateAsset,
   visitName,
@@ -60,6 +61,7 @@ export {
   importSelection,
   safeSetting,
   schedulePayload,
+  schedulesEqual,
   scheduleStatus,
   validateAsset,
   weekdays,
@@ -152,14 +154,15 @@ export class ManagementApi {
     if (
       cancel.aborted ||
       next.id !== old.id ||
-      JSON.stringify(current) !== JSON.stringify(old)
+      current.revision !== old.revision ||
+      !schedulesEqual(current, old)
     ) {
       throw new RequestError(409, "error.hoursChanged");
     }
 
     await this.request("livechat/business-hours.save", data, cancel);
     const saved = await this.businessHours(cancel);
-    if (JSON.stringify(schedulePayload(saved)) !== JSON.stringify(data)) {
+    if (!schedulesEqual(saved, next)) {
       throw new RequestError(409, "error.hoursChanged");
     }
 

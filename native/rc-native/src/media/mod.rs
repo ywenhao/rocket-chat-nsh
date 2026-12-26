@@ -181,6 +181,36 @@ mod tests {
         assert!(synthesize_dtmf_pcm('Z', 100).is_none());
     }
 
+    #[test]
+    fn parses_stun_targets_and_validates_audio_devices() {
+        assert_eq!(
+            stun_dtmf::parse_stun_target("stun:stun.l.google.com:19302").as_deref(),
+            Some("stun.l.google.com:19302")
+        );
+        assert_eq!(
+            stun_dtmf::parse_stun_target("STUN://stun.example.org?transport=udp").as_deref(),
+            Some("stun.example.org:3478")
+        );
+        assert_eq!(
+            stun_dtmf::parse_stun_target("stun:[2001:db8::1]").as_deref(),
+            Some("[2001:db8::1]:3478")
+        );
+        assert_eq!(
+            stun_dtmf::parse_stun_target("stun:[2001:db8::1]:3479").as_deref(),
+            Some("[2001:db8::1]:3479")
+        );
+        assert!(stun_dtmf::parse_stun_target("stuns:stun.example.org:5349").is_none());
+
+        #[cfg(target_os = "linux")]
+        {
+            assert!(stun_dtmf::valid_audio_device_name("alsa_input.usb@1+2~3"));
+            assert!(!stun_dtmf::valid_audio_device_name(
+                "alsa_output.pci.monitor"
+            ));
+            assert!(!stun_dtmf::valid_audio_device_name("--device=bad"));
+        }
+    }
+
     #[tokio::test]
     async fn two_real_str0m_peers_connect_exchange_dtmf_screen_and_ice_restart() {
         let (tx_a, mut rx_a) = mpsc::unbounded_channel();

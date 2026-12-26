@@ -374,7 +374,35 @@ export interface Schedule {
   days: { day: HoursDay; open: boolean; start: string; finish: string }[];
 }
 
-const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const startClockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const finishClockPattern = /^(?:(?:[01]\d|2[0-3]):[0-5]\d|24:00)$/;
+
+export function schedulesEqual(a: Schedule, b: Schedule): boolean {
+  if (
+    a.id !== b.id ||
+    a.name !== b.name ||
+    a.active !== b.active ||
+    a.timezone !== b.timezone ||
+    a.departments !== b.departments ||
+    a.days.length !== b.days.length
+  ) {
+    return false;
+  }
+
+  for (let i = 0; i < a.days.length; i++) {
+    const ad = a.days[i];
+    const bd = b.days[i];
+    if (ad.day !== bd.day || ad.open !== bd.open) {
+      return false;
+    }
+
+    if (ad.open && (ad.start !== bd.start || ad.finish !== bd.finish)) {
+      return false;
+    }
+  }
+
+  return true;
+}
 
 export function scheduleStatus(value: Schedule, now = new Date()) {
   if (
@@ -383,8 +411,8 @@ export function scheduleStatus(value: Schedule, now = new Date()) {
     value.days.some(
       (d, i) =>
         d.day !== weekdays[i] ||
-        !clockPattern.test(d.start) ||
-        !clockPattern.test(d.finish) ||
+        !startClockPattern.test(d.start) ||
+        !finishClockPattern.test(d.finish) ||
         (d.open && d.start >= d.finish),
     )
   ) {
@@ -401,8 +429,11 @@ export function scheduleStatus(value: Schedule, now = new Date()) {
     }).formatToParts(now);
     const part = (name: string) => parts.find((p) => p.type === name)?.value;
     const row = value.days.find((d) => d.day === part("weekday"));
-    const time = part("hour") + ":" + part("minute");
-    if (!row || !clockPattern.test(time)) {
+    const rawHour = part("hour");
+    const hour = rawHour === "24" ? "00" : rawHour;
+    const minute = part("minute");
+    const time = hour + ":" + minute;
+    if (!row || !startClockPattern.test(time)) {
       return null;
     }
 

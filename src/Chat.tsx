@@ -248,6 +248,19 @@ export function Chat(p: {
     }
   });
 
+  const messageLowerCache = new WeakMap<Message, string>();
+
+  function lowerMessageText(m: Message): string {
+    const cached = messageLowerCache.get(m);
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    const lower = messageText(m).toLowerCase();
+    messageLowerCache.set(m, lower);
+    return lower;
+  }
+
   const filtered = computed(() => {
     const q = query().trim().toLowerCase();
     return q
@@ -255,8 +268,7 @@ export function Chat(p: {
           .items()
           .filter(
             (m) =>
-              messageText(m).toLowerCase().includes(q) ||
-              authorLabel(m, p.w).toLowerCase().includes(q),
+              lowerMessageText(m).includes(q) || authorLabel(m, p.w).toLowerCase().includes(q),
           )
       : p.w.items();
   });
@@ -316,9 +328,15 @@ export function Chat(p: {
     }
 
     if (p.w.cachedOffline()) {
-      if (p.w.items().some((m) => m.id === savedPosition.messageId)) {
-        preparePosition(savedPosition.messageId);
+      if (!p.w.historyReady() || p.w.loading()) {
+        return;
       }
+
+      preparePosition(
+        p.w.items().some((m) => m.id === savedPosition.messageId)
+          ? savedPosition.messageId
+          : undefined,
+      );
 
       return;
     }
@@ -331,7 +349,10 @@ export function Chat(p: {
       preparePosition(savedPosition.messageId);
     } else {
       fetchingAnchor = true;
-      void p.w.findReadingAnchor(savedPosition).then(preparePosition);
+      void p.w
+        .findReadingAnchor(savedPosition)
+        .then(preparePosition)
+        .catch(() => preparePosition(undefined));
     }
   });
 
@@ -717,8 +738,9 @@ export function Chat(p: {
   };
 
   const headerActions = computed(() => {
-    const isDirect = p.room.section === "direct";
-    const isSingleDm = isDirect && !!p.room.username;
+    const room = p.w.roomAccessContext() ?? p.room;
+    const isDirect = room.section === "direct";
+    const isSingleDm = isDirect && !!room.username;
     const list: HeaderToolboxItem[] = [
       {
         id: "info",
@@ -730,7 +752,7 @@ export function Chat(p: {
       },
     ];
 
-    if (!p.room.encrypted) {
+    if (!room.encrypted) {
       list.push({
         id: "room-threads",
         label: t("thread.list"),
@@ -741,7 +763,7 @@ export function Chat(p: {
       });
     }
 
-    if (p.room.teamMain && p.room.teamId) {
+    if (room.teamMain && room.teamId) {
       list.push({
         id: "room-team-channels",
         label: t("extra.teamChannels"),
@@ -752,7 +774,7 @@ export function Chat(p: {
       });
     }
 
-    if (!p.room.encrypted) {
+    if (!room.encrypted) {
       list.push({
         id: "room-discussions",
         label: t("discussions.title"),
@@ -772,7 +794,7 @@ export function Chat(p: {
       action: openMessageSearch,
     });
 
-    if (!p.room.encrypted && !isDirect) {
+    if (!room.encrypted && !isDirect) {
       list.push({
         id: "room-mentions",
         label: t("mentions.title"),
@@ -786,7 +808,7 @@ export function Chat(p: {
     if (!isSingleDm) {
       list.push({
         id: "room-members",
-        label: p.room.teamMain ? t("room.teamMembers") : t("room.members"),
+        label: room.teamMain ? t("room.teamMembers") : t("room.members"),
         icon: "users",
         group: "members",
         active: p.tool() === "members",
@@ -803,7 +825,7 @@ export function Chat(p: {
       action: () => openPanel("files"),
     });
 
-    if (!p.room.encrypted) {
+    if (!room.encrypted) {
       list.push(
         {
           id: "room-pinned",
@@ -854,7 +876,7 @@ export function Chat(p: {
       });
     }
 
-    if (p.w.canPrune(p.room)) {
+    if (p.w.canPrune(room)) {
       list.push({
         id: "room-prune-action",
         label: t("room.pruneMessages"),
@@ -865,7 +887,7 @@ export function Chat(p: {
       });
     }
 
-    if (!p.room.encrypted && !p.w.cachedOffline()) {
+    if (!room.encrypted && !p.w.cachedOffline()) {
       if (p.w.apps.links().length) {
         list.push({
           id: "workspace-tools",
@@ -877,7 +899,7 @@ export function Chat(p: {
         });
       }
 
-      if (p.room.livechat && p.w.isLivechatAgent() && p.w.apps.support()) {
+      if (room.livechat && p.w.isLivechatAgent() && p.w.apps.support()) {
         list.push({
           id: "customer-tool",
           label: t("integrated.support"),
@@ -888,14 +910,14 @@ export function Chat(p: {
         });
       }
 
-      for (const a of p.w.apps.available("roomAction", p.room)) {
+      for (const a of p.w.apps.available("roomAction", room)) {
         list.push({
           id: "room-app-" + a.appId + "/" + a.actionId,
           label: a.labelI18n,
           icon: "more",
           group: "apps",
           active: false,
-          action: () => void p.w.apps.start(a, p.room.id),
+          action: () => void p.w.apps.start(a, room.id),
         });
       }
     }
@@ -1026,7 +1048,9 @@ export function Chat(p: {
 
           {(() => {
             const isSingleDm = p.room.section === "direct" && !!p.room.username;
-            const peer = () => (isSingleDm ? p.w.peerStatusOf(p.room) : undefined);
+            const peer = computed(() => (isSingleDm ? p.w.peerStatusOf(p.room) : undefined), {
+              equals: (a, b) => a?.status === b?.status && a?.statusText === b?.statusText,
+            });
 
             return (
               <>
@@ -1403,7 +1427,9 @@ export function Chat(p: {
         {() => {
           const m = bannerMotion();
           const isSingleDm = p.room.section === "direct" && !!p.room.username;
-          const peer = () => (isSingleDm ? p.w.peerStatusOf(p.room) : undefined);
+          const peer = computed(() => (isSingleDm ? p.w.peerStatusOf(p.room) : undefined), {
+            equals: (a, b) => a?.status === b?.status && a?.statusText === b?.statusText,
+          });
 
           return (
             <View
@@ -1806,31 +1832,45 @@ export function Chat(p: {
               {p.w.loading() || preparingPosition()
                 ? t("room.loading")
                 : p.room.encrypted && !p.w.roomKeyReady()
-                  ? t("room.encrypted")
+                  ? t(p.w.e2e.state() === "ready" ? "e2e.waitingRoomKey" : "room.encrypted")
                   : query()
                     ? t("room.noMatches")
                     : t("room.noMessages")}
             </Text>
 
             <If when={p.room.encrypted && !p.w.roomKeyReady()}>
-              <Action
-                id="e2e-open-dialog"
-                primary
-                label={t(p.w.e2e.state() === "uninitialized" ? "e2e.initialize" : "e2e.unlock")}
-                action={() => {
-                  void p.w.syncE2EState().then((ok) => {
-                    if (!alive) {
-                      return;
-                    }
+              <If
+                when={p.w.e2e.state() === "ready"}
+                else={
+                  <Action
+                    id="e2e-open-dialog"
+                    primary
+                    label={t(
+                      p.w.e2e.state() === "uninitialized" ? "e2e.initialize" : "e2e.unlock",
+                    )}
+                    action={() => {
+                      void p.w.syncE2EState().then((ok) => {
+                        if (!alive) {
+                          return;
+                        }
 
-                    if (ok) {
-                      showE2E.set(true);
-                    } else {
-                      p.w.error.set({ key: "error.network" });
-                    }
-                  });
-                }}
-              />
+                        if (ok) {
+                          showE2E.set(true);
+                        } else {
+                          p.w.error.set({ key: "error.network" });
+                        }
+                      });
+                    }}
+                  />
+                }
+              >
+                <Action
+                  id="e2e-request-key"
+                  primary
+                  label={t("e2e.requestRoomKey")}
+                  action={() => void p.w.ensureRoomE2EKey(p.room, true)}
+                />
+              </If>
             </If>
           </View>
         }
@@ -1886,14 +1926,25 @@ export function Chat(p: {
             }
           >
             {(item, index) => {
+              const prevTime = computed(() => filtered()[index() - 1]?.time ?? 0);
               const showDate = computed(() => {
                 const cur = item().time;
                 if (!cur) {
                   return undefined;
                 }
 
-                const pTime = filtered()[index() - 1]?.time;
-                if (!pTime || new Date(cur).toDateString() !== new Date(pTime).toDateString()) {
+                const pTime = prevTime();
+                if (!pTime) {
+                  return formatDateDivider(cur);
+                }
+
+                const curDate = new Date(cur);
+                const prevDate = new Date(pTime);
+                if (
+                  curDate.getFullYear() !== prevDate.getFullYear() ||
+                  curDate.getMonth() !== prevDate.getMonth() ||
+                  curDate.getDate() !== prevDate.getDate()
+                ) {
                   return formatDateDivider(cur);
                 }
 

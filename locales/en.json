@@ -1112,7 +1112,9 @@
     "lock": "Lock keys",
     "reset": "Reset keys",
     "resetDone": "Reset personal E2EE keys on server.",
-    "status": "Status: %{state}"
+    "status": "Status: %{state}",
+    "waitingRoomKey": "Waiting for another room member to share this room’s encryption key…",
+    "requestRoomKey": "Request room key"
   },
   "security": {
     "addTotp": "Set up an authenticator",

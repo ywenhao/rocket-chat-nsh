@@ -372,6 +372,10 @@ function App() {
   });
 
   const highlightedSearchKey = computed(() => {
+    if (!query().trim()) {
+      return "";
+    }
+
     const list = searchTargets();
     if (!list.length) {
       return "";
@@ -839,9 +843,7 @@ function App() {
       const w = candidates[0];
       const previousKey = scheduledReturnKey ?? current()?.key ?? preferredAccount;
       const returnKey = previousKey && previousKey !== w.key ? previousKey : undefined;
-      if (returnKey) {
-        scheduledReturnKey = returnKey;
-      }
+      scheduledReturnKey = returnKey;
       // Scheduled conference links must not overwrite the saved primary workspace (`E2E-22`).
       batch(() => {
         activate(w, false);
@@ -1550,20 +1552,41 @@ function App() {
     }
   };
 
+  let lastIdleTouch = 0;
+  const touchIdle = () => {
+    if (!idle.minutes()) {
+      return;
+    }
+
+    const now = Date.now();
+    if (now - lastIdleTouch >= 1000) {
+      lastIdleTouch = now;
+      idle.touch();
+    }
+  };
+
+  const handleRootWheel = () => {
+    if (hasActiveTip()) {
+      dismissTip();
+    }
+
+    touchIdle();
+  };
+
   return (
     <View
       testID="root"
-      onWheel={hasActiveTip() ? dismissTip : undefined}
-      onMouseMove={idle.minutes() ? idle.touch : undefined}
-      onMouseUp={idle.minutes() ? idle.touch : undefined}
-      onKeyDown={idle.minutes() ? idle.touch : undefined}
+      onWheel={hasActiveTip() || idle.minutes() ? handleRootWheel : undefined}
+      onMouseMove={idle.minutes() ? touchIdle : undefined}
+      onMouseUp={idle.minutes() ? touchIdle : undefined}
+      onKeyDown={idle.minutes() ? touchIdle : undefined}
       style={{
         width: windowSize().width,
         height: windowSize().height,
         backgroundColor: c().paper,
       }}
     >
-      <DocumentWindow workspaces={spaces()} />
+      <DocumentWindow workspaces={spaces()} onActivity={touchIdle} />
       <TabStrip
         spaces={spaces()}
         current={current()}
@@ -1947,7 +1970,7 @@ function App() {
             item={item()}
             onClosed={(closed) => {
               if (closed.fromScheduledLink && !conference.state()) {
-                const returnKey = closed.returnWorkspaceKey ?? scheduledReturnKey;
+                const returnKey = scheduledReturnKey;
                 scheduledReturnKey = undefined;
 
                 if (returnKey) {

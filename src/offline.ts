@@ -73,11 +73,23 @@ CREATE INDEX IF NOT EXISTS timeline ON messages(rid,stamp DESC,mid DESC);
 PRAGMA user_version=1;
 `;
 
-export function snapshotSQL(
+const roomJsonCache = new WeakMap<object, string>();
+
+function cachedRoomJson(room: object) {
+  let json = roomJsonCache.get(room);
+  if (json === undefined) {
+    json = JSON.stringify(room);
+    roomJsonCache.set(room, json);
+  }
+
+  return json;
+}
+
+function buildSnapshotSQL(
   cache: WorkspaceCache,
   changes: Message[],
   previousRooms?: ReadonlyMap<string, string>,
-) {
+): { query: string; nextSignatures: Map<string, string> } {
   const rooms = new Set<string>();
   const nextSignatures = new Map<string, string>();
   const roomStatements: string[] = [];
@@ -89,7 +101,7 @@ export function snapshotSQL(
     }
 
     rooms.add(room.id);
-    const payload = JSON.stringify(room);
+    const payload = cachedRoomJson(room);
     const checkpoint = Number(cache.checkpoints?.[room.id]) || 0;
     const signature = checkpoint + "\0" + payload;
     nextSignatures.set(room.id, signature);
@@ -141,7 +153,7 @@ export function snapshotSQL(
   }
 
   if (previousRooms && !roomSetChanged && !roomStatements.length && !messageStatements.length) {
-    return "";
+    return { query: "", nextSignatures };
   }
 
   const statements = [schema];
@@ -160,7 +172,15 @@ export function snapshotSQL(
   }
 
   statements.push(...messageStatements, "COMMIT;");
-  return statements.join("\n");
+  return { query: statements.join("\n"), nextSignatures };
+}
+
+export function snapshotSQL(
+  cache: WorkspaceCache,
+  changes: Message[],
+  previousRooms?: ReadonlyMap<string, string>,
+) {
+  return buildSnapshotSQL(cache, changes, previousRooms).query;
 }
 
 async function sql(path: string, query: string) {
@@ -193,7 +213,11 @@ export async function archive(account: string, cache: WorkspaceCache, changes: M
   const previous = archivedRooms.get(account);
   const existing = previous ? true : !!(await stat(path).catch(() => undefined));
   const items = existing ? changes : [...Object.values(cache.messages).flat(), ...changes];
-  const query = snapshotSQL(cache, items, existing ? previous : undefined);
+  const { query, nextSignatures } = buildSnapshotSQL(
+    cache,
+    items,
+    existing ? previous : undefined,
+  );
 
   if (!query) {
     return;
@@ -201,18 +225,7 @@ export async function archive(account: string, cache: WorkspaceCache, changes: M
 
   try {
     await sql(path, query);
-    const next = new Map<string, string>();
-
-    for (const room of cache.rooms) {
-      if (room.encrypted) {
-        continue;
-      }
-
-      const checkpoint = Number(cache.checkpoints?.[room.id]) || 0;
-      next.set(room.id, checkpoint + "\0" + JSON.stringify(room));
-    }
-
-    archivedRooms.set(account, next);
+    archivedRooms.set(account, nextSignatures);
   } catch (e) {
     archivedRooms.delete(account);
     if ((e as { code?: string }).code === "ENOENT") {

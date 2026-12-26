@@ -17,18 +17,44 @@ pub(super) fn discover_local_ipv4() -> Option<Ipv4Addr> {
     }
 }
 
-pub(super) async fn stun_reflexive_addr(socket: &UdpSocket, stun_url: &str) -> Option<SocketAddr> {
-    let stripped = stun_url
-        .trim()
-        .strip_prefix("stun:")
-        .or_else(|| stun_url.trim().strip_prefix("stuns:"))?
-        .split('?')
-        .next()?;
-    let target = if stripped.contains(':') {
-        stripped.to_string()
+pub(super) fn parse_stun_target(stun_url: &str) -> Option<String> {
+    let trimmed = stun_url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+
+    // Only plain UDP `stun:` is supported here; `stuns:` requires TLS over TCP.
+    if !lower.starts_with("stun:") {
+        return None;
+    }
+
+    let after_scheme = &trimmed[5..];
+    let authority = after_scheme
+        .strip_prefix("//")
+        .unwrap_or(after_scheme)
+        .split(['?', '#'])
+        .next()?
+        .trim_end_matches('/');
+
+    if authority.is_empty() {
+        return None;
+    }
+
+    if authority.starts_with('[') {
+        if authority.contains("]:") {
+            Some(authority.to_string())
+        } else if authority.ends_with(']') {
+            Some(format!("{authority}:3478"))
+        } else {
+            None
+        }
+    } else if authority.contains(':') {
+        Some(authority.to_string())
     } else {
-        format!("{stripped}:3478")
-    };
+        Some(format!("{authority}:3478"))
+    }
+}
+
+pub(super) async fn stun_reflexive_addr(socket: &UdpSocket, stun_url: &str) -> Option<SocketAddr> {
+    let target = parse_stun_target(stun_url)?;
 
     let remote = tokio::time::timeout(Duration::from_millis(800), tokio::net::lookup_host(&target))
         .await
@@ -53,13 +79,22 @@ pub(super) async fn stun_reflexive_addr(socket: &UdpSocket, stun_url: &str) -> O
 
     socket.send_to(&req, remote).await.ok()?;
     let mut buf = [0u8; 512];
-    let (len, _) = tokio::time::timeout(Duration::from_millis(900), socket.recv_from(&mut buf))
-        .await
-        .ok()?
-        .ok()?;
-    if len < 20 || buf[0] != 0x01 || buf[1] != 0x01 || buf[8..20] != req[8..20] {
-        return None;
-    }
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(900);
+    let len = loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return None;
+        }
+
+        let (n, _) = tokio::time::timeout(remaining, socket.recv_from(&mut buf))
+            .await
+            .ok()?
+            .ok()?;
+
+        if n >= 20 && buf[0] == 0x01 && buf[1] == 0x01 && buf[8..20] == req[8..20] {
+            break n;
+        }
+    };
 
     let mut offset = 20usize;
 
@@ -134,9 +169,10 @@ pub(super) fn valid_audio_device_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 256
         && !name.starts_with('-')
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'@' | b'-'))
+        && !name.ends_with(".monitor")
+        && name.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'@' | b'+' | b'~' | b'-')
+        })
 }
 
 #[cfg(target_os = "linux")]

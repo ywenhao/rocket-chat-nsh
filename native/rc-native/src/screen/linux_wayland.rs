@@ -1,17 +1,48 @@
 use std::os::fd::AsRawFd;
 use std::process::Stdio;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use zbus::{OwnedFd, OwnedObjectPath, OwnedVariant, Variant};
 
-use super::{CaptureError, CapturedFrame, encode_raw_jpeg_bytes};
+use super::{CaptureError, CapturedFrame, encode_raw_jpeg_bytes, encode_raw_jpeg_fast};
+
+static TOKEN_SEQ: AtomicU64 = AtomicU64::new(1);
+static WAYLAND_RESTORE_TOKEN: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn clear_wayland_restore_token() {
+    if let Ok(mut guard) = WAYLAND_RESTORE_TOKEN.lock() {
+        *guard = None;
+    }
+}
+
+fn get_wayland_restore_token() -> Option<String> {
+    WAYLAND_RESTORE_TOKEN
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())
+}
+
+fn store_wayland_restore_token(results: &std::collections::HashMap<String, OwnedVariant>) {
+    if let Some(tok) = results
+        .get("restore_token")
+        .and_then(|v| String::try_from(v.clone()).ok())
+        .filter(|s| !s.is_empty())
+    {
+        if let Ok(mut guard) = WAYLAND_RESTORE_TOKEN.lock() {
+            *guard = Some(tok);
+        }
+    }
+}
 
 fn random_token(prefix: &str) -> String {
+    let seq = TOKEN_SEQ.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    format!("{prefix}_{}_{nanos}", std::process::id())
+    format!("{prefix}_{}_{seq}_{nanos}", std::process::id())
 }
 
 struct PortalSessionGuard {
@@ -193,6 +224,7 @@ pub async fn capture_wayland_portal_frame(
         opts2.insert("handle_token", Variant::from(tok2.as_str()));
         opts2.insert("types", Variant::from(3u32));
         opts2.insert("multiple", Variant::from(false));
+        opts2.insert("persist_mode", Variant::from(1u32));
         portal_call(&conn, "SelectSources", &(&session_path, opts2), &req2).await?;
 
         let (tok3, req3) = make_req("start");
@@ -200,6 +232,7 @@ pub async fn capture_wayland_portal_frame(
             std::collections::HashMap::new();
         opts3.insert("handle_token", Variant::from(tok3.as_str()));
         let res3 = portal_call(&conn, "Start", &(&session_path, "", opts3), &req3).await?;
+        store_wayland_restore_token(&res3);
 
         let streams_val = res3
             .get("streams")
@@ -346,18 +379,43 @@ where
 
     let result = async {
         let (tok2, req2) = make_req("s_select");
+        let saved_token = get_wayland_restore_token();
         let mut opts2: std::collections::HashMap<&str, Variant<'_>> =
             std::collections::HashMap::new();
         opts2.insert("handle_token", Variant::from(tok2.as_str()));
         opts2.insert("types", Variant::from(3u32));
         opts2.insert("multiple", Variant::from(false));
-        portal_call(&conn, "SelectSources", &(&session_path, opts2), &req2).await?;
+        opts2.insert("persist_mode", Variant::from(1u32));
+        if let Some(ref tok) = saved_token {
+            opts2.insert("restore_token", Variant::from(tok.as_str()));
+        }
+
+        if let Err(err) = portal_call(&conn, "SelectSources", &(&session_path, opts2), &req2).await
+        {
+            if saved_token.is_some() {
+                clear_wayland_restore_token();
+            }
+
+            return Err(err);
+        }
 
         let (tok3, req3) = make_req("s_start");
         let mut opts3: std::collections::HashMap<&str, Variant<'_>> =
             std::collections::HashMap::new();
         opts3.insert("handle_token", Variant::from(tok3.as_str()));
-        let res3 = portal_call(&conn, "Start", &(&session_path, "", opts3), &req3).await?;
+        let res3 = match portal_call(&conn, "Start", &(&session_path, "", opts3), &req3).await {
+            Ok(res) => {
+                store_wayland_restore_token(&res);
+                res
+            }
+            Err(err) => {
+                if saved_token.is_some() {
+                    clear_wayland_restore_token();
+                }
+
+                return Err(err);
+            }
+        };
 
         let streams_val = res3
             .get("streams")
@@ -450,14 +508,16 @@ where
         let mut scan_pos = 0usize;
         let source_label = Some(format!("Portal Stream #{node_id}"));
 
-        loop {
-            let n = stdout
-                .read(&mut chunk)
-                .await
-                .map_err(|e| CaptureError::Failed(format!("PipeWire stream read error: {e}")))?;
-            if n == 0 {
-                return Err(CaptureError::SourceGone);
-            }
+        let stream_res: Result<(), CaptureError> = loop {
+            let n = match stdout.read(&mut chunk).await {
+                Ok(0) => break Err(CaptureError::SourceGone),
+                Ok(n) => n,
+                Err(e) => {
+                    break Err(CaptureError::Failed(format!(
+                        "PipeWire stream read error: {e}"
+                    )));
+                }
+            };
 
             buf.extend_from_slice(&chunk[..n]);
 
@@ -466,6 +526,8 @@ where
                 scan_pos = 0;
                 continue;
             }
+
+            let mut stop_requested = false;
 
             loop {
                 if buf.len() < 4 {
@@ -487,13 +549,14 @@ where
                 let start = scan_pos.max(2).min(buf.len());
                 if let Some(eoi_rel) = buf[start..].windows(2).position(|w| w == [0xFF, 0xD9]) {
                     let end = start + eoi_rel + 2;
-                    let framed = encode_raw_jpeg_bytes(&buf[..end], source_label.clone());
+                    let framed = encode_raw_jpeg_fast(&buf[..end], source_label.clone());
                     buf.drain(..end);
                     scan_pos = 2;
 
                     if let Ok(frame) = framed {
                         if !on_frame(frame) {
-                            return Ok(());
+                            stop_requested = true;
+                            break;
                         }
                     }
                 } else {
@@ -501,7 +564,15 @@ where
                     break;
                 }
             }
-        }
+
+            if stop_requested {
+                break Ok(());
+            }
+        };
+
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        stream_res
     }
     .await;
 

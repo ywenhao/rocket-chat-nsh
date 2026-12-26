@@ -28,6 +28,7 @@ type PendingRequest = {
 
 const listeners = new Set<(event: NativeEvent) => void>();
 let customTransport: NativeTransport | null = null;
+let customTransportOff: (() => void) | null = null;
 let daemon: ChildProcess | null = null;
 let daemonUnavailable = false;
 let seq = 0;
@@ -56,11 +57,13 @@ function broadcastEvent(ev: NativeEvent) {
 
 export function setNativeBridgeTransport(transport: NativeTransport | null) {
   void stopNativeBridge();
+  customTransportOff?.();
+  customTransportOff = null;
   customTransport = transport;
   daemonUnavailable = false;
 
   if (transport) {
-    transport.onEvent((ev) => {
+    customTransportOff = transport.onEvent((ev) => {
       broadcastEvent(ev);
     });
   }
@@ -155,8 +158,27 @@ function flushWrites() {
         return;
       }
 
-      // Drop broken pipe queue to avoid head-of-line poisoning.
+      // Broken pipe: detach and recycle the helper immediately so pending requests
+      // fail fast instead of hanging until timeout.
+      const broken = daemon;
+      daemon = null;
       resetWriteQueue();
+      rejectAllPending("Native helper write failed");
+      if (broken) {
+        try {
+          broken.kill();
+        } catch {
+          /* Ignore kill failure on already-exited child. */
+        }
+
+        try {
+          broken.dispose();
+        } catch {
+          /* Ignore double dispose. */
+        }
+      }
+
+      broadcastEvent({ event: "native-exit", code: null });
       break;
     }
   }
@@ -361,6 +383,9 @@ export function nativeRequest<T = unknown>(
 
 export function stopNativeBridge(): Promise<void> {
   resetWriteQueue();
+
+  customTransportOff?.();
+  customTransportOff = null;
 
   if (customTransport) {
     customTransport.close();

@@ -1,4 +1,4 @@
-pub use super::linux_wayland::stream_wayland_portal;
+pub use super::linux_wayland::{clear_wayland_restore_token, stream_wayland_portal};
 pub use super::linux_x11::list_sources;
 
 use super::linux_wayland::capture_wayland_portal_frame;

@@ -163,16 +163,37 @@ export function desktopAlerts(onEvent: (id: string, event: Event) => void) {
 
     child = undefined;
     clearTimeout(timer);
+    timer = undefined;
     for (const resolve of requests.values()) {
       resolve(false);
     }
 
     requests.clear();
     active.clear();
+    let exited = false;
+    const killTimer = setTimeout(() => {
+      if (!exited) {
+        try {
+          running.kill();
+        } catch {
+          /* Process already exited. */
+        }
+      }
+    }, 250);
+    running.on("exit", () => {
+      exited = true;
+      clearTimeout(killTimer);
+    });
+
     try {
       running.end();
     } catch {
-      running.kill();
+      clearTimeout(killTimer);
+      try {
+        running.kill();
+      } catch {
+        /* Process already exited. */
+      }
     }
   }
 
@@ -217,6 +238,8 @@ export function desktopAlerts(onEvent: (id: string, event: Event) => void) {
 
     proc.on("exit", () => {
       if (child === proc) {
+        clearTimeout(timer);
+        timer = undefined;
         unavailable = true;
         child = undefined;
         for (const done of requests.values()) {
@@ -230,7 +253,11 @@ export function desktopAlerts(onEvent: (id: string, event: Event) => void) {
         active.clear();
       }
 
-      proc.dispose();
+      try {
+        proc.dispose();
+      } catch {
+        /* Already disposed. */
+      }
     });
 
     return proc;
@@ -264,6 +291,7 @@ export function desktopAlerts(onEvent: (id: string, event: Event) => void) {
     show(a: Alert) {
       clearTimeout(timer);
       return new Promise<boolean>((resolve) => {
+        requests.get(a.id)?.(false);
         const timeout = setTimeout(() => {
           close(a.id);
           resolve(false);

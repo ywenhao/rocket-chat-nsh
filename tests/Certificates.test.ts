@@ -274,6 +274,73 @@ test("LINK-09: client cert and proxy auth stay strictly isolated across workspac
       getWorkspaceNetworkConfig("https://alpha.corp", scopeA).clientIdentity,
     ).toBeUndefined();
     expect(getWorkspaceNetworkConfig("https://alpha.corp", scopeA).proxy).toBeUndefined();
+
+    // Cross-origin TLS payload (e.g., S3 redirect or external LiveKit host) inherits workspace
+    // CA roots and proxy, but NEVER leaks workspace mTLS client identity or leaf pins.
+    const alphaCa: InspectedCertificate = {
+      origin: "https://alpha.corp",
+      host: "alpha.corp",
+      port: 443,
+      subject: "CN=Alpha Root CA",
+      issuer: "CN=Alpha Root CA",
+      serial: "CA01",
+      validFrom: "2026-01-01T00:00:00Z",
+      validUntil: "2030-01-01T00:00:00Z",
+      validFromTs: 1767225600,
+      validUntilTs: 1893456000,
+      fingerprint: FP_A,
+      pem: "-----BEGIN CERTIFICATE-----\nQUxQSEFfQ0E=\n-----END CERTIFICATE-----\n",
+      san: ["alpha.corp"],
+      expired: false,
+      notYetValid: false,
+      revoked: false,
+      verified: false,
+      trustSource: "untrusted",
+    };
+
+    const alphaPin: InspectedCertificate = {
+      ...alphaCa,
+      subject: "CN=alpha.corp",
+      fingerprint: FP_B,
+      pem: "-----BEGIN CERTIFICATE-----\nQUxQSEFfTEVBRg==\n-----END CERTIFICATE-----\n",
+    };
+
+    await trustSiteCertificate(alphaCa, "ca");
+    await trustSiteCertificate(alphaPin, "pin");
+    await setWorkspaceClientIdentity(
+      "https://alpha.corp",
+      { label: "alpha-mtls.p12", p12Base64: "AQID", p12Passphrase: "secret" },
+      scopeA,
+    );
+    await setWorkspaceProxy(
+      "https://alpha.corp",
+      { url: "http://proxy.corp:8080", username: "u", password: "p" },
+      scopeA,
+    );
+
+    const s3Payload = buildSiteTlsPayload("https://s3.external.example/file.zip", scopeA);
+    expect(s3Payload.trustedPems).toContain(alphaCa.pem);
+    expect(s3Payload.proxy?.url).toBe("http://proxy.corp:8080");
+    expect(s3Payload.clientIdentity).toBeUndefined();
+    expect(s3Payload.trustedFingerprints).toEqual([]);
+
+    // Pre-login origin-scoped network config is inherited by workspace-keyed lookups after login.
+    await setWorkspaceProxy("https://prelogin.corp", { url: "http://pre-proxy.corp:3128" });
+    expect(
+      getWorkspaceNetworkConfig("https://prelogin.corp", "https://prelogin.corp|u99").proxy
+        ?.url,
+    ).toBe("http://pre-proxy.corp:3128");
+
+    // Origin-scoped revocation only affects the targeted origin and leaves other origins intact.
+    await markCertificateRevoked(FP_B, "https://alpha.corp");
+    expect(buildSiteTlsPayload("https://alpha.corp", scopeA).revokedFingerprints).toContain(
+      FP_B,
+    );
+    expect(buildSiteTlsPayload("https://other.corp").revokedFingerprints).not.toContain(FP_B);
+    await clearRevokedCertificate(FP_B, "https://alpha.corp");
+    expect(buildSiteTlsPayload("https://alpha.corp", scopeA).revokedFingerprints).not.toContain(
+      FP_B,
+    );
   } finally {
     setNativeBridgeTransport(null);
     resetEnterpriseNetworkForTests();

@@ -26,15 +26,16 @@ export function writeAccountData(key: string, value: string | null) {
   };
 
   const previous = writes.get(key);
-  const result = (previous ? previous.then(run, run) : run()).catch(() => {});
-  writes.set(key, result);
-  void result.then(() => {
-    if (writes.get(key) === result) {
+  const raw = previous ? previous.then(run, run) : run();
+  const settled = raw.catch(() => {});
+  writes.set(key, settled);
+  void settled.then(() => {
+    if (writes.get(key) === settled) {
       writes.delete(key);
     }
   });
 
-  return result;
+  return raw;
 }
 
 export async function readAccountData(key: string) {

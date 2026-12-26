@@ -196,6 +196,10 @@ export class IdleTracker {
           if (ok) {
             this.autoAway.delete(key);
           }
+
+          if (this.locks.size > 0) {
+            void this.check();
+          }
         });
       this.restoring.set(key, task);
       wait.push(task);
@@ -242,6 +246,20 @@ function watchSystem(tracker: IdleTracker) {
             void tracker.systemEvent(service, active);
           }
         });
+        let disposed = false;
+        const disposeOnce = () => {
+          if (disposed) {
+            return;
+          }
+
+          disposed = true;
+          try {
+            child.dispose();
+          } catch {
+            /* Already disposed. */
+          }
+        };
+
         child.on("exit", () => {
           const idx = monitors.indexOf(child);
           if (idx >= 0) {
@@ -249,7 +267,7 @@ function watchSystem(tracker: IdleTracker) {
           }
 
           void tracker.systemEvent(service, false);
-          child.dispose();
+          disposeOnce();
         });
       } catch {
         /* Desktop without a D-Bus session. Idle and wake detection still work. */
@@ -258,12 +276,13 @@ function watchSystem(tracker: IdleTracker) {
   }
 
   return () => {
-    for (const child of monitors) {
-      child.kill();
-      child.dispose();
+    for (const child of monitors.splice(0)) {
+      try {
+        child.kill();
+      } catch {
+        /* Process already exited. */
+      }
     }
-
-    monitors.length = 0;
   };
 }
 

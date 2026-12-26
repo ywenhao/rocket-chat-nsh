@@ -58,10 +58,13 @@ export interface WorkspaceNetworkConfig {
 
 const TRUST_KEY = "enterprise-tls-trust:v1";
 const REVOKED_KEY = "enterprise-tls-revoked:v1";
+const REVOKED_ORIGINS_KEY = "enterprise-tls-revoked-origins:v1";
 const NETWORK_KEY = "enterprise-network-meta:v1";
 
 export const trustedCertificates = signal<SiteTrustEntry[]>([]);
 export const revokedFingerprints = signal<string[]>([]);
+// Optional origin scope per revoked fingerprint (`"*"` or absent means global).
+const revokedOrigins = new Map<string, Set<string>>();
 // Keep sensitive client private keys, PKCS#12 passphrases and proxy passwords strictly in memory
 // scoped by workspace origin/key so workspaces stay isolated and secrets never leak to logs.
 const workspaceNetworkConfigs = new Map<string, WorkspaceNetworkConfig>();
@@ -173,6 +176,42 @@ export function restoreEnterpriseNetwork(): Promise<void> {
     }
 
     try {
+      const rawRevokedOrigins = await Storage.getItem(REVOKED_ORIGINS_KEY);
+
+      if (rawRevokedOrigins) {
+        const parsed = JSON.parse(rawRevokedOrigins) as Record<string, unknown>;
+
+        if (parsed && typeof parsed === "object") {
+          for (const [fp, origins] of Object.entries(parsed)) {
+            const norm = normalizeFingerprint(fp);
+            if (norm.length !== 64 || !Array.isArray(origins)) {
+              continue;
+            }
+
+            const valid = new Set<string>();
+
+            for (const item of origins) {
+              if (item === "*") {
+                valid.add("*");
+              } else if (typeof item === "string") {
+                const site = normalizeSiteOrigin(item);
+                if (site) {
+                  valid.add(site.origin);
+                }
+              }
+            }
+
+            if (valid.size) {
+              revokedOrigins.set(norm, valid);
+            }
+          }
+        }
+      }
+    } catch {
+      /* Optional revocation origin metadata. */
+    }
+
+    try {
       const rawNet = await Storage.getItem(NETWORK_KEY);
 
       if (rawNet) {
@@ -207,7 +246,18 @@ async function persistTrustStore() {
 }
 
 async function persistRevokedStore() {
-  await Storage.setItem(REVOKED_KEY, JSON.stringify(revokedFingerprints()));
+  const originMap: Record<string, string[]> = {};
+
+  for (const [fp, origins] of revokedOrigins) {
+    if (origins.size) {
+      originMap[fp] = [...origins];
+    }
+  }
+
+  await Promise.all([
+    Storage.setItem(REVOKED_KEY, JSON.stringify(revokedFingerprints())),
+    Storage.setItem(REVOKED_ORIGINS_KEY, JSON.stringify(originMap)),
+  ]);
 }
 
 async function persistProxyUrls() {
@@ -324,33 +374,83 @@ export async function removeTrustedCertificate(id: string) {
   return false;
 }
 
-export async function markCertificateRevoked(fingerprint: string) {
+export async function markCertificateRevoked(fingerprint: string, origin?: string) {
   const fp = formatFingerprint(fingerprint);
+  const norm = normalizeFingerprint(fp);
 
-  if (normalizeFingerprint(fp).length !== 64) {
+  if (norm.length !== 64) {
     throw new Error("Invalid certificate fingerprint");
   }
+
+  const scopedOrigin = origin ? normalizeSiteOrigin(origin)?.origin : undefined;
+  const set = revokedOrigins.get(norm) ?? new Set<string>();
+  set.add(scopedOrigin ?? "*");
+  revokedOrigins.set(norm, set);
 
   revokedFingerprints.update((list) =>
     list.includes(fp) ? list : [fp, ...list].slice(0, 256),
   );
-  // Also drop any pinned trust for this revoked fingerprint.
+  // Drop pinned trust for this fingerprint (scoped to the origin when provided).
   trustedCertificates.update((list) =>
-    list.filter((item) => normalizeFingerprint(item.fingerprint) !== normalizeFingerprint(fp)),
+    list.filter(
+      (item) =>
+        normalizeFingerprint(item.fingerprint) !== norm ||
+        (scopedOrigin !== undefined && item.origin !== scopedOrigin),
+    ),
   );
 
   await Promise.all([persistRevokedStore(), persistTrustStore()]);
   networkConfigRevision.update((n) => n + 1);
 }
 
-export async function clearRevokedCertificate(fingerprint: string) {
+export async function clearRevokedCertificate(fingerprint: string, origin?: string) {
   const target = normalizeFingerprint(fingerprint);
-  revokedFingerprints.update((list) =>
-    list.filter((fp) => normalizeFingerprint(fp) !== target),
-  );
+  const scopedOrigin = origin ? normalizeSiteOrigin(origin)?.origin : undefined;
+
+  if (scopedOrigin) {
+    const set = revokedOrigins.get(target);
+    if (set) {
+      set.delete(scopedOrigin);
+      set.delete("*");
+      if (set.size === 0) {
+        revokedOrigins.delete(target);
+      }
+    }
+
+    if (!revokedOrigins.has(target)) {
+      revokedFingerprints.update((list) =>
+        list.filter((fp) => normalizeFingerprint(fp) !== target),
+      );
+    }
+  } else {
+    revokedOrigins.delete(target);
+    revokedFingerprints.update((list) =>
+      list.filter((fp) => normalizeFingerprint(fp) !== target),
+    );
+  }
 
   await persistRevokedStore();
   networkConfigRevision.update((n) => n + 1);
+}
+
+function revokedFingerprintsForOrigin(origin?: string): string[] {
+  const list = revokedFingerprints();
+  if (!list.length) {
+    return list;
+  }
+
+  if (!origin) {
+    return list;
+  }
+
+  return list.filter((fp) => {
+    const scopes = revokedOrigins.get(normalizeFingerprint(fp));
+    if (!scopes || !scopes.size || scopes.has("*")) {
+      return true;
+    }
+
+    return scopes.has(origin);
+  });
 }
 
 export function workspaceNetworkScope(base: string, workspaceKey?: string) {
@@ -365,16 +465,26 @@ export function getWorkspaceNetworkConfig(
   base: string,
   workspaceKey?: string,
 ): WorkspaceNetworkConfig {
+  const origin = normalizeSiteOrigin(base)?.origin;
+
   if (workspaceKey) {
     const primary = workspaceNetworkConfigs.get(workspaceKey);
 
+    if (primary) {
+      return {
+        clientIdentity: primary.clientIdentity,
+        proxy: primary.proxy,
+      };
+    }
+
+    // Fall back to origin-level config (e.g. configured on SignInView before uid was known).
+    const byOrigin = origin ? workspaceNetworkConfigs.get(origin) : undefined;
     return {
-      clientIdentity: primary?.clientIdentity,
-      proxy: primary?.proxy,
+      clientIdentity: byOrigin?.clientIdentity,
+      proxy: byOrigin?.proxy,
     };
   }
 
-  const origin = normalizeSiteOrigin(base)?.origin;
   const byOrigin = origin ? workspaceNetworkConfigs.get(origin) : undefined;
 
   return {
@@ -455,25 +565,46 @@ export function clearWorkspaceNetworkConfig(base: string, workspaceKey?: string)
 
 export function buildSiteTlsPayload(base: string, workspaceKey?: string) {
   const site = normalizeSiteOrigin(base);
+  const workspaceOrigin = workspaceKey
+    ? normalizeSiteOrigin(workspaceKey.split("|")[0])?.origin
+    : site?.origin;
+  const sameOriginAsWorkspace =
+    !workspaceOrigin || !site?.origin || site.origin === workspaceOrigin;
   const entries = site
     ? trustedCertificates().filter((item) => item.origin === site.origin)
     : [];
-  const trustedPems = entries.filter((e) => e.trustMode === "ca" && e.pem).map((e) => e.pem);
+  // Inherit workspace CA roots for related enterprise hosts (e.g. LiveKit),
+  // but NEVER apply workspace leaf pins or mTLS client identity to another origin.
+  const workspaceCaPems =
+    !sameOriginAsWorkspace && workspaceOrigin
+      ? trustedCertificates()
+          .filter(
+            (item) => item.origin === workspaceOrigin && item.trustMode === "ca" && item.pem,
+          )
+          .map((e) => e.pem)
+      : [];
+  const trustedPems = [
+    ...new Set([
+      ...entries.filter((e) => e.trustMode === "ca" && e.pem).map((e) => e.pem),
+      ...workspaceCaPems,
+    ]),
+  ];
   const trustedFingerprints = entries
     .filter((e) => e.trustMode === "pin")
     .map((e) => e.fingerprint);
   const net = getWorkspaceNetworkConfig(base, workspaceKey);
+  const clientIdentity = sameOriginAsWorkspace ? net.clientIdentity : undefined;
 
   return {
     trustedPems,
     trustedFingerprints,
-    revokedFingerprints: revokedFingerprints(),
-    clientIdentity: net.clientIdentity
+    revokedFingerprints: revokedFingerprintsForOrigin(site?.origin),
+    clientIdentity: clientIdentity
       ? {
-          certPem: net.clientIdentity.certPem,
-          keyPem: net.clientIdentity.keyPem,
-          p12Base64: net.clientIdentity.p12Base64,
-          p12Passphrase: net.clientIdentity.p12Passphrase,
+          certPem: clientIdentity.certPem,
+          keyPem: clientIdentity.keyPem,
+          p12Base64: clientIdentity.p12Base64,
+          p12Passphrase: clientIdentity.p12Passphrase,
         }
       : undefined,
     proxy: net.proxy
@@ -598,6 +729,7 @@ export async function nativeHttpFetch(
   return nativeRequest<{
     status: number;
     headers: Record<string, string>;
+    rawHeaders?: [string, string][];
     body: string;
     bodyBase64: boolean;
     peerFingerprint?: string;
@@ -619,6 +751,64 @@ export async function nativeHttpFetch(
   );
 }
 
+export async function nativeHttpDownload(
+  url: string,
+  outputPath: string,
+  options: {
+    headers?: Record<string, string>;
+    offset?: number;
+    maxBytes?: number;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+    workspaceKey?: string;
+    onProgress?: (received: number, total?: number) => void;
+  },
+) {
+  const site = normalizeSiteOrigin(url);
+
+  if (!site) {
+    throw new Error("Invalid URL");
+  }
+
+  const downloadId = "dl-" + crypto.randomUUID();
+  const off = options.onProgress
+    ? onNativeEvent((ev) => {
+        if (ev.event === "http-download-progress" && ev.id === downloadId) {
+          const received = typeof ev.received === "number" ? ev.received : 0;
+          const total = typeof ev.total === "number" && ev.total > 0 ? ev.total : undefined;
+          options.onProgress?.(received, total);
+        }
+      })
+    : undefined;
+
+  try {
+    return await nativeRequest<{
+      status: number;
+      headers: Record<string, string>;
+      rawHeaders?: [string, string][];
+      bytesWritten: number;
+      peerFingerprint?: string;
+    }>(
+      "http-download",
+      {
+        id: downloadId,
+        url,
+        outputPath,
+        headers: options.headers ?? {},
+        offset: options.offset ?? 0,
+        maxBytes: options.maxBytes ?? 0,
+        timeoutMs: options.timeoutMs ?? 3600000,
+        tls: buildSiteTlsPayload(site.origin, options.workspaceKey),
+      },
+
+      options.signal,
+      (options.timeoutMs ?? 3600000) + 5000,
+    );
+  } finally {
+    off?.();
+  }
+}
+
 /**
  * WebSocket-compatible wrapper backed by `rc-native` for workspaces with custom
  * site TLS trust, mTLS client certificates, or HTTP CONNECT proxy authentication.
@@ -635,7 +825,6 @@ export class NativeEnterpriseWebSocket {
   private readonly openAbort = new AbortController();
   private readonly off: () => void;
   private closed = false;
-  private sendChain: Promise<void> = Promise.resolve();
   private earlyMessages: string[] = [];
   private earlyClose: { code: number; reason: string } | null = null;
 
@@ -726,14 +915,10 @@ export class NativeEnterpriseWebSocket {
       return;
     }
 
-    this.sendChain = this.sendChain.then(async () => {
-      if (this.readyState !== 1 || this.closed) {
-        return;
-      }
-
-      try {
-        await nativeRequest("ws-send", { id: this.id, text });
-      } catch {
+    // rc-native processes ws-send FIFO on its stdin reader loop, so writes can be
+    // pipelined without awaiting per-frame round-trips.
+    void nativeRequest("ws-send", { id: this.id, text }).catch(() => {
+      if (!this.closed) {
         this.finishClose(1006, "Send failed", true);
       }
     });
@@ -771,6 +956,7 @@ export class NativeEnterpriseWebSocket {
 export function resetEnterpriseNetworkForTests() {
   trustedCertificates.set([]);
   revokedFingerprints.set([]);
+  revokedOrigins.clear();
   workspaceNetworkConfigs.clear();
   restorePromise = null;
   networkConfigRevision.update((n) => n + 1);

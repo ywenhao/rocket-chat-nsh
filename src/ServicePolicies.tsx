@@ -44,6 +44,7 @@ function caption(entry: Entry) {
 export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
   const api = p.w.client.management.support;
   const task = useTask();
+  const choiceTask = useTask();
   const kind = p.kind;
   const list = signal<Entry[]>([]);
   const total = signal(0);
@@ -78,27 +79,43 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
     pending.set(null);
   }
 
+  function mergeEntries(old: Entry[], next: Entry[]) {
+    const seen = new Set(old.map((item) => item._id));
+    const merged = old.slice();
+
+    for (const item of next) {
+      if (!seen.has(item._id)) {
+        seen.add(item._id);
+        merged.push(item);
+      }
+    }
+
+    return merged;
+  }
+
   function load(more = false) {
     if (!more) {
       clear();
       list.set([]);
       total.set(0);
+      choices.set([]);
+      available.set(0);
     }
 
     void task.run(
       (cancel) => api.list(kind, list().length, cancel),
       (page) => {
-        list.update((old) => [...old, ...page.items]);
+        list.update((old) => mergeEntries(old, page.items));
         total.set(page.total);
       },
     );
   }
 
   function loadChoices() {
-    void task.run(
+    void choiceTask.run(
       (cancel) => api.list("monitors", choices().length, cancel),
       (page) => {
-        choices.update((old) => [...old, ...page.items]);
+        choices.update((old) => mergeEntries(old, page.items));
         available.set(page.total);
       },
     );
@@ -261,7 +278,7 @@ export function ServicePolicies(p: { w: Workspace; kind: Catalog }) {
               <If when={!choices().length || choices().length < available()}>
                 <Action
                   id="monitor-list"
-                  disabled={locked()}
+                  disabled={locked() || choiceTask.busy()}
                   label={t("admin.catalogMonitors")}
                   action={loadChoices}
                 />

@@ -399,7 +399,18 @@ export async function fetchExchange(
       endpoint,
       login,
       "GetItem",
-      "<m:GetItem><m:ItemShape><t:BaseShape>AllProperties</t:BaseShape><t:BodyType>Text</t:BodyType></m:ItemShape><m:ItemIds>" +
+      "<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape><t:BodyType>Text</t:BodyType><t:AdditionalProperties>" +
+        '<t:FieldURI FieldURI="item:Subject"/>' +
+        '<t:FieldURI FieldURI="item:Body"/>' +
+        '<t:FieldURI FieldURI="calendar:Start"/>' +
+        '<t:FieldURI FieldURI="calendar:End"/>' +
+        '<t:FieldURI FieldURI="item:ReminderMinutesBeforeStart"/>' +
+        '<t:FieldURI FieldURI="calendar:LegacyFreeBusyStatus"/>' +
+        '<t:FieldURI FieldURI="calendar:IsCancelled"/>' +
+        '<t:FieldURI FieldURI="calendar:IsAllDayEvent"/>' +
+        '<t:FieldURI FieldURI="calendar:MeetingWorkspaceUrl"/>' +
+        '<t:FieldURI FieldURI="calendar:OnlineMeetingUrl"/>' +
+        "</t:AdditionalProperties></m:ItemShape><m:ItemIds>" +
         ids.map((id) => '<t:ItemId Id="' + id + '"/>').join("") +
         "</m:ItemIds></m:GetItem>",
       signal,
