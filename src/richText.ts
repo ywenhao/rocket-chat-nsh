@@ -308,6 +308,19 @@ const DISPLAY_CACHE_MAX = 512;
 const DISPLAY_CACHE_MAX_LEN = 16384;
 const displayCache = new Map<string, TextViewDocument>();
 
+export function trimDisplayCache(maxEntries = 128) {
+  const limit = Math.max(0, maxEntries);
+
+  while (displayCache.size > limit) {
+    const oldest = displayCache.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+
+    displayCache.delete(oldest);
+  }
+}
+
 function linkifyDisplayText(value: string): TextViewInline[] {
   const spans: TextViewInline[] = [];
   let offset = 0;

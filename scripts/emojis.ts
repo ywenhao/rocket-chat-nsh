@@ -214,25 +214,63 @@ let pickerCache: readonly PickerEmoji[] | null = null;
 export function emojiShortcodeMap(): Record<string, string> {
   if (!shortcodeCache) {
     const map: Record<string, string> = Object.create(null) as Record<string, string>;
-    for (const line of SHORTCODE_DATA.split("\\n")) {
-      const tab = line.indexOf("\\t");
-      if (tab > 0) {
-        map[line.slice(0, tab)] = line.slice(tab + 1);
+    let start = 0;
+
+    while (start < SHORTCODE_DATA.length) {
+      let end = SHORTCODE_DATA.indexOf("\\n", start);
+      if (end < 0) {
+        end = SHORTCODE_DATA.length;
       }
+
+      const tab = SHORTCODE_DATA.indexOf("\\t", start);
+      if (tab > start && tab < end) {
+        map[SHORTCODE_DATA.slice(start, tab)] = SHORTCODE_DATA.slice(tab + 1, end);
+      }
+
+      start = end + 1;
     }
+
     shortcodeCache = map;
   }
+
   return shortcodeCache;
 }
 
 export function allPickerEmojis(): readonly PickerEmoji[] {
   if (!pickerCache) {
-    pickerCache = PICKER_DATA.split("\\n").map((line) => {
-      const [code, glyph, category, keywords] = line.split("\\t");
-      return { code, glyph, category: category as EmojiCategory, keywords };
-    });
+    const list: PickerEmoji[] = [];
+    let start = 0;
+
+    while (start < PICKER_DATA.length) {
+      let end = PICKER_DATA.indexOf("\\n", start);
+      if (end < 0) {
+        end = PICKER_DATA.length;
+      }
+
+      const t1 = PICKER_DATA.indexOf("\\t", start);
+      const t2 = t1 >= 0 && t1 < end ? PICKER_DATA.indexOf("\\t", t1 + 1) : -1;
+      const t3 = t2 >= 0 && t2 < end ? PICKER_DATA.indexOf("\\t", t2 + 1) : -1;
+
+      if (t1 > start && t2 > t1 && t3 > t2 && t3 <= end) {
+        list.push({
+          code: PICKER_DATA.slice(start, t1),
+          glyph: PICKER_DATA.slice(t1 + 1, t2),
+          category: PICKER_DATA.slice(t2 + 1, t3) as EmojiCategory,
+          keywords: PICKER_DATA.slice(t3 + 1, end),
+        });
+      }
+
+      start = end + 1;
+    }
+
+    pickerCache = list;
   }
+
   return pickerCache;
+}
+
+export function releaseEmojiPickerData() {
+  pickerCache = null;
 }
 `;
 

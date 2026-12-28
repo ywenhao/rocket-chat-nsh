@@ -1,4 +1,9 @@
-import { allPickerEmojis, emojiShortcodeMap, type PickerEmoji } from "./emojiData";
+import {
+  allPickerEmojis,
+  emojiShortcodeMap,
+  releaseEmojiPickerData,
+  type PickerEmoji,
+} from "./emojiData";
 
 export type ReactionMap = Record<string, { usernames: string[]; names?: string[] }>;
 
@@ -66,14 +71,23 @@ const customEmojiCache = new WeakMap<
   { base: string; map: Map<string, string> }
 >();
 
+export function releaseEmojiPickerCache() {
+  searchIndex = undefined;
+  releaseEmojiPickerData();
+}
+
 export function shortnameToUnicode(text: string): string {
   const first = text.indexOf(":");
   if (first < 0 || text.indexOf(":", first + 1) < 0) {
     return text;
   }
 
-  const map = emojiShortcodeMap();
-  return text.replace(SHORTCODE_RE, (match, code: string) => map[code.toLowerCase()] ?? match);
+  let map: Record<string, string> | undefined;
+
+  return text.replace(SHORTCODE_RE, (match, code: string) => {
+    map ??= emojiShortcodeMap();
+    return map[code.toLowerCase()] ?? match;
+  });
 }
 
 export function emojiQuery(query: string): string {

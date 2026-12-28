@@ -518,6 +518,7 @@ export function setupTray(
     stop,
     show,
     escape,
+    hidden: () => hidden(),
     mode: () => (hasTrayIndicator ? (mode() ?? "dot") : "off"),
     select(choice: TrayMode) {
       if (!hasTrayIndicator || managed("trayMode")) {

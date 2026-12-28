@@ -89,7 +89,10 @@ import { clearCaptures, restoreDevices, stopCaptures } from "./src/devices";
 import { clearDatabase } from "./src/offline";
 import { clearPartials, flushTransfers } from "./src/transfers";
 import { cleanPreviews, flushPreviews } from "./src/pdfPreview";
+import { clearImageCache, trimImageCache } from "./src/ImageAttachment";
 import { cleanPlaybackFiles, stopMedia } from "./src/MediaAttachment";
+import { releaseEmojiPickerCache } from "./src/reactions";
+import { trimDisplayCache } from "./src/richText";
 import { setGlobalIncomingPredicate } from "./src/mediaCall";
 import { meeting, openMeeting, MeetingPanel } from "./src/Meeting";
 import { stopNativeBridge } from "./src/nativeBridge";
@@ -965,6 +968,31 @@ function App() {
   }
 
   const tray = setupTray(spaces, current, dismiss);
+
+  // Trim off-screen caches once the window has rested in the tray for a minute.
+  // Mounted views retain their own signals, so restoring the window never flickers.
+  effect(() => {
+    if (!tray.hidden()) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      const active = current();
+
+      for (const w of spaces()) {
+        if (w === active) {
+          trimImageCache(w.client, 4 * 1024 * 1024);
+        } else {
+          clearImageCache(w.client);
+        }
+      }
+
+      trimDisplayCache(128);
+      releaseEmojiPickerCache();
+    }, 60_000);
+
+    return () => clearTimeout(timer);
+  });
 
   if (isAvailable) {
     void indexDesktopLinks().catch(() => {});

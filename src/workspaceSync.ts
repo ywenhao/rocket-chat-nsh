@@ -1331,7 +1331,19 @@ export class WorkspaceSync extends WorkspaceMeta {
         }
       }
 
+      this.roomRolesCache.delete(rid);
       this.roomRolesCache.set(rid, map);
+
+      while (this.roomRolesCache.size > 64) {
+        const oldest = this.roomRolesCache.keys().next().value;
+        if (oldest === undefined) {
+          break;
+        }
+
+        this.roomRolesCache.delete(oldest);
+        this.roomRolesLoaded.delete(oldest);
+      }
+
       if (this.selected() === rid) {
         this.roomRoles.set(map);
       }
@@ -1442,10 +1454,15 @@ export class WorkspaceSync extends WorkspaceMeta {
 
       if (m.username && m.author && m.author !== m.username) {
         if (this.knownNames.get(m.username) !== m.author) {
+          this.knownNames.delete(m.username);
           this.knownNames.set(m.username, m.author);
           namesChanged = true;
         }
       }
+    }
+
+    while (this.knownNames.size > 2048) {
+      this.knownNames.delete(this.knownNames.keys().next().value!);
     }
 
     this.lastHistory = this.cache?.checkpoints?.[id] ?? 0;

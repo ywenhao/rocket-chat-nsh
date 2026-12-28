@@ -1314,7 +1314,7 @@ export class WorkspaceBase {
     this.avatarBytes += image.length;
 
     const MAX_AVATAR_ENTRIES = 200;
-    const MAX_AVATAR_CHARS = 20 * 1024 * 1024;
+    const MAX_AVATAR_CHARS = 8 * 1024 * 1024;
 
     while (
       this.avatarLoaded.size > MAX_AVATAR_ENTRIES ||

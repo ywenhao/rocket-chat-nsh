@@ -45,6 +45,7 @@ import {
   formatReactionTooltip,
   reactionGlyph,
   reactionList,
+  releaseEmojiPickerCache,
   searchPickerEmojis,
   shortnameToUnicode,
   toggleReactionMap,
@@ -93,6 +94,7 @@ import { selectable } from "../src/export";
 import {
   displayMessage,
   documentHasTasks,
+  trimDisplayCache,
   messageDocument,
   messageSource,
   taskUpdate,
@@ -1663,6 +1665,9 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
   expect(shortnameToUnicode("Great :palms_up_together: :rocket: :unknown_x:")).toBe(
     "Great 🤲 🚀 :unknown_x:",
   );
+  expect(shortnameToUnicode('12:30:45 https://host:8080 {"a": 1, "b": 2}')).toBe(
+    '12:30:45 https://host:8080 {"a": 1, "b": 2}',
+  );
 
   const doc = displayMessage(
     "Hi :palms_up_together: `:palms_up_together:` @all @here #general",
@@ -1675,12 +1680,18 @@ test("resolves full Rocket.Chat emoji shortcodes, reaction tooltips with real na
   expect(JSON.stringify(doc)).toContain('"value":"here"');
   expect(JSON.stringify(doc)).toContain('"kind":"channel"');
 
+  trimDisplayCache(0);
+  expect(displayMessage("Hi :rocket:")).toEqual(displayMessage("Hi :rocket:"));
+
   expect(
     searchPickerEmojis("palms_up").some(
       ({ code, glyph }) => code === "palms_up_together" && glyph === "🤲",
     ),
   ).toBe(true);
   expect(searchPickerEmojis("flag").length).toBeGreaterThan(64);
+  expect(searchPickerEmojis("熊猫").some(({ glyph }) => glyph === "🐼")).toBe(true);
+
+  releaseEmojiPickerCache();
   expect(searchPickerEmojis("熊猫").some(({ glyph }) => glyph === "🐼")).toBe(true);
 
   expect(

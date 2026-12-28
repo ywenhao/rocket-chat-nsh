@@ -58,7 +58,7 @@ function LoadButton(p: { retry?: boolean; load: () => void }) {
   );
 }
 
-const IMAGE_CACHE_MAX_BYTES = 24 * 1024 * 1024;
+const IMAGE_CACHE_MAX_BYTES = 12 * 1024 * 1024;
 const IMAGE_CACHE_MAX_ITEM = 4 * 1024 * 1024;
 
 type ClientImageCache = {
@@ -91,6 +91,18 @@ function readCachedImage(client: Client, url: string) {
   return hit;
 }
 
+function evictImageCacheTo(cache: ClientImageCache, maxBytes: number) {
+  while (cache.entries.size > 0 && cache.bytes > maxBytes) {
+    const oldest = cache.entries.entries().next().value;
+    if (!oldest) {
+      break;
+    }
+
+    cache.entries.delete(oldest[0]);
+    cache.bytes -= oldest[1].length;
+  }
+}
+
 function storeCachedImage(client: Client, url: string, data: string) {
   if (data.length > IMAGE_CACHE_MAX_ITEM) {
     return;
@@ -104,26 +116,28 @@ function storeCachedImage(client: Client, url: string, data: string) {
     cache.entries.delete(url);
   }
 
-  while (cache.entries.size > 0 && cache.bytes + data.length > IMAGE_CACHE_MAX_BYTES) {
-    const oldest = cache.entries.entries().next().value;
-    if (!oldest) {
-      break;
-    }
-
-    cache.entries.delete(oldest[0]);
-    cache.bytes -= oldest[1].length;
-  }
-
+  evictImageCacheTo(cache, Math.max(0, IMAGE_CACHE_MAX_BYTES - data.length));
   cache.entries.set(url, data);
   cache.bytes += data.length;
 }
 
-export function clearImageCache(client: Client) {
+export function trimImageCache(client: Client, maxBytes: number) {
   const cache = clientImageCaches.get(client);
-  if (cache) {
+  if (!cache) {
+    return;
+  }
+
+  if (maxBytes <= 0) {
     cache.entries.clear();
     cache.bytes = 0;
+    return;
   }
+
+  evictImageCacheTo(cache, maxBytes);
+}
+
+export function clearImageCache(client: Client) {
+  trimImageCache(client, 0);
 }
 
 // Per-client bounded LRU avoids repeated downloads/base64 decoding while scrolling
