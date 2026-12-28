@@ -161,6 +161,8 @@ The first notification shares the conversation list’s avatar request and waits
 - Test devices and preview or share screens in **Preferences** or **Meeting setup**. Linux screen and window capture runs natively via `rc-native` (X11 `x11rb` and Wayland XDG ScreenCast portal) without GJS, releasing resources immediately when the source closes, sharing stops or the panel closes.
 - **Preferences → Devices and connection tests** uses `rc-native` to inspect each workspace’s certificate subject, issuer, validity and SHA-256 fingerprint, pin site-scoped certificates, filter/remove trusted entries, mark revocations, and configure isolated per-workspace client certificates (mTLS PEM/PKCS#12) and HTTP/HTTPS proxy authentication.
 
+The app starts `rc-native` on demand. After a call ends, the helper exits once it has been idle for **60 seconds**. An active call or screen share, an open enterprise WebSocket, or an unfinished request keeps it running. New work cancels the countdown. The next request starts the helper again if needed.
+
 ## PDF, calendar and phone links
 
 - **Document preview** opens a PDF in a separate native window with page controls. Install Poppler’s `pdfinfo` and `pdftoppm` on the executable path. The viewer removes its temporary files after each render. Text and Markdown display up to 512 KiB. The preview size preference (`documentLimit`, 1–8 MiB, default 8) applies before rendering. You can still save the original file without Poppler or above the preview limit.

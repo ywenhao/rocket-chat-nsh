@@ -704,6 +704,14 @@
 
 ## 已执行的验证
 
+### 原生辅助进程空闲退出
+
+2026-12-28，在独立 KWin Wayland 桌面上，用 NSH 0.11.1 打包测试入口，加载项目的[原生通信代码](src/nativeBridge.ts)和 Linux 包内的 `rc-native`。
+
+- 通过本地 HTTP CONNECT 代理建立 WebSocket，静默 62 秒后发送并收到回显。建立 WebRTC 会话后关闭 WebSocket，再静默 62 秒仍可生成 SDP，两个阶段共用同一进程。
+- 关闭最后一个 WebRTC 会话后约 60 秒，原进程退出。下一次 `ping` 自动启动新进程并成功返回。测试未接入外部会议，也未开启麦克风、摄像头或实际屏幕采集。
+- [进程生命周期测试](tests/NativeBridge.test.ts)另覆盖多会话、LiveKit、共享、长下载、取消和超时、管道阻塞及旧进程回调。345 项 NSH 测试和 7 项 Rust 测试通过。
+
 ### NSH 0.11.1 升级与 Linux 专项复测
 
 2026-12-26，Fedora 45、GTK 4.24.2、NSH `0.11.1 (9b9260c)` 预构建运行器，发行版未更新输入法模块 `fcitx5-gtk4 5.1.8`、`ibus-gtk4 1.5.35`。在独立 `dbus-run-session` + `kwin_wayland --virtual --xwayland --no-lockscreen`、隔离 `$HOME`/`$XDG_RUNTIME_DIR` 中对打包后的 `0.11.1` 运行器执行以下专项对照实测（全程未触碰宿主机桌面与运行中的客户端）：

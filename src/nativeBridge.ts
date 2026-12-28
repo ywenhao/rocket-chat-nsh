@@ -33,6 +33,10 @@ let daemon: ChildProcess | null = null;
 let daemonUnavailable = false;
 let seq = 0;
 const pending = new Map<string, PendingRequest>();
+const sockets = new Set<string>();
+const calls = new Map<string, "rtc-create" | "livekit-join">();
+const NATIVE_IDLE_MS = 60_000;
+let idleTimer: number | undefined;
 let writeQueue: string[] = [];
 let writeHead = 0;
 let writeOffset = 0;
@@ -104,7 +108,68 @@ function rejectAllPending(message: string) {
 
 const WRITE_CHUNK_CHARS = 65536;
 
-function resetWriteQueue() {
+function cancelIdleShutdown() {
+  if (idleTimer !== undefined) {
+    clearTimeout(idleTimer);
+    idleTimer = undefined;
+  }
+}
+
+function isIdle() {
+  return !pending.size && !sockets.size && !calls.size && writeHead >= writeQueue.length;
+}
+
+function scheduleIdleShutdown() {
+  const child = daemon;
+  if (!child || idleTimer !== undefined || !isIdle()) {
+    return;
+  }
+
+  const timer = setTimeout(() => {
+    if (daemon !== child || idleTimer !== timer) {
+      return;
+    }
+
+    idleTimer = undefined;
+    if (isIdle()) {
+      void stopNativeBridge();
+    }
+  }, NATIVE_IDLE_MS);
+  idleTimer = timer;
+}
+
+// A quiet connection can outlive its opening request. Register it before writing
+// so a remote close arriving before the reply cannot be undone by a late ack.
+function trackSession(cmd: string, params: Record<string, unknown>) {
+  const { id, sessionId } = params;
+  if (cmd === "ws-open" && typeof id === "string" && !sockets.has(id)) {
+    sockets.add(id);
+    return () => sockets.delete(id);
+  }
+
+  if (
+    (cmd === "rtc-create" || cmd === "livekit-join") &&
+    typeof sessionId === "string" &&
+    !calls.has(sessionId)
+  ) {
+    calls.set(sessionId, cmd);
+    return () => calls.delete(sessionId);
+  }
+
+  // The close request itself keeps the helper busy until it settles.
+  if (cmd === "ws-close" && typeof id === "string") {
+    sockets.delete(id);
+  } else if (cmd === "rtc-close" && typeof sessionId === "string") {
+    calls.delete(sessionId);
+  }
+
+  return undefined;
+}
+
+function resetDaemonState() {
+  cancelIdleShutdown();
+  sockets.clear();
+  calls.clear();
   writeQueue = [];
   writeHead = 0;
   writeOffset = 0;
@@ -162,7 +227,7 @@ function flushWrites() {
       // fail fast instead of hanging until timeout.
       const broken = daemon;
       daemon = null;
-      resetWriteQueue();
+      resetDaemonState();
       rejectAllPending("Native helper write failed");
       if (broken) {
         try {
@@ -187,6 +252,7 @@ function flushWrites() {
     writeQueue = [];
     writeHead = 0;
     writeOffset = 0;
+    scheduleIdleShutdown();
   } else if (writeHead > 64 && writeHead * 2 >= writeQueue.length) {
     writeQueue = writeQueue.slice(writeHead);
     writeHead = 0;
@@ -211,6 +277,23 @@ function handleOutputLine(line: string) {
   }
 
   if (typeof parsed.event === "string") {
+    if (parsed.event === "ws-close" && typeof parsed.id === "string") {
+      sockets.delete(parsed.id);
+      scheduleIdleShutdown();
+    } else if (typeof parsed.sessionId === "string") {
+      // A LiveKit room can reconnect its media peer without leaving the room.
+      const kind = calls.get(parsed.sessionId);
+      if (
+        (kind === "rtc-create" && parsed.event === "rtc-closed") ||
+        (kind === "livekit-join" &&
+          parsed.event === "livekit-state" &&
+          (parsed.state === "ended" || parsed.state === "disconnected"))
+      ) {
+        calls.delete(parsed.sessionId);
+        scheduleIdleShutdown();
+      }
+    }
+
     broadcastEvent(parsed as NativeEvent);
     return;
   }
@@ -237,6 +320,7 @@ function handleOutputLine(line: string) {
         new Error(typeof parsed.error === "string" ? parsed.error : "Native helper error"),
       );
     }
+    scheduleIdleShutdown();
   }
 }
 
@@ -279,13 +363,17 @@ function ensureDaemon(): ChildProcess {
   }
 
   daemon = child;
-  child.on("stdout", handleOutputLine);
+  child.on("stdout", (line) => {
+    if (daemon === child) {
+      handleOutputLine(line);
+    }
+  });
   child.on("exit", (result) => {
     const isCurrent = daemon === child;
 
     if (isCurrent) {
       daemon = null;
-      resetWriteQueue();
+      resetDaemonState();
 
       if (result.errorCode === "ENOENT") {
         daemonUnavailable = true;
@@ -315,17 +403,27 @@ export function nativeRequest<T = unknown>(
     return customTransport.request<T>(cmd, params, signal, timeoutMs);
   }
 
+  // Late cleanup must not start another process just to close a dead session.
+  if (!daemon && (cmd === "rtc-close" || cmd === "ws-close")) {
+    return Promise.resolve({ closed: true } as T);
+  }
+
   try {
     ensureDaemon();
   } catch (error) {
     return Promise.reject(error);
   }
 
+  cancelIdleShutdown();
   const id = "req-" + ++seq;
   return new Promise<T>((resolve, reject) => {
+    const undoOpen = trackSession(cmd, params);
     const entry: PendingRequest = {
       resolve: (v) => resolve(v as T),
-      reject,
+      reject: (error) => {
+        undoOpen?.();
+        reject(error);
+      },
       signal,
     };
 
@@ -351,11 +449,10 @@ export function nativeRequest<T = unknown>(
           return;
         }
 
+        entry.reject(new Error("Native helper request timed out"));
         if (daemon) {
           sendLine({ cmd: "cancel", params: { id } });
         }
-
-        reject(new Error("Native helper request timed out"));
       }, timeoutMs);
     }
 
@@ -365,11 +462,10 @@ export function nativeRequest<T = unknown>(
           return;
         }
 
+        entry.reject(new Error("Cancelled"));
         if (daemon) {
           sendLine({ cmd: "cancel", params: { id } });
         }
-
-        reject(new Error("Cancelled"));
       };
 
       entry.abort = onAbort;
@@ -377,12 +473,18 @@ export function nativeRequest<T = unknown>(
     }
 
     pending.set(id, entry);
-    sendLine({ id, cmd, params });
+    try {
+      sendLine({ id, cmd, params });
+    } catch (error) {
+      cleanupEntry();
+      entry.reject(error);
+      scheduleIdleShutdown();
+    }
   });
 }
 
 export function stopNativeBridge(): Promise<void> {
-  resetWriteQueue();
+  resetDaemonState();
 
   customTransportOff?.();
   customTransportOff = null;
