@@ -1005,7 +1005,11 @@
     "startUpdate": "更新",
     "continueBackground": "后台下载",
     "cancelDownload": "取消下载",
-    "releasePage": "发布页"
+    "releasePage": "发布页",
+    "popoverAvailable": "发现新版本",
+    "popoverReady": "更新已就绪，点击安装",
+    "popoverFailed": "更新下载失败",
+    "viewReleaseNotes": "查看完整更新日志"
   },
   "doc": {
     "clipped": "这里只显示前 512 KiB 的文字。可另存为后查看全文。",

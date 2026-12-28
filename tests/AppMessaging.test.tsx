@@ -1871,6 +1871,24 @@ test("checks updates silently in background, shows sidebar circular progress ico
   await app.waitFor("id:sidebar-update-button");
   expect(checks).toBe(1);
   expect(app.shows("id:update-changelog-dialog")).toBe(false);
+  expect(app.shows("id:sidebar-update-popover")).toBe(false);
+
+  // Hovering the sidebar update icon reveals an interactive popover with changelog notes and release link.
+  await app.hover("id:sidebar-update-button");
+  await app.clock!.fastForward(250);
+  await app.waitFor("id:sidebar-update-popover");
+  expect(app.shows("id:sidebar-update-popover-notes")).toBe(true);
+  expect(app.shows("id:sidebar-update-popover-link")).toBe(true);
+  expect(app.texts().some((text) => text.includes("9.9.9"))).toBe(true);
+
+  // Moving into the popover and clicking the bottom release link opens the release page and closes the popover.
+  await app.hover("id:sidebar-update-popover-link");
+  expect(app.shows("id:sidebar-update-popover")).toBe(true);
+  await app.press("id:sidebar-update-popover-link");
+  await app.waitUntil(() => !app.shows("id:sidebar-update-popover"));
+  expect(app.openedUrls()).toEqual([
+    "https://github.com/ywenhao/rocket-chat-nsh/releases/tag/v9.9.9",
+  ]);
 
   // Clicking the sidebar update icon opens the changelog dialog with release notes.
   await app.press("id:sidebar-update-button");
@@ -1902,6 +1920,14 @@ test("checks updates silently in background, shows sidebar circular progress ico
   await app.clock!.fastForward(4 * 60 * 60 * 1000);
   expect(checks).toBe(1);
   expect(app.shows("id:sidebar-update-ready")).toBe(true);
+
+  // Hovering the ready update icon shows the ready title and closes cleanly on Escape.
+  await app.hover("id:sidebar-update-button");
+  await app.clock!.fastForward(250);
+  await app.waitFor("id:sidebar-update-popover-title");
+  expect(app.shows("id:sidebar-update-popover-link")).toBe(true);
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("id:sidebar-update-popover"));
 
   // Clicking the ready checkmark icon directly saves drafts and restarts into the new version.
   await app.press("id:sidebar-update-button");

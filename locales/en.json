@@ -1005,7 +1005,11 @@
     "startUpdate": "Update",
     "continueBackground": "Hide",
     "cancelDownload": "Cancel download",
-    "releasePage": "Release page"
+    "releasePage": "Release page",
+    "popoverAvailable": "Update available",
+    "popoverReady": "Update ready to install",
+    "popoverFailed": "Update download failed",
+    "viewReleaseNotes": "View full release notes"
   },
   "doc": {
     "clipped": "Showing the first 512 KiB of text. Save a copy to read the full document.",

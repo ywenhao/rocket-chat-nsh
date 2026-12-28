@@ -1,20 +1,29 @@
 import {
   Canvas,
+  effect,
   openUrl,
   Scroll,
+  signal,
   Text,
   View,
   windowSize,
   type CanvasRenderingContext2D,
 } from "nsh";
-import { Dialog, Progress, TextView } from "nsh/base";
+import { Dialog, HoverCard, Progress, TextView } from "nsh/base";
+import { currentWindow, isAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import type { AppUpdater } from "./appUpdater";
-import { dialogBackdrop, dialogMotion, pressTransition, Spinner } from "./motion";
-import { useMountDismiss } from "./overlay";
+import {
+  dialogBackdrop,
+  dialogMotion,
+  pressTransition,
+  Spinner,
+  transformTransition,
+} from "./motion";
+import { useDismiss, useMountDismiss } from "./overlay";
 import { webLink } from "./richText";
 import { palette as c } from "./theme";
-import { Action, Icon, Tip, Tool } from "./ui";
+import { Action, Icon, Tool, useMainPopup } from "./ui";
 
 const RING_SIZE = 30;
 const RING_STROKE = 2.2;
@@ -51,6 +60,8 @@ export function drawUpdateProgressRing(
   }
 }
 
+const popoverStartingStyle = { opacity: 0, translate: [0, 4] as [number, number] };
+
 function openSafeReleaseUrl(url: string) {
   const safe = webLink(url);
 
@@ -60,6 +71,24 @@ function openSafeReleaseUrl(url: string) {
 }
 
 export function SidebarUpdateButton(p: { updater: AppUpdater }) {
+  const hoverOpen = signal(false);
+  const linkHovered = signal(false);
+  const win = isAvailable ? currentWindow() : null;
+
+  function closeHover() {
+    hoverOpen.set(false);
+    linkHovered.set(false);
+  }
+
+  useMainPopup(hoverOpen, closeHover);
+  useDismiss(hoverOpen, closeHover, 18);
+
+  effect(() => {
+    if (!p.updater.hasSidebarIcon() || p.updater.changelogOpen()) {
+      closeHover();
+    }
+  });
+
   const tooltipText = () => {
     const info = p.updater.update();
 
@@ -92,12 +121,39 @@ export function SidebarUpdateButton(p: { updater: AppUpdater }) {
     return t("update.iconAvailable", { version });
   };
 
+  const popoverTitle = () => {
+    const phase = p.updater.phase();
+
+    if (phase === "installing") {
+      return t("update.installing");
+    }
+
+    if (phase === "ready") {
+      return t("update.popoverReady");
+    }
+
+    if (phase === "downloading") {
+      const pct = p.updater.percent();
+      return pct === undefined
+        ? t("update.downloading")
+        : t("update.progress", { percent: pct });
+    }
+
+    if (p.updater.error()) {
+      return t("update.popoverFailed");
+    }
+
+    return t("update.popoverAvailable");
+  };
+
   function handlePress() {
     const phase = p.updater.phase();
 
     if (phase === "installing") {
       return;
     }
+
+    closeHover();
 
     if (phase === "ready") {
       void p.updater.restartWithUpdate({ openDialogOnError: true });
@@ -110,118 +166,274 @@ export function SidebarUpdateButton(p: { updater: AppUpdater }) {
   return (
     <If when={p.updater.hasSidebarIcon()}>
       {() => {
+        const info = () => p.updater.update();
         const phase = () => p.updater.phase();
         const isDownloading = () => phase() === "downloading";
         const isReady = () => phase() === "ready";
         const isInstalling = () => phase() === "installing";
         const hasError = () => phase() === "idle" && !!p.updater.error();
+        const cardWidth = () => Math.min(360, Math.max(260, windowSize().width - 16));
+        const cardMaxHeight = () => Math.min(440, Math.max(200, windowSize().height - 96));
 
         return (
-          <View
-            testID="sidebar-update-button"
-            role="button"
-            disabled={isInstalling()}
-            accessibilityLabel={tooltipText()}
-            tooltip={<Tip text={tooltipText()} placement="top" />}
-            onPress={handlePress}
-            focusVisibleStyle={{
-              outlineWidth: 2,
-              outlineColor: "#fff",
-              outlineOffset: 1,
+          <HoverCard
+            open={hoverOpen()}
+            onOpenChange={({ open }) => {
+              if (!open) {
+                closeHover();
+                return;
+              }
+
+              const state = win?.state();
+
+              if (p.updater.changelogOpen() || state?.visible === false || state?.minimized) {
+                closeHover();
+                return;
+              }
+
+              hoverOpen.set(true);
             }}
-            style={{
-              width: RING_SIZE,
-              height: RING_SIZE,
-              borderRadius: RING_SIZE / 2,
-              flexShrink: 0,
-              alignItems: "center",
-              justifyContent: "center",
-              cursor: "pointer",
-              backgroundColor: hasError()
-                ? "rgba(255, 185, 97, 0.12)"
-                : isDownloading()
-                  ? "rgba(241, 243, 247, 0.06)"
-                  : "rgba(241, 243, 247, 0.08)",
-              ...pressTransition(),
+            openDelay={220}
+            closeDelay={240}
+            placement="top"
+            align="end"
+            offset={8}
+            margin={8}
+            popupStyle={{
+              width: cardWidth(),
+              backgroundColor: c().paper,
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor: c().border,
+              boxShadow: "0 8px 28px #00000040",
+              overflow: "hidden",
+              ...transformTransition(130),
             }}
-            hoverStyle={{
-              backgroundColor: hasError()
-                ? "rgba(255, 185, 97, 0.22)"
-                : "rgba(241, 243, 247, 0.16)",
-            }}
-            activeStyle={{ opacity: 0.78, scale: 0.94 }}
-          >
-            <If when={isDownloading()}>
-              <If
-                when={p.updater.percent() !== undefined}
-                else={
-                  <View
-                    testID="sidebar-update-ring-indeterminate"
-                    style={{
-                      position: "absolute",
-                      top: 0,
-                      left: 0,
-                      width: RING_SIZE,
-                      height: RING_SIZE,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <Spinner
-                      size={RING_SIZE}
-                      color={UPDATE_ICON_COLOR}
-                      trackColor={UPDATE_TRACK_COLOR}
-                    />
-                  </View>
-                }
+            popupStartingStyle={popoverStartingStyle}
+            trigger={
+              <View
+                testID="sidebar-update-button"
+                role="button"
+                disabled={isInstalling()}
+                accessibilityLabel={tooltipText()}
+                onPress={handlePress}
+                focusVisibleStyle={{
+                  outlineWidth: 2,
+                  outlineColor: "#fff",
+                  outlineOffset: 1,
+                }}
+                style={{
+                  width: RING_SIZE,
+                  height: RING_SIZE,
+                  borderRadius: RING_SIZE / 2,
+                  flexShrink: 0,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                  backgroundColor: hasError()
+                    ? "rgba(255, 185, 97, 0.12)"
+                    : isDownloading()
+                      ? "rgba(241, 243, 247, 0.06)"
+                      : "rgba(241, 243, 247, 0.08)",
+                  ...pressTransition(),
+                }}
+                hoverStyle={{
+                  backgroundColor: hasError()
+                    ? "rgba(255, 185, 97, 0.22)"
+                    : "rgba(241, 243, 247, 0.16)",
+                }}
+                activeStyle={{ opacity: 0.78, scale: 0.94 }}
               >
-                <View
-                  testID="sidebar-update-ring"
-                  style={{
-                    position: "absolute",
-                    top: 0,
-                    left: 0,
-                    width: RING_SIZE,
-                    height: RING_SIZE,
-                  }}
-                >
-                  <Canvas
-                    style={{ width: RING_SIZE, height: RING_SIZE }}
-                    draw={(ctx, size) => {
-                      drawUpdateProgressRing(
-                        ctx,
-                        size.width,
-                        size.height,
-                        p.updater.percent() ?? 0,
-                      );
-                    }}
+                <If when={isDownloading()}>
+                  <If
+                    when={p.updater.percent() !== undefined}
+                    else={
+                      <View
+                        testID="sidebar-update-ring-indeterminate"
+                        style={{
+                          position: "absolute",
+                          top: 0,
+                          left: 0,
+                          width: RING_SIZE,
+                          height: RING_SIZE,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Spinner
+                          size={RING_SIZE}
+                          color={UPDATE_ICON_COLOR}
+                          trackColor={UPDATE_TRACK_COLOR}
+                        />
+                      </View>
+                    }
+                  >
+                    <View
+                      testID="sidebar-update-ring"
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        width: RING_SIZE,
+                        height: RING_SIZE,
+                      }}
+                    >
+                      <Canvas
+                        style={{ width: RING_SIZE, height: RING_SIZE }}
+                        draw={(ctx, size) => {
+                          drawUpdateProgressRing(
+                            ctx,
+                            size.width,
+                            size.height,
+                            p.updater.percent() ?? 0,
+                          );
+                        }}
+                      />
+                    </View>
+                  </If>
+                </If>
+
+                <If when={isInstalling()}>
+                  <Spinner
+                    size={14}
+                    color={UPDATE_ICON_COLOR}
+                    trackColor="rgba(241, 243, 247, 0.22)"
                   />
-                </View>
-              </If>
-            </If>
+                </If>
 
-            <If when={isInstalling()}>
-              <Spinner
-                size={14}
-                color={UPDATE_ICON_COLOR}
-                trackColor="rgba(241, 243, 247, 0.22)"
-              />
-            </If>
+                <If when={isReady()}>
+                  <View testID="sidebar-update-ready">
+                    <Icon name="downloadCheck" size={17} color={UPDATE_ICON_COLOR} />
+                  </View>
+                </If>
 
-            <If when={isReady()}>
-              <View testID="sidebar-update-ready">
-                <Icon name="downloadCheck" size={17} color={UPDATE_ICON_COLOR} />
+                <If when={!isReady() && !isInstalling()}>
+                  <Icon
+                    name="download"
+                    size={isDownloading() ? 13 : 14}
+                    color={hasError() ? UPDATE_ERROR_COLOR : UPDATE_ICON_COLOR}
+                  />
+                </If>
               </View>
-            </If>
+            }
+          >
+            <If when={info()?.status === "available"}>
+              {() => {
+                const u = info()!;
+                const releaseUrl = webLink(u.url);
 
-            <If when={!isReady() && !isInstalling()}>
-              <Icon
-                name="download"
-                size={isDownloading() ? 13 : 14}
-                color={hasError() ? UPDATE_ERROR_COLOR : UPDATE_ICON_COLOR}
-              />
+                return (
+                  <Scroll
+                    testID="sidebar-update-popover"
+                    smoothWheel
+                    style={{ width: cardWidth(), maxHeight: cardMaxHeight() }}
+                    contentStyle={{ paddingHorizontal: 16, paddingVertical: 14, gap: 10 }}
+                  >
+                    <View style={{ gap: 2 }}>
+                      <Text
+                        testID="sidebar-update-popover-title"
+                        style={{
+                          fontSize: 15,
+                          fontWeight: 700,
+                          lineHeight: 20,
+                          color: c().ink,
+                        }}
+                      >
+                        {popoverTitle()}
+                      </Text>
+
+                      <Text
+                        testID="sidebar-update-popover-version"
+                        style={{
+                          fontSize: 12,
+                          lineHeight: 17,
+                          color: c().muted,
+                          numberOfLines: 1,
+                        }}
+                      >
+                        {`v${u.currentVersion} → v${u.latestVersion}`}
+                      </Text>
+                    </View>
+
+                    <If when={!!p.updater.error()}>
+                      <Text
+                        testID="sidebar-update-popover-error"
+                        style={{ fontSize: 12, lineHeight: 18, color: c().accent }}
+                      >
+                        {p.updater.error()}
+                      </Text>
+                    </If>
+
+                    <If
+                      when={!!u.notes.trim()}
+                      else={
+                        <Text style={{ fontSize: 12, lineHeight: 18, color: c().muted }}>
+                          {t("update.noNotes")}
+                        </Text>
+                      }
+                    >
+                      <TextView
+                        testID="sidebar-update-popover-notes"
+                        markdown={u.notes.slice(0, 8_000)}
+                        links="report"
+                        styles={{ root: { fontSize: 13, color: c().text, lineHeight: 20 } }}
+                        onLinkPress={({ url }) => {
+                          closeHover();
+                          openSafeReleaseUrl(url);
+                        }}
+                      />
+                    </If>
+
+                    <If when={!!releaseUrl}>
+                      <View style={{ paddingTop: 2 }}>
+                        <View
+                          testID="sidebar-update-popover-link"
+                          role="link"
+                          accessibilityLabel={t("update.viewReleaseNotes")}
+                          onMouseEnter={() => linkHovered.set(true)}
+                          onMouseLeave={() => linkHovered.set(false)}
+                          onPress={() => {
+                            closeHover();
+                            openSafeReleaseUrl(releaseUrl!);
+                          }}
+                          focusVisibleStyle={{
+                            outlineWidth: 2,
+                            outlineColor: c().accent,
+                            outlineOffset: 2,
+                          }}
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            alignSelf: "flex-start",
+                            gap: 6,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 12,
+                              lineHeight: 17,
+                              color: linkHovered() ? c().ink : c().muted,
+                              textDecorationLine: linkHovered() ? "underline" : "none",
+                              textDecorationColor: c().ink,
+                            }}
+                          >
+                            {t("update.viewReleaseNotes")}
+                          </Text>
+
+                          <Icon
+                            name="externalLink"
+                            size={12}
+                            color={linkHovered() ? c().ink : c().muted}
+                          />
+                        </View>
+                      </View>
+                    </If>
+                  </Scroll>
+                );
+              }}
             </If>
-          </View>
+          </HoverCard>
         );
       }}
     </If>
