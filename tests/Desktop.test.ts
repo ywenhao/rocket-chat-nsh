@@ -349,18 +349,18 @@ test("sidebar update progress ring calculates clamped percentages and renders pr
 
   const ctx = new OffscreenCanvas(30, 30).getContext("2d");
   drawUpdateProgressRing(ctx, 30, 30, 0);
-  expect(ctx.strokeStyle).toBe("rgba(255, 255, 255, 0.16)");
+  expect(ctx.strokeStyle).toBe("rgba(241, 243, 247, 0.16)");
 
   drawUpdateProgressRing(ctx, 30, 30, 45);
-  expect(ctx.strokeStyle).toBe("#ff607d");
+  expect(ctx.strokeStyle).toBe("#f1f3f7");
 
   drawUpdateProgressRing(ctx, 30, 30, 100);
-  expect(ctx.strokeStyle).toBe("#3cd5a1");
+  expect(ctx.strokeStyle).toBe("#f1f3f7");
 
   const readyCtx = new OffscreenCanvas(24, 24).getContext("2d");
-  drawIcon(readyCtx, "downloadCheck", 24, 24, "#3cd5a1");
-  expect(readyCtx.strokeStyle).toBe("#3cd5a1");
-  expect(readyCtx.fillStyle).toBe("#3cd5a1");
+  drawIcon(readyCtx, "downloadCheck", 24, 24, "#f1f3f7");
+  expect(readyCtx.strokeStyle).toBe("#f1f3f7");
+  expect(readyCtx.fillStyle).toBe("#f1f3f7");
 });
 
 test("tray shows connection loss ahead of offline presence and retains enabled unread counts", () => {

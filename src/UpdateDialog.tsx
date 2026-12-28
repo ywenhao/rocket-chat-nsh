@@ -18,6 +18,9 @@ import { Action, Icon, Tip, Tool } from "./ui";
 
 const RING_SIZE = 30;
 const RING_STROKE = 2.2;
+const UPDATE_ICON_COLOR = "#f1f3f7";
+const UPDATE_ERROR_COLOR = "#ffb961";
+const UPDATE_TRACK_COLOR = "rgba(241, 243, 247, 0.16)";
 
 export function drawUpdateProgressRing(
   ctx: CanvasRenderingContext2D,
@@ -35,7 +38,7 @@ export function drawUpdateProgressRing(
 
   ctx.beginPath();
   ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+  ctx.strokeStyle = UPDATE_TRACK_COLOR;
   ctx.stroke();
 
   if (percent > 0) {
@@ -43,7 +46,7 @@ export function drawUpdateProgressRing(
     const sweep = (Math.min(100, percent) / 100) * Math.PI * 2;
     ctx.beginPath();
     ctx.arc(cx, cy, radius, start, start + sweep);
-    ctx.strokeStyle = percent >= 100 ? "#3cd5a1" : "#ff607d";
+    ctx.strokeStyle = UPDATE_ICON_COLOR;
     ctx.stroke();
   }
 }
@@ -134,30 +137,17 @@ export function SidebarUpdateButton(p: { updater: AppUpdater }) {
               alignItems: "center",
               justifyContent: "center",
               cursor: "pointer",
-              borderWidth: isDownloading() ? 0 : isReady() || isInstalling() ? 2 : 1.5,
-              borderColor:
-                isReady() || isInstalling()
-                  ? "#3cd5a1"
-                  : hasError()
-                    ? "rgba(255, 185, 97, 0.78)"
-                    : "rgba(255, 96, 125, 0.58)",
-              backgroundColor:
-                isReady() || isInstalling()
-                  ? "rgba(60, 213, 161, 0.14)"
-                  : hasError()
-                    ? "rgba(255, 185, 97, 0.14)"
-                    : isDownloading()
-                      ? "rgba(255, 96, 125, 0.08)"
-                      : "rgba(255, 96, 125, 0.12)",
+              backgroundColor: hasError()
+                ? "rgba(255, 185, 97, 0.12)"
+                : isDownloading()
+                  ? "rgba(241, 243, 247, 0.06)"
+                  : "rgba(241, 243, 247, 0.08)",
               ...pressTransition(),
             }}
             hoverStyle={{
-              backgroundColor:
-                isReady() || isInstalling()
-                  ? "rgba(60, 213, 161, 0.24)"
-                  : hasError()
-                    ? "rgba(255, 185, 97, 0.24)"
-                    : "rgba(255, 96, 125, 0.22)",
+              backgroundColor: hasError()
+                ? "rgba(255, 185, 97, 0.22)"
+                : "rgba(241, 243, 247, 0.16)",
             }}
             activeStyle={{ opacity: 0.78, scale: 0.94 }}
           >
@@ -179,8 +169,8 @@ export function SidebarUpdateButton(p: { updater: AppUpdater }) {
                   >
                     <Spinner
                       size={RING_SIZE}
-                      color="#ff607d"
-                      trackColor="rgba(255, 255, 255, 0.16)"
+                      color={UPDATE_ICON_COLOR}
+                      trackColor={UPDATE_TRACK_COLOR}
                     />
                   </View>
                 }
@@ -211,12 +201,16 @@ export function SidebarUpdateButton(p: { updater: AppUpdater }) {
             </If>
 
             <If when={isInstalling()}>
-              <Spinner size={14} color="#3cd5a1" trackColor="rgba(60, 213, 161, 0.25)" />
+              <Spinner
+                size={14}
+                color={UPDATE_ICON_COLOR}
+                trackColor="rgba(241, 243, 247, 0.22)"
+              />
             </If>
 
             <If when={isReady()}>
               <View testID="sidebar-update-ready">
-                <Icon name="downloadCheck" size={17} color="#3cd5a1" />
+                <Icon name="downloadCheck" size={17} color={UPDATE_ICON_COLOR} />
               </View>
             </If>
 
@@ -224,7 +218,7 @@ export function SidebarUpdateButton(p: { updater: AppUpdater }) {
               <Icon
                 name="download"
                 size={isDownloading() ? 13 : 14}
-                color={hasError() ? "#ffb961" : "#ff607d"}
+                color={hasError() ? UPDATE_ERROR_COLOR : UPDATE_ICON_COLOR}
               />
             </If>
           </View>
