@@ -115,6 +115,8 @@ import {
 import { palette as c, useAppearance } from "./src/theme";
 import { setupTray } from "./src/tray";
 import { Action, dismissTip, hasActiveTip, Tool } from "./src/ui";
+import { createAppUpdater } from "./src/appUpdater";
+import { UpdateChangelogDialog } from "./src/UpdateDialog";
 import { Workspace, type WorkspaceHooks } from "./src/workspace";
 
 const EMPTY_SPOTLIGHT: SpotlightResult = { users: [], rooms: [] };
@@ -202,6 +204,10 @@ function App() {
   const showDownloads = signal(false);
   const showDiagnostics = signal(false);
   const diagnosticsTab = signal<"logs" | "server" | "about">("logs");
+  const updater = createAppUpdater(async () => {
+    await saveBeforeRestart();
+    await flushDownloadHistory();
+  });
   const showDirectory = signal(false);
   const showAdmin = signal(false);
   const dirProfile = signal<string | null>(null);
@@ -218,6 +224,7 @@ function App() {
       showAdmin() ||
       showDownloads() ||
       showDiagnostics() ||
+      updater.changelogOpen() ||
       dirProfile() ||
       pendingDeepLink() ||
       !!meeting() ||
@@ -239,6 +246,8 @@ function App() {
 
     if (pendingDeepLink()) {
       pendingDeepLink.set(null);
+    } else if (updater.changelogOpen()) {
+      updater.closeChangelog();
     } else if (showDiagnostics()) {
       showDiagnostics.set(false);
     } else if (showDownloads()) {
@@ -1808,6 +1817,7 @@ function App() {
                   openSpotlightRoom={openSpotlightRoom}
                   choose={choose}
                   account={() => account.update((v) => !v)}
+                  updater={updater}
                 />
               </If>
 
@@ -2012,12 +2022,13 @@ function App() {
         <DiagnosticsDialog
           workspaces={spaces()}
           initialTab={diagnosticsTab()}
-          beforeRestart={async () => {
-            await saveBeforeRestart();
-            await flushDownloadHistory();
-          }}
+          updater={updater}
           close={() => showDiagnostics.set(false)}
         />
+      </If>
+
+      <If when={updater.changelogOpen() && updater.update()?.status === "available"}>
+        <UpdateChangelogDialog updater={updater} />
       </If>
 
       <If when={pendingDeepLink()}>

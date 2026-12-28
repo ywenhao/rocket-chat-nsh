@@ -13,8 +13,9 @@ import {
 import { Dialog, Input, Progress, TextView } from "nsh/base";
 import { revealPath } from "nsh/desktop";
 import { t } from "nsh/i18n";
-import { downloadUpdate, installAndRestart, shellInfo, type UpdateProgress } from "nsh/updater";
+import { shellInfo } from "nsh/updater";
 import config from "../nsh.json";
+import type { AppUpdater } from "./appUpdater";
 import { saveAttachment } from "./export";
 import { noticeText, type Notice } from "./language";
 import {
@@ -27,28 +28,19 @@ import {
   syncRuntimeLogFile,
   formatLogsText,
   logEntries,
-  logEvent,
   sanitizeLogText,
   type LogCategory,
   type LogLevel,
 } from "./logger";
 import { dialogBackdrop, dialogMotion, Spinner } from "./motion";
 import { useMountDismiss } from "./overlay";
-import { managed, preferenceSource } from "./preferences";
+import { preferenceSource } from "./preferences";
 import { updates } from "./updatePolicy";
 import { reason } from "./protocol";
 import { webLink } from "./richText";
 import { palette as c } from "./theme";
 import { Action, Icon, Tool } from "./ui";
-import {
-  checkAppUpdate,
-  evaluateServerCompatibility,
-  loadUpdateChannel,
-  saveUpdateChannel,
-  skipUpdateVersion,
-  type UpdateChannel,
-  type UpdateResult,
-} from "./updater";
+import { evaluateServerCompatibility } from "./updater";
 import type { Workspace } from "./workspace";
 import type { SiteVersion } from "./lifecycle";
 
@@ -57,7 +49,7 @@ const row = { flexDirection: "row", alignItems: "center", gap: 8 } as const;
 export function DiagnosticsDialog(p: {
   workspaces: Workspace[];
   initialTab?: "logs" | "server" | "about";
-  beforeRestart: () => Promise<void>;
+  updater: AppUpdater;
   close: () => void;
 }) {
   const tab = signal<"logs" | "server" | "about">(p.initialTab ?? "logs");
@@ -104,20 +96,20 @@ export function DiagnosticsDialog(p: {
   const exporting = signal(false);
   const exportedPath = signal("");
   const notice = signal<Notice | null>(null);
-  const channel = signal<UpdateChannel>("stable");
-  const channelsLocked = managed("updateChannel") || updates.kind !== "direct";
-  const phase = signal<"idle" | "downloading" | "ready" | "installing">("idle");
-  const progress = signal<UpdateProgress | null>(null);
-  const percent = computed(() => {
-    const value = progress();
-    return value?.total ? Math.round((value.received / value.total) * 100) : undefined;
-  });
+  const {
+    channel,
+    channelsLocked,
+    checking,
+    update,
+    phase,
+    percent,
+    error: updateError,
+    busy: busyUpdate,
+  } = p.updater;
 
-  let channelSelected = false;
   let alive = true;
   let copyTimer: number | undefined;
   let exportAbort: AbortController | undefined;
-  let updateAbort: AbortController | undefined;
 
   useMountDismiss(() => {
     if (phase() !== "installing") {
@@ -129,27 +121,15 @@ export function DiagnosticsDialog(p: {
     alive = false;
     clearTimeout(copyTimer);
     exportAbort?.abort();
-    updateAbort?.abort();
   });
 
   const runtimeLog = runtimeLogPath();
 
   void syncRuntimeLogFile().catch(() => {});
 
-  void loadUpdateChannel().then((saved) => {
-    if (alive && !channelSelected && updates.kind === "direct") {
-      channel.set(saved);
-    }
-  });
-
   for (const w of p.workspaces) {
     void w.loadServerMeta();
   }
-
-  const checking = signal(false);
-  const update = signal<UpdateResult | null>(null);
-  const updateError = signal("");
-  const busyUpdate = () => checking() || phase() === "downloading" || phase() === "installing";
 
   const filtered = computed(() =>
     filterLogs(logEntries(), {
@@ -222,117 +202,10 @@ export function DiagnosticsDialog(p: {
     }
   }
 
-  async function checkUpdates() {
-    if (busyUpdate()) {
-      return;
-    }
-
-    channelSelected = true;
-    checking.set(true);
-    update.set(null);
-    phase.set("idle");
-    updateError.set("");
-
-    try {
-      const res = await checkAppUpdate(config.version, channel());
-      if (alive) {
-        update.set(res);
-      }
-    } catch (e) {
-      if (alive) {
-        updateError.set(
-          updates.kind === "enterprise"
-            ? t("update.managedError")
-            : e instanceof Error
-              ? e.message
-              : String(e),
-        );
-      }
-    } finally {
-      if (alive) {
-        checking.set(false);
-      }
-    }
-  }
-
-  function selectUpdateChannel(next: UpdateChannel) {
-    if (channelsLocked || busyUpdate() || next === channel()) {
-      return;
-    }
-
-    channelSelected = true;
-    channel.set(next);
-    update.set(null);
-    phase.set("idle");
-    updateError.set("");
-    saveUpdateChannel(next);
-  }
-
-  async function downloadAvailableUpdate() {
-    if (
-      busyUpdate() ||
-      phase() !== "idle" ||
-      update()?.status !== "available" ||
-      !update()?.canInstall
-    ) {
-      return;
-    }
-
-    const controller = new AbortController();
-    updateAbort = controller;
-    phase.set("downloading");
-    progress.set(null);
-    updateError.set("");
-
-    try {
-      await downloadUpdate(
-        (value) => {
-          if (alive && !controller.signal.aborted) {
-            progress.set(value);
-          }
-        },
-
-        { signal: controller.signal },
-      );
-
-      if (alive && !controller.signal.aborted) {
-        phase.set("ready");
-      }
-    } catch (error) {
-      if (alive && !controller.signal.aborted) {
-        logEvent("warn", "app", `Update download failed: ${String(error)}`);
-        updateError.set(t("update.downloadFailed"));
-      }
-    } finally {
-      if (updateAbort === controller) {
-        updateAbort = undefined;
-      }
-
-      if (alive && phase() === "downloading") {
-        phase.set("idle");
-      }
-    }
-  }
-
-  async function restartWithUpdate() {
-    if (phase() !== "ready") {
-      return;
-    }
-
-    phase.set("installing");
-    updateError.set("");
-
-    try {
-      await p.beforeRestart();
-      await installAndRestart();
-    } catch (error) {
-      if (alive) {
-        logEvent("warn", "app", `Update install failed: ${String(error)}`);
-        phase.set("ready");
-        updateError.set(t("update.installFailed"));
-      }
-    }
-  }
+  const checkUpdates = () => p.updater.checkUpdates();
+  const selectUpdateChannel = (next: "stable" | "prerelease") => p.updater.selectChannel(next);
+  const downloadAvailableUpdate = () => p.updater.downloadAvailableUpdate();
+  const restartWithUpdate = () => p.updater.restartWithUpdate();
 
   const levels: (LogLevel | "all")[] = ["all", "info", "warn", "error"];
   const categories: (LogCategory | "all")[] = [
@@ -965,7 +838,7 @@ export function DiagnosticsDialog(p: {
                         <Action
                           id="update-cancel"
                           label={t("message.cancel")}
-                          action={() => updateAbort?.abort()}
+                          action={() => p.updater.cancelDownload()}
                         />
                       </If>
 
@@ -994,12 +867,7 @@ export function DiagnosticsDialog(p: {
                         <Action
                           id="update-skip"
                           label={t("update.skip")}
-                          action={() => {
-                            skipUpdateVersion(u().latestVersion);
-                            update.set({ ...u(), status: "skipped" });
-                            phase.set("idle");
-                            updateError.set("");
-                          }}
+                          action={() => p.updater.skipCurrentUpdate()}
                         />
                       </If>
                     </View>

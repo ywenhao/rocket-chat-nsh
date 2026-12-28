@@ -16,6 +16,8 @@ import {
   unreadLabel,
 } from "../src/tray";
 import { drawPresence, setMainTipsSuppressed, useMainPopup } from "../src/ui";
+import { updateProgressPercent } from "../src/appUpdater";
+import { drawUpdateProgressRing } from "../src/UpdateDialog";
 import {
   ScreenQueue,
   SourceList,
@@ -336,6 +338,24 @@ test("platform unread indicators separate macOS Dock badges from Windows and Lin
   });
 
   expect(parsePreferences({ dockBadge: "invalid" })).toEqual({});
+});
+
+test("sidebar update progress ring calculates clamped percentages and renders progress and ready strokes", () => {
+  expect(updateProgressPercent(null)).toBe(undefined);
+  expect(updateProgressPercent({ received: 40 })).toBe(undefined);
+  expect(updateProgressPercent({ received: 0, total: 100 })).toBe(0);
+  expect(updateProgressPercent({ received: 42, total: 100 })).toBe(42);
+  expect(updateProgressPercent({ received: 140, total: 100 })).toBe(100);
+
+  const ctx = new OffscreenCanvas(30, 30).getContext("2d");
+  drawUpdateProgressRing(ctx, 30, 30, 0);
+  expect(ctx.strokeStyle).toBe("rgba(255, 255, 255, 0.16)");
+
+  drawUpdateProgressRing(ctx, 30, 30, 45);
+  expect(ctx.strokeStyle).toBe("#ff607d");
+
+  drawUpdateProgressRing(ctx, 30, 30, 100);
+  expect(ctx.strokeStyle).toBe("#3cd5a1");
 });
 
 test("tray shows connection loss ahead of offline presence and retains enabled unread counts", () => {

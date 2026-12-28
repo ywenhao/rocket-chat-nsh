@@ -992,7 +992,20 @@
     "install": "Install and restart",
     "installing": "Installing update…",
     "downloadFailed": "Could not download the update. Try again or open the release page.",
-    "installFailed": "Could not install the update. Try again or open the release page."
+    "installFailed": "Could not install the update. Try again or open the release page.",
+    "iconAvailable": "Update available: v%{version}. Click to view changelog",
+    "iconDownloading": "Downloading v%{version} · %{percent}%",
+    "iconDownloadingUnknown": "Downloading v%{version}…",
+    "iconReady": "v%{version} ready. Click to restart and update",
+    "iconInstalling": "Installing v%{version} and restarting…",
+    "iconFailed": "Failed to download v%{version}. Click to retry",
+    "changelogTitle": "What's new in v%{version}",
+    "versionTransition": "Current v%{current} → New v%{latest}",
+    "noNotes": "No release notes were provided for this version. You can update directly or open the release page.",
+    "startUpdate": "Update",
+    "continueBackground": "Hide",
+    "cancelDownload": "Cancel download",
+    "releasePage": "Release page"
   },
   "doc": {
     "clipped": "Showing the first 512 KiB of text. Save a copy to read the full document.",

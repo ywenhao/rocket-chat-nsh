@@ -1760,6 +1760,8 @@ test("downloads a stable NSH update, preserves drafts and retries an install fai
     },
   });
 
+  expect(app.shows("id:sidebar-app-version")).toBe(true);
+  expect(app.texts()).toContain(`v${config.version}`);
   await app.type("id:composer", "Unsent draft before updating");
   await preferences(app);
   await app.press("id:settings-diagnostics");
@@ -1819,6 +1821,136 @@ test("keeps prerelease checks and older releases available as manual downloads",
   await app.waitFor("text:" + zh.update.available.replace("%{version}", "9.10.0-beta.1"));
   expect(nativeChecks).toBe(1);
   expect(app.texts()).toContain(zh.update.openRelease);
+});
+
+test("checks updates silently in background, shows sidebar circular progress icon, changelog dialog, and restarts from ready checkmark", async () => {
+  let checks = 0;
+  let installs = 0;
+  let resolveDownload!: () => void;
+  let rejectDownload!: (error: Error) => void;
+  let attempt = 0;
+
+  const app = await signedIn({
+    clock: {},
+    modules: {
+      "nsh/updater": {
+        shellInfo: { version: config.version, nshVersion: "0.11.1", packages: false },
+        checkForUpdate: () => {
+          checks++;
+          return {
+            version: "9.9.9",
+            notes: "## Highlights\n\n- Faster rendering\n- Smooth background update",
+            url: "https://github.com/ywenhao/rocket-chat-nsh/releases/tag/v9.9.9",
+            canInstall: true,
+            shell: false,
+          };
+        },
+
+        downloadUpdate: () => {
+          attempt++;
+          return new Promise<void>((resolve, reject) => {
+            resolveDownload = resolve;
+            rejectDownload = reject;
+          });
+        },
+
+        installAndRestart: () => {
+          installs++;
+        },
+      },
+    },
+  });
+
+  // Before the 15s initial auto-check delay, no update icon or dialog is shown.
+  expect(checks).toBe(0);
+  expect(app.shows("id:sidebar-update-button")).toBe(false);
+  expect(app.shows("id:update-changelog-dialog")).toBe(false);
+
+  // Trigger the silent startup update check after 15s: shows sidebar icon without auto-opening a popup.
+  await app.clock!.fastForward(15_000);
+  await app.waitFor("id:sidebar-update-button");
+  expect(checks).toBe(1);
+  expect(app.shows("id:update-changelog-dialog")).toBe(false);
+
+  // Clicking the sidebar update icon opens the changelog dialog with release notes.
+  await app.press("id:sidebar-update-button");
+  await app.waitFor("id:update-changelog-dialog");
+  expect(app.shows("id:changelog-notes")).toBe(true);
+  expect(app.texts().some((text) => text.includes("9.9.9"))).toBe(true);
+
+  // Clicking Update starts downloading in background and closes the changelog dialog immediately.
+  await app.press("id:changelog-update-start");
+  await app.waitUntil(() => !app.shows("id:update-changelog-dialog"));
+  expect(app.shows("id:sidebar-update-ring-indeterminate")).toBe(true);
+
+  // Failed background download resets to retryable state and reveals error when reopened.
+  rejectDownload(new Error("network drop"));
+  await app.waitUntil(() => !app.shows("id:sidebar-update-ring-indeterminate"));
+  await app.press("id:sidebar-update-button");
+  await app.waitFor("id:changelog-update-error");
+  expect(attempt).toBe(1);
+
+  // Retrying download closes dialog, downloads in background, and transitions icon to checkmark when complete.
+  await app.type("id:composer", "Draft kept before sidebar update restart");
+  await app.press("id:changelog-update-start");
+  await app.waitUntil(() => !app.shows("id:update-changelog-dialog"));
+  expect(app.shows("id:sidebar-update-ring-indeterminate")).toBe(true);
+  resolveDownload();
+  await app.waitFor("id:sidebar-update-ready");
+
+  // Periodic 4-hour check does not clobber an already downloaded ready update.
+  await app.clock!.fastForward(4 * 60 * 60 * 1000);
+  expect(checks).toBe(1);
+  expect(app.shows("id:sidebar-update-ready")).toBe(true);
+
+  // Clicking the ready checkmark icon directly saves drafts and restarts into the new version.
+  await app.press("id:sidebar-update-button");
+  await app.waitUntil(() => installs === 1);
+  expect(JSON.stringify(app.storage())).toContain("Draft kept before sidebar update restart");
+  expect(app.shows("id:update-changelog-dialog")).toBe(false);
+});
+
+test("skipping an update from the changelog dialog hides the sidebar icon across periodic checks until a newer release arrives", async () => {
+  let latest = "9.9.9";
+  let checks = 0;
+
+  const app = await signedIn({
+    clock: {},
+    modules: {
+      "nsh/updater": {
+        shellInfo: { version: config.version, nshVersion: "0.11.1", packages: false },
+        checkForUpdate: () => {
+          checks++;
+          return {
+            version: latest,
+            notes: "Release " + latest,
+            url: "https://github.com/ywenhao/rocket-chat-nsh/releases/tag/v" + latest,
+            canInstall: true,
+            shell: false,
+          };
+        },
+      },
+    },
+  });
+
+  await app.clock!.fastForward(15_000);
+  await app.waitFor("id:sidebar-update-button");
+  await app.press("id:sidebar-update-button");
+  await app.waitFor("id:update-changelog-dialog");
+  await app.press("id:changelog-update-skip");
+  await app.waitUntil(() => !app.shows("id:update-changelog-dialog"));
+  expect(app.shows("id:sidebar-update-button")).toBe(false);
+
+  // Next 4-hour periodic check for the same skipped version keeps the icon hidden.
+  await app.clock!.fastForward(4 * 60 * 60 * 1000);
+  await app.waitUntil(() => checks === 2);
+  expect(app.shows("id:sidebar-update-button")).toBe(false);
+
+  // A newer release re-shows the sidebar update icon.
+  latest = "9.9.10";
+  await app.clock!.fastForward(4 * 60 * 60 * 1000);
+  await app.waitFor("id:sidebar-update-button");
+  expect(checks).toBe(3);
 });
 
 test("supports sign-in register/forgot/legal docs, security sessions/PATs/email2FA and admin console", async () => {

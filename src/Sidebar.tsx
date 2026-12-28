@@ -1,3 +1,5 @@
+import config from "../nsh.json";
+import type { AppUpdater } from "./appUpdater";
 import { formatLocalTime } from "./language";
 import {
   batch,
@@ -28,12 +30,12 @@ import {
   cardEnterMotion,
   colorTransition,
   pressTransition,
-  PulseDot,
   springTransform,
 } from "./motion";
 import type { RoomDialogTab } from "./Rooms";
 import { palette as c } from "./theme";
 import { Action, Avatar, Icon, PresenceDot, Tip, type Glyph } from "./ui";
+import { SidebarUpdateButton } from "./UpdateDialog";
 import {
   type Room,
   type SpotlightResult,
@@ -691,6 +693,7 @@ export function Sidebar(p: {
   openSpotlightRoom?: (roomId: string) => void;
   choose: (id: string) => void;
   account: () => void;
+  updater: AppUpdater;
 }) {
   const folded = signal<string[]>([]);
   const groups = computed(() =>
@@ -1367,43 +1370,41 @@ export function Sidebar(p: {
       </View>
 
       <View
-        role="button"
-        onPress={p.account}
         style={{
           padding: 16,
-          gap: 8,
           borderTopWidth: 1,
           borderTopColor: c().divider,
-          cursor: "pointer",
+          flexDirection: "row",
+          alignItems: "flex-end",
+          justifyContent: "space-between",
+          gap: 8,
         }}
       >
-        <View style={{ flexDirection: "row", gap: 7, alignItems: "center" }}>
-          <Icon name="chat" size={25} color="#ff5576" />
-          <Text style={{ fontWeight: 700, color: "#ff607d", fontSize: 19 }}>Rocket.Chat</Text>
-          <Text style={{ fontWeight: 600, color: c().railMuted, fontSize: 11 }}>NSH</Text>
-        </View>
+        <View
+          role="button"
+          onPress={p.account}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            gap: 6,
+            cursor: "pointer",
+          }}
+        >
+          <View style={{ flexDirection: "row", gap: 7, alignItems: "center" }}>
+            <Icon name="chat" size={25} color="#ff5576" />
+            <Text style={{ fontWeight: 700, color: "#ff607d", fontSize: 19 }}>Rocket.Chat</Text>
+            <Text style={{ fontWeight: 600, color: c().railMuted, fontSize: 11 }}>NSH</Text>
+          </View>
 
-        <View style={{ flexDirection: "row", gap: 7, alignItems: "center" }}>
-          <PulseDot
-            size={8}
-            color={p.workspace.status() === "connected" ? "#3cd5a1" : "#ffb961"}
-            active={
-              p.workspace.status() === "connecting" || p.workspace.status() === "reconnecting"
-            }
-          />
-
-          <Text style={{ color: c().railText, fontSize: 12, numberOfLines: 1, flex: 1 }}>
-            {p.workspace.me.name +
-              "  ·  " +
-              (p.workspace.disconnectCause()
-                ? t(
-                    p.workspace.disconnectCause() === "server"
-                      ? "error.serverRejected"
-                      : "error.reconnectFailed",
-                  )
-                : t(`status.${p.workspace.status()}`))}
+          <Text
+            testID="sidebar-app-version"
+            style={{ color: c().railMuted, fontSize: 12, numberOfLines: 1 }}
+          >
+            {`v${config.version}`}
           </Text>
         </View>
+
+        <SidebarUpdateButton updater={p.updater} />
       </View>
     </View>
   );
