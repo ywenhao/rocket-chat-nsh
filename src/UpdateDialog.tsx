@@ -216,7 +216,7 @@ export function SidebarUpdateButton(p: { updater: AppUpdater }) {
 
             <If when={isReady()}>
               <View testID="sidebar-update-ready">
-                <Icon name="check" size={14} color="#3cd5a1" />
+                <Icon name="downloadCheck" size={17} color="#3cd5a1" />
               </View>
             </If>
 

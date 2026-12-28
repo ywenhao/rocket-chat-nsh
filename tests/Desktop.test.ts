@@ -15,7 +15,7 @@ import {
   traySummary,
   unreadLabel,
 } from "../src/tray";
-import { drawPresence, setMainTipsSuppressed, useMainPopup } from "../src/ui";
+import { drawIcon, drawPresence, setMainTipsSuppressed, useMainPopup } from "../src/ui";
 import { updateProgressPercent } from "../src/appUpdater";
 import { drawUpdateProgressRing } from "../src/UpdateDialog";
 import {
@@ -356,6 +356,11 @@ test("sidebar update progress ring calculates clamped percentages and renders pr
 
   drawUpdateProgressRing(ctx, 30, 30, 100);
   expect(ctx.strokeStyle).toBe("#3cd5a1");
+
+  const readyCtx = new OffscreenCanvas(24, 24).getContext("2d");
+  drawIcon(readyCtx, "downloadCheck", 24, 24, "#3cd5a1");
+  expect(readyCtx.strokeStyle).toBe("#3cd5a1");
+  expect(readyCtx.fillStyle).toBe("#3cd5a1");
 });
 
 test("tray shows connection loss ahead of offline presence and retains enabled unread counts", () => {

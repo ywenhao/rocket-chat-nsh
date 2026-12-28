@@ -82,6 +82,7 @@ const paths = {
   rocket:
     "M9 15L8 11Q13 3 21 3Q21 11 13 16ZM8 11L5 11L2 15L9 15M13 16L13 19L9 22L9 15M7 18L3 22M17 8A1 1 0 1 1 15 8A1 1 0 1 1 17 8",
   download: "M12 3V15M7 10L12 15L17 10M4 15V20H20V15",
+  downloadCheck: "M10.5 2.5V13M6 8.5L10.5 13L15 8.5M3 14V19H9.8",
   cloudDownload:
     "M7 17H6A4.5 4.5 0 0 1 5.5 8A6.5 6.5 0 0 1 18 8.2A4.4 4.4 0 0 1 18.1 17H17M12 11V21M8.5 17.5L12 21L15.5 17.5",
   refresh: "M21 5V11H15M20.5 10A8.5 8.5 0 1 0 20 16",
@@ -130,48 +131,71 @@ export type Glyph = keyof typeof paths;
 
 const cornerLockBody =
   "M14.5 6H21.5Q22.5 6 22.5 7V10.5Q22.5 11.5 21.5 11.5H14.5Q13.5 11.5 13.5 10.5V7Q13.5 6 14.5 6Z";
+
+// Filled bottom-right circle with a transparent cutout checkmark via even-odd fill.
+const cornerCheckBadge =
+  "M22.4 16.8A5.3 5.3 0 1 1 11.8 16.8A5.3 5.3 0 1 1 22.4 16.8Z" +
+  "M15.3 16.3L16.45 17.45L19.1 14.8A0.78 0.78 0 0 1 20.2 15.9" +
+  "L17 19.1A0.78 0.78 0 0 1 15.9 19.1" +
+  "L14.2 17.4A0.78 0.78 0 0 1 15.3 16.3Z";
+
 const filledOverlays: Partial<Record<Glyph, string>> = {
   hashLock: cornerLockBody,
   teamLock: cornerLockBody,
+  downloadCheck: cornerCheckBadge,
 };
 
 const iconPathCache: Partial<Record<Glyph, Path2D>> = {};
-let cornerLockPath: Path2D | undefined;
+const overlayPathCache: Partial<Record<string, Path2D>> = {};
 
 function getIconPath(name: Glyph) {
   return (iconPathCache[name] ??= new Path2D(paths[name]));
 }
 
 function getOverlayPath(name: Glyph) {
-  if (!filledOverlays[name]) {
+  const pathData = filledOverlays[name];
+
+  if (!pathData) {
     return undefined;
   }
 
-  return (cornerLockPath ??= new Path2D(cornerLockBody));
+  return (overlayPathCache[pathData] ??= new Path2D(pathData));
+}
+
+export function drawIcon(
+  ctx: CanvasRenderingContext2D,
+  name: Glyph,
+  width: number,
+  height: number,
+  color?: string,
+  fill?: boolean,
+) {
+  ctx.scale(width / 24, height / 24);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = name === "bold" ? 3 : name === "teamLock" || name === "hashLock" ? 1.65 : 1.8;
+  ctx.strokeStyle = ctx.fillStyle = color ?? c().text;
+
+  const path = getIconPath(name);
+
+  if (fill) {
+    ctx.fill(path);
+  }
+
+  ctx.stroke(path);
+
+  const overlay = getOverlayPath(name);
+
+  if (overlay) {
+    ctx.fill(overlay, "evenodd");
+  }
 }
 
 export function Icon(p: { name: Glyph; color?: string; size?: number; fill?: boolean }) {
   return (
     <Canvas
       style={{ width: p.size ?? 18, height: p.size ?? 18, flexShrink: 0 }}
-      draw={(ctx, size) => {
-        ctx.scale(size.width / 24, size.height / 24);
-        ctx.lineCap = "round";
-        ctx.lineJoin = "round";
-        ctx.lineWidth =
-          p.name === "bold" ? 3 : p.name === "teamLock" || p.name === "hashLock" ? 1.65 : 1.8;
-        ctx.strokeStyle = ctx.fillStyle = p.color ?? c().text;
-        const path = getIconPath(p.name);
-        if (p.fill) {
-          ctx.fill(path);
-        }
-
-        ctx.stroke(path);
-        const overlay = getOverlayPath(p.name);
-        if (overlay) {
-          ctx.fill(overlay);
-        }
-      }}
+      draw={(ctx, size) => drawIcon(ctx, p.name, size.width, size.height, p.color, p.fill)}
     />
   );
 }
