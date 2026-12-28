@@ -1,4 +1,13 @@
 import process, { type ChildProcess } from "process";
+import commands from "./nativeCommands.json";
+
+export type NativeCommand = keyof typeof commands;
+
+type NativeMessage = {
+  cmd: NativeCommand;
+  id?: string;
+  params?: Record<string, unknown>;
+};
 
 export type NativeEvent = {
   event: string;
@@ -7,7 +16,7 @@ export type NativeEvent = {
 
 export interface NativeTransport {
   request<T = unknown>(
-    cmd: string,
+    cmd: NativeCommand,
     params?: Record<string, unknown>,
     signal?: AbortSignal,
     timeoutMs?: number,
@@ -33,9 +42,9 @@ let daemon: ChildProcess | null = null;
 let daemonUnavailable = false;
 let seq = 0;
 const pending = new Map<string, PendingRequest>();
-const sockets = new Set<string>();
-const calls = new Map<string, "rtc-create" | "livekit-join">();
 const NATIVE_IDLE_MS = 60_000;
+let activity = 0;
+let idleDeadline = 0;
 let idleTimer: number | undefined;
 let writeQueue: string[] = [];
 let writeHead = 0;
@@ -108,68 +117,66 @@ function rejectAllPending(message: string) {
 
 const WRITE_CHUNK_CHARS = 65536;
 
-function cancelIdleShutdown() {
-  if (idleTimer !== undefined) {
-    clearTimeout(idleTimer);
-    idleTimer = undefined;
-  }
+function hasPendingWork() {
+  return pending.size > 0 || writeHead < writeQueue.length;
 }
 
-function isIdle() {
-  return !pending.size && !sockets.size && !calls.size && writeHead >= writeQueue.length;
+// Only the native process knows whether a quiet socket, call or background task
+// still owns resources. A missing, malformed or late reply never authorizes exit.
+async function confirmIdle(child: ChildProcess, revision: number) {
+  try {
+    const result = await nativeRequest<{ idle: boolean }>("idle-check", {}, undefined, 5000);
+    if (
+      result?.idle === true &&
+      daemon === child &&
+      activity === revision &&
+      !hasPendingWork()
+    ) {
+      await stopNativeBridge();
+    }
+  } catch {
+    // Like any other completed request, a failed check arms the next idle interval.
+  }
 }
 
 function scheduleIdleShutdown() {
   const child = daemon;
-  if (!child || idleTimer !== undefined || !isIdle()) {
+  if (!child || hasPendingWork()) {
     return;
   }
 
-  const timer = setTimeout(() => {
-    if (daemon !== child || idleTimer !== timer) {
+  // Media frames can arrive many times per second. Move the deadline without
+  // allocating a new timer for every frame.
+  idleDeadline = performance.now() + NATIVE_IDLE_MS;
+  if (idleTimer !== undefined) {
+    return;
+  }
+
+  const check = () => {
+    if (daemon !== child) {
       return;
     }
 
     idleTimer = undefined;
-    if (isIdle()) {
-      void stopNativeBridge();
+    if (hasPendingWork()) {
+      return;
     }
-  }, NATIVE_IDLE_MS);
-  idleTimer = timer;
-}
 
-// A quiet connection can outlive its opening request. Register it before writing
-// so a remote close arriving before the reply cannot be undone by a late ack.
-function trackSession(cmd: string, params: Record<string, unknown>) {
-  const { id, sessionId } = params;
-  if (cmd === "ws-open" && typeof id === "string" && !sockets.has(id)) {
-    sockets.add(id);
-    return () => sockets.delete(id);
-  }
+    const remaining = idleDeadline - performance.now();
+    if (remaining > 0) {
+      idleTimer = setTimeout(check, Math.ceil(remaining));
+      return;
+    }
 
-  if (
-    (cmd === "rtc-create" || cmd === "livekit-join") &&
-    typeof sessionId === "string" &&
-    !calls.has(sessionId)
-  ) {
-    calls.set(sessionId, cmd);
-    return () => calls.delete(sessionId);
-  }
-
-  // The close request itself keeps the helper busy until it settles.
-  if (cmd === "ws-close" && typeof id === "string") {
-    sockets.delete(id);
-  } else if (cmd === "rtc-close" && typeof sessionId === "string") {
-    calls.delete(sessionId);
-  }
-
-  return undefined;
+    void confirmIdle(child, activity);
+  };
+  idleTimer = setTimeout(check, NATIVE_IDLE_MS);
 }
 
 function resetDaemonState() {
-  cancelIdleShutdown();
-  sockets.clear();
-  calls.clear();
+  activity++;
+  clearTimeout(idleTimer);
+  idleTimer = undefined;
   writeQueue = [];
   writeHead = 0;
   writeOffset = 0;
@@ -259,7 +266,7 @@ function flushWrites() {
   }
 }
 
-function sendLine(payload: object) {
+function sendLine(payload: NativeMessage) {
   writeQueue.push(JSON.stringify(payload) + "\n");
   flushWrites();
 }
@@ -277,23 +284,8 @@ function handleOutputLine(line: string) {
   }
 
   if (typeof parsed.event === "string") {
-    if (parsed.event === "ws-close" && typeof parsed.id === "string") {
-      sockets.delete(parsed.id);
-      scheduleIdleShutdown();
-    } else if (typeof parsed.sessionId === "string") {
-      // A LiveKit room can reconnect its media peer without leaving the room.
-      const kind = calls.get(parsed.sessionId);
-      if (
-        (kind === "rtc-create" && parsed.event === "rtc-closed") ||
-        (kind === "livekit-join" &&
-          parsed.event === "livekit-state" &&
-          (parsed.state === "ended" || parsed.state === "disconnected"))
-      ) {
-        calls.delete(parsed.sessionId);
-        scheduleIdleShutdown();
-      }
-    }
-
+    activity++;
+    scheduleIdleShutdown();
     broadcastEvent(parsed as NativeEvent);
     return;
   }
@@ -390,7 +382,7 @@ function ensureDaemon(): ChildProcess {
 }
 
 export function nativeRequest<T = unknown>(
-  cmd: string,
+  cmd: NativeCommand,
   params: Record<string, unknown> = {},
   signal?: AbortSignal,
   timeoutMs = 30000,
@@ -404,7 +396,7 @@ export function nativeRequest<T = unknown>(
   }
 
   // Late cleanup must not start another process just to close a dead session.
-  if (!daemon && (cmd === "rtc-close" || cmd === "ws-close")) {
+  if (!daemon && commands[cmd] === "close") {
     return Promise.resolve({ closed: true } as T);
   }
 
@@ -414,16 +406,15 @@ export function nativeRequest<T = unknown>(
     return Promise.reject(error);
   }
 
-  cancelIdleShutdown();
+  if (cmd !== "idle-check") {
+    activity++;
+  }
+
   const id = "req-" + ++seq;
   return new Promise<T>((resolve, reject) => {
-    const undoOpen = trackSession(cmd, params);
     const entry: PendingRequest = {
       resolve: (v) => resolve(v as T),
-      reject: (error) => {
-        undoOpen?.();
-        reject(error);
-      },
+      reject,
       signal,
     };
 
@@ -531,7 +522,7 @@ export function stopNativeBridge(): Promise<void> {
     child.on("exit", () => finish(false));
 
     try {
-      child.write(JSON.stringify({ cmd: "shutdown" }) + "\n");
+      child.write(JSON.stringify({ cmd: "shutdown" } satisfies NativeMessage) + "\n");
       child.end();
     } catch {
       finish(true);

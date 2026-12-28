@@ -1,5 +1,8 @@
 mod livekit;
 
+#[cfg(test)]
+mod lifecycle_tests;
+
 mod media;
 
 mod screen;
@@ -8,7 +11,6 @@ mod tls;
 
 use std::collections::HashMap;
 use std::io::{BufWriter, Write};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,6 +18,7 @@ use futures_util::future::join_all;
 use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::{AbortHandle, JoinSet};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -31,12 +34,63 @@ struct RpcRequest {
     params: serde_json::Value,
 }
 
+include!(concat!(env!("OUT_DIR"), "/commands.rs"));
+
+#[derive(Debug, Clone, Copy)]
+enum Command {
+    Reply(Reply),
+    Start(Start),
+    Close(Close),
+    Control(Control),
+}
+
+// The reader owns every asynchronous request, even a write waiting for socket
+// capacity or a request without an ID. Aborting a job does not finish it yet.
+#[derive(Default)]
+struct Requests {
+    tasks: JoinSet<Option<String>>,
+    by_id: HashMap<String, AbortHandle>,
+}
+
+impl Requests {
+    fn spawn(&mut self, id: Option<String>, work: impl Future<Output = ()> + Send + 'static) {
+        let key = id.clone();
+        let task = self.tasks.spawn(async move {
+            work.await;
+            key
+        });
+        if let Some(id) = id {
+            self.by_id.insert(id, task);
+        }
+    }
+
+    fn cancel(&mut self, id: &str) {
+        if let Some(handle) = self.by_id.remove(id) {
+            handle.abort();
+        }
+    }
+
+    fn reap(&mut self) {
+        while let Some(result) = self.tasks.try_join_next_with_id() {
+            match result {
+                Ok((task_id, Some(id))) => {
+                    // A client may reuse an ID before the previous task is reaped.
+                    if self.by_id.get(&id).is_some_and(|task| task.id() == task_id) {
+                        self.by_id.remove(&id);
+                    }
+                }
+                Ok((_, None)) => {}
+                Err(error) => self.by_id.retain(|_, task| task.id() != error.id()),
+            }
+        }
+    }
+}
+
+#[derive(Default)]
 struct DaemonState {
-    in_flight: Mutex<HashMap<String, (u64, tokio::task::AbortHandle)>>,
     websockets: Mutex<HashMap<String, tls::WsHandle>>,
     peers: Mutex<HashMap<String, media::PeerHandle>>,
     livekits: Mutex<HashMap<String, livekit::LiveKitHandle>>,
-    next_gen: AtomicU64,
 }
 
 async fn close_ws_gracefully(ws: tls::WsHandle) {
@@ -79,35 +133,21 @@ async fn close_livekit_gracefully(lk: livekit::LiveKitHandle) {
 }
 
 impl DaemonState {
-    fn new() -> Self {
-        Self {
-            in_flight: Mutex::new(HashMap::new()),
-            websockets: Mutex::new(HashMap::new()),
-            peers: Mutex::new(HashMap::new()),
-            livekits: Mutex::new(HashMap::new()),
-            next_gen: AtomicU64::new(1),
-        }
-    }
-
     async fn shutdown_all(&self) {
-        if let Ok(mut guard) = self.in_flight.lock() {
-            for (_, (_, handle)) in guard.drain() {
-                handle.abort();
-            }
-        }
-
-        let ws_list: Vec<_> = self
-            .websockets
+        let Self {
+            websockets,
+            peers,
+            livekits,
+        } = self;
+        let ws_list: Vec<_> = websockets
             .lock()
             .map(|mut g| g.drain().map(|(_, v)| v).collect())
             .unwrap_or_default();
-        let peer_list: Vec<_> = self
-            .peers
+        let peer_list: Vec<_> = peers
             .lock()
             .map(|mut g| g.drain().map(|(_, v)| v).collect())
             .unwrap_or_default();
-        let lk_list: Vec<_> = self
-            .livekits
+        let lk_list: Vec<_> = livekits
             .lock()
             .map(|mut g| g.drain().map(|(_, v)| v).collect())
             .unwrap_or_default();
@@ -118,19 +158,37 @@ impl DaemonState {
         tokio::join!(ws_futs, peer_futs, lk_futs);
     }
 
-    fn prune_finished(&self) {
-        if let Ok(mut g) = self.websockets.lock() {
-            g.retain(|_, v| !v.task.is_finished());
-        }
-
-        if let Ok(mut g) = self.peers.lock() {
-            g.retain(|_, v| !v.task.is_finished());
-        }
-
-        if let Ok(mut g) = self.livekits.lock() {
-            g.retain(|_, v| !v.task.is_finished());
-        }
+    fn is_idle(&self, requests: &mut Requests) -> bool {
+        requests.reap();
+        // The reader cannot accept a new request while this synchronous check runs.
+        requests.tasks.is_empty() && self.prune_finished()
     }
+
+    // New resource tables and session kinds must both participate in the idle check.
+    fn prune_finished(&self) -> bool {
+        let Self {
+            websockets,
+            peers,
+            livekits,
+        } = self;
+        let mut idle = true;
+        for start in Start::ALL {
+            idle &= match start {
+                Start::WsOpen => prune(websockets, |ws| ws.task.is_finished()),
+                Start::RtcCreate => prune(peers, |peer| peer.task.is_finished()),
+                Start::LivekitJoin => prune(livekits, |room| room.task.is_finished()),
+            };
+        }
+        idle
+    }
+}
+
+fn prune<T>(table: &Mutex<HashMap<String, T>>, finished: impl Fn(&T) -> bool) -> bool {
+    let Ok(mut entries) = table.lock() else {
+        return false;
+    };
+    entries.retain(|_, item| !finished(item));
+    entries.is_empty()
 }
 
 fn frame_to_value(frame: screen::CapturedFrame) -> serde_json::Value {
@@ -261,14 +319,15 @@ fn parse_optional_tls(params: &serde_json::Value) -> Result<tls::SiteTlsConfig, 
 }
 
 async fn handle_command(
+    command: Command,
     req: RpcRequest,
     state: Arc<DaemonState>,
     out_tx: mpsc::UnboundedSender<serde_json::Value>,
 ) {
     let id = req.id.clone();
 
-    match req.cmd.as_str() {
-        "ping" => {
+    match command {
+        Command::Reply(Reply::Ping) => {
             state.prune_finished();
             let _ = out_tx.send(ok_response(
                 id,
@@ -276,19 +335,7 @@ async fn handle_command(
             ));
         }
 
-        "cancel" => {
-            let target_id = req.params["id"].as_str().unwrap_or("").to_string();
-
-            if let Ok(mut guard) = state.in_flight.lock() {
-                if let Some((_, handle)) = guard.remove(&target_id) {
-                    handle.abort();
-                }
-            }
-
-            let _ = out_tx.send(ok_response(id, serde_json::json!({ "cancelled": true })));
-        }
-
-        "screen-list" => {
+        Command::Reply(Reply::ScreenList) => {
             let kind = req.params["kind"].as_str().unwrap_or("screen").to_string();
             let res = tokio::task::spawn_blocking(move || screen::list_sources(&kind)).await;
 
@@ -310,7 +357,7 @@ async fn handle_command(
             }
         }
 
-        "screen-frame" => {
+        Command::Reply(Reply::ScreenFrame) => {
             let source = match parse_optional_source(&req.params) {
                 Ok(s) => s,
 
@@ -338,7 +385,7 @@ async fn handle_command(
             }
         }
 
-        "tls-inspect" => {
+        Command::Reply(Reply::TlsInspect) => {
             let url = req.params["url"].as_str().unwrap_or("").to_string();
             let tls_cfg = match parse_optional_tls(&req.params) {
                 Ok(cfg) => cfg,
@@ -363,110 +410,82 @@ async fn handle_command(
             }
         }
 
-        "http-request" => match serde_json::from_value::<tls::HttpRequestParams>(req.params) {
-            Ok(params) => match tls::http_request(params).await {
-                Ok(resp) => {
-                    let _ = out_tx.send(ok_response(id, http_response_to_value(resp)));
-                }
-
-                Err(e) => {
-                    let _ = out_tx.send(err_response(id, e));
-                }
-            },
-
-            Err(e) => {
-                let _ = out_tx.send(err_response(
-                    id,
-                    format!("Invalid http-request params: {e}"),
-                ));
-            }
-        },
-
-        "http-download" => match serde_json::from_value::<tls::HttpDownloadParams>(req.params) {
-            Ok(params) => match tls::http_download(params, out_tx.clone()).await {
-                Ok(resp) => {
-                    let _ = out_tx.send(ok_response(id, http_download_to_value(resp)));
-                }
-
-                Err(e) => {
-                    let _ = out_tx.send(err_response(id, e));
-                }
-            },
-
-            Err(e) => {
-                let _ = out_tx.send(err_response(
-                    id,
-                    format!("Invalid http-download params: {e}"),
-                ));
-            }
-        },
-
-        "ws-open" => match serde_json::from_value::<tls::WsOpenParams>(req.params) {
-            Ok(params) => {
-                let ws_id = params.id.clone();
-
-                match tls::open_websocket(params, out_tx.clone()).await {
-                    Ok(handle) => {
-                        let old = state
-                            .websockets
-                            .lock()
-                            .ok()
-                            .and_then(|mut g| g.insert(ws_id, handle));
-
-                        if let Some(old) = old {
-                            close_ws_gracefully(old).await;
-                        }
-
-                        let _ = out_tx.send(ok_response(id, serde_json::json!({ "opened": true })));
+        Command::Reply(Reply::HttpRequest) => {
+            match serde_json::from_value::<tls::HttpRequestParams>(req.params) {
+                Ok(params) => match tls::http_request(params).await {
+                    Ok(resp) => {
+                        let _ = out_tx.send(ok_response(id, http_response_to_value(resp)));
                     }
 
                     Err(e) => {
                         let _ = out_tx.send(err_response(id, e));
                     }
-                }
-            }
+                },
 
-            Err(e) => {
-                let _ = out_tx.send(err_response(id, format!("Invalid ws-open params: {e}")));
-            }
-        },
-
-        "ws-send" => {
-            let ws_id = req.params["id"].as_str().unwrap_or("");
-            let text = req.params["text"].as_str().unwrap_or("").to_string();
-            let tx = state
-                .websockets
-                .lock()
-                .ok()
-                .and_then(|g| g.get(ws_id).map(|ws| ws.tx.clone()));
-
-            match tx {
-                Some(tx) => {
-                    match tokio::time::timeout(
-                        Duration::from_secs(10),
-                        tx.send(WsMessage::Text(text.into())),
-                    )
-                    .await
-                    {
-                        Ok(Ok(())) => {
-                            let _ =
-                                out_tx.send(ok_response(id, serde_json::json!({ "sent": true })));
-                        }
-                        Ok(Err(_)) => {
-                            let _ = out_tx.send(err_response(id, "WebSocket not open"));
-                        }
-                        Err(_) => {
-                            let _ = out_tx.send(err_response(id, "WebSocket send timed out"));
-                        }
-                    }
-                }
-                None => {
-                    let _ = out_tx.send(err_response(id, "WebSocket not open"));
+                Err(e) => {
+                    let _ = out_tx.send(err_response(
+                        id,
+                        format!("Invalid http-request params: {e}"),
+                    ));
                 }
             }
         }
 
-        "ws-close" => {
+        Command::Reply(Reply::HttpDownload) => {
+            match serde_json::from_value::<tls::HttpDownloadParams>(req.params) {
+                Ok(params) => match tls::http_download(params, out_tx.clone()).await {
+                    Ok(resp) => {
+                        let _ = out_tx.send(ok_response(id, http_download_to_value(resp)));
+                    }
+
+                    Err(e) => {
+                        let _ = out_tx.send(err_response(id, e));
+                    }
+                },
+
+                Err(e) => {
+                    let _ = out_tx.send(err_response(
+                        id,
+                        format!("Invalid http-download params: {e}"),
+                    ));
+                }
+            }
+        }
+
+        Command::Start(Start::WsOpen) => {
+            match serde_json::from_value::<tls::WsOpenParams>(req.params) {
+                Ok(params) => {
+                    let ws_id = params.id.clone();
+
+                    match tls::open_websocket(params, out_tx.clone()).await {
+                        Ok(handle) => {
+                            let old = state
+                                .websockets
+                                .lock()
+                                .ok()
+                                .and_then(|mut g| g.insert(ws_id, handle));
+
+                            if let Some(old) = old {
+                                close_ws_gracefully(old).await;
+                            }
+
+                            let _ =
+                                out_tx.send(ok_response(id, serde_json::json!({ "opened": true })));
+                        }
+
+                        Err(e) => {
+                            let _ = out_tx.send(err_response(id, e));
+                        }
+                    }
+                }
+
+                Err(e) => {
+                    let _ = out_tx.send(err_response(id, format!("Invalid ws-open params: {e}")));
+                }
+            }
+        }
+
+        Command::Close(Close::WsClose) => {
             let ws_id = req.params["id"].as_str().unwrap_or("");
             let old = state
                 .websockets
@@ -481,38 +500,41 @@ async fn handle_command(
             let _ = out_tx.send(ok_response(id, serde_json::json!({ "closed": true })));
         }
 
-        "rtc-create" => match serde_json::from_value::<media::RtcCreateParams>(req.params) {
-            Ok(params) => {
-                let sid = params.session_id.clone();
+        Command::Start(Start::RtcCreate) => {
+            match serde_json::from_value::<media::RtcCreateParams>(req.params) {
+                Ok(params) => {
+                    let sid = params.session_id.clone();
 
-                match media::spawn_peer(params, out_tx.clone()).await {
-                    Ok(handle) => {
-                        let old = state
-                            .peers
-                            .lock()
-                            .ok()
-                            .and_then(|mut g| g.insert(sid, handle));
+                    match media::spawn_peer(params, out_tx.clone()).await {
+                        Ok(handle) => {
+                            let old = state
+                                .peers
+                                .lock()
+                                .ok()
+                                .and_then(|mut g| g.insert(sid, handle));
 
-                        if let Some(old) = old {
-                            close_peer_gracefully(old).await;
+                            if let Some(old) = old {
+                                close_peer_gracefully(old).await;
+                            }
+
+                            let _ = out_tx
+                                .send(ok_response(id, serde_json::json!({ "created": true })));
                         }
 
-                        let _ =
-                            out_tx.send(ok_response(id, serde_json::json!({ "created": true })));
-                    }
-
-                    Err(e) => {
-                        let _ = out_tx.send(err_response(id, e));
+                        Err(e) => {
+                            let _ = out_tx.send(err_response(id, e));
+                        }
                     }
                 }
-            }
 
-            Err(e) => {
-                let _ = out_tx.send(err_response(id, format!("Invalid rtc-create params: {e}")));
+                Err(e) => {
+                    let _ =
+                        out_tx.send(err_response(id, format!("Invalid rtc-create params: {e}")));
+                }
             }
-        },
+        }
 
-        "rtc-create-offer" => {
+        Command::Reply(Reply::RtcCreateOffer) => {
             let sid = req.params["sessionId"].as_str().unwrap_or("").to_string();
             let audio = req.params["audio"].as_bool().unwrap_or(true);
             let video = req.params["video"].as_bool().unwrap_or(false);
@@ -557,7 +579,7 @@ async fn handle_command(
             }
         }
 
-        "rtc-accept-offer" => {
+        Command::Reply(Reply::RtcAcceptOffer) => {
             let sid = req.params["sessionId"].as_str().unwrap_or("").to_string();
             let sdp = req.params["sdp"].as_str().unwrap_or("").to_string();
             let tx = state
@@ -595,7 +617,7 @@ async fn handle_command(
             }
         }
 
-        "rtc-accept-answer" => {
+        Command::Reply(Reply::RtcAcceptAnswer) => {
             let sid = req.params["sessionId"].as_str().unwrap_or("").to_string();
             let sdp = req.params["sdp"].as_str().unwrap_or("").to_string();
             let tx = state
@@ -630,7 +652,7 @@ async fn handle_command(
             }
         }
 
-        "rtc-add-candidate" => {
+        Command::Reply(Reply::RtcAddCandidate) => {
             let sid = req.params["sessionId"].as_str().unwrap_or("").to_string();
             let candidate = req.params["candidate"].as_str().unwrap_or("").to_string();
             let tx = state
@@ -664,7 +686,7 @@ async fn handle_command(
             }
         }
 
-        "rtc-ice-restart" => {
+        Command::Reply(Reply::RtcIceRestart) => {
             let sid = req.params["sessionId"].as_str().unwrap_or("").to_string();
             let tx = state
                 .peers
@@ -697,7 +719,7 @@ async fn handle_command(
             }
         }
 
-        "rtc-set-mute" => {
+        Command::Reply(Reply::RtcSetMute) => {
             let sid = req.params["sessionId"].as_str().unwrap_or("");
             let muted = req.params["muted"].as_bool().unwrap_or(false);
             let held = req.params["held"].as_bool();
@@ -717,7 +739,7 @@ async fn handle_command(
             let _ = out_tx.send(ok_response(id, serde_json::json!({ "muted": muted })));
         }
 
-        "rtc-set-camera" => {
+        Command::Reply(Reply::RtcSetCamera) => {
             let sid = req.params["sessionId"].as_str().unwrap_or("");
             let enabled = req.params["enabled"].as_bool().unwrap_or(false);
             let device = req.params["device"].as_str().map(|s| s.to_string());
@@ -742,7 +764,7 @@ async fn handle_command(
             let _ = out_tx.send(ok_response(id, serde_json::json!({ "enabled": enabled })));
         }
 
-        "rtc-set-screen" => {
+        Command::Reply(Reply::RtcSetScreen) => {
             let sid = req.params["sessionId"].as_str().unwrap_or("");
             let source = match parse_optional_source(&req.params) {
                 Ok(s) => s,
@@ -775,7 +797,7 @@ async fn handle_command(
             let _ = out_tx.send(ok_response(id, serde_json::json!({ "ok": true })));
         }
 
-        "rtc-set-devices" => {
+        Command::Reply(Reply::RtcSetDevices) => {
             let sid = req.params["sessionId"].as_str().unwrap_or("");
             let mic = req.params["micDevice"].as_str().map(|s| s.to_string());
             let speaker = req.params["speakerDevice"].as_str().map(|s| s.to_string());
@@ -804,7 +826,7 @@ async fn handle_command(
             let _ = out_tx.send(ok_response(id, serde_json::json!({ "ok": true })));
         }
 
-        "rtc-send-dtmf" => {
+        Command::Reply(Reply::RtcSendDtmf) => {
             let sid = req.params["sessionId"].as_str().unwrap_or("").to_string();
             let digit = req.params["digit"].as_str().unwrap_or("").to_string();
             let duration_ms = req.params["durationMs"].as_u64().unwrap_or(140) as u32;
@@ -840,7 +862,7 @@ async fn handle_command(
             }
         }
 
-        "rtc-close" => {
+        Command::Close(Close::RtcClose) => {
             let sid = req.params["sessionId"].as_str().unwrap_or("");
             let old_peer = state.peers.lock().ok().and_then(|mut g| g.remove(sid));
 
@@ -857,46 +879,44 @@ async fn handle_command(
             let _ = out_tx.send(ok_response(id, serde_json::json!({ "closed": true })));
         }
 
-        "livekit-join" => match serde_json::from_value::<livekit::LiveKitJoinParams>(req.params) {
-            Ok(params) => {
-                let sid = params.session_id.clone();
+        Command::Start(Start::LivekitJoin) => {
+            match serde_json::from_value::<livekit::LiveKitJoinParams>(req.params) {
+                Ok(params) => {
+                    let sid = params.session_id.clone();
 
-                match livekit::join_livekit(params, out_tx.clone()).await {
-                    Ok(handle) => {
-                        let old = state
-                            .livekits
-                            .lock()
-                            .ok()
-                            .and_then(|mut g| g.insert(sid, handle));
+                    match livekit::join_livekit(params, out_tx.clone()).await {
+                        Ok(handle) => {
+                            let old = state
+                                .livekits
+                                .lock()
+                                .ok()
+                                .and_then(|mut g| g.insert(sid, handle));
 
-                        if let Some(old) = old {
-                            close_livekit_gracefully(old).await;
+                            if let Some(old) = old {
+                                close_livekit_gracefully(old).await;
+                            }
+
+                            let _ =
+                                out_tx.send(ok_response(id, serde_json::json!({ "joined": true })));
                         }
 
-                        let _ = out_tx.send(ok_response(id, serde_json::json!({ "joined": true })));
-                    }
-
-                    Err(e) => {
-                        let _ = out_tx.send(err_response(id, e));
+                        Err(e) => {
+                            let _ = out_tx.send(err_response(id, e));
+                        }
                     }
                 }
-            }
 
-            Err(e) => {
-                let _ = out_tx.send(err_response(
-                    id,
-                    format!("Invalid livekit-join params: {e}"),
-                ));
+                Err(e) => {
+                    let _ = out_tx.send(err_response(
+                        id,
+                        format!("Invalid livekit-join params: {e}"),
+                    ));
+                }
             }
-        },
-
-        "shutdown" => {
-            state.shutdown_all().await;
-            let _ = out_tx.send(ok_response(id, serde_json::json!({ "bye": true })));
         }
 
-        other => {
-            let _ = out_tx.send(err_response(id, format!("Unknown command: {other}")));
+        Command::Control(_) | Command::Reply(Reply::WsSend) => {
+            unreachable!("handled synchronously on the RPC reader")
         }
     }
 }
@@ -957,7 +977,8 @@ async fn read_rpc_line<R: AsyncBufReadExt + Unpin>(
 }
 
 async fn run_daemon() {
-    let state = Arc::new(DaemonState::new());
+    let state = Arc::new(DaemonState::default());
+    let mut requests = Requests::default();
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<serde_json::Value>();
     let (writer_done_tx, mut writer_done_rx) = oneshot::channel::<()>();
 
@@ -996,6 +1017,7 @@ async fn run_daemon() {
     let stdin = tokio::io::stdin();
     let mut reader = BufReader::with_capacity(64 * 1024, stdin);
     let mut line_buf = Vec::with_capacity(4096);
+    let mut shutdown = None;
 
     loop {
         let next = tokio::select! {
@@ -1031,17 +1053,35 @@ async fn run_daemon() {
 
         match serde_json::from_str::<RpcRequest>(trimmed) {
             Ok(req) => {
-                if req.cmd == "shutdown" {
-                    handle_command(req, state.clone(), out_tx.clone()).await;
-                    break;
-                }
-
-                if req.cmd == "cancel" {
-                    handle_command(req, state.clone(), out_tx.clone()).await;
+                let Some(command) = Command::parse(&req.cmd) else {
+                    let _ = out_tx.send(err_response(
+                        req.id,
+                        format!("Unknown command: {}", req.cmd),
+                    ));
+                    continue;
+                };
+                if let Command::Control(control) = command {
+                    let result = match control {
+                        Control::IdleCheck => {
+                            serde_json::json!({ "idle": state.is_idle(&mut requests) })
+                        }
+                        Control::Cancel => {
+                            if let Some(id) = req.params["id"].as_str() {
+                                requests.cancel(id);
+                            }
+                            serde_json::json!({ "cancelled": true })
+                        }
+                        Control::Shutdown => {
+                            shutdown = Some(req.id);
+                            break;
+                        }
+                    };
+                    let _ = out_tx.send(ok_response(req.id, result));
                     continue;
                 }
 
-                if req.cmd == "ws-send" {
+                requests.reap();
+                if matches!(command, Command::Reply(Reply::WsSend)) {
                     // Dispatch WebSocket writes in strict FIFO order on the stdin reader loop.
                     let ws_id = req.params["id"].as_str().unwrap_or("");
                     let text = req.params["text"].as_str().unwrap_or("").to_string();
@@ -1065,7 +1105,7 @@ async fn run_daemon() {
                             Err(mpsc::error::TrySendError::Full(msg)) => {
                                 let resp_id = req.id;
                                 let out = out_tx.clone();
-                                tokio::spawn(async move {
+                                requests.spawn(resp_id.clone(), async move {
                                     match tokio::time::timeout(
                                         Duration::from_secs(10),
                                         ws_tx.send(msg),
@@ -1100,34 +1140,10 @@ async fn run_daemon() {
                     }
                 }
 
-                let req_id = req.id.clone();
-                let gen_id = state.next_gen.fetch_add(1, Ordering::Relaxed);
-                let st = state.clone();
-                let tx = out_tx.clone();
-
-                if let Some(tid) = req_id {
-                    let mut in_flight = state
-                        .in_flight
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    let task = tokio::spawn(async move {
-                        let cleanup_id = req.id.clone();
-                        handle_command(req, st.clone(), tx).await;
-
-                        if let Some(cid) = cleanup_id {
-                            if let Ok(mut guard) = st.in_flight.lock() {
-                                if guard.get(&cid).is_some_and(|(g, _)| *g == gen_id) {
-                                    guard.remove(&cid);
-                                }
-                            }
-                        }
-                    });
-                    in_flight.insert(tid, (gen_id, task.abort_handle()));
-                } else {
-                    tokio::spawn(async move {
-                        handle_command(req, st, tx).await;
-                    });
-                }
+                requests.spawn(
+                    req.id.clone(),
+                    handle_command(command, req, state.clone(), out_tx.clone()),
+                );
             }
 
             Err(e) => {
@@ -1136,7 +1152,11 @@ async fn run_daemon() {
         }
     }
 
+    requests.tasks.shutdown().await;
     state.shutdown_all().await;
+    if let Some(id) = shutdown {
+        let _ = out_tx.send(ok_response(id, serde_json::json!({ "bye": true })));
+    }
     drop(out_tx);
     let _ = writer.await;
 }

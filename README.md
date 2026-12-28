@@ -161,7 +161,7 @@ The first notification shares the conversation list’s avatar request and waits
 - Test devices and preview or share screens in **Preferences** or **Meeting setup**. Linux screen and window capture runs natively via `rc-native` (X11 `x11rb` and Wayland XDG ScreenCast portal) without GJS, releasing resources immediately when the source closes, sharing stops or the panel closes.
 - **Preferences → Devices and connection tests** uses `rc-native` to inspect each workspace’s certificate subject, issuer, validity and SHA-256 fingerprint, pin site-scoped certificates, filter/remove trusted entries, mark revocations, and configure isolated per-workspace client certificates (mTLS PEM/PKCS#12) and HTTP/HTTPS proxy authentication.
 
-The app starts `rc-native` on demand. After a call ends, the helper exits once it has been idle for **60 seconds**. An active call or screen share, an open enterprise WebSocket, or an unfinished request keeps it running. New work cancels the countdown. The next request starts the helper again if needed.
+The app starts `rc-native` on demand. After **60 seconds** without activity, the app asks the helper to confirm that all work has finished. An active call or screen share, an open enterprise WebSocket, or a pending request keeps it running. If the check times out or new activity arrives, the app keeps the helper running and checks again later. Once the helper confirms it is idle, it exits. The next request starts it again.
 
 ## PDF, calendar and phone links
 

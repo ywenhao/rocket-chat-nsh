@@ -48,6 +48,9 @@ jobs:
             }
             console.log(`Verified release version ${tag}`);
           '
+      - name: Verify native command lifetimes before packaging
+        working-directory: native/rc-native
+        run: cargo test --locked lifecycle_tests
 
   package:
     needs: quality
