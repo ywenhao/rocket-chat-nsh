@@ -1762,6 +1762,9 @@ test("downloads a stable NSH update, preserves drafts and retries an install fai
 
   expect(app.shows("id:sidebar-app-version")).toBe(true);
   expect(app.texts()).toContain(`v${config.version}`);
+  await app.press("id:sidebar-app-version");
+  expect(app.openedUrls()).toEqual(["https://github.com/ywenhao/rocket-chat-nsh/releases"]);
+  expect(app.shows("id:account-menu")).toBe(false);
   await app.type("id:composer", "Unsent draft before updating");
   await preferences(app);
   await app.press("id:settings-diagnostics");

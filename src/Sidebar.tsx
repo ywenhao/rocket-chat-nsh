@@ -7,6 +7,7 @@ import {
   Clipboard,
   computed,
   effect,
+  openUrl,
   signal,
   Scroll,
   Text,
@@ -36,6 +37,7 @@ import type { RoomDialogTab } from "./Rooms";
 import { palette as c } from "./theme";
 import { Action, Avatar, Icon, PresenceDot, Tip, type Glyph } from "./ui";
 import { SidebarUpdateButton } from "./UpdateDialog";
+import { APP_RELEASES_URL } from "./updater";
 import {
   type Room,
   type SpotlightResult,
@@ -692,10 +694,10 @@ export function Sidebar(p: {
   openSpotlightUser?: (username: string) => void;
   openSpotlightRoom?: (roomId: string) => void;
   choose: (id: string) => void;
-  account: () => void;
   updater: AppUpdater;
 }) {
   const folded = signal<string[]>([]);
+  const versionHovered = signal(false);
   const groups = computed(() =>
     groupSidebarRooms(p.rooms, p.workspace.groups(), !!p.query.trim()),
   );
@@ -1381,13 +1383,10 @@ export function Sidebar(p: {
         }}
       >
         <View
-          role="button"
-          onPress={p.account}
           style={{
             flex: 1,
             minWidth: 0,
             gap: 6,
-            cursor: "pointer",
           }}
         >
           <View style={{ flexDirection: "row", gap: 7, alignItems: "center" }}>
@@ -1396,12 +1395,35 @@ export function Sidebar(p: {
             <Text style={{ fontWeight: 600, color: c().railMuted, fontSize: 11 }}>NSH</Text>
           </View>
 
-          <Text
+          <View
             testID="sidebar-app-version"
-            style={{ color: c().railMuted, fontSize: 12, numberOfLines: 1 }}
+            role="link"
+            accessibilityLabel={t("update.releasePage")}
+            onMouseEnter={() => versionHovered.set(true)}
+            onMouseLeave={() => versionHovered.set(false)}
+            onPress={() => void openUrl(APP_RELEASES_URL).catch(() => {})}
+            focusVisibleStyle={{
+              outlineWidth: 2,
+              outlineColor: "#fff",
+              outlineOffset: 2,
+            }}
+            style={{
+              alignSelf: "flex-start",
+              cursor: "pointer",
+            }}
           >
-            {`v${config.version}`}
-          </Text>
+            <Text
+              style={{
+                color: versionHovered() ? c().railText : c().railMuted,
+                fontSize: 12,
+                numberOfLines: 1,
+                textDecorationLine: versionHovered() ? "underline" : "none",
+                textDecorationColor: c().railText,
+              }}
+            >
+              {`v${config.version}`}
+            </Text>
+          </View>
         </View>
 
         <SidebarUpdateButton updater={p.updater} />

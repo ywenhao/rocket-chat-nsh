@@ -33,7 +33,8 @@ interface ParsedSemver {
   pre: string[];
 }
 
-const releasesFallbackUrl = "https://github.com/ywenhao/rocket-chat-nsh/releases";
+export const APP_RELEASES_URL = "https://github.com/ywenhao/rocket-chat-nsh/releases";
+const releasesFallbackUrl = APP_RELEASES_URL;
 
 function safeReleaseUrl(raw: unknown): string {
   if (typeof raw !== "string") {

@@ -1816,7 +1816,6 @@ function App() {
                   openSpotlightUser={openSpotlightUser}
                   openSpotlightRoom={openSpotlightRoom}
                   choose={choose}
-                  account={() => account.update((v) => !v)}
                   updater={updater}
                 />
               </If>
