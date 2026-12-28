@@ -1,13 +1,29 @@
 import { managed, readPreference, savePreference } from "./preferences";
 import { colorScheme, setColorScheme, signal } from "nsh";
+import type { ScrollbarTheme } from "nsh/base";
 import type { Presence } from "./protocol";
 
 export const modes = ["system", "light", "dark"] as const;
 
 type Appearance = (typeof modes)[number];
 
+function verticalScrollbar(color: string): ScrollbarTheme {
+  return {
+    mode: "hover",
+    minThumbLength: 32,
+    motion: { exit: 160 },
+    vertical: {
+      style: { position: "absolute", top: 0, bottom: 0, right: 0, width: 10, padding: 2 },
+      thumbStyle: { width: 6, borderRadius: 3, backgroundColor: color },
+      thumbClass: "opacity-90 hover:opacity-100 active:opacity-100",
+    },
+  };
+}
+
 const light = {
   paper: "#ffffff",
+  scrollbar: verticalScrollbar("#697485"),
+  railScrollbar: verticalScrollbar("#acb6c6"),
   title: "#e8ebef",
   panel: "#f5f7fa",
   composer: "#f0f2f5",
@@ -40,6 +56,8 @@ const light = {
 
 const dark: typeof light = {
   paper: "#191e28",
+  scrollbar: verticalScrollbar("#8998af"),
+  railScrollbar: verticalScrollbar("#98a7c0"),
   title: "#10141c",
   panel: "#212733",
   composer: "#282f3e",

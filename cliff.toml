@@ -71,6 +71,17 @@ Replaced the sidebar bottom-left connection line with the `v{version}` app versi
 
 侧栏左下角状态行改为直接展示 `v{版本号}`，并重构为全局共享的静默更新流程（`src/appUpdater.ts`、`src/UpdateDialog.tsx`）：打包安装版在启动 15 秒后及之后每 4 小时后台静默检查更新、不主动弹窗；发现新版本时在左侧面板右下角显示更新图标，点击弹出 Markdown 更新日志弹窗，点击「更新」即关闭弹窗并在后台下载、同时在图标外圈以圆形进度边框实时显示进度，下载校验完成后图标变为绿色对勾，再次点击自动保存草稿并直接重启进入新版本。同步更新了上游 `NSH #8110` `process.logFile` 运行时日志文档说明。
 {% endif %}
+{% if version == "v0.3.22" %}
+### Clearer scrollbars and lower idle memory use
+
+The room list and message history now have 6 px scrollbars with better contrast in both themes. Hover over the update icon to check progress, or click the version number to open GitHub Releases.
+
+Emoji data loads on demand, and hiding the window to the tray frees some cached content. After 60 seconds of inactivity, the native helper checks for active tasks before exiting. Ongoing calls and connections keep it running.
+
+会话列表和消息区的滚动条从 3 像素加宽到 6 像素，亮色和暗色主题下都更清晰。悬停在更新图标上可查看进度，点击版本号可打开 GitHub 发布页。
+
+表情数据改为按需加载，窗口隐藏到托盘时会释放部分缓存。原生辅助进程空闲 60 秒后会再次检查任务，确认没有正在进行的通话、连接或其他任务后才退出。
+{% endif %}
 {% if version == "v0.3.7" or version == "v0.3.8" or version == "v0.3.9" or version == "v0.3.10" or version == "v0.3.11" or version == "v0.3.12" or version == "v0.3.13" or version == "v0.3.14" %}
 ### Known issue on Linux
 

@@ -897,6 +897,7 @@ export function Sidebar(p: {
         <Scroll
           ref={(node) => (listRef = node)}
           testID="sidebar-list"
+          scrollbar={c().railScrollbar}
           smoothWheel
           scrollEventThrottle={50}
           style={{ flex: 1 }}

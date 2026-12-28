@@ -1883,6 +1883,7 @@ export function Chat(p: {
             }}
             each={filtered()}
             testID="timeline"
+            scrollbar={c().scrollbar}
             keyExtractor={(m) => m.id}
             smoothWheel
             style={{ flex: 1 }}
