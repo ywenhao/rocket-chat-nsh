@@ -20,7 +20,7 @@
 
 ### 2026-12-29 进度
 
-共 **448 条**，已勾选 **432 条**，剩余 **16 条**。本次把 KDE Wayland 上最小化后再隐藏窗口的恢复测试单独列入[窗口与托盘](#窗口与托盘)。普通隐藏与恢复已通过验证。
+共 **448 条**，已勾选 **434 条**，剩余 **14 条**。[Linux 安装包](#linux-安装包升级与卸载)已补齐 Flatpak 和 Snap 的跨版本验证。[Windows x64 企业部署](#windows-安装包验证)通过静默升级和卸载验证。KDE Wayland 最小化后的托盘恢复仍需在包含上游修复的稳定版上复测。
 
 | 范围                             | 未勾选 | 后续重点                                                                                                           |
 | -------------------------------- | -----: | ------------------------------------------------------------------------------------------------------------------ |
@@ -28,7 +28,7 @@
 | 窗口、链接、启动、存储与诊断     |      1 | 升级到包含 [#8675](https://github.com/longbridge/nsh/pull/8675) 的稳定版后，复测最小化、恢复、隐藏后的首次托盘点击 |
 | 应用、管理与客服                 |      2 | 客服排班例外日期（9.1 缺接口）、许可站点的访客隐私验收                                                             |
 | 会议、电话、屏幕共享与日历       |      0 | 已全部完成并纳入自动化与隔离环境验收                                                                               |
-| 更新、构建与分发                 |      6 | Windows/macOS 实机安装、Snap/Flatpak 安装与正式签名公证                                                            |
+| 更新、构建与分发                 |      4 | Windows 交互安装及其他架构、macOS 首次启动、干净系统验收、正式签名和公证                                           |
 | 已知问题、平台及端到端验收       |      6 | [Linux 输入法模块更新与候选框复测](#linux-内存验证)、macOS、Windows、Touch Bar、物理多屏与休眠验收                 |
 
 **后续顺序**
@@ -641,15 +641,15 @@ Linux 屏幕采集已由 `rc-native` 提供。升级 NSH 时，按 [GJS 依赖�
 [构建命令](package.json) · [桌面 CI](.github/workflows/ci.yml) · [发布工作流](.github/workflows/release.yml) · [Linux 打包](scripts/package-linux.ts) · [图标生成](scripts/icons.ts)
 
 - [x] `PACK-01` 固定 pnpm 依赖，启用严格类型检查、Oxlint、Oxfmt、EditorConfig、Git 换行规则和平台图标一致性检查。
-- [x] 拆分 [桌面端 CI](.github/workflows/ci.yml)（分支/PR 日常质量检查与三平台无界面测试/构建）与 [发布工作流](.github/workflows/release.yml)（仅 `v*` 标签触发 Linux x64、macOS arm64/x64 `--sign -` 和 Windows x64 打包、`SHA256SUMS.txt`、`git-cliff` 自动发布说明与 GitHub Release），并提供 `pnpm release`（`bumpp`）一键改版本、提交与打标签。
+- [x] [桌面 CI](.github/workflows/ci.yml)执行分支和 PR 质量检查、三平台测试与构建。[发布工作流](.github/workflows/release.yml)支持分支演练，推送版本标签后生成校验文件、构建证明与 GitHub Release。详见[分发说明](docs/packaging.md)。
 - [x] `PACK-05` Linux 压缩包包含 `io.github.ywenhao.rocketchatnsh.desktop`、`io.github.ywenhao.rocketchatnsh.png` 和 `io.github.ywenhao.rocketchatnsh.metainfo.xml`，发布流程检查包内入口、元数据与图标一致性。
-- [ ] 验证各平台发行运行器的依赖和资源完整性，在无开发环境的机器上独立启动。四个目标的归档已静态核对，Ubuntu 和 Fedora 独立启动通过，待 Windows 和 macOS 实机验证。
-- [ ] `PACK-02` Windows 交互安装、升级、卸载、快捷方式及用户数据保留，验证不同架构。
-- [ ] `PACK-03` Windows 企业安装包支持静默部署、更新策略和集中卸载。
-- [ ] `PACK-04` macOS 验证架构、应用包、安装镜像、首次启动、权限说明、签名及公证。
-- [ ] Linux 验证 AppImage、deb、rpm、Snap 和 Flatpak 的安装、升级、协议注册及卸载。前三种已验证启动、升级、用户数据保留、协议识别及移除。已生成 Flatpak 清单，Snap 和 Flatpak 仍需安装及运行验收。
+- [ ] 验证发行包在无开发工具的计算机上独立启动。Ubuntu 和 Fedora 已验证。Windows 和 macOS 已加入打包后的启动检查，仍需在无开发工具的系统上复核依赖。
+- [ ] `PACK-02` [Windows x64 EXE](packaging/windows/installer.nsi) 已支持按用户或全机安装、自选路径、快捷方式和卸载时保留用户数据。待补交互式安装、全机模式及其他架构实测。
+- [x] `PACK-03` [Windows x64 MSI](packaging/windows/enterprise.wxs) 支持全机静默安装、`DISABLE_AUTO_UPDATES=1` 及集中卸载。[安装与升级检查](#windows-安装包验证)已验证跨版本保留更新策略及卸载清理。
+- [ ] `PACK-04` 已加入 [Intel 和 Apple 芯片 DMG 打包](scripts/package-macos.sh)、镜像挂载、架构与权限检查。待使用 Developer ID 实测签名、公证和首次启动。
+- [x] Linux 已验证 AppImage、deb、rpm、Snap 和 Flatpak 的安装、升级、用户数据保留、协议注册及卸载。[前三种格式](#通知证书和发行包验证) · [Snap 和 Flatpak](#linux-安装包升级与卸载)
 - [x] `PACK-06` 在安装包和用户策略中预置工作区及偏好，使用操作系统信任库部署企业 CA。已在隔离的 Linux 根证书环境验证加入与移除。
-- [ ] `PACK-07` 对最终程序和安装包进行发行签名，校验签名者、版本、校验值及更新索引一致性。[发布前检查](scripts/verify-release.ts)已覆盖版本、平台、资源、报告、校验值和更新目标，正式签名、签名身份验证及公证仍待配置。
+- [ ] `PACK-07` 已配置 Windows Authenticode 签名与时间戳、Apple Developer ID 签名及公证、GitHub 构建证明和[发布前校验](scripts/verify-release.ts)。待提供[正式签名凭据](docs/packaging.md#signing)后验证最终签名身份、安装包和更新索引。
 
 ## 平台验收
 
@@ -710,6 +710,21 @@ Linux 屏幕采集已由 `rc-native` 提供。升级 NSH 时，按 [GJS 依赖�
 - [x] `E2E-28` 普通关闭继续驻留，显式退出后进程、托盘、连接、媒体和系统注册资源释放，重复退出回调无副作用。
 
 ## 已执行的验证
+
+### Windows 安装包验证
+
+2026-12-29，[Windows x64 托管运行器](https://github.com/ywenhao/rocket-chat-nsh/actions/runs/52441668423)对 v0.3.21 和 v0.3.22 的便携包核对摘要后，分别生成 EXE 和 MSI。使用[自动化脚本](scripts/test-windows.ps1)验证以下行为。
+
+- 从 ZIP 解压启动，在包含空格和中文的目录中静默安装并升级 EXE，检查桌面快捷方式、程序文件及卸载清理。
+- MSI 以 `DISABLE_AUTO_UPDATES=1` 全机静默安装，升级时省略该参数。确认机器策略保留，静默卸载后策略与程序清除，用户数据标记仍在。应用侧另有[禁用更新策略测试](tests/AppEnterprise.test.tsx)。
+- 三种方式均检测到可响应的主窗口。测试使用无签名包，未覆盖人工操作安装向导、受管域环境或其他 CPU 架构。
+
+### Linux 安装包升级与卸载
+
+2026-12-29，校对 GitHub 发布包的 SHA-256 后，将 v0.3.21 和 v0.3.22 的 Linux x64 便携目录各自打成 [Flatpak 和 Snap](scripts/package-sandboxes.sh)。这两个历史版本的发布附件保持原样。
+
+- Flatpak 使用独立用户目录、GNOME Platform 50 和 Xvfb。严格沙箱 Snap 使用 Ubuntu 24.04.5 KVM 虚拟机、core24、GNOME 46 和 Mesa。实测发现并修复 Snap 缺少 X11 运行库及 GTK 会话总线名称权限的问题。
+- [安装测试](scripts/test-sandboxes.sh)逐一安装旧版，检查 `rc-native`、GIO 的 `rocketchat://` 处理程序和主窗口。写入测试数据后升级到新版，验证版本变化、启动、协议和数据保留。卸载后应用和对应的协议入口均已移除。未登录实际工作区，也未向应用商店发布。
 
 ### 新增原生命令时的检查
 

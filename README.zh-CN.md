@@ -202,7 +202,15 @@ Linux 下 NSH 预编译开发宿主会加载 GTK 4 和 WebKitGTK 6 运行库。F
 
 分发者可在打包前编辑 [更新设置](src/update.json)。`canUpdate` 设为 `false` 可停用更新。商店包将 `store` 设为包含 `type` 和 `id` 的对象，类型支持 `apple`、`microsoft`、`snap` 和 `flatpak`，标识必须来自该产品实际的商店条目。企业自托管源在 [nsh.json](nsh.json) 的 `updater` 中用 HTTPS `url` 和 `publicKey` 替换 `github`，发布时使用相应签名清单。企业源失败不会回退到公共发布页。仓库自带的发布工作流用于默认 GitHub 渠道。
 
-在[发布页](https://github.com/ywenhao/rocket-chat-nsh/releases/latest)手动下载时，Linux 选 `rocket-chat-nsh-linux-x64.tar.gz`，Windows 和 macOS 选对应架构的 `.zip`。带版本号的 macOS `.tar.gz` 供自动更新使用。
+在[发布页](https://github.com/ywenhao/rocket-chat-nsh/releases/latest)按平台选择文件。v0.3.22 等旧版本仅提供压缩包。
+
+| 平台        | 安装方式                                                                   | 便携或手动下载                     |
+| ----------- | -------------------------------------------------------------------------- | ---------------------------------- |
+| Linux x64   | 选择 `.flatpak` 或 `.snap`                                                 | `rocket-chat-nsh-linux-x64.tar.gz` |
+| Windows x64 | 交互安装用 `-setup.exe`，企业部署用 `.msi`                                 | `.zip`                             |
+| macOS       | Apple 芯片选 `arm64`，Intel 选 `x64`，打开 `.dmg` 后把应用拖到「应用程序」 | 对应架构的 `.zip`                  |
+
+[安装与签名说明](docs/packaging.md)涵盖 Linux 运行时、静默部署、MSI 禁用更新参数 `DISABLE_AUTO_UPDATES=1` 和安装包验签。自动更新继续使用原有压缩包，含带版本号的 macOS `.tar.gz`。
 
 `quality-*.json` 记录各平台的构建环境、提交号、文件校验值和测试汇总，`quality-*.xml` 是逐项测试结果。安装和更新均无需下载这些报告。
 
@@ -237,14 +245,15 @@ pnpm test
 pnpm build
 ```
 
-| 命令                                | 用途                                                                                    |
-| ----------------------------------- | --------------------------------------------------------------------------------------- |
-| `pnpm run check`                    | 执行和 CI 一致的质量检查，不改写源码                                                    |
-| `pnpm typecheck`                    | 生成 NSH 类型声明，再用 TSRS 检查应用、测试与 Node 脚本                                 |
-| `pnpm lint` / `pnpm lint:fix`       | 使用 Oxlint 和 TSRS 进行类型感知检查，或应用安全修复                                    |
-| `pnpm format:check` / `pnpm format` | 使用 Oxfmt 检查格式，或直接格式化文件                                                   |
-| `pnpm icons:check` / `pnpm icons`   | 检查或重新生成 [nsh.json](nsh.json) 引用的 PNG 图标                                     |
-| `pnpm release`                      | 使用 `bumpp` 同步更新 `package.json` 与 `nsh.json` 版本、校验、提交、打 `v*` 标签并推送 |
+| 命令                                                 | 用途                                                                                    |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `pnpm run check`                                     | 执行和 CI 一致的质量检查，不改写源码                                                    |
+| `pnpm typecheck`                                     | 生成 NSH 类型声明，再用 TSRS 检查应用、测试与 Node 脚本                                 |
+| `pnpm lint` / `pnpm lint:fix`                        | 使用 Oxlint 和 TSRS 进行类型感知检查，或应用安全修复                                    |
+| `pnpm format:check` / `pnpm format`                  | 使用 Oxfmt 检查格式，或直接格式化文件                                                   |
+| `pnpm icons:check` / `pnpm icons`                    | 检查或重新生成 [nsh.json](nsh.json) 引用的 PNG 图标                                     |
+| `pnpm package:linux` 后执行 `pnpm package:sandboxes` | 在 Ubuntu 24.04 x64 上生成 Linux 便携包、Flatpak 和 Snap                                |
+| `pnpm release`                                       | 使用 `bumpp` 同步更新 `package.json` 与 `nsh.json` 版本、校验、提交、打 `v*` 标签并推送 |
 
 新克隆的仓库先运行一次 `pnpm typecheck`，让 NSH 在 `.nsh/` 生成类型声明，再单独运行 lint 或使用编辑器诊断。[EditorConfig](.editorconfig) 和 [Git 属性](.gitattributes) 统一不同操作系统的文本格式。
 
@@ -266,7 +275,7 @@ pnpm build
 
 Linux 首次运行时，应用会将 `io.github.ywenhao.rocketchatnsh` 图标写入 `$XDG_DATA_HOME/icons/hicolor/256x256/apps/`；如果系统还未识别 NSH 自动生成的 `rocketchat://` 入口，还会用 `desktop-file-utils` 中的 `update-desktop-database` 刷新用户目录索引，保留手动指定的默认应用。自行打包的 AppImage 请保留 `.AppImage` 后缀并使用常规路径（可含空格），移动后重新启动一次，便于更新桌面入口。
 
-[桌面端 CI](.github/workflows/ci.yml) 在分支推送和 PR 时通过 [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) 安装固定版本，运行质量检查和三平台无界面测试与构建（不生成安装包）。[发布工作流](.github/workflows/release.yml) 仅在推送 `v*` 标签（如运行 `pnpm release`）时触发，校验版本号一致后在 Linux x64、macOS arm64/x64（使用 `--sign -` 临时签名）和 Windows x64 上打包并核对图标，使用 `git-cliff`（[cliff.toml](cliff.toml)）自动生成发布说明并连同 `SHA256SUMS.txt` 发布到 GitHub Releases。发行包暂未配置正式开发者签名或公证。
+[桌面端 CI](.github/workflows/ci.yml) 通过 [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) 在三个桌面平台测试和构建。手动在分支上运行[发布工作流](.github/workflows/release.yml)可验证安装包，不会发布版本。推送版本标签时还会生成[发行说明](cliff.toml)、校验值和 GitHub 构建证明。Windows Authenticode 签名、Apple Developer ID 签名及公证需要[配置正式证书](docs/packaging.md#signing)。未配置时 Windows 包无签名，macOS 包使用临时签名。
 
 发布资产包含 `latest.json`，记录四个桌面目标的版本固定地址及 SHA-256。Linux 和 Windows 使用原下载包，macOS 使用 NSH 从已签名应用生成的更新归档。[NSH 应用更新](https://nsh.dev/docs/app-updates/)
 

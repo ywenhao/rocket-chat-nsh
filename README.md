@@ -202,7 +202,15 @@ A distributor can include an HTTPS `errorReportUrl` in the packaged policy to en
 
 Before packaging, distributors can set `canUpdate` to `false` in [update settings](src/update.json) to disable updates. Store builds set `store` to an object with a `type` of `apple`, `microsoft`, `snap` or `flatpak` and the product’s actual listing `id`. For an enterprise feed, replace `updater.github` in [nsh.json](nsh.json) with an HTTPS `url` and `publicKey` and publish a signed manifest. Failed enterprise checks stay on that feed. The included release workflow targets the default GitHub channel.
 
-For a manual download from [Releases](https://github.com/ywenhao/rocket-chat-nsh/releases/latest), choose `rocket-chat-nsh-linux-x64.tar.gz` on Linux or the `.zip` for your architecture on Windows and macOS. The updater uses the versioned macOS `.tar.gz` archives.
+Choose an asset on the [release page](https://github.com/ywenhao/rocket-chat-nsh/releases/latest). Older versions, including v0.3.22, ship archives only.
+
+| Platform    | Install                                                                                       | Portable or manual alternative     |
+| ----------- | --------------------------------------------------------------------------------------------- | ---------------------------------- |
+| Linux x64   | `.flatpak` or `.snap`                                                                         | `rocket-chat-nsh-linux-x64.tar.gz` |
+| Windows x64 | `-setup.exe` for interactive setup, `.msi` for managed machines                               | `.zip`                             |
+| macOS       | Open the `.dmg` for Apple silicon (`arm64`) or Intel (`x64`) and drag the app to Applications | Matching `.zip`                    |
+
+[Installation and signing](docs/packaging.md) covers Linux runtimes, silent deployment, the MSI property `DISABLE_AUTO_UPDATES=1`, and package verification. The updater keeps using the original archives, including the versioned macOS `.tar.gz` files.
 
 Each `quality-*.json` report records the build environment, commit, archive checksums and test totals for one platform. The corresponding `quality-*.xml` lists individual test results. Both are optional for installation and updates.
 
@@ -237,14 +245,15 @@ pnpm test
 pnpm build
 ```
 
-| Command                             | Purpose                                                                                         |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `pnpm run check`                    | Run the same read-only quality checks as CI.                                                    |
-| `pnpm typecheck`                    | Generate NSH declarations, then use TSRS to check the app, tests, and Node scripts.             |
-| `pnpm lint` / `pnpm lint:fix`       | Run type-aware Oxlint with TSRS or apply safe fixes.                                            |
-| `pnpm format:check` / `pnpm format` | Check formatting with Oxfmt or format files in place.                                           |
-| `pnpm icons:check` / `pnpm icons`   | Verify or regenerate the PNGs referenced by [nsh.json](nsh.json).                               |
-| `pnpm release`                      | Bump `package.json` and `nsh.json` via `bumpp`, run checks, commit, create a `v*` tag and push. |
+| Command                                            | Purpose                                                                                         |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `pnpm run check`                                   | Run the same read-only quality checks as CI.                                                    |
+| `pnpm typecheck`                                   | Generate NSH declarations, then use TSRS to check the app, tests, and Node scripts.             |
+| `pnpm lint` / `pnpm lint:fix`                      | Run type-aware Oxlint with TSRS or apply safe fixes.                                            |
+| `pnpm format:check` / `pnpm format`                | Check formatting with Oxfmt or format files in place.                                           |
+| `pnpm icons:check` / `pnpm icons`                  | Verify or regenerate the PNGs referenced by [nsh.json](nsh.json).                               |
+| `pnpm package:linux` then `pnpm package:sandboxes` | Build the portable Linux package, Flatpak and Snap on Ubuntu 24.04 x64.                         |
+| `pnpm release`                                     | Bump `package.json` and `nsh.json` via `bumpp`, run checks, commit, create a `v*` tag and push. |
 
 Run `pnpm typecheck` on a new checkout before using standalone linting or editor diagnostics. NSH generates its local type declarations under `.nsh/`. [EditorConfig](.editorconfig) and [Git attributes](.gitattributes) keep text files consistent across systems.
 
@@ -266,7 +275,7 @@ Release builds for Linux x64 use Ubuntu 24.04. The `linuxRunner` section in `qua
 
 On Linux, the app ensures the `io.github.ywenhao.rocketchatnsh` icon is installed under `$XDG_DATA_HOME/icons/hicolor/256x256/apps/` and runs `update-desktop-database` from `desktop-file-utils` if the user index is missing the NSH-generated `rocketchat://` entry. It preserves explicit default app choices. For local AppImage builds, keep the `.AppImage` extension and launch the file once after moving it to refresh its desktop entry.
 
-[Desktop CI](.github/workflows/ci.yml) installs the pinned NSH CLI with [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) and runs quality checks plus headless tests and builds across Linux, macOS (`macos-15-intel`) and Windows on branch pushes and pull requests. [Desktop Release](.github/workflows/release.yml) runs only when a `v*` tag is pushed (for example via `pnpm release`), verifies the tag matches `package.json` and `nsh.json`, packages Linux x64, macOS arm64/x64 (ad-hoc signed with `--sign -`) and Windows x64 archives, generates `SHA256SUMS.txt` and release notes via `git-cliff` ([cliff.toml](cliff.toml)), and publishes the GitHub Release. Archives have no Developer ID notarization or Authenticode signing yet.
+[Desktop CI](.github/workflows/ci.yml) uses [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) to test and build all three desktop platforms. Run [Desktop Release](.github/workflows/release.yml) on a branch to test the installers without publishing. A version tag also generates [release notes](cliff.toml), checksums and GitHub build attestations. Windows Authenticode and Apple Developer ID signing and notarization require [configured certificates](docs/packaging.md#signing). Without them Windows builds are unsigned and macOS builds use ad hoc signatures.
 
 Release assets include `latest.json`, with version-specific URLs and SHA-256 digests for the four desktop targets. NSH uses the Linux and Windows download archives and its signed macOS update archives. [NSH App Updates](https://nsh.dev/docs/app-updates/)
 
