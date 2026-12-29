@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cachedHelperMatches } from "./native-cache.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const crateDir = join(root, "native", "rc-native");
@@ -28,8 +29,19 @@ function parseArgs(argv: string[]) {
 const { target, stageDir, skipBuild } = parseArgs(process.argv.slice(2));
 const isWindowsTarget = target ? target.includes("windows") : process.platform === "win32";
 const binName = isWindowsTarget ? "rc-native.exe" : "rc-native";
+const relativePath = join(target, "release", binName);
+const cache = process.env.RC_NATIVE_CACHE_DIR;
+const candidate = cache && join(cache, relativePath);
+const host =
+  process.platform === "linux" && process.arch === "x64" ? "x86_64-unknown-linux-gnu" : "";
+const cached = !skipBuild && candidate && cachedHelperMatches(candidate, target || host);
+const builtPath = cached ? candidate : join(crateDir, "target", relativePath);
 
-if (!skipBuild) {
+// The workflow exposes the extracted directory only after verifying its digest.
+// Each architecture can fall back independently if a cache entry is incomplete.
+if (cached) {
+  console.log(`Reusing verified native helper ${relativePath}`);
+} else if (!skipBuild) {
   const args = ["build", "--release", "--locked"];
 
   if (target) {
@@ -41,10 +53,6 @@ if (!skipBuild) {
     stdio: "inherit",
   });
 }
-
-const builtPath = target
-  ? join(crateDir, "target", target, "release", binName)
-  : join(crateDir, "target", "release", binName);
 
 const info = statSync(builtPath);
 if (!info.size) {

@@ -94,6 +94,13 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - name: Cache Rust test dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: native/rc-native
+          shared-key: rc-native-tests-${{ runner.os }}-${{ runner.arch }}
+          cache-bin: false
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Test Rust native companion (rc-native)
         working-directory: native/rc-native
         run: cargo test --locked

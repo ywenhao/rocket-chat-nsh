@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import config from "../nsh.json" with { type: "json" };
-import { checkInstaller, installers } from "./installer-artifacts.ts";
+import { checkInstaller, installers, matchesArchitecture } from "./installer-artifacts.ts";
 
 const root = resolve(process.argv[2] ?? "release-assets");
 const tag = "v" + config.version;
@@ -123,21 +123,13 @@ function inspect(name: string, platform: string) {
     base + (mac ? "MacOS/RocketChatNSH" : win ? config.name + ".exe" : "RocketChatNSH"),
   );
 
-  const checkArch = (binary: Buffer) =>
-    mac
-      ? binary.readUInt32LE(0) === 0xfeedfacf &&
-        binary.readUInt32LE(4) === (platform.endsWith("aarch64") ? 0x100000c : 0x1000007)
-      : win
-        ? binary.toString("ascii", 0, 2) === "MZ" &&
-          binary.subarray(binary.readUInt32LE(60)).toString("hex", 0, 6) === "504500006486"
-        : binary.toString("hex", 0, 6) === "7f454c460201" && binary.readUInt16LE(18) === 62;
-  if (!checkArch(executable)) {
+  if (!matchesArchitecture(executable, platform)) {
     throw new Error("Runner architecture mismatch for " + name);
   }
 
   const helper = read(assets + "assets/" + (win ? "rc-native.exe" : "rc-native"));
 
-  if (!checkArch(helper)) {
+  if (!matchesArchitecture(helper, platform)) {
     throw new Error("Native helper architecture mismatch for " + name);
   }
 

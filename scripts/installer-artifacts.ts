@@ -1,3 +1,28 @@
+// The same check runs before staging a cached helper and on final archives.
+export function matchesArchitecture(binary: Buffer, platform: string) {
+  if (binary.length < 64) {
+    return false;
+  }
+
+  switch (platform) {
+    case "macos-aarch64":
+    case "macos-x86_64":
+      return (
+        binary.readUInt32LE(0) === 0xfeedfacf &&
+        binary.readUInt32LE(4) === (platform === "macos-aarch64" ? 0x100000c : 0x1000007)
+      );
+    case "windows-x86_64":
+      return (
+        binary.toString("ascii", 0, 2) === "MZ" &&
+        binary.subarray(binary.readUInt32LE(60)).toString("hex", 0, 6) === "504500006486"
+      );
+    case "linux-x86_64":
+      return binary.toString("hex", 0, 6) === "7f454c460201" && binary.readUInt16LE(18) === 62;
+    default:
+      return false;
+  }
+}
+
 // Installers are additional release assets. The four updater URLs stay unchanged.
 export function installers(label: string) {
   const stem = "rocket-chat-nsh-" + label;

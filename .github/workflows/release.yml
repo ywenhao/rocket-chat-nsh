@@ -48,6 +48,13 @@ jobs:
             }
             console.log(`Verified release version ${tag}`);
           NODE
+      - name: Restore Rust test dependencies from main
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: native/rc-native
+          shared-key: rc-native-tests-${{ runner.os }}-${{ runner.arch }}
+          cache-bin: false
+          save-if: false
       - name: Verify native command lifetimes before packaging
         working-directory: native/rc-native
         run: cargo test --locked lifecycle_tests
@@ -57,6 +64,9 @@ jobs:
     name: Package · ${{ matrix.label }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 55
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -125,6 +135,30 @@ jobs:
           path: quality-macos-x64.xml
           if-no-files-found: warn
           retention-days: 90
+      # Tag caches are isolated. Reuse unsigned helpers only from a successful
+      # release with exactly the same native inputs and build environment.
+      - name: Look up native helpers from a previous release
+        id: native
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/native-cache.ts
+      - name: Restore verified native helpers
+        if: steps.native.outcome == 'success' && steps.native.outputs.artifact
+        id: restore-native
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.native.outputs.run }}
+          artifact-ids: ${{ steps.native.outputs.artifact }}
+          path: ${{ runner.temp }}/rc-native-cache
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Enable native reuse after digest verification
+        if: steps.restore-native.outcome == 'success'
+        shell: bash
+        run: echo "RC_NATIVE_CACHE_DIR=$RUNNER_TEMP/rc-native-cache" >> "$GITHUB_ENV"
       - name: Package Linux app and check archive entries
         if: runner.os == 'Linux'
         env:
@@ -365,6 +399,19 @@ jobs:
             dist/rocket-chat-nsh-*.exe
           if-no-files-found: error
           retention-days: 7
+      - name: Cache newly compiled unsigned native helpers
+        if: >-
+          github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+          steps.native.outputs.name && steps.restore-native.outcome != 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ steps.native.outputs.name }}
+          path: |
+            native/rc-native/target/**/release/rc-native
+            native/rc-native/target/**/release/rc-native.exe
+          if-no-files-found: error
+          retention-days: 30
 
   apple-silicon:
     if: github.event_name == 'workflow_dispatch'
@@ -405,6 +452,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: release-assets
+          pattern: "!rc-native-*"
           merge-multiple: true
       - name: Generate release notes with git-cliff
         id: changelog

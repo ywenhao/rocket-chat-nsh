@@ -119,6 +119,20 @@ With neither set of credentials, Windows builds are unsigned and macOS uses ad h
 
 未配置凭据时，Windows 包无签名，macOS 使用临时签名。仅配置某个平台的部分凭据会阻止该平台构建。将 Actions 变量 `REQUIRE_SIGNING` 设为 `true` 后，正式发版需要两个平台都签名成功。分支演练不使用签名凭据。
 
+## Rust build cache · Rust 构建缓存
+
+Desktop CI saves compiled Cargo dependencies on successful pushes to `main`. Pull requests and the Linux release checks can restore them. Cargo still builds and tests the current workspace.
+
+普通 CI 在 `main` 推送检查成功后缓存编译好的 Cargo 依赖，拉取请求和发布前的 Linux 检查可读取缓存。每次仍会编译并测试当前工作区代码。
+
+GitHub isolates [dependency caches by tag](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache). To share builds between releases, Desktop Release keeps the unsigned `rc-native` executables as internal Actions artifacts for 30 days. The [lookup script](../scripts/native-cache.ts) accepts exact matches from successful tag releases in this repository. It includes the native source, Cargo lockfile, command manifest, build scripts, toolchain, build flags and runner image in the key. Changing only TSX or the desktop version can reuse the binaries.
+
+GitHub 对不同版本标签的依赖缓存做了隔离。发布流程将签名前的 `rc-native` 作为 Actions 构建产物保留 30 天，供后续版本使用，不会添加到发布页。[查找脚本](../scripts/native-cache.ts)只接受本仓库成功发布的标签构建，要求原生源码、Cargo 锁文件、命令清单、构建脚本、工具链、编译参数和运行器镜像一致。只改 TSX 或桌面版本号时可复用。
+
+The first release builds from source. Later runs verify the artifact digest and executable architecture before reuse. Missing, expired or invalid artifacts fall back to Cargo. Check the packaging log for `Reusing verified native helper`. The app, installers, signatures and test reports are generated for every release.
+
+首次发布会从源码构建，后续命中后先验证产物摘要和程序架构。缓存缺失、过期或无效时会回退到 Cargo 编译。可在打包日志中搜索 `Reusing verified native helper` 确认复用。每次发布均重新生成应用、安装包、签名和测试报告。
+
 ## Verification · 验收
 
 Run **Desktop Release** manually on a branch to generate test artifacts without publishing. Linux and Windows tests install a package built from the pinned v0.3.21 release, upgrade it and uninstall it. Run these checks only in disposable environments. macOS checks both DMGs and launches the matching image on each architecture during a manual run. The four updater targets continue using their own original archive formats.
