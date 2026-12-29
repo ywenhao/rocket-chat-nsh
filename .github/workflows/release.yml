@@ -428,6 +428,11 @@ jobs:
           sha256sum --check SHA256SUMS.txt
       - name: Check packaged runners, resources and update targets
         run: node scripts/verify-release.ts release-assets
+      - name: Sign and verify the release checksums with the project key
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          RELEASE_SIGNING_SUBKEY: ${{ secrets.RELEASE_SIGNING_SUBKEY }}
+        run: bash scripts/release-signature.sh sign release-assets
       - name: Attest the release checksums with GitHub's short-lived identity
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
@@ -446,4 +451,6 @@ jobs:
             release-assets/quality-*.xml
             release-assets/latest.json
             release-assets/SHA256SUMS.txt
+            release-assets/SHA256SUMS.txt.asc
+            packaging/release-key.asc
           fail_on_unmatched_files: true

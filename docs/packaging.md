@@ -69,6 +69,28 @@ Select the DMG matching the processor, open it and drag Rocket Chat NSH to Appli
 
 ## Signing
 
+### Verify a download · 验证下载文件
+
+Starting with v0.3.23, download `SHA256SUMS.txt` and `SHA256SUMS.txt.asc` alongside the installer. The project signs the list of SHA-256 hashes for the installers, archives, update manifest and test reports. Check the [release public key](../packaging/release-key.asc) against the primary fingerprint below using a trusted copy of the source.
+
+从 v0.3.23 起，请将安装包、`SHA256SUMS.txt` 和 `SHA256SUMS.txt.asc` 下载到同一目录。项目签名覆盖安装包、压缩包、更新清单和测试报告的 SHA-256 摘要。请从可信的源码副本核对[发布公钥](../packaging/release-key.asc)的主密钥指纹。
+
+```text
+CB64 7498 E7BA 6197 90F3  C71E 8C3A 78FC AD06 BEBE
+```
+
+From the matching source revision, run these commands with Bash, GnuPG and GNU coreutils. Replace the directory with your download location. The script checks the signature against the project's public key and the expected signing subkey. Only install a file if its exact name appears with `OK` in the checksum results.
+
+在对应版本的源码根目录中，使用 Bash、GnuPG 和 GNU coreutils 执行以下命令，将路径替换为下载目录。脚本使用源码中的公钥验签，并检查签名子密钥的指纹。校验结果中要看到所选文件的完整名称和 `OK`，再安装。
+
+```sh
+downloads="/path/to/downloads"
+bash scripts/release-signature.sh verify "$downloads" &&
+  (cd "$downloads" && sha256sum --check --ignore-missing SHA256SUMS.txt)
+```
+
+### Build provenance · 构建来源
+
 The release workflow uses GitHub's short-lived identity to attest files listed in `SHA256SUMS.txt` on version tags. Verify a downloaded asset by substituting its actual filename. Platform signing and Apple notarization require separate identities.
 
 发布流程在版本标签上使用 GitHub 短期身份为 `SHA256SUMS.txt` 中列出的文件生成构建证明。可将以下文件名换成实际下载的附件。系统代码签名和 Apple 公证需要单独的身份。
@@ -77,9 +99,15 @@ The release workflow uses GitHub's short-lived identity to attest files listed i
 gh attestation verify rocket-chat-nsh-linux-x64.flatpak --repo ywenhao/rocket-chat-nsh
 ```
 
-Configure the following GitHub Actions secrets in the release repository. Base64 is transport encoding only. Keep certificate backups encrypted and store their passphrases separately. The workflow uses temporary files on the hosted runners.
+### Release configuration · 发布配置
 
-下表列出正式签名所需的 GitHub Actions Secrets。Base64 只用于传输。证书备份应加密，口令单独保管。流水线只在托管运行器的临时目录处理证书。
+The tag workflow requires `RELEASE_SIGNING_SUBKEY`, an ASCII-armored OpenPGP signing subkey exported with `gpg --armor --export-secret-subkeys`. Keep the certification key offline. Only the signing step receives the secret. A missing or unexpected key, an available primary private key or a failed signature check blocks publication.
+
+标签发布必须配置 `RELEASE_SIGNING_SUBKEY`，内容为用 `gpg --armor --export-secret-subkeys` 导出的 ASCII 格式 OpenPGP 签名子密钥。主私钥离线保管。只有签名步骤读取该密钥。密钥缺失、指纹不符、包含可用主私钥或验签失败都会阻止发布。
+
+For platform code signing, configure the following GitHub Actions secrets in the release repository. Base64 is transport encoding only. Keep certificate backups encrypted and store their passphrases separately. The workflow uses temporary files on the hosted runners.
+
+下表列出操作系统代码签名所需的 GitHub Actions Secrets。Base64 只用于传输。证书备份应加密，口令单独保管。流水线只在托管运行器的临时目录处理证书。
 
 | Secret                                                | Purpose / 用途                                                                                            |
 | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |

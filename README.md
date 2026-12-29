@@ -134,7 +134,7 @@ While composing a message, press **Ctrl+Tab** for the next workspace or **Ctrl+S
 
 In the main view, press **Esc** or close the window to hide it. Connections and drafts stay active. When the account menu or settings dialog is open, **Esc** dismisses it first. Click the tray or menu bar icon once or choose **Show** from its menu to restore the window. Choose **Quit** from the menu to exit. Linux desktops need a StatusNotifierItem host to show the icon. On GNOME, enable AppIndicator support.
 
-**KDE Wayland and NSH 0.11.1.** If you minimize the window, restore it and then hide it with **×**, the first tray click may leave the window minimized. Click again to bring it forward. To avoid this, hide the window with **Esc** or **×** from the start. NSH merged the [fix for #8647](https://github.com/longbridge/nsh/pull/8675) on December 28, 2026. The runtime bundled with Rocket Chat NSH v0.3.22 still has this issue.
+**KDE Wayland and NSH 0.11.1.** If you minimize the window, restore it and then hide it with **×**, the first tray click may leave the window minimized. Click again to bring it forward. To avoid this, hide the window with **Esc** or **×** from the start. NSH merged the [fix for #8647](https://github.com/longbridge/nsh/pull/8675) on December 28, 2026. The runtime bundled with Rocket Chat NSH v0.3.23 still has this issue.
 
 Unread indicators and settings match each desktop’s conventions:
 
@@ -211,6 +211,8 @@ Choose an asset on the [release page](https://github.com/ywenhao/rocket-chat-nsh
 | macOS       | Open the `.dmg` for Apple silicon (`arm64`) or Intel (`x64`) and drag the app to Applications | Matching `.zip`                    |
 
 [Installation and signing](docs/packaging.md) covers Linux runtimes, silent deployment, the MSI property `DISABLE_AUTO_UPDATES=1`, and package verification. The updater keeps using the original archives, including the versioned macOS `.tar.gz` files.
+
+Starting with v0.3.23, [verify the OpenPGP signature](docs/packaging.md#signing) on `SHA256SUMS.txt` using `SHA256SUMS.txt.asc` and the [project public key](packaging/release-key.asc), then check the hash of your download. The primary key fingerprint is `CB647498E7BA619790F3C71E8C3A78FCAD06BEBE`. Windows Authenticode and Apple Developer ID are separate platform signatures.
 
 Each `quality-*.json` report records the build environment, commit, archive checksums and test totals for one platform. The corresponding `quality-*.xml` lists individual test results. Both are optional for installation and updates.
 

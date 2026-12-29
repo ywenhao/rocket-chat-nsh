@@ -134,7 +134,7 @@ Linux 录制需要支持 PulseAudio 和 V4L2 的 FFmpeg，设备枚举和语音�
 
 在主界面按 **Esc** 或点击窗口关闭按钮会隐藏窗口，程序继续运行并保留连接和草稿。打开头像菜单或设置弹窗时，**Esc** 先关闭菜单或弹窗。单击托盘/菜单栏图标或在菜单选择**显示**可恢复窗口。选择**退出**会结束程序。Linux 桌面需支持 StatusNotifierItem，GNOME 用户可启用 AppIndicator 扩展。
 
-**KDE Wayland 下的托盘恢复问题**。如果先最小化窗口，恢复后再点 **×** 隐藏，第一次点击托盘可能只会把窗口放回任务栏。再点一次即可恢复。要避开这个问题，可以从一开始就用 **Esc** 或 **×** 隐藏窗口。NSH 已于 2026 年 12 月 28 日合入 [#8647 的修复](https://github.com/longbridge/nsh/pull/8675)，Rocket Chat NSH v0.3.22 随附的 NSH 0.11.1 仍受影响。
+**KDE Wayland 下的托盘恢复问题**。如果先最小化窗口，恢复后再点 **×** 隐藏，第一次点击托盘可能只会把窗口放回任务栏。再点一次即可恢复。要避开这个问题，可以从一开始就用 **Esc** 或 **×** 隐藏窗口。NSH 已于 2026 年 12 月 28 日合入 [#8647 的修复](https://github.com/longbridge/nsh/pull/8675)，Rocket Chat NSH v0.3.23 随附的 NSH 0.11.1 仍受影响。
 
 未读角标与偏好设置按平台桌面习惯区分：
 
@@ -211,6 +211,8 @@ Linux 下 NSH 预编译开发宿主会加载 GTK 4 和 WebKitGTK 6 运行库。F
 | macOS       | Apple 芯片选 `arm64`，Intel 选 `x64`，打开 `.dmg` 后把应用拖到「应用程序」 | 对应架构的 `.zip`                  |
 
 [安装与签名说明](docs/packaging.md)涵盖 Linux 运行时、静默部署、MSI 禁用更新参数 `DISABLE_AUTO_UPDATES=1` 和安装包验签。自动更新继续使用原有压缩包，含带版本号的 macOS `.tar.gz`。
+
+从 v0.3.23 起，可使用 `SHA256SUMS.txt.asc` 和[项目公钥](packaging/release-key.asc)先[验证校验清单的 OpenPGP 签名](docs/packaging.md#signing)，再核对下载文件的 SHA-256。主密钥指纹为 `CB647498E7BA619790F3C71E8C3A78FCAD06BEBE`。Windows Authenticode 和 Apple Developer ID 代码签名需单独验证。
 
 `quality-*.json` 记录各平台的构建环境、提交号、文件校验值和测试汇总，`quality-*.xml` 是逐项测试结果。安装和更新均无需下载这些报告。
 

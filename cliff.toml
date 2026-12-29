@@ -82,6 +82,17 @@ Emoji data loads on demand, and hiding the window to the tray frees some cached 
 
 表情数据改为按需加载，窗口隐藏到托盘时会释放部分缓存。原生辅助进程空闲 60 秒后会再次检查任务，确认没有正在进行的通话、连接或其他任务后才退出。
 {% endif %}
+{% if version == "v0.3.23" %}
+### Desktop installers and signed downloads
+
+Linux x64 now offers Flatpak and Snap. Windows x64 offers an EXE with a choice of install location and an MSI for managed deployments. Administrators can pass `DISABLE_AUTO_UPDATES=1` to the MSI. On macOS, choose the DMG for Apple Silicon or Intel. Portable archives remain available.
+
+The project now signs `SHA256SUMS.txt` with OpenPGP. [Verify your download](https://github.com/ywenhao/rocket-chat-nsh/blob/{{ version }}/docs/packaging.md#signing) before installing. Windows packages lack Authenticode signatures. macOS apps use ad hoc signatures and have no Apple notarization.
+
+Linux x64 新增 Flatpak 和 Snap。Windows x64 新增可选安装目录的 EXE 和适合企业部署的 MSI，管理员可传入 `DISABLE_AUTO_UPDATES=1` 禁用自动更新。macOS 可按 Apple 芯片或 Intel 芯片选择 DMG。原有压缩包继续提供。
+
+项目现使用 OpenPGP 签署 `SHA256SUMS.txt`，安装前可按[验签说明](https://github.com/ywenhao/rocket-chat-nsh/blob/{{ version }}/docs/packaging.md#signing)核对下载文件。Windows 包尚无 Authenticode 签名，macOS 应用使用临时签名，尚未通过 Apple 公证。
+{% endif %}
 {% if version == "v0.3.7" or version == "v0.3.8" or version == "v0.3.9" or version == "v0.3.10" or version == "v0.3.11" or version == "v0.3.12" or version == "v0.3.13" or version == "v0.3.14" %}
 ### Known issue on Linux
 

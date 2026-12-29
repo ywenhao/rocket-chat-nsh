@@ -39,7 +39,7 @@
 
 ### NSH 稳定版升级
 
-截至 2026-12-29，Rocket Chat NSH [v0.3.22](https://github.com/ywenhao/rocket-chat-nsh/releases/tag/v0.3.22)、开发环境、[桌面 CI](.github/workflows/ci.yml) 和[发布工作流](.github/workflows/release.yml)使用 [NSH 0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1)。该稳定版于 12 月 26 日发布，仅包含修复与性能优化。
+截至 2026-12-29，Rocket Chat NSH [v0.3.23](https://github.com/ywenhao/rocket-chat-nsh/releases/tag/v0.3.23)、开发环境、[桌面 CI](.github/workflows/ci.yml) 和[发布工作流](.github/workflows/release.yml)使用 [NSH 0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1)。该稳定版于 12 月 26 日发布，仅包含修复与性能优化。
 
 - **NSH 0.11.1 已包含**
   - [#7808 Linux 文本控件释放](https://github.com/longbridge/nsh/pull/7808)与 [#8032 画布图片内存回收](https://github.com/longbridge/nsh/pull/8032) — 已在 X11 与 Wayland 下加载未打补丁的 `fcitx5-gtk4 5.1.8` / `ibus-gtk4 1.5.35` 实测 500 轮 `<Input>`+`<RichEditor>`，详见[NSH 0.11.1 升级与 Linux 专项复测](#nsh-0111-升级与-linux-专项复测)。
@@ -649,7 +649,7 @@ Linux 屏幕采集已由 `rc-native` 提供。升级 NSH 时，按 [GJS 依赖�
 - [ ] `PACK-04` 已加入 [Intel 和 Apple 芯片 DMG 打包](scripts/package-macos.sh)、镜像挂载、架构与权限检查。待使用 Developer ID 实测签名、公证和首次启动。
 - [x] Linux 已验证 AppImage、deb、rpm、Snap 和 Flatpak 的安装、升级、用户数据保留、协议注册及卸载。[前三种格式](#通知证书和发行包验证) · [Snap 和 Flatpak](#linux-安装包升级与卸载)
 - [x] `PACK-06` 在安装包和用户策略中预置工作区及偏好，使用操作系统信任库部署企业 CA。已在隔离的 Linux 根证书环境验证加入与移除。
-- [ ] `PACK-07` 已配置 Windows Authenticode 签名与时间戳、Apple Developer ID 签名及公证、GitHub 构建证明和[发布前校验](scripts/verify-release.ts)。待提供[正式签名凭据](docs/packaging.md#signing)后验证最终签名身份、安装包和更新索引。
+- [ ] `PACK-07` 已接入[项目 OpenPGP 发布签名](scripts/release-signature.sh)、GitHub 构建证明和[发布前校验](scripts/verify-release.ts)。Windows Authenticode 与时间戳、Apple Developer ID 与公证流程已配置，待取得[平台签名凭据](docs/packaging.md#signing)后验证签名身份、安装包和更新索引。
 
 ## 平台验收
 
