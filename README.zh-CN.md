@@ -134,6 +134,8 @@ Linux 录制需要支持 PulseAudio 和 V4L2 的 FFmpeg，设备枚举和语音�
 
 在主界面按 **Esc** 或点击窗口关闭按钮会隐藏窗口，程序继续运行并保留连接和草稿。打开头像菜单或设置弹窗时，**Esc** 先关闭菜单或弹窗。单击托盘/菜单栏图标或在菜单选择**显示**可恢复窗口。选择**退出**会结束程序。Linux 桌面需支持 StatusNotifierItem，GNOME 用户可启用 AppIndicator 扩展。
 
+**KDE Wayland 下的托盘恢复问题**。如果先最小化窗口，恢复后再点 **×** 隐藏，第一次点击托盘可能只会把窗口放回任务栏。再点一次即可恢复。要避开这个问题，可以从一开始就用 **Esc** 或 **×** 隐藏窗口。NSH 已于 2026 年 12 月 28 日合入 [#8647 的修复](https://github.com/longbridge/nsh/pull/8675)，Rocket Chat NSH v0.3.22 随附的 NSH 0.11.1 仍受影响。
+
 未读角标与偏好设置按平台桌面习惯区分：
 
 - **Windows 与 Linux**：不在任务栏按钮上叠画数字角标，而是在系统托盘图标展示未读提醒。点击右上角头像，在**偏好设置 → 托盘未读提醒**中选择显示方式，默认使用**小红点**，切换后立即生效并保存在本机。
@@ -280,20 +282,22 @@ Linux 首次运行时，应用会将 `io.github.ywenhao.rocketchatnsh` 图标写
 env -u GTK_IM_MODULE GDK_BACKEND=wayland ./RocketChatNSH
 ```
 
-确认中文输入和候选框正常后，再考虑写入启动器。发行版推送含 [Fcitx #54](https://github.com/fcitx/fcitx5-gtk/pull/54) 或 [IBus #2968](https://github.com/ibus/ibus/issues/2968)（[修复提案](https://github.com/ibus/ibus/pull/3014)）的更新后可提供额外保障。上游跟踪见 [NSH #7797](https://github.com/longbridge/nsh/issues/7797) 与 [Fcitx #53](https://github.com/fcitx/fcitx5-gtk/issues/53)。
+确认中文输入和候选框选词正常后，再考虑写入启动器。[Fcitx #54](https://github.com/fcitx/fcitx5-gtk/pull/54) 和 [IBus #3014](https://github.com/ibus/ibus/pull/3014) 均已合入各自的上游仓库，具体推送时间取决于发行版。即使仍使用上面的旧模块，NSH 0.11.1 也能释放已关闭的文本控件。
 
 ### Linux 上的 GJS 运行依赖
 
 GJS 是 Rocket Chat NSH 在 Linux 上的可选运行依赖。日常开发、无界面测试、构建和打包无需安装。Linux 压缩包在使用下列功能时调用系统里的 `/usr/bin/gjs`。Windows 和 macOS 无需 GJS。[GJS 官方说明](https://gjs.guide/about/) · [进程执行许可](nsh.json)
 
-| 功能                 | Linux 上通过 GJS 实现的部分                                                                      | NSH 0.11.1 的接口与升级时的核对项                                                                                      |
-| -------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| 系统通知里的房间头像 | 用 GdkPixbuf 解码并缩放头像，通过会话总线传递 `image-data`。[通知桥接](src/desktopAlerts.ts)     | `Notifications.show()` 支持标题、正文和声音选项。升级时核对 Linux 是否支持给单条通知指定图片。                         |
-| 从系统通知快捷回复   | 点击**快捷回复**后打开原生输入框，绑定原账号、房间、线程和消息。[通知路由](src/notifications.ts) | `Notifications.on("press")` 可识别点击的是哪条通知。升级时核对是否支持自定义操作按钮，以及回调能否区分通知和所选操作。 |
-| 用户关闭系统通知     | 收到 `NotificationClosed` 后清除该通知保存的跳转目标。[通知桥接](src/desktopAlerts.ts)           | `Notifications.close(id)` 可由程序主动移除通知。升级时核对是否提供用户关闭事件并返回对应的通知 ID。                    |
+| 功能         | Linux 上通过 GJS 实现的部分                                                      | 升级 NSH 时的核对项                                                                          |
+| ------------ | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| 房间头像     | GdkPixbuf 缩放头像，[通知桥接](src/desktopAlerts.ts)通过 `image-data` 发送图片。 | 验证首条通知能显示 `icon`，隐藏预览或加密会话不显示头像。                                    |
+| 快捷回复     | 点击按钮打开原生回复框，绑定原账号、房间、线程和消息。                           | 验证 `actions` 按钮回传正确的通知 ID 和 `press.action`，复核发言权限与管理员策略。           |
+| 用户关闭通知 | 通知桥接收到 `NotificationClosed` 后清除对应的跳转目标。                         | 验证没有关闭回调时，已读、退出账号和缓存淘汰仍会清理对应的[跳转目标](src/notifications.ts)。 |
 
 三个通知功能共用会话 D-Bus 连接、GdkPixbuf 和支持操作按钮的通知服务。桥接不可用时回退到 NSH 普通通知，点击仍可进入对应会话。Linux 屏幕预览与共享已迁移至独立纯 Rust 伴随程序 [`rc-native`](native/rc-native)，不再依赖 GJS。[通知回退](src/notifications.ts) · [屏幕采集](src/screen.ts)
 
-上游主分支已经合入[操作按钮](https://github.com/longbridge/nsh/pull/7798)和[通知图标](https://github.com/longbridge/nsh/pull/7834)，但 NSH 0.11.1 为纯修复版本未新增 API，这两项将随下一稳定小版本（预计 0.12.0）发布。届时核对 `Notifications.show` 的 `actions`、`icon` 和 `press.action`，并单独验证用户关闭通知的事件，在此之前保留 GJS 回退路径。
+NSH 主分支已合入[通知按钮](https://github.com/longbridge/nsh/pull/7798)和[通知图标](https://github.com/longbridge/nsh/pull/7834)，随包提供的 NSH 0.11.1 尚未包含这两个选项。上游[不计划提供跨平台的用户关闭事件](https://github.com/longbridge/nsh/issues/7720#issuecomment-8023868277)。`Notifications.close(id)` 供应用主动移除通知。
 
-升级 NSH 时，对照发行说明以及 `pnpm typecheck` 在 `.nsh/types/nsh/` 生成的声明，逐项核对上表。在无 GJS 的 Linux 环境验证原生接口后即可替换通知桥接。通知需验证头像遵守隐私设置，点击和回复能进入原会话，关闭只清除该通知的跳转目标。通知不再调用 GJS 后，可从进程执行许可中移除 `/usr/bin/gjs`。[NSH 发行说明](https://github.com/longbridge/nsh/releases) · [NSH 0.11.1 通知接口](https://github.com/longbridge/nsh/blob/v0.11.1/website/modules/nsh.md) · [NSH 0.11.1 桌面接口](https://github.com/longbridge/nsh/blob/v0.11.1/website/modules/nsh-desktop.md)
+包含这两项功能的[稳定版](https://github.com/longbridge/nsh/releases)发布后，核对 `pnpm typecheck` 在 `.nsh/types/nsh/` 中生成的声明。在未安装 GJS 的 Linux 和 Windows 上验证上表场景，包括切换账号后点击和回复旧通知。验证通过前保留通知桥接。应用停止调用 GJS 后，从[进程执行许可](nsh.json)中移除 `/usr/bin/gjs`。
+
+[NSH 0.11.1 通知接口](https://github.com/longbridge/nsh/blob/v0.11.1/website/modules/nsh.md) · [NSH 0.11.1 桌面接口](https://github.com/longbridge/nsh/blob/v0.11.1/website/modules/nsh-desktop.md)
