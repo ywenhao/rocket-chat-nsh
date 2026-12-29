@@ -33,11 +33,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run check
       - name: Verify tag matches package.json and nsh.json
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           TAG_NAME: ${{ github.ref_name }}
         run: |
-          node --input-type=module -e '
+          node --input-type=module - <<'NODE'
             import { readFileSync } from "node:fs";
             const tag = process.env.TAG_NAME.replace(/^v/, "");
             const pkg = JSON.parse(readFileSync("package.json", "utf8")).version;
@@ -47,7 +47,7 @@ jobs:
               process.exit(1);
             }
             console.log(`Verified release version ${tag}`);
-          '
+          NODE
       - name: Verify native command lifetimes before packaging
         working-directory: native/rc-native
         run: cargo test --locked lifecycle_tests
@@ -158,7 +158,8 @@ jobs:
           sudo snap install gnome-46-2404
           sudo snap install mesa-2404
           sudo loginctl enable-linger "$USER"
-          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export XDG_RUNTIME_DIR
           export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user --noninteractive -y --no-related flathub org.gnome.Platform//50
@@ -213,12 +214,12 @@ jobs:
       - name: Sign the staged apps and create macOS installers and update archives
         if: runner.os == 'macOS'
         env:
-          REQUIRE_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') && vars.REQUIRE_SIGNING == 'true' }}
-          MACOS_P12_BASE64: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.MACOS_P12_BASE64 || '' }}
-          MACOS_P12_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.MACOS_P12_PASSWORD || '' }}
-          APPLE_KEY_BASE64: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_KEY_BASE64 || '' }}
-          APPLE_KEY_ID: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_KEY_ID || '' }}
-          APPLE_ISSUER_ID: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_ISSUER_ID || '' }}
+          REQUIRE_SIGNING: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.REQUIRE_SIGNING == 'true' }}
+          MACOS_P12_BASE64: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.MACOS_P12_BASE64 || '' }}
+          MACOS_P12_PASSWORD: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.MACOS_P12_PASSWORD || '' }}
+          APPLE_KEY_BASE64: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_KEY_BASE64 || '' }}
+          APPLE_KEY_ID: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_KEY_ID || '' }}
+          APPLE_ISSUER_ID: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_ISSUER_ID || '' }}
         run: |
           set -euo pipefail
           for arch in arm64 x86_64; do
@@ -268,31 +269,15 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $true
-          $nsis = "${env:ProgramFiles(x86)}\NSIS"
-          if (!(Test-Path "$nsis\makensis.exe")) { choco install nsis -y --no-progress }
-          dotnet tool install --tool-path "$env:RUNNER_TEMP\wix" wix --version 5.0.2
-          "$env:RUNNER_TEMP\wix" >> $env:GITHUB_PATH
-          $nsis >> $env:GITHUB_PATH
-          $env:Path = "$env:RUNNER_TEMP\wix;$nsis;$env:Path"
-          $env:DOTNET_ROLL_FORWARD = 'Major'
-          $old = Join-Path $env:RUNNER_TEMP 'previous'
-          $url = 'https://github.com/ywenhao/rocket-chat-nsh/releases/download/v0.3.21/rocket-chat-nsh-windows-x64.zip'
-          curl.exe -fsSL --retry 3 -o "$env:RUNNER_TEMP\old.zip" $url
-          if ((Get-FileHash "$env:RUNNER_TEMP\old.zip").Hash -ne 'abb2aad8e1291e0ebd846f2d9c1a91240651d6f2a0871b51672abe250fadcb95') {
-            throw 'Unexpected baseline package'
-          }
-          Expand-Archive "$env:RUNNER_TEMP\old.zip" -DestinationPath $old
-          ./scripts/package-windows.ps1 -Payload "$old\Rocket Chat NSH" -Out $old
+          ./scripts/prepare-windows.ps1
       - name: Build Windows ZIP, EXE and MSI with optional Authenticode signing
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           DOTNET_ROLL_FORWARD: Major
-          REQUIRE_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') && vars.REQUIRE_SIGNING == 'true' }}
-          WINDOWS_PFX_BASE64: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.WINDOWS_PFX_BASE64 || '' }}
-          WINDOWS_PFX_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.WINDOWS_PFX_PASSWORD || '' }}
+          REQUIRE_SIGNING: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.REQUIRE_SIGNING == 'true' }}
+          WINDOWS_PFX_BASE64: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.WINDOWS_PFX_BASE64 || '' }}
+          WINDOWS_PFX_PASSWORD: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.WINDOWS_PFX_PASSWORD || '' }}
         run: ./scripts/package-windows.ps1
       - name: Launch the extracted Windows app and test both installer upgrades
         if: runner.os == 'Windows'
@@ -431,7 +416,7 @@ jobs:
         env:
           RELEASE_NOTES: ${{ steps.changelog.outputs.content }}
         run: |
-          if [[ $GITHUB_REF == refs/tags/v* ]]; then
+          if [[ $GITHUB_EVENT_NAME == push && $GITHUB_REF == refs/tags/v* ]]; then
             node scripts/update-manifest.ts release-assets
           else
             env -u GITHUB_REF_NAME node scripts/update-manifest.ts release-assets
@@ -444,12 +429,12 @@ jobs:
       - name: Check packaged runners, resources and update targets
         run: node scripts/verify-release.ts release-assets
       - name: Attest the release checksums with GitHub's short-lived identity
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
           subject-checksums: release-assets/SHA256SUMS.txt
       - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           name: Rocket Chat NSH ${{ github.ref_name }}

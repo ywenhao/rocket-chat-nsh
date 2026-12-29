@@ -13,6 +13,8 @@ info="$app/Contents/Info.plist"
 prefix="$out/rocket-chat-nsh-macos-$label"
 version=$(node -p 'require("./nsh.json").version')
 archive="$out/rocket-chat-nsh-$version-macos-$platform.tar.gz"
+# Discard the updater archive that NSH created before staging rc-native.
+rm -f "$out/Rocket-Chat-NSH-$version-macos-$platform.tar.gz" "$archive"
 entitlements=packaging/macos/entitlements.plist
 work=$(mktemp -d)
 keychain="$work/release.keychain-db"
@@ -79,4 +81,3 @@ if [[ -n ${identity:-} ]]; then
 fi
 ditto -c -k --norsrc --noextattr --keepParent "$app" "$prefix.zip"
 COPYFILE_DISABLE=1 tar -czf "$archive" -C dist "Rocket Chat NSH.app"
-echo "archive=$archive" >> "$GITHUB_OUTPUT"

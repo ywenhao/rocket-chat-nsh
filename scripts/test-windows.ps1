@@ -1,10 +1,10 @@
 # Exercise both installers on a clean Windows host.
+param([string]$Version = (Get-Content -Raw nsh.json | ConvertFrom-Json).version)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Requires a disposable GitHub runner' }
 $prefix = (Resolve-Path dist).Path + '\rocket-chat-nsh-windows-x64'
 $old = Join-Path $env:RUNNER_TEMP 'previous\rocket-chat-nsh-windows-x64'
-$version = (Get-Content -Raw nsh.json | ConvertFrom-Json).version
 $custom = Join-Path $env:RUNNER_TEMP '聊天 client'
 $machine = Join-Path $env:ProgramFiles 'Rocket Chat NSH Managed'
 $portable = Join-Path $env:RUNNER_TEMP 'portable'

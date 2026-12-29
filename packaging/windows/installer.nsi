@@ -16,8 +16,8 @@ Unicode true
 
 Name "${APP}"
 OutFile "${OUTPUT}"
-Icon "${PAYLOAD}/nsh/icon.ico"
-UninstallIcon "${PAYLOAD}/nsh/icon.ico"
+Icon "${PAYLOAD}\nsh\icon.ico"
+UninstallIcon "${PAYLOAD}\nsh\icon.ico"
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "${APP}"
 VIAddVersionKey "FileDescription" "${APP} Installer"
@@ -57,7 +57,7 @@ FunctionEnd
 
 Section "Install"
   SetOutPath "$INSTDIR\app"
-  File /r "${PAYLOAD}/*"
+  File /r "${PAYLOAD}\*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortCut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\app\${EXE}"
   CreateShortCut "$DESKTOP\${APP}.lnk" "$INSTDIR\app\${EXE}"

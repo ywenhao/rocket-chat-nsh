@@ -16,7 +16,7 @@
     "icons:check": "node scripts/icons.ts --check",
     "emojis": "node scripts/emojis.ts",
     "emojis:check": "node scripts/emojis.ts --check",
-    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm icons:check && pnpm emojis:check",
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm icons:check && pnpm emojis:check && node --test scripts/installer-artifacts.test.ts",
     "test": "nsh test --release",
     "icons": "node scripts/icons.ts",
     "release": "bumpp"

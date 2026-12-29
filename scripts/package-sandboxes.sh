@@ -48,7 +48,7 @@ snapdir="$work/snap"
 stage "$snapdir"
 install -Dm755 "$project/packaging/linux/snap-launch" "$snapdir/bin/launch"
 install -Dm644 "$app/$id.png" "$snapdir/meta/gui/icon.png"
-sed -e "s/^Exec=.*/Exec=$slug %u/" -e 's|^Icon=.*|Icon=${SNAP}/meta/gui/icon.png|' \
+sed -e "s/^Exec=.*/Exec=$slug %u/" -e "s|^Icon=.*|Icon=\${SNAP}/meta/gui/icon.png|" \
   "$app/$id.desktop" > "$snapdir/meta/gui/$slug.desktop"
 sed "s/@VERSION@/$version/" "$project/packaging/linux/snap.yaml" > "$snapdir/meta/snap.yaml"
 mkdir -p "$snapdir/gnome-platform" "$snapdir/gpu-2404"

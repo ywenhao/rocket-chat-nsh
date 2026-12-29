@@ -6,6 +6,11 @@ on:
       - main
   pull_request:
   workflow_dispatch:
+    inputs:
+      windows_installers_only:
+        description: Exercise the Windows installers using the pinned v0.3.21 and v0.3.22 apps
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,7 +20,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  windows-installers:
+    if: inputs.windows_installers_only
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Prepare the two verified Windows payloads
+        shell: pwsh
+        run: |
+          ./scripts/prepare-windows.ps1
+          $url = 'https://github.com/ywenhao/rocket-chat-nsh/releases/download/v0.3.22/rocket-chat-nsh-windows-x64.zip'
+          curl.exe -fsSL --retry 3 -o "$env:RUNNER_TEMP\current.zip" $url
+          if ((Get-FileHash "$env:RUNNER_TEMP\current.zip").Hash -ne '8b3a80b10d6163199aa193be4c6b5904024232145a86c8119b8c9f4b50728c67') {
+            throw 'Unexpected Windows package'
+          }
+          Expand-Archive "$env:RUNNER_TEMP\current.zip" -DestinationPath dist
+      - name: Build, install, upgrade and remove EXE and MSI
+        shell: pwsh
+        env:
+          DOTNET_ROLL_FORWARD: Major
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          ./scripts/package-windows.ps1
+          ./scripts/test-windows.ps1 -Version 0.3.22
+
   quality:
+    if: ${{ !inputs.windows_installers_only }}
     name: TypeScript, Oxlint, Oxfmt and icons
     runs-on: ubuntu-latest
     timeout-minutes: 10
