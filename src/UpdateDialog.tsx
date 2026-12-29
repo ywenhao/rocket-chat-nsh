@@ -107,6 +107,10 @@ export function SidebarUpdateButton(p: { updater: AppUpdater }) {
       return t("update.iconReady", { version });
     }
 
+    if (phase === "superseded") {
+      return t("update.iconNewer", { version });
+    }
+
     if (phase === "downloading") {
       const pct = p.updater.percent();
       return pct === undefined
@@ -132,6 +136,10 @@ export function SidebarUpdateButton(p: { updater: AppUpdater }) {
       return t("update.popoverReady");
     }
 
+    if (phase === "superseded") {
+      return t("update.popoverNewer");
+    }
+
     if (phase === "downloading") {
       const pct = p.updater.percent();
       return pct === undefined
@@ -146,17 +154,30 @@ export function SidebarUpdateButton(p: { updater: AppUpdater }) {
     return t("update.popoverAvailable");
   };
 
-  function handlePress() {
+  const hasCheckmark = () =>
+    p.updater.phase() === "ready" || p.updater.phase() === "superseded";
+
+  async function handlePress() {
     const phase = p.updater.phase();
 
     if (phase === "installing") {
       return;
     }
 
+    const cardWasOpen = hoverOpen();
     closeHover();
+    if (hasCheckmark()) {
+      // A fast click or keyboard activation can skip the hover delay.
+      // Share any in-flight check before choosing between download and restart.
+      if (!cardWasOpen || p.updater.checking()) {
+        await p.updater.checkUpdates({ silent: true });
+      }
 
-    if (phase === "ready") {
-      void p.updater.restartWithUpdate({ openDialogOnError: true });
+      if (p.updater.phase() === "superseded") {
+        await p.updater.downloadAvailableUpdate();
+      } else if (p.updater.phase() === "ready") {
+        await p.updater.restartWithUpdate({ openDialogOnError: true });
+      }
       return;
     }
 
@@ -169,7 +190,6 @@ export function SidebarUpdateButton(p: { updater: AppUpdater }) {
         const info = () => p.updater.update();
         const phase = () => p.updater.phase();
         const isDownloading = () => phase() === "downloading";
-        const isReady = () => phase() === "ready";
         const isInstalling = () => phase() === "installing";
         const hasError = () => phase() === "idle" && !!p.updater.error();
         const cardWidth = () => Math.min(360, Math.max(260, windowSize().width - 16));
@@ -191,6 +211,9 @@ export function SidebarUpdateButton(p: { updater: AppUpdater }) {
                 return;
               }
 
+              if (!hoverOpen() && hasCheckmark()) {
+                void p.updater.checkUpdates({ silent: true });
+              }
               hoverOpen.set(true);
             }}
             openDelay={220}
@@ -301,13 +324,13 @@ export function SidebarUpdateButton(p: { updater: AppUpdater }) {
                   />
                 </If>
 
-                <If when={isReady()}>
+                <If when={hasCheckmark()}>
                   <View testID="sidebar-update-ready">
                     <Icon name="downloadCheck" size={17} color={UPDATE_ICON_COLOR} />
                   </View>
                 </If>
 
-                <If when={!isReady() && !isInstalling()}>
+                <If when={!hasCheckmark() && !isInstalling()}>
                   <Icon
                     name="download"
                     size={isDownloading() ? 13 : 14}
@@ -317,11 +340,8 @@ export function SidebarUpdateButton(p: { updater: AppUpdater }) {
               </View>
             }
           >
-            <If when={info()?.status === "available"}>
-              {() => {
-                const u = info()!;
-                const releaseUrl = webLink(u.url);
-
+            <If when={info()}>
+              {(u) => {
                 return (
                   <Scroll
                     testID="sidebar-update-popover"
@@ -351,7 +371,7 @@ export function SidebarUpdateButton(p: { updater: AppUpdater }) {
                           numberOfLines: 1,
                         }}
                       >
-                        {`v${u.currentVersion} → v${u.latestVersion}`}
+                        {`v${u().currentVersion} → v${u().latestVersion}`}
                       </Text>
                     </View>
 
@@ -365,7 +385,7 @@ export function SidebarUpdateButton(p: { updater: AppUpdater }) {
                     </If>
 
                     <If
-                      when={!!u.notes.trim()}
+                      when={!!u().notes.trim()}
                       else={
                         <Text style={{ fontSize: 12, lineHeight: 18, color: c().muted }}>
                           {t("update.noNotes")}
@@ -374,7 +394,7 @@ export function SidebarUpdateButton(p: { updater: AppUpdater }) {
                     >
                       <TextView
                         testID="sidebar-update-popover-notes"
-                        markdown={u.notes.slice(0, 8_000)}
+                        markdown={u().notes.slice(0, 8_000)}
                         links="report"
                         styles={{ root: { fontSize: 13, color: c().text, lineHeight: 20 } }}
                         onLinkPress={({ url }) => {
@@ -384,7 +404,7 @@ export function SidebarUpdateButton(p: { updater: AppUpdater }) {
                       />
                     </If>
 
-                    <If when={!!releaseUrl}>
+                    <If when={webLink(u().url)}>
                       <View style={{ paddingTop: 2 }}>
                         <View
                           testID="sidebar-update-popover-link"
@@ -394,7 +414,7 @@ export function SidebarUpdateButton(p: { updater: AppUpdater }) {
                           onMouseLeave={() => linkHovered.set(false)}
                           onPress={() => {
                             closeHover();
-                            openSafeReleaseUrl(releaseUrl!);
+                            openSafeReleaseUrl(u().url);
                           }}
                           focusVisibleStyle={{
                             outlineWidth: 2,
@@ -449,9 +469,8 @@ export function UpdateChangelogDialog(p: { updater: AppUpdater }) {
   useMountDismiss(() => p.updater.closeChangelog(), 25);
 
   return (
-    <If when={info()?.status === "available"}>
-      {() => {
-        const u = info()!;
+    <If when={info()}>
+      {(u) => {
         const w = Math.min(540, Math.max(360, windowSize().width - 48));
         const h = Math.min(560, Math.max(320, windowSize().height - 72));
 
@@ -459,7 +478,7 @@ export function UpdateChangelogDialog(p: { updater: AppUpdater }) {
           <Dialog
             testID="update-changelog-dialog"
             animation="none"
-            accessibilityLabel={t("update.changelogTitle", { version: u.latestVersion })}
+            accessibilityLabel={t("update.changelogTitle", { version: u().latestVersion })}
             closeOnEscape={phase() !== "installing"}
             closeOnBackdropPress={phase() !== "installing"}
             onOpenChange={({ open }) => {
@@ -496,13 +515,13 @@ export function UpdateChangelogDialog(p: { updater: AppUpdater }) {
                   testID="changelog-title"
                   style={{ fontSize: 16, fontWeight: 700, color: c().ink, numberOfLines: 1 }}
                 >
-                  {t("update.changelogTitle", { version: u.latestVersion })}
+                  {t("update.changelogTitle", { version: u().latestVersion })}
                 </Text>
 
                 <Text style={{ fontSize: 12, color: c().muted, numberOfLines: 1 }}>
                   {t("update.versionTransition", {
-                    current: u.currentVersion,
-                    latest: u.latestVersion,
+                    current: u().currentVersion,
+                    latest: u().latestVersion,
                   })}
                 </Text>
               </View>
@@ -518,7 +537,7 @@ export function UpdateChangelogDialog(p: { updater: AppUpdater }) {
 
             <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 12 }}>
               <If
-                when={!!u.notes.trim()}
+                when={!!u().notes.trim()}
                 else={
                   <Text style={{ fontSize: 13, color: c().muted, lineHeight: 20 }}>
                     {t("update.noNotes")}
@@ -527,7 +546,7 @@ export function UpdateChangelogDialog(p: { updater: AppUpdater }) {
               >
                 <TextView
                   testID="changelog-notes"
-                  markdown={u.notes.slice(0, 16_000)}
+                  markdown={u().notes.slice(0, 16_000)}
                   selectable
                   links="report"
                   styles={{ root: { fontSize: 13, color: c().text, lineHeight: 20 } }}
@@ -594,21 +613,22 @@ export function UpdateChangelogDialog(p: { updater: AppUpdater }) {
                   />
                 </If>
 
-                <If when={!!u.url && phase() !== "installing"}>
+                <If when={!!u().url && phase() !== "installing"}>
                   <Action
                     id="changelog-update-release"
                     label={t("update.releasePage")}
-                    action={() => openSafeReleaseUrl(u.url)}
+                    action={() => openSafeReleaseUrl(u().url)}
                   />
                 </If>
               </View>
 
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                <If when={u.canInstall && phase() === "idle"}>
+                <If when={p.updater.canDownload()}>
                   <Action
                     id="changelog-update-start"
                     primary
                     label={t("update.startUpdate")}
+                    disabled={p.updater.checking()}
                     action={() => {
                       void p.updater.downloadAvailableUpdate();
                       p.updater.closeChangelog();
@@ -616,13 +636,13 @@ export function UpdateChangelogDialog(p: { updater: AppUpdater }) {
                   />
                 </If>
 
-                <If when={!u.canInstall && !!u.url && phase() === "idle"}>
+                <If when={!u().canInstall && !!u().url && phase() === "idle"}>
                   <Action
                     id="changelog-update-open"
                     primary
                     label={t("update.openRelease")}
                     action={() => {
-                      openSafeReleaseUrl(u.url);
+                      openSafeReleaseUrl(u().url);
                       p.updater.closeChangelog();
                     }}
                   />
@@ -647,7 +667,7 @@ export function UpdateChangelogDialog(p: { updater: AppUpdater }) {
                   <Action
                     id="changelog-update-install"
                     primary
-                    disabled={phase() === "installing"}
+                    disabled={p.updater.busy()}
                     label={t(phase() === "installing" ? "update.installing" : "update.install")}
                     action={() => void p.updater.restartWithUpdate()}
                   />

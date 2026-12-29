@@ -18,7 +18,9 @@ import {
 export const AUTO_UPDATE_INITIAL_DELAY_MS = 15_000;
 export const AUTO_UPDATE_INTERVAL_MS = 4 * 60 * 60 * 1000;
 
-export type UpdatePhase = "idle" | "downloading" | "ready" | "installing";
+// A newer manifest has replaced the downloaded target in NSH. Keep the
+// checkmark, but only offer to download the newly selected archive.
+export type UpdatePhase = "idle" | "downloading" | "ready" | "superseded" | "installing";
 
 export interface AppUpdater {
   readonly channel: Signal<UpdateChannel>;
@@ -31,6 +33,7 @@ export interface AppUpdater {
   readonly error: Signal<string>;
   readonly changelogOpen: Signal<boolean>;
   readonly busy: Accessor<boolean>;
+  readonly canDownload: Accessor<boolean>;
   readonly hasSidebarIcon: Accessor<boolean>;
   checkUpdates: (options?: { silent?: boolean }) => Promise<void>;
   selectChannel: (next: UpdateChannel) => void;
@@ -52,6 +55,7 @@ export function updateProgressPercent(value: UpdateProgress | null): number | un
 export function createAppUpdater(beforeRestart: () => Promise<void>): AppUpdater {
   let alive = true;
   let channelSelected = false;
+  let activeCheck: Promise<void> | undefined;
   let updateAbort: AbortController | undefined;
   let initialTimer: ReturnType<typeof setTimeout> | undefined;
   let periodicTimer: ReturnType<typeof setInterval> | undefined;
@@ -78,6 +82,14 @@ export function createAppUpdater(beforeRestart: () => Promise<void>): AppUpdater
   const busy = computed(
     () => checking() || phase() === "downloading" || phase() === "installing",
   );
+  const canDownload = computed(() => {
+    const target = update();
+    return (
+      target?.status === "available" &&
+      !!target.canInstall &&
+      (phase() === "idle" || phase() === "superseded")
+    );
+  });
 
   const hasSidebarIcon = computed(() => {
     if (updates.kind === "disabled" || updates.kind === "store") {
@@ -87,24 +99,29 @@ export function createAppUpdater(beforeRestart: () => Promise<void>): AppUpdater
     return update()?.status === "available";
   });
 
-  async function checkUpdates(options?: { silent?: boolean }) {
-    const silent = !!options?.silent;
-
-    if (!alive || updates.kind === "disabled" || updates.kind === "store") {
-      return;
+  function checkUpdates(options?: { silent?: boolean }): Promise<void> {
+    if (activeCheck) {
+      return activeCheck;
     }
 
-    if (busy()) {
-      return;
+    if (!alive || busy() || updates.kind === "disabled" || updates.kind === "store") {
+      return Promise.resolve();
     }
 
-    if (silent && phase() === "ready") {
-      return;
-    }
+    checking.set(true);
+    activeCheck = runCheck(!!options?.silent).finally(() => {
+      activeCheck = undefined;
+      if (alive) {
+        checking.set(false);
+      }
+    });
+    return activeCheck;
+  }
 
+  async function runCheck(silent: boolean) {
     if (silent) {
       await channelReady;
-      if (!alive || busy() || phase() === "ready") {
+      if (!alive) {
         return;
       }
 
@@ -117,50 +134,50 @@ export function createAppUpdater(beforeRestart: () => Promise<void>): AppUpdater
         return;
       }
 
-      if (!installedVersion) {
+      if (!installedVersion || !alive) {
         return;
       }
     } else {
       channelSelected = true;
     }
 
-    checking.set(true);
+    const prev = update();
+    const hadDownload = phase() === "ready" || phase() === "superseded";
 
     if (!silent) {
-      update.set(null);
-      phase.set("idle");
-      progress.set(null);
       error.set("");
+      if (!hadDownload) {
+        update.set(null);
+        progress.set(null);
+      }
     }
 
     try {
-      const res = await checkAppUpdate(config.version, channel());
+      const res = await checkAppUpdate(config.version, channel(), undefined, hadDownload);
 
       if (!alive) {
         return;
       }
 
-      if (silent && phase() !== "idle") {
+      const available = res.status === "available";
+      const older = prev && compareSemver(res.latestVersion, prev.latestVersion) < 0;
+      if (silent && !hadDownload && prev?.status === "available" && available && older) {
         return;
       }
 
-      const prev = update();
-
-      if (
-        silent &&
-        prev?.status === "available" &&
-        res.status === "available" &&
-        compareSemver(res.latestVersion, prev.latestVersion) < 0
-      ) {
-        return;
+      if (!available || (hadDownload && (!res.canInstall || older))) {
+        // NSH has cleared or replaced its pending install. A rollback needs
+        // a fresh confirmation through the normal changelog.
+        phase.set("idle");
+        progress.set(null);
+        error.set("");
+      } else if (hadDownload && res.latestVersion !== prev?.latestVersion) {
+        phase.set("superseded");
+        progress.set(null);
+        error.set("");
       }
 
       update.set(res);
-
-      if (res.status !== "available") {
-        phase.set("idle");
-        progress.set(null);
-      }
     } catch (e) {
       if (!alive) {
         return;
@@ -178,10 +195,6 @@ export function createAppUpdater(beforeRestart: () => Promise<void>): AppUpdater
             ? e.message
             : String(e),
       );
-    } finally {
-      if (alive) {
-        checking.set(false);
-      }
     }
   }
 
@@ -201,13 +214,7 @@ export function createAppUpdater(beforeRestart: () => Promise<void>): AppUpdater
   }
 
   async function downloadAvailableUpdate() {
-    if (
-      !alive ||
-      busy() ||
-      phase() !== "idle" ||
-      update()?.status !== "available" ||
-      !update()?.canInstall
-    ) {
+    if (!alive || busy() || !canDownload()) {
       return;
     }
 
@@ -251,7 +258,7 @@ export function createAppUpdater(beforeRestart: () => Promise<void>): AppUpdater
   }
 
   async function restartWithUpdate(options?: { openDialogOnError?: boolean }) {
-    if (!alive || phase() !== "ready") {
+    if (!alive || busy() || phase() !== "ready") {
       return;
     }
 
@@ -263,6 +270,13 @@ export function createAppUpdater(beforeRestart: () => Promise<void>): AppUpdater
       await installAndRestart();
     } catch (e) {
       if (alive) {
+        // NSH can select a different archive even when the version is unchanged.
+        if ((e as { code?: string })?.code === "ERR_NSH_UPDATE_NOT_DOWNLOADED") {
+          phase.set("idle");
+          await downloadAvailableUpdate();
+          return;
+        }
+
         logEvent("warn", "app", `Update install failed: ${String(e)}`);
         phase.set("ready");
         error.set(t("update.installFailed"));
@@ -337,6 +351,7 @@ export function createAppUpdater(beforeRestart: () => Promise<void>): AppUpdater
     error,
     changelogOpen,
     busy,
+    canDownload,
     hasSidebarIcon,
     checkUpdates,
     selectChannel,

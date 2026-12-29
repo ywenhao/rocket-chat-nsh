@@ -997,6 +997,7 @@
     "iconDownloading": "Downloading v%{version} · %{percent}%",
     "iconDownloadingUnknown": "Downloading v%{version}…",
     "iconReady": "v%{version} ready. Click to restart and update",
+    "iconNewer": "A newer version is available. Click to download v%{version}",
     "iconInstalling": "Installing v%{version} and restarting…",
     "iconFailed": "Failed to download v%{version}. Click to retry",
     "changelogTitle": "What's new in v%{version}",
@@ -1008,6 +1009,7 @@
     "releasePage": "Release page",
     "popoverAvailable": "Update available",
     "popoverReady": "Update ready to install",
+    "popoverNewer": "Newer version available. Click to download",
     "popoverFailed": "Update download failed",
     "viewReleaseNotes": "View full release notes"
   },

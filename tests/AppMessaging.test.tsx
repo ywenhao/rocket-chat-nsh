@@ -1919,15 +1919,17 @@ test("checks updates silently in background, shows sidebar circular progress ico
   resolveDownload();
   await app.waitFor("id:sidebar-update-ready");
 
-  // Periodic 4-hour check does not clobber an already downloaded ready update.
+  // Checking the same version again keeps its verified download.
   await app.clock!.fastForward(4 * 60 * 60 * 1000);
-  expect(checks).toBe(1);
+  await app.waitUntil(() => checks === 2);
+  expect(attempt).toBe(2);
   expect(app.shows("id:sidebar-update-ready")).toBe(true);
 
   // Hovering the ready update icon shows the ready title and closes cleanly on Escape.
   await app.hover("id:sidebar-update-button");
   await app.clock!.fastForward(250);
   await app.waitFor("id:sidebar-update-popover-title");
+  expect(app.texts()).toContain(zh.update.popoverReady);
   expect(app.shows("id:sidebar-update-popover-link")).toBe(true);
   await app.keyboard.press("Escape");
   await app.waitUntil(() => !app.shows("id:sidebar-update-popover"));
@@ -1937,6 +1939,216 @@ test("checks updates silently in background, shows sidebar circular progress ico
   await app.waitUntil(() => installs === 1);
   expect(JSON.stringify(app.storage())).toContain("Draft kept before sidebar update restart");
   expect(app.shows("id:update-changelog-dialog")).toBe(false);
+});
+
+async function downloadFirstSidebarUpdate(app: App) {
+  await app.clock!.fastForward(15_000);
+  await app.waitFor("id:sidebar-update-button");
+  await app.press("id:sidebar-update-button");
+  await app.press("id:changelog-update-start");
+  await app.waitFor("id:sidebar-update-ready");
+}
+
+test("a newer release refreshes the open update card and the checkmark downloads before restarting", async () => {
+  let latest = "9.9.9";
+  let selected = "";
+  const downloads: string[] = [];
+  const installs: string[] = [];
+  let finish!: () => void;
+  const app = await signedIn({
+    clock: {},
+    modules: {
+      "nsh/updater": {
+        shellInfo: { version: config.version, nshVersion: "0.11.1", packages: false },
+        checkForUpdate: () => {
+          selected = latest;
+          return { version: selected, notes: "Changes in " + selected, canInstall: true };
+        },
+        downloadUpdate: async () => {
+          downloads.push(selected);
+          if (downloads.length > 1) {
+            await new Promise<void>((resolve) => {
+              finish = resolve;
+            });
+          }
+        },
+        installAndRestart: () => {
+          installs.push(selected);
+        },
+      },
+    },
+  });
+
+  await downloadFirstSidebarUpdate(app);
+  latest = "9.10.0";
+  await app.hover("id:sidebar-update-button");
+  await app.clock!.fastForward(250);
+  await app.waitFor("text:Changes in 9.10.0");
+  expect(app.texts()).toContain(zh.update.popoverNewer);
+  expect(app.texts()).toContain(`v${config.version} → v9.10.0`);
+  expect(app.texts()).not.toContain(zh.update.popoverReady);
+  expect(app.shows("id:sidebar-update-ready")).toBe(true);
+  expect(downloads).toEqual(["9.9.9"]);
+
+  // The card is still open when the next scheduled check changes the target.
+  latest = "9.10.1";
+  await app.clock!.fastForward(4 * 60 * 60 * 1000);
+  await app.waitFor("text:Changes in 9.10.1");
+  expect(app.texts()).not.toContain("Changes in 9.10.0");
+  await app.press("id:sidebar-update-popover-link");
+  expect(app.openedUrls()).toEqual([
+    "https://github.com/ywenhao/rocket-chat-nsh/releases/tag/v9.10.1",
+  ]);
+
+  await app.press("id:sidebar-update-button");
+  await app.waitFor("id:sidebar-update-ring-indeterminate");
+  expect(app.shows("id:update-changelog-dialog")).toBe(false);
+  expect(app.shows("id:sidebar-update-ready")).toBe(false);
+  expect(downloads).toEqual(["9.9.9", "9.10.1"]);
+  expect(installs).toEqual([]);
+  finish();
+  await app.waitFor("id:sidebar-update-ready");
+  expect(installs).toEqual([]);
+  await app.press("id:sidebar-update-button");
+  await app.waitUntil(() => installs.length === 1);
+  expect(installs).toEqual(["9.10.1"]);
+});
+
+test("a checkmark click waits for an in-flight refresh and never installs a superseded download", async () => {
+  let checks = 0;
+  let downloads = 0;
+  let installs = 0;
+  let resume!: () => void;
+  const app = await signedIn({
+    clock: {},
+    modules: {
+      "nsh/updater": {
+        shellInfo: { version: config.version, nshVersion: "0.11.1", packages: false },
+        checkForUpdate: async () => {
+          checks++;
+          if (checks === 2) {
+            await new Promise<void>((resolve) => {
+              resume = resolve;
+            });
+          }
+          return { version: checks === 1 ? "9.9.9" : "10.0.0", canInstall: true };
+        },
+        downloadUpdate: () => {
+          downloads++;
+          if (downloads === 2) {
+            throw new Error("Download interrupted");
+          }
+        },
+        installAndRestart: () => {
+          installs++;
+        },
+      },
+    },
+  });
+
+  await downloadFirstSidebarUpdate(app);
+  await app.clock!.fastForward(4 * 60 * 60 * 1000);
+  await app.waitUntil(() => checks === 2);
+  await app.hover("id:sidebar-update-button");
+  await app.clock!.fastForward(250);
+  await app.press("id:sidebar-update-button");
+  await app.press("id:sidebar-update-button");
+  expect(checks).toBe(2);
+  expect(downloads).toBe(1);
+  expect(installs).toBe(0);
+  resume();
+  await app.waitUntil(() => downloads === 2);
+  await app.waitUntil(() => !app.shows("id:sidebar-update-ready"));
+  await app.press("id:sidebar-update-button");
+  await app.waitFor("text:" + zh.update.downloadFailed);
+  expect(app.shows("id:changelog-update-install")).toBe(false);
+  await app.press("id:changelog-update-start");
+  await app.waitFor("id:sidebar-update-ready");
+  expect(downloads).toBe(3);
+  expect(installs).toBe(0);
+});
+
+test("a failed recheck preserves the ready update, and About offers a newer one for download only", async () => {
+  let latest = "9.9.9";
+  let downloads = 0;
+  const app = await signedIn({
+    clock: {},
+    modules: {
+      "nsh/updater": {
+        shellInfo: { version: config.version, nshVersion: "0.11.1", packages: false },
+        checkForUpdate: () => {
+          if (!latest) {
+            throw new Error("Offline");
+          }
+          return { version: latest, canInstall: true };
+        },
+        downloadUpdate: () => {
+          downloads++;
+        },
+      },
+    },
+  });
+
+  await downloadFirstSidebarUpdate(app);
+  latest = "";
+  await app.hover("id:sidebar-update-button");
+  await app.clock!.fastForward(250);
+  await app.waitFor("text:" + zh.update.popoverReady);
+  expect(app.requests().some((request) => request.url.includes("api.github.com"))).toBe(false);
+  await app.keyboard.press("Escape");
+
+  await preferences(app);
+  await app.press("id:settings-diagnostics");
+  await app.press("id:diag-tab-about");
+  await app.waitFor("id:update-install");
+  latest = "9.10.0";
+  await app.press("id:update-check");
+  await app.waitFor("id:update-download");
+  expect(app.shows("id:update-install")).toBe(false);
+  expect(app.texts()).not.toContain(zh.update.ready);
+  await app.press("id:update-download");
+  await app.waitFor("id:update-install");
+  expect(downloads).toBe(2);
+});
+
+test("a direct checkmark click refreshes without hovering and respects a withdrawn update", async () => {
+  let latest = "9.9.9";
+  let selected = "";
+  let installs = 0;
+  const downloads: string[] = [];
+  const app = await signedIn({
+    clock: {},
+    modules: {
+      "nsh/updater": {
+        shellInfo: { version: config.version, nshVersion: "0.11.1", packages: false },
+        checkForUpdate: () => {
+          selected = latest;
+          return selected ? { version: selected, canInstall: true } : null;
+        },
+        downloadUpdate: () => {
+          downloads.push(selected);
+        },
+        installAndRestart: () => {
+          installs++;
+        },
+      },
+    },
+  });
+
+  await downloadFirstSidebarUpdate(app);
+  latest = "9.10.0";
+  await app.press("id:sidebar-update-button");
+  await app.waitUntil(() => downloads.length === 2);
+  expect(downloads).toEqual(["9.9.9", "9.10.0"]);
+  expect(installs).toBe(0);
+  expect(app.shows("id:update-changelog-dialog")).toBe(false);
+
+  latest = "";
+  await app.waitFor("id:sidebar-update-ready");
+  await app.press("id:sidebar-update-button");
+  await app.waitUntil(() => !app.shows("id:sidebar-update-button"));
+  expect(installs).toBe(0);
+  expect(downloads.length).toBe(2);
 });
 
 test("skipping an update from the changelog dialog hides the sidebar icon across periodic checks until a newer release arrives", async () => {

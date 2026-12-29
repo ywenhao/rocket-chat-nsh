@@ -39,7 +39,7 @@
 
 ### NSH 稳定版升级
 
-截至 2026-12-29，Rocket Chat NSH [v0.3.23](https://github.com/ywenhao/rocket-chat-nsh/releases/tag/v0.3.23)、开发环境、[桌面 CI](.github/workflows/ci.yml) 和[发布工作流](.github/workflows/release.yml)使用 [NSH 0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1)。该稳定版于 12 月 26 日发布，仅包含修复与性能优化。
+截至 2026-12-29，Rocket Chat NSH [v0.3.24](https://github.com/ywenhao/rocket-chat-nsh/releases/tag/v0.3.24)、开发环境、[桌面 CI](.github/workflows/ci.yml) 和[发布工作流](.github/workflows/release.yml)使用 [NSH 0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1)。该稳定版于 12 月 26 日发布，仅包含修复与性能优化。
 
 - **NSH 0.11.1 已包含**
   - [#7808 Linux 文本控件释放](https://github.com/longbridge/nsh/pull/7808)与 [#8032 画布图片内存回收](https://github.com/longbridge/nsh/pull/8032) — 已在 X11 与 Wayland 下加载未打补丁的 `fcitx5-gtk4 5.1.8` / `ibus-gtk4 1.5.35` 实测 500 轮 `<Input>`+`<RichEditor>`，详见[NSH 0.11.1 升级与 Linux 专项复测](#nsh-0111-升级与-linux-专项复测)。
@@ -632,9 +632,9 @@ Linux 屏幕采集已由 `rc-native` 提供。升级 NSH 时，按 [GJS 依赖�
 - [x] `UPDATE-02` 合并并发更新检查。稳定版发行包优先读取 NSH 更新清单，旧发行版回退到 GitHub Releases 查询。[更新检查](src/updater.ts)
 - [x] `UPDATE-03` 展示检查中、已是最新、发现新版本、下载进度及下载或安装失败状态。GitHub Releases 手动检查的超时为 12 秒。
 - [x] `UPDATE-04` 支持稳定版与预发布版通道切换、版本比较、Markdown 更新说明和「跳过此版本」持久化。预发布版沿用发布页手动下载。
-- [x] `UPDATE-05` 通过 NSH 下载、校验并替换稳定版发行包。用户确认安装重启前保存登录状态、阅读位置和非加密草稿。发布流程写入四个桌面目标的 `latest.json`。[更新面板](src/DesktopDialogs.tsx) · [发布清单](scripts/update-manifest.ts)
+- [x] `UPDATE-05` 通过 NSH 下载、校验并替换稳定版发行包。等待重启期间继续检查，悬浮卡片显示最新版本和说明。发现更高版本时，点击带勾图标直接下载，校验后再次点击才安装重启。安装前保存登录状态、阅读位置和非加密草稿。发布流程写入四个桌面目标的 `latest.json`。[更新面板](src/UpdateDialog.tsx) · [更新逻辑](src/appUpdater.ts) · [发布清单](scripts/update-manifest.ts)
 - [x] `UPDATE-06` 商店版本只提供相应受信商店的应用详情入口，更新交给商店处理。无效标识停用更新。
-- [x] `UPDATE-07` 无界面测试覆盖下载失败、跳过版本、安装失败重试和保存草稿。Linux 隔离环境验证原生下载、包校验、替换及重启后保留本地数据。[应用测试](tests/App.test.tsx)
+- [x] `UPDATE-07` [无界面测试](tests/AppMessaging.test.tsx)覆盖下载失败、跳过版本、安装失败重试、保存草稿、连续更新、并发点击和版本撤回。Linux 隔离环境验证原生下载、包校验、替换及重启后保留本地数据。使用 NSH 0.11.1 测试包验证从 1.0.0 下载 1.0.1 后改装 1.0.2，检查时保留旧包，开始下载时清理旧包，安装后清理新包。另验证相同版本和地址下 SHA-256 变化时会重新下载。
 
 ### 构建与安装
 

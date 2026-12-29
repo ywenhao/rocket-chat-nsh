@@ -825,10 +825,11 @@ export function DiagnosticsDialog(p: {
                     </If>
 
                     <View style={{ ...row, flexWrap: "wrap" }}>
-                      <If when={u().canInstall && phase() === "idle"}>
+                      <If when={p.updater.canDownload()}>
                         <Action
                           id="update-download"
                           primary
+                          disabled={checking()}
                           label={t("update.download")}
                           action={() => void downloadAvailableUpdate()}
                         />
@@ -846,7 +847,7 @@ export function DiagnosticsDialog(p: {
                         <Action
                           id="update-install"
                           primary
-                          disabled={phase() === "installing"}
+                          disabled={busyUpdate()}
                           label={t(
                             phase() === "installing" ? "update.installing" : "update.install",
                           )}

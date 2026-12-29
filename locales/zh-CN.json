@@ -997,6 +997,7 @@
     "iconDownloading": "正在下载 v%{version} · %{percent}%",
     "iconDownloadingUnknown": "正在下载 v%{version}…",
     "iconReady": "v%{version} 已下载完成，点击重启更新",
+    "iconNewer": "发现更新的版本 v%{version}，点击下载",
     "iconInstalling": "正在安装 v%{version} 并重启…",
     "iconFailed": "v%{version} 下载失败，点击查看并重试",
     "changelogTitle": "版本更新 · v%{version}",
@@ -1008,6 +1009,7 @@
     "releasePage": "发布页",
     "popoverAvailable": "发现新版本",
     "popoverReady": "更新已就绪，点击安装",
+    "popoverNewer": "有更新的版本，点击下载",
     "popoverFailed": "更新下载失败",
     "viewReleaseNotes": "查看完整更新日志"
   },

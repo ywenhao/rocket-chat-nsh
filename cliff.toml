@@ -93,6 +93,17 @@ Linux x64 新增 Flatpak 和 Snap。Windows x64 新增可选安装目录的 EXE 
 
 项目现使用 OpenPGP 签署 `SHA256SUMS.txt`，安装前可按[验签说明](https://github.com/ywenhao/rocket-chat-nsh/blob/{{ version }}/docs/packaging.md#signing)核对下载文件。Windows 包尚无 Authenticode 签名，macOS 应用使用临时签名，尚未通过 Apple 公证。
 {% endif %}
+{% if version == "v0.3.24" %}
+### New releases while waiting to restart
+
+The sidebar keeps checking for updates after a download finishes. Hover over the checkmark to see the latest release notes. If a newer version is available, click to download it, then click again after verification to install and restart. If your download is still current, one click saves drafts and restarts the app.
+
+NSH keeps the old archive until a different download starts and removes the new archive after installation.
+
+更新包下载完成后，客户端仍会检查新版本。悬停在侧栏带勾图标上可查看最新版本和更新说明。若有更高版本，点击直接下载最新版，校验完成后再点一次才安装重启。若已下载的仍是最新版，点击即保存草稿并安装重启。
+
+检查更新时保留旧包，开始下载不同的包时清理旧包，安装成功后清理本次更新包。
+{% endif %}
 {% if version == "v0.3.7" or version == "v0.3.8" or version == "v0.3.9" or version == "v0.3.10" or version == "v0.3.11" or version == "v0.3.12" or version == "v0.3.13" or version == "v0.3.14" %}
 ### Known issue on Linux
 

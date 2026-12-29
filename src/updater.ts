@@ -194,6 +194,7 @@ export async function checkAppUpdate(
   currentVersion: string,
   channel: UpdateChannel,
   endpoint = releasesApi,
+  nativeOnly = false,
 ): Promise<UpdateResult> {
   if (updates.kind === "disabled" || updates.kind === "store") {
     throw new Error("Updates are managed by the distributor");
@@ -206,7 +207,7 @@ export async function checkAppUpdate(
   }
 
   const language = locale();
-  const key = `${channel}|${currentVersion}|${endpoint}|${language}`;
+  const key = `${channel}|${currentVersion}|${endpoint}|${language}|${nativeOnly}`;
   const existing = inflight.get(key);
 
   if (existing) {
@@ -216,7 +217,7 @@ export async function checkAppUpdate(
   const run = (async (): Promise<UpdateResult> => {
     const installedVersion =
       channel === "stable" ? (await Promise.resolve(shellInfo())).version : null;
-    if (enterprise && !installedVersion) {
+    if ((enterprise || nativeOnly) && !installedVersion) {
       throw new Error("Installed updater unavailable");
     }
 
@@ -253,6 +254,12 @@ export async function checkAppUpdate(
           logEvent("warn", "app", "Managed update check failed");
           throw new Error("Managed update check failed");
         }
+        // A failed native check preserves the verified download. GitHub's
+        // manual links cannot select or replace that archive in NSH.
+        if (nativeOnly) {
+          throw error;
+        }
+
         // Releases published before the native update feed still have manual downloads.
         logEvent("warn", "app", `Native update check failed: ${String(error)}`);
       }
