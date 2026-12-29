@@ -56,7 +56,7 @@ jobs:
     needs: quality
     name: Package · ${{ matrix.label }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
@@ -74,7 +74,6 @@ jobs:
           - os: macos-15-intel
             target: macos
             label: macos
-            icon: Rocket Chat NSH.app/Contents/Resources/AppIcon.icns
           - os: windows-latest
             target: windows
             label: windows-x64
@@ -147,11 +146,36 @@ jobs:
             tar -tzf "dist/rocket-chat-nsh.tar.gz" "rocket-chat-nsh/$file"
           done
           mv "dist/rocket-chat-nsh.tar.gz" "dist/$ARTIFACT_NAME"
+      - name: Build and exercise Flatpak and strict Snap installers
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y flatpak snapd squashfs-tools dbus-x11 xvfb xauth x11-utils desktop-file-utils
+          sudo systemctl start snapd.socket
+          sudo snap wait system seed.loaded
+          sudo snap install core24
+          sudo snap install gnome-46-2404
+          sudo snap install mesa-2404
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive -y --no-related flathub org.gnome.Platform//50
+          previous="$RUNNER_TEMP/previous"
+          mkdir -p "$previous"
+          curl -fsSL --retry 3 -o "$previous/app.tar.gz" \
+            https://github.com/ywenhao/rocket-chat-nsh/releases/download/v0.3.21/rocket-chat-nsh-linux-x64.tar.gz
+          echo "197dbecd6b7e778ef52beb6c92d725474c0f7b4d36fc4cabf3d77ddccf1c5b05  $previous/app.tar.gz" | sha256sum -c -
+          tar -xzf "$previous/app.tar.gz" -C "$previous"
+          bash scripts/package-sandboxes.sh "$previous/rocket-chat-nsh" "$previous"
+          bash scripts/package-sandboxes.sh
+          version=$(node -p 'require("./nsh.json").version')
+          bash scripts/test-sandboxes.sh flatpak "$previous"/*.flatpak dist/*.flatpak "$version"
+          systemd-run --user --scope bash scripts/test-sandboxes.sh snap "$previous"/*.snap dist/*.snap "$version"
       - name: Package macOS arm64 app
-        id: macos_arm64
         if: runner.os == 'macOS'
         env:
-          ICON_FILE: ${{ matrix.icon }}
           NSH_TAG: ${{ steps.nsh.outputs.tag }}
         run: |
           set -euo pipefail
@@ -174,24 +198,9 @@ jobs:
           rustup target add aarch64-apple-darwin
           nsh package --target macos --arch arm64 --sign - --out dist
           node scripts/build-native.ts --target aarch64-apple-darwin --stage "dist/Rocket Chat NSH.app/Contents/Resources/nsh/assets"
-          codesign --force --sign - "dist/Rocket Chat NSH.app/Contents/Resources/nsh/assets/rc-native"
-          codesign --force --sign - "dist/Rocket Chat NSH.app"
-          test -s "dist/$ICON_FILE"
-          lipo -archs "dist/Rocket Chat NSH.app/Contents/MacOS/RocketChatNSH" | grep -qx arm64
-          lipo -archs "dist/Rocket Chat NSH.app/Contents/Resources/nsh/assets/rc-native" | grep -qx arm64
-          ditto -c -k --norsrc --noextattr --keepParent "dist/Rocket Chat NSH.app" "dist/rocket-chat-nsh-macos-arm64.zip"
-          version=$(node -p 'require("./nsh.json").version')
-          suffix="$version-macos-aarch64.tar.gz"
-          rm -f "dist/Rocket-Chat-NSH-$suffix" "dist/rocket-chat-nsh-$suffix"
-          COPYFILE_DISABLE=1 tar -czf "dist/rocket-chat-nsh-$suffix" -C dist "Rocket Chat NSH.app"
-          node scripts/release-evidence.ts macos-arm64 dist/rocket-chat-nsh-macos-arm64.zip quality-macos-arm64.xml
-          rm -rf "dist/Rocket Chat NSH.app"
-          echo "archive=dist/rocket-chat-nsh-$suffix" >> "$GITHUB_OUTPUT"
+          mv "dist/Rocket Chat NSH.app" dist/arm64.app
       - name: Package macOS x64 app
-        id: macos_x64
         if: runner.os == 'macOS'
-        env:
-          ICON_FILE: ${{ matrix.icon }}
         run: |
           set -euo pipefail
           rm -rf "dist/Rocket Chat NSH.app"
@@ -200,18 +209,35 @@ jobs:
           export NSH_RUNTIME="$nsh_runtime"
           nsh package --target macos --arch x86_64 --sign - --out dist
           node scripts/build-native.ts --target x86_64-apple-darwin --stage "dist/Rocket Chat NSH.app/Contents/Resources/nsh/assets"
-          codesign --force --sign - "dist/Rocket Chat NSH.app/Contents/Resources/nsh/assets/rc-native"
-          codesign --force --sign - "dist/Rocket Chat NSH.app"
-          test -s "dist/$ICON_FILE"
-          lipo -archs "dist/Rocket Chat NSH.app/Contents/MacOS/RocketChatNSH" | grep -qx x86_64
-          lipo -archs "dist/Rocket Chat NSH.app/Contents/Resources/nsh/assets/rc-native" | grep -qx x86_64
-          ditto -c -k --norsrc --noextattr --keepParent "dist/Rocket Chat NSH.app" "dist/rocket-chat-nsh-macos-x64.zip"
-          version=$(node -p 'require("./nsh.json").version')
-          suffix="$version-macos-x86_64.tar.gz"
-          rm -f "dist/Rocket-Chat-NSH-$suffix" "dist/rocket-chat-nsh-$suffix"
-          COPYFILE_DISABLE=1 tar -czf "dist/rocket-chat-nsh-$suffix" -C dist "Rocket Chat NSH.app"
-          node scripts/release-evidence.ts macos-x64 dist/rocket-chat-nsh-macos-x64.zip quality-macos-x64.xml
-          echo "archive=dist/rocket-chat-nsh-$suffix" >> "$GITHUB_OUTPUT"
+          mv "dist/Rocket Chat NSH.app" dist/x86_64.app
+      - name: Sign the staged apps and create macOS installers and update archives
+        if: runner.os == 'macOS'
+        env:
+          REQUIRE_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') && vars.REQUIRE_SIGNING == 'true' }}
+          MACOS_P12_BASE64: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.MACOS_P12_BASE64 || '' }}
+          MACOS_P12_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.MACOS_P12_PASSWORD || '' }}
+          APPLE_KEY_BASE64: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_KEY_BASE64 || '' }}
+          APPLE_KEY_ID: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_KEY_ID || '' }}
+          APPLE_ISSUER_ID: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_ISSUER_ID || '' }}
+        run: |
+          set -euo pipefail
+          for arch in arm64 x86_64; do
+            mv "dist/$arch.app" "dist/Rocket Chat NSH.app"
+            bash scripts/package-macos.sh "$arch"
+            rm -rf "dist/Rocket Chat NSH.app"
+          done
+      - name: Mount both DMGs and launch the native macOS app
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          for label in arm64 x64; do
+            arch=$label
+            if [[ $label == x64 ]]; then arch=x86_64; fi
+            bash scripts/test-macos.sh "dist/rocket-chat-nsh-macos-$label.dmg" "$arch"
+            export INSTALLER_TEST_RESULT="mounted and verified"
+            if [[ $(uname -m) == "$arch" ]]; then export INSTALLER_TEST_RESULT="mounted and launched"; fi
+            node scripts/release-evidence.ts "macos-$label" "dist/rocket-chat-nsh-macos-$label.zip" "quality-macos-$label.xml"
+          done
       - name: Package Windows app
         if: runner.os == 'Windows'
         shell: pwsh
@@ -238,32 +264,52 @@ jobs:
           }
           nsh package --target windows --out dist
           node scripts/build-native.ts --target x86_64-pc-windows-msvc --stage "dist\Rocket Chat NSH\nsh\assets"
-          Add-Type -AssemblyName System.IO.Compression
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $zipPath = (Resolve-Path "dist\Rocket Chat NSH.zip").Path
-          $helperPath = (Resolve-Path "dist\Rocket Chat NSH\nsh\assets\rc-native.exe").Path
-          $archive = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Update)
-          try {
-            $existing = $archive.GetEntry("Rocket Chat NSH/nsh/assets/rc-native.exe")
-            if ($existing) { $existing.Delete() }
-            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $helperPath, "Rocket Chat NSH/nsh/assets/rc-native.exe", [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
-          } finally {
-            $archive.Dispose()
+      - name: Prepare Windows installer tools and upgrade baseline
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $nsis = "${env:ProgramFiles(x86)}\NSIS"
+          if (!(Test-Path "$nsis\makensis.exe")) { choco install nsis -y --no-progress }
+          dotnet tool install --tool-path "$env:RUNNER_TEMP\wix" wix --version 5.0.2
+          "$env:RUNNER_TEMP\wix" >> $env:GITHUB_PATH
+          $nsis >> $env:GITHUB_PATH
+          $env:Path = "$env:RUNNER_TEMP\wix;$nsis;$env:Path"
+          $env:DOTNET_ROLL_FORWARD = 'Major'
+          $old = Join-Path $env:RUNNER_TEMP 'previous'
+          $url = 'https://github.com/ywenhao/rocket-chat-nsh/releases/download/v0.3.21/rocket-chat-nsh-windows-x64.zip'
+          curl.exe -fsSL --retry 3 -o "$env:RUNNER_TEMP\old.zip" $url
+          if ((Get-FileHash "$env:RUNNER_TEMP\old.zip").Hash -ne 'abb2aad8e1291e0ebd846f2d9c1a91240651d6f2a0871b51672abe250fadcb95') {
+            throw 'Unexpected baseline package'
           }
+          Expand-Archive "$env:RUNNER_TEMP\old.zip" -DestinationPath $old
+          ./scripts/package-windows.ps1 -Payload "$old\Rocket Chat NSH" -Out $old
+      - name: Build Windows ZIP, EXE and MSI with optional Authenticode signing
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          DOTNET_ROLL_FORWARD: Major
+          REQUIRE_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') && vars.REQUIRE_SIGNING == 'true' }}
+          WINDOWS_PFX_BASE64: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.WINDOWS_PFX_BASE64 || '' }}
+          WINDOWS_PFX_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.WINDOWS_PFX_PASSWORD || '' }}
+        run: ./scripts/package-windows.ps1
+      - name: Launch the extracted Windows app and test both installer upgrades
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./scripts/test-windows.ps1
       - name: Verify packaged desktop icon
         if: runner.os != 'macOS'
         shell: bash
         env:
           ICON_FILE: ${{ matrix.icon }}
         run: test -s "dist/$ICON_FILE"
-      - name: Rename Windows archive
-        if: runner.os == 'Windows'
-        shell: bash
-        env:
-          ARTIFACT_NAME: ${{ matrix.artifact }}
-        run: mv "dist/Rocket Chat NSH.zip" "dist/$ARTIFACT_NAME"
       - name: Record build, host, package hashes and test evidence
         if: runner.os != 'macOS'
+        env:
+          INSTALLER_TEST_RESULT: Installed, launched, upgraded and uninstalled
         run: node scripts/release-evidence.ts ${{ matrix.label }} dist/${{ matrix.artifact }} quality-${{ matrix.label }}.xml
       - uses: actions/upload-artifact@v7
         if: runner.os != 'macOS'
@@ -297,7 +343,7 @@ jobs:
         if: runner.os == 'macOS'
         with:
           name: updater-macos-arm64
-          path: ${{ steps.macos_arm64.outputs.archive }}
+          path: dist/rocket-chat-nsh-*-macos-aarch64.tar.gz
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v7
@@ -318,18 +364,48 @@ jobs:
         if: runner.os == 'macOS'
         with:
           name: updater-macos-x64
-          path: ${{ steps.macos_x64.outputs.archive }}
+          path: dist/rocket-chat-nsh-*-macos-x86_64.tar.gz
           if-no-files-found: error
           retention-days: 7
 
+      - name: Preserve verified installers
+        uses: actions/upload-artifact@v7
+        with:
+          name: installers-${{ matrix.label }}
+          path: |
+            dist/rocket-chat-nsh-*.flatpak
+            dist/rocket-chat-nsh-*.snap
+            dist/rocket-chat-nsh-*.dmg
+            dist/rocket-chat-nsh-*.msi
+            dist/rocket-chat-nsh-*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  apple-silicon:
+    if: github.event_name == 'workflow_dispatch'
+    needs: package
+    name: Launch the Apple Silicon DMG
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: installers-macos
+          path: dist
+      - run: bash scripts/test-macos.sh dist/rocket-chat-nsh-macos-arm64.dmg arm64
+
   release:
     needs: package
-    if: startsWith(github.ref, 'refs/tags/v')
-    name: Publish GitHub Release
+    name: Verify distribution and publish version tags
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+      attestations: write
+      id-token: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -354,7 +430,12 @@ jobs:
       - name: Generate NSH update manifest
         env:
           RELEASE_NOTES: ${{ steps.changelog.outputs.content }}
-        run: node scripts/update-manifest.ts release-assets
+        run: |
+          if [[ $GITHUB_REF == refs/tags/v* ]]; then
+            node scripts/update-manifest.ts release-assets
+          else
+            env -u GITHUB_REF_NAME node scripts/update-manifest.ts release-assets
+          fi
       - name: Generate and verify SHA-256 checksums
         working-directory: release-assets
         run: |
@@ -362,7 +443,13 @@ jobs:
           sha256sum --check SHA256SUMS.txt
       - name: Check packaged runners, resources and update targets
         run: node scripts/verify-release.ts release-assets
+      - name: Attest the release checksums with GitHub's short-lived identity
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-checksums: release-assets/SHA256SUMS.txt
       - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           name: Rocket Chat NSH ${{ github.ref_name }}

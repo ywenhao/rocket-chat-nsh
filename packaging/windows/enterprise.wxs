@@ -1,0 +1,74 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Rocket Chat NSH (Managed)" Manufacturer="Rocket Chat NSH"
+           Version="$(Version)" UpgradeCode="9BAA7415-38BA-4381-9CBF-425AF24EC512"
+           Scope="perMachine" InstallerVersion="500">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Rocket Chat NSH is installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Property Id="DISABLE_AUTO_UPDATES" Secure="yes" />
+    <Property Id="SAVED_POLICY" Secure="yes">
+      <RegistrySearch Id="ReadPolicy" Root="HKLM" Key="Software\Rocket Chat NSH\Installer"
+                      Name="DisableUpdates" Type="raw" Bitness="always64" />
+    </Property>
+    <Launch Condition='NOT DISABLE_AUTO_UPDATES OR DISABLE_AUTO_UPDATES = "0" OR DISABLE_AUTO_UPDATES = "1"'
+            Message="DISABLE_AUTO_UPDATES must be 0 or 1." />
+    <Icon Id="AppIcon" SourceFile="$(Payload)\nsh\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Rocket Chat NSH Managed">
+        <Component Id="App" Guid="*">
+          <File Id="Application" Source="$(Payload)\Rocket Chat NSH.exe" KeyPath="yes">
+            <Shortcut Id="Menu" Name="Rocket Chat NSH (Managed)" Directory="ProgramMenuFolder"
+                      Advertise="yes" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
+          </File>
+        </Component>
+        <Directory Id="Runtime" Name="nsh">
+          <Component Id="Metadata" Guid="*">
+            <File Source="$(Payload)\nsh\app.json" KeyPath="yes" />
+          </Component>
+          <Component Id="AppIconFile" Guid="*">
+            <File Source="$(Payload)\nsh\icon.ico" KeyPath="yes" />
+          </Component>
+          <Component Id="Capabilities" Guid="*">
+            <File Source="$(Payload)\nsh\capabilities.json" KeyPath="yes" />
+          </Component>
+          <Component Id="Bytecode" Guid="*">
+            <File Source="$(Payload)\nsh\bundle.nshc" KeyPath="yes" />
+          </Component>
+          <Directory Id="Assets" Name="assets">
+            <Component Id="Helper" Guid="*">
+              <File Source="$(Payload)\nsh\assets\rc-native.exe" KeyPath="yes" />
+            </Component>
+            <Component Id="UpdateManifest" Guid="*">
+              <File Source="$(Payload)\nsh\assets\nsh-updater.json" KeyPath="yes" />
+            </Component>
+            <Directory Id="Images" Name="assets">
+              <Component Id="ImagesFile" Guid="*">
+                <File Source="$(Payload)\nsh\assets\assets\icon.png" KeyPath="yes" />
+              </Component>
+            </Directory>
+          </Directory>
+        </Directory>
+        <Component Id="UpdatePolicy" Guid="*" Transitive="yes"
+                   Condition='DISABLE_AUTO_UPDATES = "1" OR (NOT DISABLE_AUTO_UPDATES AND SAVED_POLICY = "1")'>
+          <RegistryValue Root="HKLM" Key="Software\Rocket Chat NSH\Installer"
+                         Name="DisableUpdates" Value="1" Type="string" KeyPath="yes" />
+          <Environment Id="DisableUpdates" Name="ROCKET_CHAT_NSH_DISABLE_UPDATES"
+                       Action="set" System="yes" Value="1" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <Feature Id="Main" Title="Rocket Chat NSH" Level="1">
+      <ComponentRef Id="App" />
+      <ComponentRef Id="Metadata" />
+      <ComponentRef Id="Helper" />
+      <ComponentRef Id="AppIconFile" />
+      <ComponentRef Id="Capabilities" />
+      <ComponentRef Id="Bytecode" />
+      <ComponentRef Id="UpdateManifest" />
+      <ComponentRef Id="ImagesFile" />
+      <ComponentRef Id="UpdatePolicy" />
+    </Feature>
+  </Package>
+</Wix>

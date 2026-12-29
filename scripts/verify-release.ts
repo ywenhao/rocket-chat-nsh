@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import config from "../nsh.json" with { type: "json" };
+import { checkInstaller, installers } from "./installer-artifacts.ts";
 
 const root = resolve(process.argv[2] ?? "release-assets");
 const tag = "v" + config.version;
@@ -286,6 +287,14 @@ for (const [label, platform] of Object.entries({
         throw new Error("Update manifest mismatch for " + platform);
       }
     }
+  }
+
+  for (const name of installers(label)) {
+    const record = report.archives.find((row: Artifact) => row.file === name);
+    if (!record) {
+      throw new Error("Missing installer evidence for " + name);
+    }
+    checkInstaller(name, checkFile(name, record));
   }
 
   console.log("Verified", label, tag);

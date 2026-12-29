@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+runtime="$SNAP/gnome-platform/usr"
+lib="$runtime/lib/x86_64-linux-gnu"
+gpu="$SNAP/gpu-2404/usr/lib/x86_64-linux-gnu"
+export LD_LIBRARY_PATH="$lib:$runtime/lib:$lib/pulseaudio:$lib/libproxy:$gpu:$gpu/dri:${LD_LIBRARY_PATH:-}"
+export LIBGL_DRIVERS_PATH="$gpu/dri"
+export __EGL_VENDOR_LIBRARY_DIRS="$SNAP/gpu-2404/usr/share/glvnd/egl_vendor.d"
+export XDG_DATA_DIRS="$runtime/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+export GIO_MODULE_DIR="$lib/gio/modules"
+export GST_PLUGIN_SYSTEM_PATH_1_0="$lib/gstreamer-1.0"
+export XDG_CONFIG_HOME="$SNAP_USER_DATA/.config"
+export XDG_DATA_HOME="$SNAP_USER_DATA/.local/share"
+export XDG_CACHE_HOME="$SNAP_USER_COMMON/.cache"
+exec "$SNAP/bin/RocketChatNSH" "$@"

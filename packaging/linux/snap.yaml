@@ -1,0 +1,42 @@
+name: rocket-chat-nsh
+version: "@VERSION@"
+summary: Native desktop client for Rocket.Chat
+description: |
+  Chat directly with Rocket.Chat workspaces using Native Shell.
+architectures: [amd64]
+base: core24
+grade: stable
+confinement: strict
+slots:
+  session-app:
+    interface: dbus
+    bus: session
+    name: io.github.ywenhao.rocketchatnsh
+plugs:
+  gpu-2404:
+    interface: content
+    target: $SNAP/gpu-2404
+    default-provider: mesa-2404
+  gnome-46-2404:
+    interface: content
+    target: $SNAP/gnome-platform
+    default-provider: gnome-46-2404
+apps:
+  rocket-chat-nsh:
+    command: bin/launch
+    slots: [session-app]
+    plugs:
+      - gpu-2404
+      - gnome-46-2404
+      - network
+      - desktop
+      - desktop-legacy
+      - wayland
+      - x11
+      - gsettings
+      - opengl
+      - audio-playback
+      - audio-record
+      - camera
+      - home
+      - password-manager-service

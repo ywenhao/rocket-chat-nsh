@@ -9,3 +9,7 @@ node_modules/
 .DS_Store
 coverage/
 *.tsbuildinfo
+*.p12
+*.pfx
+*.p8
+*.keychain-db

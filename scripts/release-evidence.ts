@@ -4,6 +4,7 @@ import { createReadStream, readFileSync, readdirSync, writeFileSync } from "node
 import { release, type } from "node:os";
 import { join, basename, dirname } from "node:path";
 import config from "../nsh.json" with { type: "json" };
+import { installers } from "./installer-artifacts.ts";
 
 // Keep evidence outside dist so neither the app nor the updater packages it.
 const [label, archive, junit] = process.argv.slice(2);
@@ -37,7 +38,7 @@ if (
   throw new Error("Missing, failed or incomplete headless tests");
 }
 
-const files = [archive];
+const files = [archive, ...installers(label).map((name) => join(dirname(archive), name))];
 
 if (label.startsWith("macos-")) {
   const arch = label.endsWith("arm64") ? "aarch64" : "x86_64";
@@ -138,7 +139,10 @@ const evidence = {
   },
 
   liveWorkspace: { status: "not run", serverVersion: null, role: null },
-  installation: { status: "not run" },
+  installation: {
+    status: env.INSTALLER_TEST_RESULT ?? "not run",
+    hostArchitecture: process.arch,
+  },
 };
 
 writeFileSync("quality-" + label + ".json", JSON.stringify(evidence, null, 2) + "\n");

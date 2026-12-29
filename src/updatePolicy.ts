@@ -41,7 +41,9 @@ export function resolveUpdates(
   source: Source | undefined,
   env: Record<string, string> = {},
 ): UpdatePolicy {
-  if (build.canUpdate !== true) {
+  // MSI administrators can disable updates for this machine. This cannot
+  // enable a disabled feed or supply a different download location.
+  if (build.canUpdate !== true || env.ROCKET_CHAT_NSH_DISABLE_UPDATES === "1") {
     return { kind: "disabled" };
   }
 

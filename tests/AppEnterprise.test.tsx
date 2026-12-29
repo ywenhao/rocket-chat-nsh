@@ -172,6 +172,14 @@ test("distributors control the feed and store identifiers cannot redirect to arb
   const build = { canUpdate: true };
   expect(resolveUpdates(build, source).kind).toBe("direct");
   expect(resolveUpdates({ canUpdate: false }, source).kind).toBe("disabled");
+  const locked = { ROCKET_CHAT_NSH_DISABLE_UPDATES: "1" };
+  const unlocked = { ROCKET_CHAT_NSH_DISABLE_UPDATES: "0" };
+  expect(resolveUpdates(build, source, locked).kind).toBe("disabled");
+  expect(resolveUpdates(build, source, unlocked).kind).toBe("direct");
+  expect(resolveUpdates({ canUpdate: false }, source, unlocked).kind).toBe("disabled");
+  expect(
+    resolveUpdates(build, { url: "https://updates.example", publicKey: "key" }, locked).kind,
+  ).toBe("disabled");
 
   expect(resolveUpdates(build, { url: "https://updates.example/manifest" }).kind).toBe(
     "disabled",

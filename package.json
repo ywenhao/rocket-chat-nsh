@@ -7,6 +7,7 @@
     "dev": "node scripts/dev.ts",
     "build": "nsh build --release",
     "package:linux": "node scripts/package-linux.ts",
+    "package:sandboxes": "bash scripts/package-sandboxes.sh",
     "typecheck": "node scripts/check-app-types.ts && tsrs --project scripts",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
