@@ -116,6 +116,21 @@ const marker = "X-Rocket-Chat-NSH-Phone=true";
 const dataHome = () => process.env.XDG_DATA_HOME || homedir() + "/.local/share";
 const apps = () => dataHome() + "/applications/";
 
+// NSH's per-user protocol launcher can shadow the packaged menu entry.
+export function withDesktopCategories(entry: string) {
+  const nextGroup = entry.indexOf("\n[");
+  const main = nextGroup < 0 ? entry : entry.slice(0, nextGroup);
+  if (!main.startsWith("[Desktop Entry]") || !/^X-NSH-Generated=true$/m.test(main)) {
+    return entry;
+  }
+
+  const categories = "Categories=" + config.store.linux.categories.join(";") + ";";
+  const updated = /^Categories=/m.test(main)
+    ? main.replace(/^Categories=.*$/m, categories)
+    : main.replace(/^\[Desktop Entry\](\r?\n)/, `$&${categories}$1`);
+  return updated + entry.slice(main.length);
+}
+
 // NSH sees the executable inside a temporary AppImage mount. Only rewrite its
 // own matching entry, never another install or a user-provided command.
 export function appImageEntry(
@@ -241,7 +256,9 @@ export function indexDesktopLinks() {
       ensureDesktopIcon().catch(() => false),
       readFile(dir + "mimeinfo.cache", "utf8").catch(() => ""),
     ]);
-    const entry = appImageEntry(original, process.env.APPIMAGE, process.env.APPDIR, iconReady);
+    const entry = withDesktopCategories(
+      appImageEntry(original, process.env.APPIMAGE, process.env.APPDIR, iconReady),
+    );
 
     if (entry !== original) {
       const temp = path + "." + crypto.randomUUID() + ".tmp";

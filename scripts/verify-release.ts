@@ -152,6 +152,9 @@ function inspect(name: string, platform: string) {
     const desktop = read(base + config.id + ".desktop").toString();
 
     if (
+      !desktop
+        .split(/\r?\n/)
+        .includes("Categories=" + config.store.linux.categories.join(";") + ";") ||
       !desktop.includes("x-scheme-handler/rocketchat;") ||
       !desktop.includes("Icon=" + config.id) ||
       !desktop.includes("StartupWMClass=" + config.id)

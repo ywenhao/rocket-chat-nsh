@@ -9,7 +9,12 @@
     "windows": "assets/icon.png",
     "macos": "assets/icon-macos.png"
   },
-  "store": { "linux": { "homepage": "https://github.com/ywenhao/rocket-chat-nsh" } },
+  "store": {
+    "linux": {
+      "homepage": "https://github.com/ywenhao/rocket-chat-nsh",
+      "categories": ["GTK", "Network", "InstantMessaging"]
+    }
+  },
   "appearance": "system",
   "timeZones": [
     "Africa/Abidjan",
