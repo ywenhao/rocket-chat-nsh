@@ -18,28 +18,30 @@
 
 ## 待办核对
 
-### 2026-12-29 进度
+### 2026-12-30 进度
 
-共 **448 条**，已勾选 **434 条**，剩余 **14 条**。[Linux 安装包](#linux-安装包升级与卸载)已补齐 Flatpak 和 Snap 的跨版本验证。[Windows x64 企业部署](#windows-安装包验证)通过静默升级和卸载验证。KDE Wayland 最小化后的托盘恢复仍需在包含上游修复的稳定版上复测。
+共 **451 条**，已勾选 **434 条**，剩余 **17 条**。本次新增 3 项 [NSH 稳定版升级](#nsh-稳定版升级)验收，分别覆盖 Linux 启动器与协议注册、菜单图标和线程多行输入。上游已合并相关修复，待本项目升级并验证后勾选。
 
-| 范围                             | 未勾选 | 后续重点                                                                                                           |
-| -------------------------------- | -----: | ------------------------------------------------------------------------------------------------------------------ |
-| 账号、日常聊天、文件、偏好与通知 |      1 | 在 Windows 验证通知操作，在无 GJS 的 Linux 环境复测头像和快捷回复                                                  |
-| 窗口、链接、启动、存储与诊断     |      1 | 升级到包含 [#8675](https://github.com/longbridge/nsh/pull/8675) 的稳定版后，复测最小化、恢复、隐藏后的首次托盘点击 |
-| 应用、管理与客服                 |      2 | 客服排班例外日期（9.1 缺接口）、许可站点的访客隐私验收                                                             |
-| 会议、电话、屏幕共享与日历       |      0 | 已全部完成并纳入自动化与隔离环境验收                                                                               |
-| 更新、构建与分发                 |      4 | Windows 交互安装及其他架构、macOS 首次启动、干净系统验收、正式签名和公证                                           |
-| 已知问题、平台及端到端验收       |      6 | [Linux 输入法模块更新与候选框复测](#linux-内存验证)、macOS、Windows、Touch Bar、物理多屏与休眠验收                 |
+| 范围                             | 未勾选 | 后续重点                                                                                           |
+| -------------------------------- | -----: | -------------------------------------------------------------------------------------------------- |
+| 账号、日常聊天、文件、偏好与通知 |      2 | 在 Windows 和无 GJS 的 Linux 上验证通知头像与快捷回复，复测 Linux 线程多行输入                     |
+| 窗口、链接、启动、存储与诊断     |      3 | 复测 KDE Wayland 托盘恢复、跨窗口边界的菜单图标及 Linux 启动器与协议注册                           |
+| 应用、管理与客服                 |      2 | 客服排班例外日期（9.1 缺接口）、许可站点的访客隐私验收                                             |
+| 会议、电话、屏幕共享与日历       |      0 | 功能已通过自动化与隔离环境验收，Linux 电话链接注册的升级验证计入[链接与证书](#链接与证书)          |
+| 更新、构建与分发                 |      4 | Windows 交互安装及其他架构、macOS 首次启动、干净系统验收、正式签名和公证                           |
+| 已知问题、平台及端到端验收       |      6 | [Linux 输入法模块更新与候选框复测](#linux-内存验证)、macOS、Windows、Touch Bar、物理多屏与休眠验收 |
+
+[Linux 安装包](#linux-安装包升级与卸载)已完成 Flatpak 和 Snap 跨版本验证，[Windows x64 企业部署](#windows-安装包验证)已通过静默升级和卸载验证。
 
 **后续顺序**
 
-1. 对照 [NSH 发行说明](https://github.com/longbridge/nsh/releases)和[下方记录](#nsh-稳定版升级)，分别确认托盘修复与通知接口进入稳定版的时间。升级后优先复测托盘恢复和通知路由。
+1. 对照 [NSH 发行说明](https://github.com/longbridge/nsh/releases)和发布标签源码逐项核对[下方改动](#nsh-稳定版升级)。待稳定版包含通知按钮和头像接口后，同步升级本机、桌面 CI 和发布工作流，重新生成类型。优先验证托盘恢复、通知路由和 Linux 协议注册。
 2. 在 NSH 稳定小版本升级时，按 [`nshm` 能力映射与演进计划](docs/nshm-plan.md)验证进程内 `ext/rc-native` 的可行性。
 3. 跟进发行版输入法更新、企业许可与服务端接口，补齐实机验收、安装测试和正式签名。
 
 ### NSH 稳定版升级
 
-截至 2026-12-29，Rocket Chat NSH [v0.3.24](https://github.com/ywenhao/rocket-chat-nsh/releases/tag/v0.3.24)、开发环境、[桌面 CI](.github/workflows/ci.yml) 和[发布工作流](.github/workflows/release.yml)使用 [NSH 0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1)。该稳定版于 12 月 26 日发布，仅包含修复与性能优化。
+截至 2026-12-30，最新稳定版仍为 [NSH 0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1)（12 月 26 日发布）。Rocket Chat NSH [v0.3.24](https://github.com/ywenhao/rocket-chat-nsh/releases/tag/v0.3.24)、开发环境、[桌面 CI](.github/workflows/ci.yml) 和[发布工作流](.github/workflows/release.yml)继续使用该版本，正式发布不切换到 Nightly。
 
 - **NSH 0.11.1 已包含**
   - [#7808 Linux 文本控件释放](https://github.com/longbridge/nsh/pull/7808)与 [#8032 画布图片内存回收](https://github.com/longbridge/nsh/pull/8032) — 已在 X11 与 Wayland 下加载未打补丁的 `fcitx5-gtk4 5.1.8` / `ibus-gtk4 1.5.35` 实测 500 轮 `<Input>`+`<RichEditor>`，详见[NSH 0.11.1 升级与 Linux 专项复测](#nsh-0111-升级与-linux-专项复测)。
@@ -48,12 +50,11 @@
 - **已合入 NSH 主分支，等待稳定版**
   - **托盘恢复**。12 月 28 日合入的 [#8675](https://github.com/longbridge/nsh/pull/8675) 关闭了 [#8647](https://github.com/longbridge/nsh/issues/8647)。此前最小化过的窗口隐藏后再次显示时，GTK 会重新请求最小化。修复在窗口重新显示前清除该状态，并新增了回归测试。[复现与验证记录](#linux-wayland-托盘恢复分析与上游缺陷)
   - **通知按钮与头像**。12 月 24 日合入的 [#7798](https://github.com/longbridge/nsh/pull/7798) 和 [#7834](https://github.com/longbridge/nsh/pull/7834) 分别支持[通知操作按钮](https://github.com/longbridge/nsh/issues/7720)和[单条通知图片](https://github.com/longbridge/nsh/issues/7719)。升级时核对 `Notifications.show` 的 `actions`、`icon` 及点击事件的 `action`，按 `NOTIFY-04` 验证后再替换 [Linux GJS 通知桥接](README.zh-CN.md#linux-上的-gjs-运行依赖)。
+  - **Linux 启动器**。[#8757](https://github.com/longbridge/nsh/pull/8757) 让 NSH 在系统级 `.desktop` 已正确注册协议时复用该文件，并清理遮挡它的旧用户级启动器。[#8921](https://github.com/longbridge/nsh/pull/8921) 和 [#8956](https://github.com/longbridge/nsh/pull/8956) 保留用户选择的默认程序。当前 [`desktopCommand()`](src/phone.ts) 仅读取带 `X-NSH-Generated=true` 的用户级文件。若只剩系统级文件，电话链接注册和检测可能失败，见[链接与证书](#链接与证书)。上游仍未提供自定义 `Comment`，保留[打包时的描述](scripts/package-linux.ts)和[用户级启动器的元数据补全](src/phone.ts)。
+  - **Linux 菜单与输入**。12 月 29 日合入的 [#8741](https://github.com/longbridge/nsh/pull/8741) 修复了弹出菜单超出主窗口时 [SVG 图标缺失](https://github.com/longbridge/nsh/issues/8733)的问题。[#8730](https://github.com/longbridge/nsh/pull/8730) 修复了多行 `Input` 的[行高测量](https://github.com/longbridge/nsh/issues/8641)和[快速输入时首行滚出可视区](https://github.com/longbridge/nsh/issues/8642)的问题。本项目此前未复现，升级后分别在[窗口与托盘](#窗口与托盘)和[输入与发送](#输入与发送)中验证。
 - **上游明确不计划加入核心**
   - [#7720](https://github.com/longbridge/nsh/issues/7720#issuecomment-8023868277) 仅接受操作按钮。各平台对通知关闭的定义不同，NSH 不计划提供统一的用户关闭事件。迁移后需验证[通知目标缓存](src/notifications.ts)在已读、退出账号和超出容量时能独立清理。
   - [#8110](https://github.com/longbridge/nsh/issues/8110#issuecomment-8113359155) 的异常采集已通过 `process.logFile` 接入。[#8111](https://github.com/longbridge/nsh/issues/8111) 的逐站点证书与代理配置、[#7722](https://github.com/longbridge/nsh/issues/7722) 的屏幕采集由 [`rc-native`](native/rc-native) 提供。[原生扩展计划](docs/nshm-plan.md)
-- **其他 Linux 报告，本项目尚未复现**
-  - [#8733](https://github.com/longbridge/nsh/issues/8733) 弹出菜单超出主窗口范围时，部分 SVG 图标不显示。跟踪 [#8741](https://github.com/longbridge/nsh/pull/8741)。
-  - [#8641](https://github.com/longbridge/nsh/issues/8641) 多行输入框行高测量偏小、[#8642](https://github.com/longbridge/nsh/issues/8642) 快速输入时首行滚出可视区域。跟踪 [#8730](https://github.com/longbridge/nsh/pull/8730)。[线程回复](src/ThreadPanel.tsx)使用多行 `Input`，而[主聊天输入框](src/ChatComposer.tsx)使用 `RichEditor`。
 
 ### 已有能力与限制
 
@@ -214,6 +215,7 @@ Linux 上反复缩放含大量文字的弹窗仍有额外内存增长，当前[�
 - [x] 原生所见即所得编辑，支持粗体、斜体、删除线、行内代码、代码块、有序和无序列表、引用段落及网页链接。
 - [x] 输入时使用 NSH 的 `CodeBlockHighlight`。支持选择代码语言、输入或粘贴带语言的代码块，切换房间、编辑与发送会保留语言。测试校验 SQL 和 JavaScript 编辑区的实际语法颜色。
 - [x] Enter 发送，Shift+Enter 换行或续写列表。发送前去除首尾空白，保留正文内部空格和换行。
+- [ ] 在含 [#8730](https://github.com/longbridge/nsh/pull/8730) 的稳定版上，使用 Linux [线程回复框](src/ThreadPanel.tsx)的多行 `Input` 快速输入并换行。确认文字不被裁切，内容仍能完整显示时首行不会提前滚出。单独回归[主聊天框](src/ChatComposer.tsx)的 `RichEditor`。
 - [x] 无附件时，空文本、纯空白或空格式块禁用发送按钮，按 Enter 不提交。输入法组合输入期间不发送。
 - [x] 按房间保留内存中的格式草稿，支持插入常用 Unicode 表情。
 - [x] 私聊、群组及频道收发正在输入和上传状态，输入框下方合并人名，排除本人和其他线程。同一人同时输入和上传时优先显示上传，结束或 15 秒无更新后清除。
@@ -411,6 +413,7 @@ Linux 上反复缩放含大量文字的弹窗仍有额外内存增长，当前[�
 - [x] `SHELL-02` 使用 NSH 0.11 隐藏标题栏与自绘窗口按钮（`titleBar.controls: "app"`），三平台统一最小化、最大化、还原和关闭样式，同时保留原生窗口阴影、圆角、边缘缩放与 Windows 分屏布局，支持拖动、双击和退出全屏。
 - [x] `STATUS-04` 主界面按 Esc 或点击关闭按钮隐藏窗口并保持运行，普通隐藏后单击托盘恢复。菜单提供状态、显示和退出，Esc 优先关闭菜单或弹窗。右键「显示」在主窗口已显示且未最小化时直接返回。隐藏时关闭悬浮提示和弹层。NSH 0.11.1 的 [#8041](https://github.com/longbridge/nsh/pull/8041) 和 [#8005](https://github.com/longbridge/nsh/pull/8005) 已通过隔离 KWin Wayland 验证。
 - [ ] 在含 [#8675](https://github.com/longbridge/nsh/pull/8675) 的稳定版上实机复测 [#8647](https://github.com/longbridge/nsh/issues/8647)。在 KDE Wayland 上最小化主窗口，单击托盘恢复，再点 `×` 隐藏。确认之后每次单击托盘或选择「显示」都能一次恢复并聚焦窗口。
+- [ ] 在含 [#8741](https://github.com/longbridge/nsh/pull/8741) 的稳定版上，缩小 Linux 主窗口并在边缘打开菜单，确认落在窗口外的 SVG 图标仍完整显示。
 - [x] `STATUS-03` 按平台区分未读指示与设置项：Windows 与 Linux 托盘默认小红点，可选数字、整个图标闪烁（交替原图与透明图、保留点击占位、清零后停止）或不显示；macOS 顶部菜单栏保持静态不加角标也不闪烁，偏好设置隐藏托盘四选一并改显 Dock 未读角标开关。
 - [x] 按平台验证断线、离线、未读同时出现时的提示优先级，托盘宿主重启后恢复图标和菜单。 已在 Linux 隔离会话中更换 StatusNotifierWatcher 并回读图标与菜单。Windows 和 macOS 实机验收见平台清单。
 - [x] `SHELL-03` 横向工作区标签栏与标题栏合并，窄窗可收起会话侧栏。
@@ -436,6 +439,7 @@ Linux 上反复缩放含大量文字的弹窗仍有额外内存增长，当前[�
 ### `D17` 深链接与导航
 
 - [x] `LINK-01` 在 `nsh.json` 启用 `singleInstance: true` 与 `schemes: ["rocketchat"]`，监听 `UrlScheme.on("open")` 与 `Application.on("secondInstance")` 并识别 `rocketchat://` 和 `https://go.rocket.chat/` 链接（拒绝不安全 HTTP/内嵌凭据）。
+- [ ] 在含 [#8757](https://github.com/longbridge/nsh/pull/8757) 的稳定版上，核对[启动器和电话链接注册](src/phone.ts)。覆盖仅有系统级入口、旧用户级入口被清理、便携包与 AppImage 自建入口。检查图标、`Categories`、`Comment` 和 `rocketchat://` 唤起，验证 `tel:`、`callto:` 可按需注册、检测和撤销，保留用户的默认程序。按结果调整启动命令读取并补充[桌面测试](tests/Desktop.test.ts)。
 - [x] `LINK-02` 按站点和子路径匹配已登录工作区；陌生站点先弹确认对话框再预填登录页地址。
 - [x] `LINK-03` OAuth 与 SAML 回流仅在发起登录的五分钟内接收，校验站点与回调参数，拦截重复使用并确认返回的账号。请求始终发送至发起时的工作区路径。
 - [x] `LINK-04` 路由深链接到已登录工作区的目标房间（按 `rid` 或路径名匹配），并支持消息锚点定位。
