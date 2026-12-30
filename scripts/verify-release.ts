@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import config from "../nsh.json" with { type: "json" };
+import { desktopComment } from "../src/linuxDesktop.ts";
 import { checkInstaller, installers, matchesArchitecture } from "./installer-artifacts.ts";
 
 const root = resolve(process.argv[2] ?? "release-assets");
@@ -150,11 +151,11 @@ function inspect(name: string, platform: string) {
     }
 
     const desktop = read(base + config.id + ".desktop").toString();
+    const lines = desktop.split(/\r?\n/);
 
     if (
-      !desktop
-        .split(/\r?\n/)
-        .includes("Categories=" + config.store.linux.categories.join(";") + ";") ||
+      !lines.includes(desktopComment) ||
+      !lines.includes("Categories=" + config.store.linux.categories.join(";") + ";") ||
       !desktop.includes("x-scheme-handler/rocketchat;") ||
       !desktop.includes("Icon=" + config.id) ||
       !desktop.includes("StartupWMClass=" + config.id)

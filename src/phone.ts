@@ -14,6 +14,7 @@ import {
 import { GlobalShortcut } from "nsh/desktop";
 import icon from "../assets/icon.png";
 import config from "../nsh.json";
+import { withDesktopComment } from "./linuxDesktop";
 import type { Workspace } from "./workspace";
 
 export interface PhoneRequest {
@@ -117,7 +118,7 @@ const dataHome = () => process.env.XDG_DATA_HOME || homedir() + "/.local/share";
 const apps = () => dataHome() + "/applications/";
 
 // NSH's per-user protocol launcher can shadow the packaged menu entry.
-export function withDesktopCategories(entry: string) {
+export function withDesktopMetadata(entry: string) {
   const nextGroup = entry.indexOf("\n[");
   const main = nextGroup < 0 ? entry : entry.slice(0, nextGroup);
   if (!main.startsWith("[Desktop Entry]") || !/^X-NSH-Generated=true$/m.test(main)) {
@@ -128,7 +129,7 @@ export function withDesktopCategories(entry: string) {
   const updated = /^Categories=/m.test(main)
     ? main.replace(/^Categories=.*$/m, categories)
     : main.replace(/^\[Desktop Entry\](\r?\n)/, `$&${categories}$1`);
-  return updated + entry.slice(main.length);
+  return withDesktopComment(updated) + entry.slice(main.length);
 }
 
 // NSH sees the executable inside a temporary AppImage mount. Only rewrite its
@@ -256,7 +257,7 @@ export function indexDesktopLinks() {
       ensureDesktopIcon().catch(() => false),
       readFile(dir + "mimeinfo.cache", "utf8").catch(() => ""),
     ]);
-    const entry = withDesktopCategories(
+    const entry = withDesktopMetadata(
       appImageEntry(original, process.env.APPIMAGE, process.env.APPDIR, iconReady),
     );
 

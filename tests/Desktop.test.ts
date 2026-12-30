@@ -5,7 +5,7 @@ import { mentionGroups, spellings } from "../src/composerTools";
 import { filterButton, safeComponentUrl, supportLink, validForm } from "../src/appActions";
 import { parseDeepLink } from "../src/deeplink";
 import { MediaUse } from "../src/devices";
-import { appImageEntry, needsDesktopIndex, withDesktopCategories } from "../src/phone";
+import { appImageEntry, needsDesktopIndex, withDesktopMetadata } from "../src/phone";
 import { Ringing, decodeRing, notificationIcon } from "../src/desktopAlerts";
 import { appBadgeCount, supportsDockBadge } from "../src/notifications";
 import { parsePreferences } from "../src/preferences";
@@ -534,17 +534,22 @@ test("version lists accept signed data from the expected key only", async () => 
   expect(await verifiedList("header.invalid.signature", key)).toBe(undefined);
 });
 
-test("Linux menu categories follow the package only on NSH-generated launchers", () => {
+test("Linux menu comments and categories follow the package only on NSH-generated launchers", () => {
   const header = "[Desktop Entry]\n";
+  const comment =
+    "Comment=Unofficial OSX, Windows, and Linux Desktop Clients for Rocket.Chat Nsh\n";
   const categories = "Categories=GTK;Network;InstantMessaging;\n";
   const body = "Type=Application\nExec=RocketChatNSH %u\nX-NSH-Generated=true\n";
-  const expected = header + categories + body;
-  expect(withDesktopCategories(header + body)).toBe(expected);
-  expect(withDesktopCategories(header + "Categories=Utility;\n" + body)).toBe(expected);
-  expect(withDesktopCategories(expected)).toBe(expected);
+  const expected = header + comment + categories + body;
+  expect(withDesktopMetadata(header + body)).toBe(expected);
+  expect(withDesktopMetadata(header + "Categories=Utility;\n" + body)).toBe(expected);
+  expect(withDesktopMetadata(header + "Comment=Previous\n" + categories + body)).toBe(expected);
+  expect(withDesktopMetadata(expected)).toBe(expected);
 
-  const custom = header + "Categories=Office;\nExec=custom %u\n";
-  expect(withDesktopCategories(custom)).toBe(custom);
+  const action = "\n[Desktop Action Open]\nComment=Open chat\n";
+  expect(withDesktopMetadata(header + body + action)).toBe(expected + action);
+  const custom = header + "Comment=Custom\nCategories=Office;\nExec=custom %u\n";
+  expect(withDesktopMetadata(custom)).toBe(custom);
 });
 
 test("Linux protocol registration indexes only an unindexed NSH desktop entry", () => {

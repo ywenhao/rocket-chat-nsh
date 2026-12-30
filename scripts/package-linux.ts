@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import config from "../nsh.json" with { type: "json" };
+import { withDesktopComment } from "../src/linuxDesktop.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { id, name, version } = config;
@@ -29,6 +30,9 @@ for (const extension of [".desktop", ".png", ".metainfo.xml"]) {
     throw new Error(`Empty ${id + extension}`);
   }
 }
+
+const desktop = join(staged, id + ".desktop");
+writeFileSync(desktop, withDesktopComment(readFileSync(desktop, "utf8")));
 
 const metainfo = readFileSync(join(staged, id + ".metainfo.xml"), "utf8");
 if (!metainfo.includes(`>${id}.desktop</launchable>`)) {
