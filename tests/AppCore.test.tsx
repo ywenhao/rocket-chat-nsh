@@ -951,6 +951,149 @@ test("collapsed or manual images wait for consent and stop loading on room chang
   expect(app.requests().filter((r) => r.url === imageAddress)).toHaveLength(1);
 });
 
+test("the lightbox fetches and copies the original only after a thumbnail is opened", async () => {
+  const copied: string[] = [];
+  const original = imageResponse.body.replace("GIF89a", "GIF87a");
+  const app = await signedIn({
+    clock: {},
+    modules: {
+      nsh: { "Clipboard.writeImage": (src: string) => copied.push(src) },
+    },
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: { body: { messages: [photo] } },
+      [imageAddress]: imageResponse,
+      [originalImageAddress]: { ...imageResponse, body: original, delay: 500 },
+    },
+  });
+
+  await app.waitFor("id:image-open");
+  const files = () => app.requests().filter((req) => req.url.includes("/file-upload/"));
+  expect(files().map((req) => req.url)).toEqual([imageAddress]);
+  await app.press("id:image-open");
+  await app.waitFor("id:image-lightbox-preview");
+  expect(files().map((req) => req.url)).toEqual([imageAddress, originalImageAddress]);
+  expect(Object.values(files()[1].headers)).toContain("fixture-only");
+  await app.press("id:image-copy");
+  await app.waitUntil(() => copied.length === 1);
+  expect(copied[0]).toBe("data:image/gif;base64," + Buffer.from(original).toString("base64"));
+  await app.press("id:image-lightbox-close");
+  await app.press("id:image-open");
+  await app.waitFor("id:image-lightbox-preview");
+  expect(files()).toHaveLength(2);
+});
+
+test("a failed original decode falls back to the thumbnail and can recover on reopen", async () => {
+  const bad = { headers: { "content-type": "image/jpeg" }, body: "invalid image" };
+  let attempts = 0;
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: { body: { messages: [photo] } },
+      [imageAddress]: imageResponse,
+      [originalImageAddress]: () => (++attempts === 1 ? bad : imageResponse),
+    },
+  });
+  await app.failImages("data:image/jpeg;*");
+  await app.waitFor("id:image-open");
+  await app.press("id:image-open");
+  await app.waitFor("text:" + zh.image.thumbnailOnly);
+  expect(app.shows("id:image-lightbox-preview")).toBe(true);
+  await app.press("id:image-lightbox-close");
+  await app.press("id:image-open");
+  await app.waitFor("id:image-lightbox-preview");
+  expect(attempts).toBe(2);
+  expect(app.shows("text:" + zh.image.thumbnailOnly)).toBe(false);
+});
+
+test("switching gallery images ignores a late original and loads the selected upload", async () => {
+  const nextPath = "/file-upload/second/original.gif";
+  const next = {
+    ...photo,
+    _id: "next",
+    ts: 500,
+    attachments: [
+      {
+        ...photo.attachments[0],
+        title: "second.gif",
+        title_link: nextPath,
+        image_url: "/file-upload/second-thumb/thumbnail.gif",
+        collapsed: true,
+      },
+    ],
+  };
+  const nextAddress = "https://chat.example.org/tenant" + nextPath;
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: { body: { messages: [photo, next] } },
+      [imageAddress]: imageResponse,
+      [originalImageAddress]: { status: 404, delay: 1500 },
+      [nextAddress]: imageResponse,
+    },
+  });
+
+  await app.waitFor("id:image-open");
+  await app.press("id:image-open");
+  await app.waitFor("id:image-next");
+  expect(app.enabled("id:image-copy")).toBe(false);
+  await app.press("id:image-next");
+  await app.waitFor("id:image-lightbox-preview");
+  await app.clock!.runFor(2000);
+  expect(app.shows("text:" + zh.image.thumbnailOnly)).toBe(false);
+  expect(
+    app
+      .requests()
+      .filter((r) => r.url.includes("/file-upload/"))
+      .map((r) => r.url),
+  ).toEqual([imageAddress, originalImageAddress, nextAddress]);
+
+  await app.press("id:image-prev");
+  await app.waitFor("text:" + zh.image.thumbnailOnly);
+  expect(app.shows("id:image-lightbox-preview")).toBe(true);
+  expect(app.requests().filter((r) => r.url === imageAddress)).toHaveLength(1);
+});
+
+test("the lightbox reuses the inline image for equivalent, blocked or oversized originals", async () => {
+  const pictures = [
+    { title_link: imageAddress },
+    { title_link: "https://outside.example" + originalImagePath },
+    { title_link_download: false },
+    { image_size: maxAttachmentBytes + 1 },
+  ].map((change, index) => ({
+    ...photo,
+    _id: "item-" + index,
+    ts: 100 + index,
+    attachments: [{ ...photo.attachments[0], collapsed: index !== 0, ...change }],
+  }));
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: { body: { messages: pictures } },
+      [imageAddress]: imageResponse,
+    },
+  });
+  await app.waitFor("id:image-open");
+  await app.press("id:image-open");
+  for (let i = 0; i < pictures.length; i++) {
+    if (i) {
+      await app.press("id:image-next");
+    }
+    await app.waitFor("id:image-lightbox-preview");
+    expect(app.shows("id:image-save")).toBe(i !== 2);
+    expect(app.shows("text:" + zh.image.thumbnailOnly)).toBe(i === 3);
+  }
+  expect(
+    app
+      .requests()
+      .filter((r) => r.url.includes("/file-upload/"))
+      .map((r) => r.url),
+  ).toEqual([imageAddress]);
+});
+
 test("image header downloads the original while the thumbnail is collapsed", async () => {
   const bytes = Buffer.from(fixtureGif, "base64");
   const path = fixtureFile("renamed.png");

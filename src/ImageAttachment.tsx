@@ -4,16 +4,18 @@ import {
   computed,
   Image,
   PanResponder,
+  pixelRatio,
   signal,
   Text,
   View,
   windowSize,
+  type PixelSize,
 } from "nsh";
 import { Dialog } from "nsh/base";
 import { openPath, revealPath } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { downloadToFile } from "./downloads";
-import { formatBytes, imageURL, type AttachmentImage } from "./images";
+import { formatBytes, imageURL, maxAttachmentBytes, type AttachmentImage } from "./images";
 import { noticeText, type Notice } from "./language";
 import {
   dialogBackdrop,
@@ -91,6 +93,14 @@ function readCachedImage(client: Client, url: string) {
   return hit;
 }
 
+function dropInvalidImage(client: Client, url: string, data: string) {
+  const cache = clientImageCaches.get(client);
+  if (cache?.entries.get(url) === data) {
+    cache.entries.delete(url);
+    cache.bytes -= data.length;
+  }
+}
+
 function evictImageCacheTo(cache: ClientImageCache, maxBytes: number) {
   while (cache.entries.size > 0 && cache.bytes > maxBytes) {
     const oldest = cache.entries.entries().next().value;
@@ -140,6 +150,14 @@ export function clearImageCache(client: Client) {
   trimImageCache(client, 0);
 }
 
+// Rocket.Chat can replace image_url and image_dimensions with a thumbnail.
+// title_link still points at the upload. Compare the validated routes so an
+// absolute URL and a workspace-relative path for the same file share one load.
+function imageFileSource(base: string, image: AttachmentImage) {
+  const original = typeof image.downloadUrl === "string" && imageURL(base, image.downloadUrl);
+  return original && original !== imageURL(base, image.url) ? original : image.url;
+}
+
 // Per-client bounded LRU avoids repeated downloads/base64 decoding while scrolling
 // or stepping through the lightbox, while capping RAM strictly per workspace.
 function ImageRequest(p: {
@@ -148,7 +166,9 @@ function ImageRequest(p: {
   retry: () => void;
   preview: (src: string) => void;
 }) {
-  const cached = readCachedImage(p.client, p.image.url);
+  const client = p.client;
+  const url = p.image.url;
+  const cached = readCachedImage(client, url);
   const abort = new AbortController();
   const src = signal(cached ?? "");
   const state = signal<"loading" | "ready" | "failed">(cached ? "ready" : "loading");
@@ -156,16 +176,17 @@ function ImageRequest(p: {
   cleanup(() => abort.abort());
   const fail = () => {
     if (!abort.signal.aborted) {
+      dropInvalidImage(client, url, src());
       state.set("failed");
     }
   };
 
   if (!cached) {
-    void p.client
-      .image(p.image.url, abort.signal)
+    void client
+      .image(url, abort.signal)
       .then((data) => {
-        storeCachedImage(p.client, p.image.url, data);
         if (!abort.signal.aborted) {
+          storeCachedImage(client, url, data);
           src.set(data);
         }
       })
@@ -273,6 +294,16 @@ export function imagePanCursor(
   return zoom > 1 ? (dragging ? "grabbing" : "grab") : "default";
 }
 
+// Layout uses points, but image pixels and the screen's scale determine 1:1.
+// Attachment dimensions describe the thumbnail, so use the decoded file size.
+export function previewLimits(size: PixelSize | undefined, ratio: number) {
+  if (!size || size.width <= 0 || size.height <= 0) {
+    return {};
+  }
+
+  return { maxWidth: size.width / ratio, maxHeight: size.height / ratio };
+}
+
 export function ImageAttachment(p: {
   w: Workspace;
   image: AttachmentImage;
@@ -289,6 +320,8 @@ export function ImageAttachment(p: {
   const lightbox = signal("");
   const lightboxTitle = signal("");
   const lightboxUrl = signal("");
+  const sourceSize = signal<PixelSize>();
+  const thumbnailOnly = signal(false);
   const zoom = signal(1);
   const panX = signal(0);
   const panY = signal(0);
@@ -300,7 +333,7 @@ export function ImageAttachment(p: {
   const saveError = signal<Notice | null>(null);
   const imageCopied = signal(false);
   let copyTimer: number | undefined;
-  let stepAbort: AbortController | undefined;
+  let previewAbort: AbortController | undefined;
 
   function clampPan(x: number, y: number, z = zoom()) {
     const w = stageSize.width > 0 ? stageSize.width : Math.max(0, windowSize().width - 28);
@@ -403,7 +436,8 @@ export function ImageAttachment(p: {
   });
 
   const closeLightbox = () => {
-    stepAbort?.abort();
+    previewAbort?.abort();
+    sourceSize.set(undefined);
     resetView();
     activeIndex.set(-1);
     lightbox.set("");
@@ -412,17 +446,10 @@ export function ImageAttachment(p: {
 
   useDismiss(() => !!lightboxUrl(), closeLightbox, 25);
   const openLightbox = (src: string) => {
-    stepAbort?.abort();
-    resetView();
-    savedPath.set("");
-    saveError.set(null);
-    imageCopied.set(false);
     const all = collectGallery();
     const exact = all.indexOf(p.image);
-    activeIndex.set(exact >= 0 ? exact : all.findIndex((i) => i.url === p.image.url));
-    lightboxTitle.set(p.image.title || t("message.attachment"));
-    lightboxUrl.set(p.image.url);
-    lightbox.set(src);
+    const index = exact >= 0 ? exact : all.findIndex((i) => i.url === p.image.url);
+    showLightbox(p.image, index, src);
   };
 
   let saveAbort: AbortController | undefined;
@@ -431,7 +458,7 @@ export function ImageAttachment(p: {
   cleanup(() => {
     alive = false;
     clearTimeout(copyTimer);
-    stepAbort?.abort();
+    previewAbort?.abort();
   });
 
   const auto = computed(
@@ -440,7 +467,7 @@ export function ImageAttachment(p: {
 
   const load = () => attempt.update((v) => v + 1);
 
-  async function stepLightbox(delta: -1 | 1) {
+  function stepLightbox(delta: -1 | 1) {
     const all = gallery();
     if (all.length < 2) {
       return;
@@ -453,44 +480,68 @@ export function ImageAttachment(p: {
       return;
     }
 
-    stepAbort?.abort();
-    const controller = new AbortController();
-    stepAbort = controller;
-    const cached = readCachedImage(p.w.client, target.url);
-    activeIndex.set(nextIdx);
-    lightbox.set(cached ?? "");
+    showLightbox(target, nextIdx);
+  }
+
+  function showLightbox(target: AttachmentImage, index: number, inline?: string) {
+    activeIndex.set(index);
     lightboxUrl.set(target.url);
     lightboxTitle.set(target.title || t("message.attachment"));
     resetView();
     savedPath.set("");
     saveError.set(null);
     imageCopied.set(false);
+    void loadPreview(target, inline);
+  }
 
+  async function loadPreview(target: AttachmentImage, inline?: string, fallback = false) {
+    previewAbort?.abort();
+    const client = p.w.client;
+    const original = imageFileSource(client.base, target);
+    const tooLarge = original !== target.url && (target.size ?? 0) > maxAttachmentBytes;
+    const source = fallback || tooLarge ? target.url : original;
+    const cached = source === target.url && inline ? inline : readCachedImage(client, source);
+    thumbnailOnly.set(source !== original);
+    if (cached !== lightbox()) {
+      sourceSize.set(undefined);
+    }
+
+    lightbox.set(cached ?? "");
     if (cached) {
       return;
     }
 
+    const controller = new AbortController();
+    previewAbort = controller;
     try {
-      const nextSrc = await p.w.client.image(target.url, controller.signal);
-      storeCachedImage(p.w.client, target.url, nextSrc);
-
-      if (
-        alive &&
-        !controller.signal.aborted &&
-        lightboxUrl() === target.url &&
-        activeIndex() === nextIdx
-      ) {
-        lightbox.set(nextSrc);
+      const data = await client.image(source, controller.signal);
+      if (!controller.signal.aborted) {
+        storeCachedImage(client, source, data);
+        lightbox.set(data);
       }
     } catch (e) {
-      if (
-        alive &&
-        !controller.signal.aborted &&
-        lightboxUrl() === target.url &&
-        activeIndex() === nextIdx
-      ) {
+      if (controller.signal.aborted) {
+        return;
+      }
+
+      if (source !== target.url) {
+        void loadPreview(target, inline, true);
+      } else {
         saveError.set(reason(e));
       }
+    }
+  }
+
+  function previewFailed() {
+    const target = currentImage();
+    const client = p.w.client;
+    const source = thumbnailOnly() ? target.url : imageFileSource(client.base, target);
+    dropInvalidImage(client, source, lightbox());
+    if (source !== target.url) {
+      void loadPreview(target, undefined, true);
+    } else {
+      lightbox.set("");
+      saveError.set({ key: "error.fileRead" });
     }
   }
 
@@ -539,9 +590,7 @@ export function ImageAttachment(p: {
     }
 
     const name = imageSnap.title || "image.png";
-    const link = imageSnap.downloadUrl;
-    const source =
-      typeof link === "string" && imageURL(client.base, link) ? link : imageSnap.url;
+    const source = imageFileSource(client.base, imageSnap);
     try {
       const path = await downloadToFile(
         {
@@ -756,7 +805,7 @@ export function ImageAttachment(p: {
                       label="‹"
                       accessibilityLabel={t("extra.prevImage")}
                       tooltip={t("extra.prevImage")}
-                      action={() => void stepLightbox(-1)}
+                      action={() => stepLightbox(-1)}
                     />
 
                     <Action
@@ -764,7 +813,7 @@ export function ImageAttachment(p: {
                       label="›"
                       accessibilityLabel={t("extra.nextImage")}
                       tooltip={t("extra.nextImage")}
-                      action={() => void stepLightbox(1)}
+                      action={() => stepLightbox(1)}
                     />
                   </If>
 
@@ -866,13 +915,15 @@ export function ImageAttachment(p: {
                   when={lightbox()}
                   else={
                     <Text style={{ fontSize: 13, color: c().muted }}>
-                      {saveError() ? noticeText(saveError()) : t("room.loading")}
+                      {saveError() ? noticeText(saveError()) : t("image.loading")}
                     </Text>
                   }
                 >
                   <Image
                     testID="image-lightbox-preview"
                     src={lightbox()}
+                    onLoad={({ size }) => sourceSize.set(size)}
+                    onError={previewFailed}
                     onLayout={({ bounds }) => {
                       stageSize = { width: bounds.size.width, height: bounds.size.height };
 
@@ -885,9 +936,10 @@ export function ImageAttachment(p: {
                     style={{
                       width: "100%",
                       height: "100%",
+                      ...previewLimits(sourceSize(), pixelRatio()),
                       translate: [panX(), panY()],
                       scale: zoom(),
-                      objectFit: "contain",
+                      objectFit: "scale-down",
                       cursor: imagePanCursor(zoom(), dragging()),
                       ...(dragging() ? {} : springTransform()),
                     }}
@@ -895,7 +947,7 @@ export function ImageAttachment(p: {
                 </If>
               </View>
 
-              <If when={savedPath() || saveError()}>
+              <If when={savedPath() || saveError() || (thumbnailOnly() && lightbox())}>
                 <View
                   style={{
                     flexDirection: "row",
@@ -918,7 +970,9 @@ export function ImageAttachment(p: {
                   >
                     {saveError()
                       ? noticeText(saveError())
-                      : t("file.saved", { path: savedPath() })}
+                      : savedPath()
+                        ? t("file.saved", { path: savedPath() })
+                        : t("image.thumbnailOnly")}
                   </Text>
 
                   <If when={savedPath()}>

@@ -181,6 +181,7 @@
     "close": "Close image preview",
     "download": "Download",
     "loading": "Loading image…",
+    "thumbnailOnly": "The original is unavailable for preview. Showing the thumbnail.",
     "load": "Click to load image",
     "retry": "Load failed. Click to retry",
     "expand": "Expand image",

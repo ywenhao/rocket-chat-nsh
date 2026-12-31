@@ -181,6 +181,7 @@
     "close": "关闭图片预览",
     "download": "下载",
     "loading": "图片加载中…",
+    "thumbnailOnly": "原图暂时无法预览，当前显示缩略图。",
     "load": "点击加载图片",
     "retry": "加载失败，点击重试",
     "expand": "展开图片",

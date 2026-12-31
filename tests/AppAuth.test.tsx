@@ -5,7 +5,7 @@ import { expect, open, test } from "nsh/test";
 import en from "../locales/en.json";
 import zh from "../locales/zh-CN.json";
 import { emailAddresses, exportAccess, exportJSON, validDates } from "../src/export";
-import { clampImagePan, imagePanCursor } from "../src/ImageAttachment";
+import { clampImagePan, imagePanCursor, previewLimits } from "../src/ImageAttachment";
 import { decodeMessage, decodePresence, roomIndex, type Identity } from "../src/protocol";
 import { supportsTrayIndicator } from "../src/tray";
 import {
@@ -1524,6 +1524,14 @@ test("creates direct messages and channels, joins directory channels with code r
   await app.waitUntil(() => !app.shows("id:room-pub-2"));
 });
 
+test("a lightbox never stretches a source pixel over multiple screen pixels by default", () => {
+  const size = { width: 1200, height: 720 };
+  expect(previewLimits(undefined, 1)).toEqual({});
+  expect(previewLimits(size, 1)).toEqual({ maxWidth: 1200, maxHeight: 720 });
+  expect(previewLimits(size, 1.25)).toEqual({ maxWidth: 960, maxHeight: 576 });
+  expect(previewLimits(size, 2)).toEqual({ maxWidth: 600, maxHeight: 360 });
+});
+
 test("renders file attachments with authenticated download, oversize protection and image lightbox", async () => {
   const filePath = "/file-upload/f1/spec.pdf";
   const fileAddress = "https://chat.example.org/tenant" + filePath;
@@ -1588,6 +1596,7 @@ test("renders file attachments with authenticated download, oversize protection 
       },
 
       [imageAddress]: imageResponse,
+      [originalImageAddress]: imageResponse,
     },
   });
 
@@ -1635,7 +1644,7 @@ test("renders file attachments with authenticated download, oversize protection 
 
   await app.waitFor("id:image-open");
   await app.press("id:image-open");
-  await app.waitFor("id:image-lightbox");
+  await app.waitFor("id:image-lightbox-preview");
   checkPreviewSize(1170, 780);
   expect(app.accessibility("id:image-zoom-in")?.name).toBe(zh.extra.zoomIn);
   expect(app.accessibility("id:image-zoom-out")?.name).toBe(zh.extra.zoomOut);
