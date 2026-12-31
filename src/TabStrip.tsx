@@ -15,7 +15,7 @@ import {
 import { currentWindow, Menu } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { downloadItems, transferProgress } from "./downloads";
-import { workspaceNavigation } from "./desktop";
+import { titleBarHeight, workspaceNavigation } from "./desktop";
 import { colorTransition } from "./motion";
 import { palette as c } from "./theme";
 import { Icon, Tip, Tool, type Glyph } from "./ui";
@@ -183,7 +183,7 @@ export function TabStrip(p: {
       testID="title-bar"
       desktop={{ windowDrag: true }}
       style={{
-        height: 41,
+        height: titleBarHeight,
         flexDirection: "row",
         alignItems: "center",
         gap: 5,
@@ -444,7 +444,7 @@ export function TabStrip(p: {
                 onMouseLeave={() => hovered.set(false)}
                 style={{
                   width: 46,
-                  height: 41,
+                  height: titleBarHeight,
                   alignItems: "center",
                   justifyContent: "center",
                   ...colorTransition(110),

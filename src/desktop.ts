@@ -20,6 +20,7 @@ export type SidebarViewMode = "extended" | "medium" | "condensed";
 
 export type SidebarSortBy = "activity" | "alphabetical";
 export const fontScales = [0.9, 1, 1.1, 1.25] as const;
+export const titleBarHeight = config.window.titleBar.height;
 
 type FontScaleOption = (typeof fontScales)[number];
 

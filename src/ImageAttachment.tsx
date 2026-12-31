@@ -3,6 +3,8 @@ import {
   Clipboard,
   computed,
   Image,
+  inputModality,
+  Overlay,
   PanResponder,
   pixelRatio,
   signal,
@@ -10,15 +12,15 @@ import {
   View,
   windowSize,
   type PixelSize,
+  type ViewRef,
 } from "nsh";
-import { Dialog } from "nsh/base";
 import { openPath, revealPath } from "nsh/desktop";
 import { t } from "nsh/i18n";
+import { titleBarHeight } from "./desktop";
 import { downloadToFile } from "./downloads";
 import { formatBytes, imageURL, maxAttachmentBytes, type AttachmentImage } from "./images";
 import { noticeText, type Notice } from "./language";
 import {
-  dialogBackdrop,
   dialogMotion,
   pressTransition,
   ShimmerBox,
@@ -337,7 +339,10 @@ export function ImageAttachment(p: {
 
   function clampPan(x: number, y: number, z = zoom()) {
     const w = stageSize.width > 0 ? stageSize.width : Math.max(0, windowSize().width - 28);
-    const h = stageSize.height > 0 ? stageSize.height : Math.max(0, windowSize().height - 76);
+    const h =
+      stageSize.height > 0
+        ? stageSize.height
+        : Math.max(0, windowSize().height - titleBarHeight - 76);
     return clampImagePan(x, y, z, w, h);
   }
 
@@ -727,22 +732,36 @@ export function ImageAttachment(p: {
       <If when={lightboxUrl()}>
         {() => {
           const dlg = dialogMotion();
-          const backdrop = dialogBackdrop("#0b1220b0");
+          let viewer: ViewRef;
 
+          // A Dialog intercepts window controls even outside its visible bounds.
+          // Keep the real tab strip clickable and keyboard focus out of the chat.
           return (
-            <Dialog
+            <Overlay
               testID="image-lightbox"
-              animation="none"
+              role="dialog"
               accessibilityLabel={lightboxTitle() || p.image.title || t("message.attachment")}
-              onOpenChange={({ open: next }) => {
-                if (!next) {
-                  closeLightbox();
+              onCancel={closeLightbox}
+              focusable
+              ref={(node) => {
+                viewer = node;
+                queueMicrotask(() => node.focus());
+              }}
+              onFocusOut={() => {
+                if (lightboxUrl() && inputModality() === "keyboard") {
+                  viewer.focus();
                 }
               }}
-              backdropStyle={backdrop}
+              focusVisibleStyle={{
+                outlineWidth: 2,
+                outlineColor: c().accent,
+                outlineOffset: -2,
+              }}
               style={{
-                width: "100%",
-                height: "100%",
+                top: titleBarHeight,
+                right: 0,
+                bottom: 0,
+                left: 0,
                 backgroundColor: c().paper,
                 overflow: "hidden",
                 ...dlg.style,
@@ -996,7 +1015,7 @@ export function ImageAttachment(p: {
                   </If>
                 </View>
               </If>
-            </Dialog>
+            </Overlay>
           );
         }}
       </If>

@@ -1626,19 +1626,35 @@ test("renders file attachments with authenticated download, oversize protection 
     await unlink(savedFile).catch(() => {});
   }
 
-  // The lightbox uses the entire window and follows its size while open.
+  // The viewer fills the window below the live workspace and window controls.
   const checkPreviewSize = (width: number, height: number) => {
-    expect(app.layout("id:image-lightbox")).toMatchObject({ x: 0, y: 0, width, height });
+    const bar = app.layout("id:title-bar")!;
+    expect(bar).toMatchObject({ x: 0, y: 0, width, hidden: false });
+    expect(app.layout("id:window-maximize")).toMatchObject({
+      y: 0,
+      height: bar.height,
+      clipped: false,
+    });
+    expect(app.layout("id:image-lightbox")).toMatchObject({
+      x: 0,
+      y: bar.height,
+      width,
+      height: height - bar.height,
+    });
     const toolbar = app.layout("id:image-lightbox-toolbar")!;
-    expect(toolbar).toMatchObject({ x: 0, y: 0, width });
+    expect(toolbar).toMatchObject({ x: 0, y: bar.height, width });
     const close = app.layout("id:image-lightbox-close")!;
     const save = app.layout("id:image-save")!;
     expect(close.hidden).toBe(false);
     expect(close.x + close.width).toBe(width - 14);
-    expect(close.y).toBe(8);
+    expect(close.y).toBe(toolbar.y + 8);
     expect(close.x).toBeGreaterThan(save.x + save.width);
     const image = app.layout("id:image-lightbox-preview")!;
-    expect(image).toMatchObject({ x: 14, y: toolbar.height + 14, width: width - 28 });
+    expect(image).toMatchObject({
+      x: 14,
+      y: toolbar.y + toolbar.height + 14,
+      width: width - 28,
+    });
     expect(image.y + image.height).toBe(height - 14);
   };
 
@@ -1686,6 +1702,48 @@ test("renders file attachments with authenticated download, oversize protection 
   expect(clampImagePan(500, -400, 1.25, 1000, 600)).toEqual({ x: 125, y: -75 });
 });
 
+test("the image viewer leaves the title bar interactive and keeps keyboard input out of chat", async () => {
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: { body: { messages: [photo] } },
+      [imageAddress]: imageResponse,
+      [originalImageAddress]: imageResponse,
+    },
+  });
+  await app.type("id:composer", "draft");
+  await app.waitFor("id:image-open");
+  await app.press("id:image-open");
+  await app.waitFor("id:image-lightbox-preview");
+
+  // The headless runner can hover native window controls but does not
+  // implement the window manager's maximize and restore actions.
+  await app.hover("id:window-maximize");
+  await app.waitFor("text:" + zh.window.maximize);
+  await app.hover("id:image-lightbox-stage");
+  await app.keyboard.press("Shift+Tab");
+  await app.keyboard.press("Tab");
+  await app.keyboard.press("Enter");
+  expect(app.texts()).toContain("75%");
+  await app.setViewport(1600, 1000);
+  await app.setViewport(1170, 780);
+  expect(app.texts()).toContain("75%");
+  expect(app.shows("id:image-lightbox-preview")).toBe(true);
+
+  await app.keyboard.press("Escape");
+  expect(app.shows("id:image-lightbox")).toBe(false);
+  expect(app.window("main").state()?.visible).toBe(true);
+  await app.keyboard.press("x");
+  expect(app.value("id:composer")).toBe("draftx");
+
+  await app.press("id:image-open");
+  await app.waitFor("id:image-lightbox-preview");
+  await app.press("id:add");
+  await app.waitFor("id:server");
+  expect(app.shows("id:image-lightbox")).toBe(false);
+});
+
 test("image gallery keeps Close at the top right with navigation and a long filename", async () => {
   const other = {
     _id: "other-image",
@@ -1723,8 +1781,13 @@ test("image gallery keeps Close at the top right with navigation and a long file
 
   for (const width of [620, 1170, 620]) {
     await app.setViewport(width, 475);
+    const bar = app.layout("id:title-bar")!;
     const close = app.layout("id:image-lightbox-close")!;
-    expect(close).toMatchObject({ x: width - 14 - close.width, y: 8, hidden: false });
+    expect(close).toMatchObject({
+      x: width - 14 - close.width,
+      y: bar.height + 8,
+      hidden: false,
+    });
 
     for (const id of ["prev", "next", "zoom-out", "zoom-in", "copy", "save"]) {
       const tool = app.layout("id:image-" + id)!;
