@@ -1,6 +1,6 @@
 # Rocket Chat NSH 功能清单与验证记录
 
-[使用说明](README.zh-CN.md) · [English README](README.md) · [桌面端 CI](.github/workflows/ci.yml) · [发布工作流](.github/workflows/release.yml)
+[使用说明](README.zh-CN.md) · [English README](README.md) · [NSH 上游问题跟踪](#nsh-上游问题跟踪) · [桌面端 CI](.github/workflows/ci.yml) · [发布工作流](.github/workflows/release.yml)
 
 参考 Rocket.Chat Desktop 4.20.0 的布局与 Rocket.Chat 9.1 的协议，基于 Native Shell（NSH 0.12.0）原生渲染，目标平台为 Linux、macOS 和 Windows，应用主程序纯 TS/TSX 实现并随包附带独立纯 Rust 原生伴随程序 [`native/rc-native`](native/rc-native)，服务端无需改动。
 
@@ -41,6 +41,8 @@
 
 ### NSH 稳定版升级
 
+升级时先核对[上游问题跟踪表](#nsh-上游问题跟踪)中的修复是否已进入目标稳定版，再按表中场景复测，记录版本、平台和结果。
+
 2026-12-31，Rocket Chat NSH v0.3.25、开发环境、[桌面 CI](.github/workflows/ci.yml) 和[发布工作流](.github/workflows/release.yml)统一升级到 [NSH 0.12.0](https://github.com/longbridge/nsh/releases/tag/v0.12.0)（`7b4d3a7`）。[本次验证记录](#nsh-0120-升级与-linux-专项复测)
 
 v0.3.26 补充了[两个稳定版之间的提交复核与回归测试](#nsh-0111-到-0120-提交复核)，修复图文粘贴、更新前保存和窗口恢复问题。
@@ -58,6 +60,48 @@ v0.3.26 补充了[两个稳定版之间的提交复核与回归测试](#nsh-0111
 - **上游明确不计划加入核心**
   - [#7720](https://github.com/longbridge/nsh/issues/7720#issuecomment-8023868277) 仅接受操作按钮。各平台对通知关闭的定义不同，NSH 不计划提供统一的用户关闭事件。已验证[通知目标缓存](src/notifications.ts)在已读、退出账号和超出容量时能独立清理。
   - [#8110](https://github.com/longbridge/nsh/issues/8110#issuecomment-8113359155) 的异常采集已通过 `process.logFile` 接入。[#8111](https://github.com/longbridge/nsh/issues/8111) 的逐站点证书与代理配置、[#7722](https://github.com/longbridge/nsh/issues/7722) 的屏幕采集由 [`rc-native`](native/rc-native) 提供。[原生扩展计划](docs/nshm-plan.md)
+
+### NSH 上游问题跟踪
+
+2026-12-31 核对，客户端 v0.3.26，NSH [0.12.0](https://github.com/longbridge/nsh/releases/tag/v0.12.0)（`7b4d3a7`）。从 [NSH 开放问题](https://github.com/longbridge/nsh/issues?q=is%3Aissue%20is%3Aopen)中选出与本项目相关的 10 项，独立于功能待办统计。优先复测 **#9170 Markdown 显示** 和 **#9330 大图缓存**。
+
+#### 已复现与待实测
+
+| 问题                                                                                                                             | 当前证据                                                                                                                                                                                                                                          | 下次核对                                                                                                                      |
+| -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| [#9170 Markdown 变量被解析为公式](https://github.com/longbridge/nsh/issues/9170)                                                 | **已复现**。[附件预览](src/DocumentWindow.tsx)和[更新说明](src/UpdateDialog.tsx)显示异常。[普通消息](src/ChatMessageRow.tsx)和附件源码保持原文。[维护者正在处理性能问题](https://github.com/longbridge/nsh/issues/9170#issuecomment-8219466843)。 | 用下方样例对照四个入口，确认变量、命令和金额均按原文显示。                                                                    |
+| [#9330 大图关闭后仍占内存](https://github.com/longbridge/nsh/issues/9330)                                                        | 上游在 macOS 独立窗口报告解码缓存最多保留 256 MiB。本项目使用[图片弹窗](src/ImageAttachment.tsx)，尚未确认泄漏。                                                                                                                                  | 记录预热后、浏览 12 张 4000×3000 图片后、关闭 10 秒后、最小化后和隐藏到托盘 60 秒后的内存。重复同一批图片，观察增长是否趋稳。 |
+| [#8889 Windows 图片内存](https://github.com/longbridge/nsh/issues/8889)                                                          | [维护者确认缓存增长](https://github.com/longbridge/nsh/issues/8889#issuecomment-8233918293)，集显驱动的额外占用待核实。                                                                                                                           | 在 Windows 集显实机重复大图测试，记录显卡、驱动版本、专用工作集和 GPU 内存。                                                  |
+| [#9076 长列表](https://github.com/longbridge/nsh/issues/9076)、[#9078 输入框遍历](https://github.com/longbridge/nsh/issues/9078) | macOS 性能问题，[PR #9295](https://github.com/longbridge/nsh/pull/9295) 待合入。                                                                                                                                                                  | 在同一台 Mac 上打开长会话，边滚动边输入并接收新消息，对比升级前后的 CPU 占用和输入延迟。                                      |
+| [#9138 macOS 调整窗口大小](https://github.com/longbridge/nsh/issues/9138)                                                        | 窗口缩放可能触发重复遍历，[PR #9140](https://github.com/longbridge/nsh/pull/9140) 待合入。                                                                                                                                                        | 在长会话中连续拖动窗口边缘，比较帧耗时和 CPU 占用。                                                                           |
+| [#5393 垃圾回收停顿](https://github.com/longbridge/nsh/issues/5393)                                                              | [#7420](https://github.com/longbridge/nsh/pull/7420) 已推迟滚动、缩放和拖动期间的空闲回收。[单次回收耗时仍待优化](https://github.com/longbridge/nsh/issues/5393#issuecomment-7971758022)。                                                        | 分别测试持续滚动和静止窗口连续收消息，记录卡顿时的帧耗时和堆大小。                                                            |
+
+**#9170 复现样例**。在 Markdown 附件和测试更新说明中粘贴以下纯文本，保留段落间的空行。用同样内容对照普通聊天和附件的「查看源码」。0.12.0 下前三段的部分文字被替换为公式，最后一段金额正常。
+
+```text
+Compare "$FOO" with "$BAR" here.
+
+It goes to $HOME/$USER/bin.
+
+Run $(pwd)/$(date) now.
+
+Price $5 to $6 ok.
+```
+
+**#9330 内存测量**。隐藏到托盘 60 秒后，[客户端](App.tsx)将当前工作区的图片缓存预算降到 4 MiB，清空其他工作区的图片缓存。NSH 解码缓存独立管理，测量时请区分客户端缓存、进程内存和 GPU 内存。
+
+#### 已有规避措施
+
+| 问题                                                                      | 项目处理                                                                                                                                                                                                | 回归条件                                                                                              |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| [#9309 更新退出确认](https://github.com/longbridge/nsh/issues/9309)       | [维护者确认](https://github.com/longbridge/nsh/issues/9309#issuecomment-8233391019)缺陷涉及内置 `promptForUpdate()`。项目使用[自有更新流程](src/appUpdater.ts)，调用 `installAndRestart()` 前自行保存。 | 保留保存检查。模拟磁盘写入失败和等待期间继续输入，确认暂停安装，重试后无需重新下载。                  |
+| [#9274 弹窗百分比最大高度](https://github.com/longbridge/nsh/issues/9274) | [PR #9312](https://github.com/longbridge/nsh/pull/9312) 待合入。[更新弹窗](src/UpdateDialog.tsx)按窗口尺寸动态计算数值高度。                                                                            | 打开长更新说明后缩到 620×475，再放大，核对底部操作和关闭按钮。[回归测试](tests/AppMessaging.test.tsx) |
+| [#9329 快捷键捕获未释放](https://github.com/longbridge/nsh/issues/9329)   | [PR #9332](https://github.com/longbridge/nsh/pull/9332) 待合入。[电话快捷键](src/PhonePanel.tsx)显式切换 `all` 和 `none`，[工作区标签](src/TabStrip.tsx)使用固定按键列表。                              | 结束快捷键录制后回到聊天输入框，确认按键正常送达。                                                    |
+
+#### 发行版与已关闭事项
+
+- **等待 Linux 发行版更新**。[Fcitx #54](https://github.com/fcitx/fcitx5-gtk/pull/54) 和 [IBus #3014](https://github.com/ibus/ibus/pull/3014) 已合入。本机 Fedora 45 仍为 `fcitx5-gtk4 5.1.8`、`ibus-gtk4 1.5.35`、GTK 4.24.2。确认发行包包含修复后，在 X11 和 Wayland 复验选词、上屏和控件释放，沿用[原有对照测试](#nsh-0111-升级与-linux-专项复测)。
+- **上游关闭原因**。[ywenhao 提交的 12 个 NSH issue](https://github.com/longbridge/nsh/issues?q=is%3Aissue%20author%3Aywenhao) 中，7 个标记完成、5 个标记不计划实现。[#7720](https://github.com/longbridge/nsh/issues/7720#issuecomment-8023868277) 仅采纳通知按钮，划掉通知仍无统一回调。保留[已读、退出账号和容量上限清理](src/notifications.ts)。屏幕采集、企业证书与代理、异常日志的现有处理见[原生扩展计划](docs/nshm-plan.md)。
 
 ### 已有能力与限制
 
