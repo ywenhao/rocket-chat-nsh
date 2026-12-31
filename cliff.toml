@@ -104,6 +104,17 @@ NSH keeps the old archive until a different download starts and removes the new 
 
 检查更新时保留旧包，开始下载不同的包时清理旧包，安装成功后清理本次更新包。
 {% endif %}
+{% if version == "v0.3.27" %}
+### Sharper image previews and read receipt settings
+
+The image viewer now loads the original upload when you open an image or browse the gallery. It shows images pixel for pixel when they fit and scales larger images down proportionally. If the original exceeds 16 MiB or fails to load, the viewer tells you when it shows a thumbnail.
+
+The message menu shows Read receipts only when the workspace records who has read messages. Federated rooms also require cross-server receipts. This release fixes an issue that could cause the menu to miss the first click.
+
+打开图片或前后切图时，查看器会加载原图。窗口放得下时按原图像素显示，放不下时等比缩小。原图超过 16 MiB 或加载失败时，查看器会提示当前显示的是缩略图。
+
+工作区同时启用已读回执和已读用户记录时，消息菜单才显示「已读回执」。联邦房间还需启用跨站回执。修复了消息菜单偶尔第一次点击无效的问题。
+{% endif %}
 {% if version == "v0.3.26" %}
 ### Safer restarts and rich text fixes
 
