@@ -471,9 +471,6 @@ export function UpdateChangelogDialog(p: { updater: AppUpdater }) {
   return (
     <If when={info()}>
       {(u) => {
-        const w = Math.min(540, Math.max(360, windowSize().width - 48));
-        const h = Math.min(560, Math.max(320, windowSize().height - 72));
-
         return (
           <Dialog
             testID="update-changelog-dialog"
@@ -488,8 +485,8 @@ export function UpdateChangelogDialog(p: { updater: AppUpdater }) {
             }}
             backdropStyle={backdrop}
             style={{
-              width: w,
-              height: h,
+              width: Math.min(540, Math.max(360, windowSize().width - 48)),
+              height: Math.min(560, Math.max(320, windowSize().height - 72)),
               backgroundColor: c().paper,
               borderRadius: 12,
               borderWidth: 1,
@@ -554,15 +551,6 @@ export function UpdateChangelogDialog(p: { updater: AppUpdater }) {
                 />
               </If>
 
-              <If when={!!p.updater.error()}>
-                <Text
-                  testID="changelog-update-error"
-                  style={{ fontSize: 12, color: c().accent }}
-                >
-                  {p.updater.error()}
-                </Text>
-              </If>
-
               <If when={phase() === "downloading"}>
                 <Progress
                   testID="changelog-update-progress"
@@ -590,6 +578,21 @@ export function UpdateChangelogDialog(p: { updater: AppUpdater }) {
                 </Text>
               </If>
             </Scroll>
+
+            <If when={!!p.updater.error()}>
+              <Text
+                testID="changelog-update-error"
+                accessibilityLiveRegion="polite"
+                style={{
+                  fontSize: 12,
+                  color: c().accent,
+                  paddingHorizontal: 16,
+                  paddingBottom: 8,
+                }}
+              >
+                {p.updater.error()}
+              </Text>
+            </If>
 
             <View
               style={{

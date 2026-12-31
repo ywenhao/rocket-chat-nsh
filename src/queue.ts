@@ -13,6 +13,9 @@ export interface QueuedMessage {
 
 const prefix = "outbox:v1:";
 const maxQueued = 50;
+// A failed write leaves only a retry marker. Rebuild the payload from the
+// live workspace so a retry cannot restore a removed or now encrypted room.
+const unconfirmed = new Map<string, Promise<void> | null>();
 
 function keyFor(workspaceKey: string): string {
   return prefix + encodeURIComponent(workspaceKey);
@@ -66,15 +69,38 @@ export function saveQueuedMessages(
   encryptedRooms: ReadonlySet<string>,
 ) {
   const safe = list.filter((item) => !encryptedRooms.has(item.rid)).slice(-maxQueued);
+  const write = writeAccountData(
+    keyFor(workspaceKey),
+    safe.length ? JSON.stringify(safe) : null,
+  );
+  unconfirmed.set(workspaceKey, write);
+  void write.then(
+    () => {
+      if (unconfirmed.get(workspaceKey) === write) {
+        unconfirmed.delete(workspaceKey);
+      }
+    },
+    () => {
+      if (unconfirmed.get(workspaceKey) === write) {
+        unconfirmed.set(workspaceKey, null);
+      }
+    },
+  );
+}
 
-  if (!safe.length) {
-    void writeAccountData(keyFor(workspaceKey), null).catch(() => {});
-    return;
+export function flushQueuedMessages(
+  workspaceKey: string,
+  list: readonly QueuedMessage[],
+  encryptedRooms: ReadonlySet<string>,
+) {
+  if (unconfirmed.get(workspaceKey) === null) {
+    saveQueuedMessages(workspaceKey, list, encryptedRooms);
   }
 
-  void writeAccountData(keyFor(workspaceKey), JSON.stringify(safe)).catch(() => {});
+  return unconfirmed.get(workspaceKey) ?? Promise.resolve();
 }
 
 export function clearQueuedMessages(workspaceKey: string) {
+  unconfirmed.delete(workspaceKey);
   void writeAccountData(keyFor(workspaceKey), null).catch(() => {});
 }

@@ -28,7 +28,7 @@ import {
   canStarMessage,
   type WorkspacePermissions,
 } from "./permissions";
-import { type QueuedMessage } from "./queue";
+import { flushQueuedMessages, type QueuedMessage } from "./queue";
 import { messageSource } from "./richText";
 import type { ReadingPosition, SavedSession, SidebarGroup } from "./sessions";
 import type { Notice } from "./language";
@@ -208,6 +208,8 @@ export class WorkspaceBase {
   protected serverMetaLoaded = false;
   protected serverMetaRequest = 0;
   protected draftTimer?: number;
+  private draftChanges = 0;
+  private readonly draftSaveError: Notice = { key: "error.saveLocal" };
   protected readonly identity;
   protected profileRequest = 0;
   protected statusVersion = 0;
@@ -1645,6 +1647,18 @@ export class WorkspaceBase {
     return this.client.base + "|" + this.me.id;
   }
 
+  get draftRevision() {
+    return this.draftChanges;
+  }
+
+  flushOutboxStorage() {
+    if (this.disposed || this.status() === "expired") {
+      return Promise.resolve();
+    }
+
+    return flushQueuedMessages(this.key, this.outbox(), this.encryptedRoomIds());
+  }
+
   async flushDrafts() {
     clearTimeout(this.draftTimer);
     if (this.disposed || this.status() === "expired") {
@@ -1703,6 +1717,9 @@ export class WorkspaceBase {
       quotes,
       this.readPeerDrafts,
     );
+    if (this.error() === this.draftSaveError) {
+      this.error.set(null);
+    }
   }
 
   clearOfflineCache() {
@@ -1794,8 +1811,15 @@ export class WorkspaceBase {
       return;
     }
 
+    this.draftChanges++;
     clearTimeout(this.draftTimer);
-    this.draftTimer = setTimeout(() => void this.flushDrafts(), 350);
+    this.draftTimer = setTimeout(() => {
+      void this.flushDrafts().catch(() => {
+        if (!this.disposed && this.status() !== "expired" && !this.error()) {
+          this.error.set(this.draftSaveError);
+        }
+      });
+    }, 350);
   }
 
   rememberCursor(rid: string, cursor: DraftCursor) {

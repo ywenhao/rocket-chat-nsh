@@ -695,6 +695,40 @@ test("shows every message header and preserves short upward scrolls in the timel
   expect(Math.abs(position() - readingPosition)).toBeLessThan(1);
 });
 
+test("scrolling to the start requests older messages once even with a repeated cursor", async () => {
+  const history = Array.from({ length: 100 }, (_, i) => ({
+    _id: "page-" + i,
+    rid: "one",
+    msg: "Row " + i,
+    ts: 10000 + 100 * i,
+    u: user,
+  }));
+  const requests: string[] = [];
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "rooms.history?*"]: (req) => {
+        const previous = new URL(req.url).searchParams.get("previous") || "";
+        requests.push(previous);
+        return previous === "15000"
+          ? { body: { messages: history.slice(0, 50) } }
+          : { body: { messages: history.slice(50), cursor: { previous: "15000" } } };
+      },
+    },
+  });
+
+  await app.waitFor("id:message-page-99");
+  await app.wheel("id:timeline", { y: -12000 });
+  await app.waitUntil(() => requests.length >= 3);
+  await app.waitFor("id:message-page-50");
+  await app.wheel("id:timeline", { y: -12000 });
+  await app.waitFor("id:message-page-0");
+  await app.wait(650);
+  expect(requests).toEqual(["", "15001", "15000"]);
+  expect(app.shows("id:older")).toBe(false);
+});
+
 test("restart restores a historical message and the exact offset within its row", async () => {
   const history = Array.from({ length: 100 }, (_, i) => ({
     _id: "reading-" + i,
@@ -1948,6 +1982,181 @@ async function downloadFirstSidebarUpdate(app: App) {
   await app.press("id:changelog-update-start");
   await app.waitFor("id:sidebar-update-ready");
 }
+
+test("the update dialog keeps its actions in view when the window shrinks and grows", async () => {
+  const app = await signedIn({
+    clock: {},
+    modules: {
+      "nsh/updater": {
+        shellInfo: { version: config.version, nshVersion: "0.12.0", packages: false },
+        checkForUpdate: () => ({
+          version: "9.9.9",
+          notes: "- Release note\n".repeat(120),
+          canInstall: true,
+        }),
+        downloadUpdate: () => {},
+      },
+    },
+  });
+  await app.clock!.fastForward(15_000);
+  await app.press("id:sidebar-update-button");
+  await app.waitFor("id:changelog-update-start");
+
+  const initial = app.layout("id:changelog-update-start")!;
+  const { width, height } = config.window.minSize;
+  await app.setViewport(width, height);
+  for (const id of ["changelog-close", "changelog-update-skip", "changelog-update-start"]) {
+    const button = app.layout("id:" + id)!;
+    expect(button).toMatchObject({ clipped: false, hidden: false });
+    expect(button.x + button.width).toBeLessThanOrEqual(width);
+    expect(button.y + button.height).toBeLessThanOrEqual(height);
+  }
+
+  await app.setViewport(1170, 780);
+  expect(app.layout("id:changelog-update-start")!.y).toBe(initial.y);
+  await app.setViewport(width, height);
+  await app.press("id:changelog-update-start");
+  await app.waitUntil(() => !app.shows("id:update-changelog-dialog"));
+});
+
+for (const failure of ["draft autosave", "late draft edit", "session save"]) {
+  test(`a failed ${failure} pauses the update and retry saves before restarting`, async () => {
+    const draft = failure !== "session save";
+    const key = draft
+      ? "drafts:v1:" + encodeURIComponent("https://chat.example.org/tenant|me")
+      : "sessions";
+    let fail = false;
+    let saved = "";
+    let finishAutosave: (() => void) | undefined;
+    let downloads = 0;
+    const installs: string[] = [];
+    const app = await signedIn({
+      clock: {},
+      modules: {
+        nsh: {
+          "Storage.setItem": (name: string, value: string) => {
+            if (name !== key) {
+              return;
+            }
+
+            if (!fail) {
+              saved = value;
+              return;
+            }
+
+            if (draft && !finishAutosave) {
+              return new Promise<void>((resolve, reject) => {
+                finishAutosave =
+                  failure === "late draft edit"
+                    ? resolve
+                    : () => reject(new Error("simulated disk full"));
+              });
+            }
+
+            throw new Error("simulated disk full");
+          },
+        },
+        "nsh/updater": {
+          shellInfo: { version: config.version, nshVersion: "0.12.0", packages: false },
+          checkForUpdate: () => ({ version: "9.9.9", canInstall: true }),
+          downloadUpdate: () => {
+            downloads++;
+          },
+          installAndRestart: () => {
+            installs.push(saved);
+          },
+        },
+      },
+    });
+
+    await downloadFirstSidebarUpdate(app);
+    fail = true;
+    if (draft) {
+      await app.type("id:composer", "Keep this draft");
+      await app.clock!.fastForward(400);
+      await app.waitUntil(() => !!finishAutosave);
+    } else {
+      await app.press("id:room-two");
+      await app.waitFor("text:" + zh.error.saveLocal);
+    }
+
+    await app.press("id:sidebar-update-button");
+    if (draft) {
+      await app.waitUntil(() => !app.enabled("id:sidebar-update-button"));
+      expect(installs).toHaveLength(0);
+      if (failure === "late draft edit") {
+        await app.type("id:composer", " and this edit");
+      }
+      finishAutosave!();
+    }
+
+    await app.waitFor("text:" + zh.update.saveFailed);
+    expect(installs).toHaveLength(0);
+    expect(app.enabled("id:changelog-update-install")).toBe(true);
+    fail = false;
+    await app.press("id:changelog-update-install");
+    await app.waitUntil(() => installs.length === 1);
+    expect(downloads).toBe(1);
+    if (draft) {
+      expect(installs[0]).toContain(
+        failure === "late draft edit" ? "and this edit" : "Keep this draft",
+      );
+    } else {
+      expect(JSON.parse(installs[0]).sessions[0].roomId).toBe("two");
+    }
+  });
+}
+
+test("update retry saves an unsent message without sending it again", async () => {
+  let writable = false;
+  let sends = 0;
+  let saved = "";
+  const installs: string[] = [];
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      ["POST " + v1 + "chat.sendMessage"]: () => {
+        sends++;
+        return { error: "network" };
+      },
+    },
+    modules: {
+      nsh: {
+        "Storage.setItem": (key: string, value: string) => {
+          if (key.startsWith("outbox:v1:")) {
+            if (!writable) {
+              throw new Error("simulated disk full");
+            }
+            saved = value;
+          }
+        },
+      },
+      "nsh/updater": {
+        shellInfo: { version: config.version, nshVersion: "0.12.0", packages: false },
+        checkForUpdate: () => ({ version: "9.9.9", canInstall: true }),
+        downloadUpdate: () => {},
+        installAndRestart: () => {
+          installs.push(saved);
+        },
+      },
+    },
+  });
+
+  await downloadFirstSidebarUpdate(app);
+  await app.type("id:composer", "Keep in the outbox");
+  await app.press("id:send");
+  await app.waitFor("id:outbox-banner");
+  await app.press("id:sidebar-update-button");
+  await app.waitFor("text:" + zh.update.saveFailed);
+  expect(installs).toHaveLength(0);
+
+  writable = true;
+  await app.press("id:changelog-update-install");
+  await app.waitUntil(() => installs.length === 1);
+  expect(JSON.parse(installs[0])[0]).toMatchObject({ rid: "one", text: "Keep in the outbox" });
+  expect(sends).toBe(1);
+});
 
 test("a newer release refreshes the open update card and the checkmark downloads before restarting", async () => {
   let latest = "9.9.9";

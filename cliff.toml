@@ -104,6 +104,17 @@ NSH keeps the old archive until a different download starts and removes the new 
 
 检查更新时保留旧包，开始下载不同的包时清理旧包，安装成功后清理本次更新包。
 {% endif %}
+{% if version == "v0.3.26" %}
+### Safer restarts and rich text fixes
+
+Pasting text with inline images no longer inserts blank lines when you send the message. The update dialog keeps its buttons visible when you resize the window.
+
+Installation pauses if drafts, queued messages, session data or download history fail to save. Retry after restoring write access to use the downloaded update. On exit, the app retries saving the window position and size if an earlier write failed.
+
+修复粘贴带行内图片的富文本后发送多出空行的问题。缩小窗口时，更新弹窗底部的按钮仍然可见。
+
+如果草稿、待发消息、会话或下载记录保存失败，客户端会暂停安装。恢复写入后可以直接重试，无需重新下载。窗口位置和大小保存失败时，退出前会再试一次。
+{% endif %}
 {% if version == "v0.3.25" %}
 ### Native notifications and Linux desktop fixes
 

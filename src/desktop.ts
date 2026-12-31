@@ -379,6 +379,7 @@ export function setupWindowPlacement() {
   let loaded = false;
   let lastSaved = "";
   let savedRev = -1;
+  let placementWrite: Promise<void> | undefined;
   const pending = signal<WindowPlacement | null>(null);
 
   effect(() => {
@@ -426,12 +427,19 @@ export function setupWindowPlacement() {
   const persistPlacement = (placement: WindowPlacement) => {
     const serialized = JSON.stringify(placement);
     if (savedRev === placementRevision && serialized === lastSaved) {
-      return undefined;
+      return placementWrite;
     }
 
     lastSaved = serialized;
     savedRev = placementRevision;
-    return Storage.setItem(placementKey, serialized).catch(() => {});
+    const write = Storage.setItem(placementKey, serialized).catch(() => {
+      // Allow the next bounds change or quit to retry a failed write.
+      if (placementWrite === write) {
+        savedRev = -1;
+      }
+    });
+    placementWrite = write;
+    return write;
   };
 
   let timer: number | undefined;

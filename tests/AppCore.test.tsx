@@ -2087,6 +2087,25 @@ test("rich toolbar sends Rocket.Chat marks and blocks from visible text", async 
   expect(sent.at(-1)).toBe(sql);
 });
 
+test("pasted inline images keep the surrounding text together through draft restoration", async () => {
+  const { app, sent } = await richChat();
+  const image = `<img src="data:image/png;base64,${png}" alt="图">`;
+  await app.paste("id:composer", {
+    text: "甲乙\n下一行",
+    html: `<p>甲<a href="https://example.org/">${image}</a>乙</p><p>下一行</p>`,
+  });
+
+  expect(app.value("id:composer")).toBe("甲图乙\n下一行");
+  await app.press("id:room-two");
+  await app.press("id:room-one");
+  await app.waitFor("id:composer");
+  expect(app.value("id:composer")).toBe("甲图乙\n下一行");
+  await app.press("id:send");
+  await app.waitUntil(() => sent.length === 1);
+  expect(sent[0]).toBe("甲乙\n下一行");
+  expect(app.requests().some((r) => r.url.includes("rooms.media"))).toBe(false);
+});
+
 test("highlights code while composing and keeps code languages through drafts and edits", async () => {
   const { app, sent, updates } = await richChat();
   await app.press("id:format-codeBlock");

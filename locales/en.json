@@ -992,6 +992,7 @@
     "install": "Install and restart",
     "installing": "Installing update…",
     "downloadFailed": "Could not download the update. Try again or open the release page.",
+    "saveFailed": "Installation paused because local data could not be saved. Check disk space, write permissions and your keyring, then try again.",
     "installFailed": "Could not install the update. Try again or open the release page.",
     "iconAvailable": "Update available: v%{version}. Click to view changelog",
     "iconDownloading": "Downloading v%{version} · %{percent}%",

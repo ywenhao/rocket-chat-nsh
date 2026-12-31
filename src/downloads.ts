@@ -142,9 +142,13 @@ function persist(list: DownloadItem[]) {
   }
 
   lastPersistedPayload = payload;
-  const write = writes.then(() => Storage.setItem(storageKey, payload));
-  writes = write.catch(() => {
-    if (lastPersistedPayload === payload) {
+  // A concurrent flush must observe the original result. A later save can
+  // still proceed when its predecessor failed.
+  const save = () => Storage.setItem(storageKey, payload);
+  const write = writes.then(save, save);
+  writes = write;
+  void write.catch(() => {
+    if (writes === write) {
       lastPersistedPayload = null;
     }
   });

@@ -1,3 +1,4 @@
+import { Storage } from "nsh";
 import { expect, test } from "nsh/test";
 import { parsePlacement } from "../src/desktop";
 import { parseLogHistory } from "../src/logger";
@@ -61,6 +62,7 @@ import {
   failDownload,
   filterDownloads,
   finishDownload,
+  flushDownloadHistory,
   retryDownload,
 } from "../src/downloads";
 import {
@@ -1352,6 +1354,41 @@ test("compares semver versions strictly and evaluates Rocket.Chat server compati
     serverVersion: "9.1.0",
     minimumDesktop: "5.0.0",
   });
+});
+
+test("flushing a pending download record observes a write failure and can retry", async () => {
+  const original = Reflect.get(Storage, "setItem");
+  let attempts = 0;
+  let stored = "";
+  let id: string | undefined;
+  try {
+    Reflect.set(Storage, "setItem", async (key: string, value: string) => {
+      if (key !== "downloadsHistory:v1") {
+        return original.call(Storage, key, value);
+      }
+
+      if (++attempts === 1) {
+        throw new Error("simulated disk full");
+      }
+      stored = value;
+    });
+    id = beginDownload({ name: "pending.pdf", workspace: "chat.example.org" });
+    const saved = await flushDownloadHistory().then(
+      () => true,
+      () => false,
+    );
+    expect(saved).toBe(false);
+    await flushDownloadHistory();
+    expect(attempts).toBe(2);
+    expect(stored).toContain("pending.pdf");
+  } finally {
+    Reflect.set(Storage, "setItem", original);
+    if (id) {
+      failDownload(id, "Cancelled", true);
+    }
+    clearDownloadHistory();
+    await flushDownloadHistory();
+  }
 });
 
 test("tracks downloads lifecycle and detects audio, video and previewable document attachments", () => {

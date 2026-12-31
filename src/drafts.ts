@@ -49,7 +49,7 @@ export function observeDrafts(key: string, receive: DraftObserver) {
   const stop = Storage.on("change", (e) => {
     if (e.key === keyFor(key)) {
       const next = e.value ?? null;
-      lastDraftPayload.set(key, next);
+      lastDraft.set(key, { value: next, write: Promise.resolve() });
       receive(parseDrafts(next));
     }
   });
@@ -63,20 +63,22 @@ export function observeDrafts(key: string, receive: DraftObserver) {
   };
 }
 
-const lastDraftPayload = new Map<string, string | null>();
+const lastDraft = new Map<string, { value: string | null; write: Promise<void> }>();
 
 function queueDraft(key: string, value: string | null, writer?: DraftObserver) {
-  if (lastDraftPayload.has(key) && lastDraftPayload.get(key) === value) {
-    return Promise.resolve();
+  // An update can request the same snapshot while its autosave is still pending.
+  // Both callers need the result of that write, including a possible failure.
+  const previous = lastDraft.get(key);
+  if (previous?.value === value) {
+    return previous.write;
   }
 
-  lastDraftPayload.set(key, value);
-  const result = writeAccountData(keyFor(key), value).catch((error) => {
-    if (lastDraftPayload.get(key) === value) {
-      lastDraftPayload.delete(key);
+  const write = writeAccountData(keyFor(key), value);
+  lastDraft.set(key, { value, write });
+  void write.catch(() => {
+    if (lastDraft.get(key)?.write === write) {
+      lastDraft.delete(key);
     }
-
-    throw error;
   });
 
   for (const peer of editors.get(key) ?? []) {
@@ -85,7 +87,7 @@ function queueDraft(key: string, value: string | null, writer?: DraftObserver) {
     }
   }
 
-  return result;
+  return write;
 }
 
 function parseDrafts(raw: string | null): DraftBundle {
@@ -259,12 +261,13 @@ export function saveWorkspaceDrafts(
 }
 
 export function clearWorkspaceDrafts(workspaceKey: string) {
-  lastDraftPayload.delete(workspaceKey);
-  void queueDraft(workspaceKey, null)
+  lastDraft.delete(workspaceKey);
+  const removal = queueDraft(workspaceKey, null);
+  void removal
     .catch(() => {})
     .finally(() => {
-      if (lastDraftPayload.get(workspaceKey) === null) {
-        lastDraftPayload.delete(workspaceKey);
+      if (lastDraft.get(workspaceKey)?.write === removal) {
+        lastDraft.delete(workspaceKey);
       }
     });
 }

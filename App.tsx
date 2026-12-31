@@ -208,8 +208,8 @@ function App() {
   const showDiagnostics = signal(false);
   const diagnosticsTab = signal<"logs" | "server" | "about">("logs");
   const updater = createAppUpdater(async () => {
-    await saveBeforeRestart();
     await flushDownloadHistory();
+    await saveBeforeRestart();
   });
   const showDirectory = signal(false);
   const showAdmin = signal(false);
@@ -549,6 +549,8 @@ function App() {
     roomId?: string;
   } | null>(null);
   let mounted = true;
+  let sessionWrite = Promise.resolve();
+  let sessionWarning: Notice | undefined;
 
   function saveState() {
     if (restoring()) {
@@ -581,33 +583,57 @@ function App() {
       scheduledReturnKey && active.some((s) => s.base + "|" + s.uid === scheduledReturnKey)
         ? scheduledReturnKey
         : current()?.key;
-    return persistSessions(active, persistedActiveKey).then(
+    sessionWrite = persistSessions(active, persistedActiveKey);
+    void sessionWrite.then(
       () => {
-        if (mounted && warning()?.key === "error.saveCredential") {
+        if (mounted && warning() === sessionWarning) {
           warning.set(null);
         }
       },
 
       (error: unknown) => {
         if (mounted) {
-          warning.set({
+          sessionWarning = {
             key: error instanceof KeyringError ? "error.saveCredential" : "error.saveLocal",
-          });
+          };
+          warning.set(sessionWarning);
         }
       },
     );
   }
 
   async function saveBeforeRestart() {
-    await Promise.all([saveState(), ...spaces().map((workspace) => workspace.flushDrafts())]);
-    const [, , saved] = await Promise.all([
-      flushLogHistory(),
-      flushAccountData(),
-      flushPreferences(),
-    ]);
+    saveState();
+    // NSH installs without another quit request. Edits made while a write
+    // is pending must make it to disk too, even before the autosave timer fires.
+    for (;;) {
+      const pending = sessionWrite;
+      const workspaces = spaces();
+      const revisions = workspaces.map((w) => ({ draft: w.draftRevision, outbox: w.outbox() }));
+      const [messages, preferencesSaved] = await Promise.all([
+        Promise.allSettled(
+          workspaces.flatMap((w) => [w.flushDrafts(), w.flushOutboxStorage()]),
+        ),
+        flushPreferences(),
+        flushLogHistory(),
+        flushAccountData(),
+      ]);
+      await pending;
 
-    if (!saved) {
-      throw new Error(t("error.saveLocal"));
+      if (!preferencesSaved || messages.some((result) => result.status === "rejected")) {
+        throw new Error(t("error.saveLocal"));
+      }
+
+      if (
+        pending === sessionWrite &&
+        workspaces === spaces() &&
+        workspaces.every(
+          (w, i) =>
+            w.draftRevision === revisions[i].draft && w.outbox() === revisions[i].outbox,
+        )
+      ) {
+        return;
+      }
     }
   }
 
@@ -626,7 +652,7 @@ function App() {
       });
     },
 
-    onSessionChange: () => saveState(),
+    onSessionChange: saveState,
     onExpired: (workspace) => {
       if (!mounted || !spaces().includes(workspace)) {
         return;
@@ -685,7 +711,7 @@ function App() {
 
     workspace?.activateHistory();
     if (persist && workspace) {
-      void saveState();
+      saveState();
     }
   }
 
@@ -794,7 +820,7 @@ function App() {
       activate(remaining[0] ?? null, false);
     }
 
-    void saveState();
+    saveState();
     if (w.status() !== "expired") {
       void w.client.logout().catch(() => warning.set({ key: "error.logout" }));
     }
@@ -819,7 +845,7 @@ function App() {
     list.splice(idx, 1);
     list.splice(next, 0, w);
     spaces.set(list);
-    void saveState();
+    saveState();
   }
 
   function handleDeepLink(target: DeepLinkTarget, confirmed = false) {
@@ -1028,7 +1054,7 @@ function App() {
     adding: signingIn,
     settingsOpen: () => !!page(),
     inForeground: () => !!tray.inForeground(),
-    saveTargets: () => void saveState(),
+    saveTargets: saveState,
     openTarget: (target) => {
       const workspace = spaces().find((w) => w.key === target.workspaceKey);
       if (!workspace) {
@@ -1147,7 +1173,7 @@ function App() {
           if (store.migrate) {
             restoring.set(false);
             notifications.finishRestore();
-            void saveState();
+            saveState();
           }
 
           return;
@@ -1290,7 +1316,7 @@ function App() {
         });
 
         if (expired || connected.size || store.migrate) {
-          void saveState();
+          saveState();
         }
       })
       .catch(() => {

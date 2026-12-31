@@ -2034,6 +2034,36 @@ test("restores the saved outer window size without adding GTK frame insets", asy
   expect(app.window("main").state()?.placement.bounds.size).toEqual(size);
 });
 
+test("quit retries the current window placement after a failed disk write", async () => {
+  const attempts: string[] = [];
+  const app = await desktop({
+    platform: "linux",
+    clock: {},
+    modules: {
+      nsh: {
+        "Storage.setItem": (key: string, value: string) => {
+          if (key === "windowPlacement:v1") {
+            attempts.push(value);
+            if (attempts.length === 1) {
+              throw new Error("simulated disk full");
+            }
+          }
+        },
+      },
+    },
+  });
+
+  await app.waitFor("id:server");
+  await app.setViewport(923, 673);
+  await app.clock!.fastForward(650);
+  expect(attempts).toHaveLength(1);
+  await app.quitRequest();
+  await app.waitUntil(() => app.quit());
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toBe(attempts[0]);
+  expect(JSON.parse(attempts[1]).bounds.size).toEqual({ width: 923, height: 673 });
+});
+
 test("desktop preferences retry migrations at the last successful version", async () => {
   const old = JSON.stringify({ x: 10, y: 20, width: 850, height: 650, maximized: true });
   const data: Record<string, string> = {

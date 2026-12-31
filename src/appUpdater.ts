@@ -265,21 +265,34 @@ export function createAppUpdater(beforeRestart: () => Promise<void>): AppUpdater
     phase.set("installing");
     error.set("");
 
+    let saved = false;
     try {
       await beforeRestart();
+      if (!alive) {
+        return;
+      }
+
+      saved = true;
       await installAndRestart();
     } catch (e) {
       if (alive) {
         // NSH can select a different archive even when the version is unchanged.
-        if ((e as { code?: string })?.code === "ERR_NSH_UPDATE_NOT_DOWNLOADED") {
+        if (
+          saved &&
+          (e as { code?: string } | null)?.code === "ERR_NSH_UPDATE_NOT_DOWNLOADED"
+        ) {
           phase.set("idle");
           await downloadAvailableUpdate();
           return;
         }
 
-        logEvent("warn", "app", `Update install failed: ${String(e)}`);
+        logEvent(
+          "warn",
+          "app",
+          saved ? `Update install failed: ${String(e)}` : "Could not save before update",
+        );
         phase.set("ready");
-        error.set(t("update.installFailed"));
+        error.set(t(saved ? "update.installFailed" : "update.saveFailed"));
 
         if (options?.openDialogOnError) {
           changelogOpen.set(true);

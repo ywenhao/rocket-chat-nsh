@@ -43,6 +43,8 @@
 
 2026-12-31，Rocket Chat NSH v0.3.25、开发环境、[桌面 CI](.github/workflows/ci.yml) 和[发布工作流](.github/workflows/release.yml)统一升级到 [NSH 0.12.0](https://github.com/longbridge/nsh/releases/tag/v0.12.0)（`7b4d3a7`）。[本次验证记录](#nsh-0120-升级与-linux-专项复测)
 
+v0.3.26 补充了[两个稳定版之间的提交复核与回归测试](#nsh-0111-到-0120-提交复核)，修复图文粘贴、更新前保存和窗口恢复问题。
+
 - **NSH 0.11.1 已包含**
   - [#7808 Linux 文本控件释放](https://github.com/longbridge/nsh/pull/7808)与 [#8032 画布图片内存回收](https://github.com/longbridge/nsh/pull/8032) — 已在 X11 与 Wayland 下加载未打补丁的 `fcitx5-gtk4 5.1.8` / `ibus-gtk4 1.5.35` 实测 500 轮 `<Input>`+`<RichEditor>`，详见[NSH 0.11.1 升级与 Linux 专项复测](#nsh-0111-升级与-linux-专项复测)。
   - [#8015 Linux Wayland 托盘激活顺序](https://github.com/longbridge/nsh/issues/8015)（[#8041](https://github.com/longbridge/nsh/pull/8041)）与 [#8005 隐藏窗口期间的 popover/tooltip 处理](https://github.com/longbridge/nsh/pull/8005) — 已在隔离 KWin Wayland 经 `WAYLAND_DEBUG=client` 验证 `xdg_popup` 先于 `xdg_toplevel` 销毁且首次激活直接聚焦，已移除 [src/tray.ts](src/tray.ts) 中针对 `0.11.0` 的 Linux 16ms `win.hide()` 延迟规避。
@@ -746,6 +748,24 @@ Linux 屏幕采集由 `rc-native` 提供，[桌面通知](README.zh-CN.md#原生
 - 通过本地 HTTP CONNECT 代理建立 WebSocket，静默 62 秒后发送并收到回显。建立 WebRTC 会话后关闭 WebSocket，再静默 62 秒仍可生成 SDP，两个阶段共用同一进程。
 - 关闭最后一个 WebRTC 会话后约 60 秒，原进程退出。下一次 `ping` 自动启动新进程并成功返回。测试未接入外部会议，也未开启麦克风、摄像头或实际屏幕采集。
 - [进程生命周期测试](tests/NativeBridge.test.ts)另覆盖多会话、LiveKit、共享、长下载、取消和超时、管道阻塞及旧进程回调。345 项 NSH 测试和 7 项 Rust 测试通过。
+
+### NSH 0.11.1 到 0.12.0 提交复核
+
+2026-12-31，Rocket Chat NSH v0.3.26。比较 [`v0.11.1` 到 `v0.12.0`](https://github.com/longbridge/nsh/compare/v0.11.1...v0.12.0) 的提交、变更路径、两个标签的桌面源码和各自生成的 TypeScript 声明。
+
+- 两条分支的共同起点是 `v0.11.0`。在 NSH 仓库运行 `git rev-list --left-right --count v0.11.1...v0.12.0` 得到 `1 1067`。旧分支将修复合成了[一次提交](https://github.com/longbridge/nsh/commit/9b9260cd8ce04e797729e424c6188f79715bce85)。按 [0.11.1 发布清单](https://github.com/longbridge/nsh/releases/tag/v0.11.1) 的 PR 编号逐个匹配，204 项已收录，余下 863 条包含版本准备和打包修正。
+- 按改动路径初筛，每条只计入首个匹配组。共用组件与运行器 370 条，桌面与 Apple 平台 177 条，测试、构建与工具 109 条，其他平台与宿主 163 条，其他文件与文档 44 条。下面记录与本客户端有关的重点验证。
+
+| 变更                                                                                                                                                                        | 对客户端的影响与验证                                                                                                                                                                                                                                       |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [行内图片](https://github.com/longbridge/nsh/pull/7509)                                                                                                                     | 0.12.0 默认把图片独立成块。复现粘贴和重新打开草稿后，发送正文在图片位置多出空行。[编辑器](src/ChatComposer.tsx)显式保留行内图片，原有文件上传流程不变。                                                                                                    |
+| [存储写入结果](https://github.com/longbridge/nsh/pull/7703)与[安装重启](https://github.com/longbridge/nsh/issues/9309)                                                      | 主动安装不会触发第二次退出确认。模拟磁盘拒绝写入，发现旧版也会忽略部分失败。[重启前保存](App.tsx)等待草稿、待发消息、会话和下载记录的写入结果，复核等待期间的新编辑。失败时保留下载，恢复写入后可重试，待发消息不会因保存而重发。                          |
+| [窗口外框](https://github.com/longbridge/nsh/pull/8902)与 [X11 定位](https://github.com/longbridge/nsh/pull/7502)                                                           | [窗口尺寸](src/desktop.ts)写入失败后，退出可重试。隔离 KWin 下解压启动 Linux 包，Wayland 可绘制窗口，Xwayland 调到 943×619 后重启尺寸一致。旧版也可复现[更新弹窗](src/UpdateDialog.tsx)缩窗丢按钮，改为随窗口变化，并在 620×475 验证长更新说明和底部操作。 |
+| [列表翻页](https://github.com/longbridge/nsh/pull/8963)、[阅读位置](https://github.com/longbridge/nsh/pull/8878)与 [WebSocket](https://github.com/longbridge/nsh/pull/8287) | [聊天测试](tests/AppMessaging.test.tsx)覆盖重复游标、顶部翻页、微量滚动和重启定位。另用本机 WebSocket 服务发送 60 条消息后断开，重新订阅后再发 60 条。0.11.1、原升级版和修复版都收齐 120 个不同消息 ID。                                                   |
+| [文件写入](https://github.com/longbridge/nsh/pull/8835)与[日志目录](https://github.com/longbridge/nsh/pull/9022)                                                            | 9 MiB 临时文件在旧运行器触发 8 MiB 限制，新运行器写入并读回成功。框架上限为 64 MiB，客户端的导出、加密附件和预览限制独立保留。以相同权限打包的测试程序通过 `process.logFile` 读回 `$XDG_STATE_HOME/<应用 ID>/logs/app.log`，测试路径在用户主目录内。       |
+| [更新清单](https://github.com/longbridge/nsh/pull/8402)与[打包](https://github.com/longbridge/nsh/pull/8638)                                                                | 核对已发布 v0.3.25 的四个更新目标及 v0.3.26 本地 Linux 归档。应用 ID、版本、默认通道、字节数和 SHA-256 匹配。Linux 包通过桌面文件校验，含原生辅助程序。                                                                                                    |
+
+本地 `pnpm check`、364 项 NSH 测试和 11 项 Rust 测试通过。另在 NSH 无界面测试中分别模拟 Windows 和 macOS，各通过 5 项更新弹窗和写入故障测试。测试拦截实际安装调用。Windows 通知和 macOS 实机交互仍需各自平台验证。通知、托盘、菜单和协议注册的 Linux 实测见下节。
 
 ### NSH 0.12.0 升级与 Linux 专项复测
 

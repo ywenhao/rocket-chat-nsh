@@ -396,6 +396,9 @@ export function Composer(p: {
 
   const kit = StarterKit.configure({
     codeBlockHighlight: true,
+    // Keep pasted images inside their paragraph. A block would add empty lines
+    // to the outgoing text, while file uploads are handled separately.
+    image: { inline: true },
     bold: false,
     italic: false,
     strike: false,
