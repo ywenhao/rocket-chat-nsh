@@ -205,20 +205,84 @@ async function ensureDesktopIcon() {
 
 let indexing: Promise<void> | undefined;
 
-async function desktopCommand() {
-  await indexing?.catch(() => {});
-  const entry = await readFile(apps() + config.id + ".desktop", "utf8");
+// NSH 0.12 reuses a matching system launcher and may remove its user copy.
+// Respect XDG precedence, including a user's hidden or custom override.
+async function desktopEntry() {
+  const filename = config.id + ".desktop";
+  try {
+    return await readFile(apps() + filename, "utf8");
+  } catch (error) {
+    if ((error as { code?: string }).code !== "ENOENT") {
+      throw error;
+    }
+  }
 
-  if (!/^X-NSH-Generated=true$/m.test(entry)) {
+  const dirs = process.env.XDG_DATA_DIRS || "/usr/local/share:/usr/share";
+  for (const dir of new Set(dirs.split(":"))) {
+    if (!dir.startsWith("/") || dir === dataHome()) {
+      continue;
+    }
+
+    // GIO reads only our application ID from the system menu directories.
+    const result = await process.run(
+      "/usr/bin/gio",
+      ["cat", dir + "/applications/" + filename],
+      {
+        timeoutMs: 2000,
+      },
+    );
+    if (result.code === 0) {
+      return result.stdout;
+    }
+  }
+
+  return "";
+}
+
+export function phoneLaunchCommand(entry: string, image?: string, mount?: string) {
+  const main = entry.split(/\r?\n\[/, 1)[0];
+  if (
+    !main.startsWith("[Desktop Entry]") ||
+    !/^Type=Application$/m.test(main) ||
+    /^(?:Hidden|X-NSH-Development)=true$/m.test(main) ||
+    !/^MimeType=(.*)$/m.exec(main)?.[1].split(";").includes("x-scheme-handler/rocketchat")
+  ) {
     return "";
   }
 
-  const launcher = appImageEntry(entry, process.env.APPIMAGE, process.env.APPDIR);
-  const command = /^Exec=(.+)$/m.exec(launcher)?.[1] ?? "";
-  return / %[uU]$/.test(command) ? command : "";
+  const generated = /^X-NSH-Generated=true$/m.test(main);
+  if (!generated && /^StartupWMClass=(.*)$/m.exec(main)?.[1] !== config.id) {
+    return "";
+  }
+
+  const updated = appImageEntry(main, image, mount);
+  const command = /^Exec=(.+)$/m.exec(updated)?.[1] ?? "";
+  if (
+    generated &&
+    image?.startsWith("/") &&
+    /\.AppImage$/i.test(image) &&
+    !/[\p{Cc}"\\%$`=]/u.test(image) &&
+    command === '"' + image + '" %u' &&
+    /^TryExec=(.+)$/m.exec(updated)?.[1] === image
+  ) {
+    return command;
+  }
+
+  // Never copy extra flags, shell commands or field codes from a foreign entry.
+  return /^(?:RocketChatNSH|\/[^\s"%]*\/RocketChatNSH|"\/[^"%\r\n]*\/RocketChatNSH") %[uU]$/.test(
+    command,
+  )
+    ? command
+    : "";
 }
 
-// NSH creates a per-user entry on first launch. Until the desktop indexes it,
+async function desktopCommand() {
+  await indexing?.catch(() => {});
+  const entry = await desktopEntry();
+  return phoneLaunchCommand(entry, process.env.APPIMAGE, process.env.APPDIR);
+}
+
+// NSH can create a per-user entry on first launch. Until the desktop indexes it,
 // that entry can shadow the system package's working rocketchat: handler.
 export function needsDesktopIndex(entry: string, cache: string) {
   const mime = "x-scheme-handler/rocketchat";
@@ -252,8 +316,15 @@ export function indexDesktopLinks() {
   const task = (async () => {
     const dir = apps();
     const path = dir + config.id + ".desktop";
-    const [original, iconReady, cache] = await Promise.all([
-      readFile(path, "utf8"),
+    const original = await readFile(path, "utf8").catch(() => "");
+    if (
+      !/^X-NSH-Generated=true$/m.test(original) ||
+      /^X-NSH-Development=true$/m.test(original)
+    ) {
+      return;
+    }
+
+    const [iconReady, cache] = await Promise.all([
       ensureDesktopIcon().catch(() => false),
       readFile(dir + "mimeinfo.cache", "utf8").catch(() => ""),
     ]);
@@ -331,6 +402,7 @@ async function linuxHandler(enabled: boolean) {
       return;
     }
 
+    await mkdir(apps(), { recursive: true });
     await writeFile(path, entry);
   } else if (old) {
     await unlink(path);
@@ -767,7 +839,10 @@ export async function associations(): Promise<Association[]> {
             throw new Error();
           }
 
-          const entry = await readFile(apps() + handler, "utf8");
+          const entry =
+            handler === launcher
+              ? await readFile(apps() + handler, "utf8")
+              : await desktopEntry();
 
           return {
             scheme,

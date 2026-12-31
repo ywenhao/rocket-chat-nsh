@@ -1,7 +1,7 @@
 import { exists, readFile, unlink } from "fs/promises";
 import type { NotificationPermission, ShowNotificationOptions } from "nsh";
 import type { SaveFileOptions } from "nsh/desktop";
-import { expect, test } from "nsh/test";
+import { expect, open, test } from "nsh/test";
 import en from "../locales/en.json";
 import zh from "../locales/zh-CN.json";
 import { emailAddresses, exportAccess, exportJSON, validDates } from "../src/export";
@@ -10,6 +10,7 @@ import { decodeMessage, decodePresence, roomIndex, type Identity } from "../src/
 import { supportsTrayIndicator } from "../src/tray";
 import {
   fixtureFile,
+  fixtureGif,
   hostPlatform,
   desktop,
   preferences,
@@ -1263,6 +1264,42 @@ test("tests system notifications independently of message notification preferenc
   ]);
 
   expect(app.storage()).toMatchObject({ notifications: "off", notificationsPreview: "off" });
+});
+
+test("native notifications send a local avatar and offer reply only for a visible message", async () => {
+  const shown: ShowNotificationOptions[] = [];
+  const closed: string[] = [];
+  const app = await open("./Notifications.fixture.tsx", {
+    platform: hostPlatform,
+    network: { "https://chat.example.org/avatar/alice?*": imageResponse },
+    modules: {
+      process: { "default.dataDir": null, "default.env": {} },
+      nsh: {
+        "Notifications.permission": () => "granted",
+        "Notifications.show": (options: ShowNotificationOptions) => {
+          shown.push(options);
+          return true;
+        },
+        "Notifications.close": (id: string) => {
+          closed.push(id);
+        },
+      },
+    },
+  });
+
+  await app.waitFor("text:[true,false,false]");
+  expect(shown).toHaveLength(3);
+  expect(shown[0].icon).toBe("data:image/gif;base64," + fixtureGif);
+  expect(shown[0].actions).toEqual([{ id: "reply", label: en.desk.reply }]);
+  expect(shown[1].body).toBe(en.message.encrypted);
+  expect(shown[2].body).toBe(en.notifications.hiddenBody);
+  for (const item of shown.slice(1)) {
+    expect(item.icon).toBe(undefined);
+    expect(item.actions).toBe(undefined);
+  }
+
+  await app.waitUntil(() => closed.length === shown.length);
+  expect(closed).toEqual(shown.map(({ id }) => id));
 });
 
 test("fetches authenticated same-origin avatars for other users and direct messages", async () => {

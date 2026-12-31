@@ -1,6 +1,6 @@
 # NSH 上游反馈跟进与 `nshm` 能力评估
 
-> 2026-12-29 核对 · 当前基准为 NSH `0.11.1`（稳定版预构建运行器）和独立伴随进程 [`native/rc-native`](../native/rc-native) · [上游修复与验收进度](../TODO.md#nsh-稳定版升级)
+> 2026-12-31 核对 · 当前基准为 NSH `0.12.0`（稳定版预构建运行器）和独立伴随进程 [`native/rc-native`](../native/rc-native) · [上游修复与验收进度](../TODO.md#nsh-稳定版升级)
 
 本文跟踪向上游 `longbridge/nsh` 提交的 [#8110](https://github.com/longbridge/nsh/issues/8110)、[#8111](https://github.com/longbridge/nsh/issues/8111)（以及此前 [#7722](https://github.com/longbridge/nsh/issues/7722)）的维护者回复，系统梳理官方 [`nshm`（NSH Modules）](https://github.com/longbridge/nsh/blob/main/website/docs/nshm.md) 提供的能力、与本项目现有功能的对照关系以及分阶段演进路线。
 
@@ -18,7 +18,7 @@
 
 ## 二、`nshm` 核心能力概览
 
-依据上游 [`website/docs/nshm.md`](https://github.com/longbridge/nsh/blob/main/website/docs/nshm.md) 与本地 `nsh 0.11.1` CLI：
+依据上游 [`website/docs/nshm.md`](https://github.com/longbridge/nsh/blob/main/website/docs/nshm.md) 与本地 `nsh 0.12.0` CLI：
 
 1. **两种模块形态**：
    - **Rust `nshm`**：普通 Cargo library crate，在根部提供 `#[native_module("<specifier>")]`，可向 TSX 导出原生组件（`#[component]`）、模块函数（`#[module]`）和带生命周期句柄的对象类（`#[class]` + `dispose()`），并自动生成 `.nsh/types/<crate>.d.ts` 供 `nsh check` 做静态类型检查。
@@ -68,38 +68,37 @@
 
 ### 2. 当前外部 CLI / 系统工具（`nsh.json` `capabilities.process.execute`）
 
-| 外部工具                                                                                                                                  | 现有用途与源码                                                                                                                                                        | 建议归属                        | 理由                                                                                                                                                                   |
-| ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/usr/bin/gjs`                                                                                                                            | Linux D-Bus 通知按钮、头像及关闭回调（[通知桥接](../src/desktopAlerts.ts)）                                                                                           | **NSH 核心升级**（无需 `nshm`） | 稳定版提供 `icon` 和 `actions` 后验证原生通知。NSH [不计划统一关闭事件](https://github.com/longbridge/nsh/issues/7720#issuecomment-8023868277)，应用自行清理通知目标。 |
-| `/usr/bin/sqlite3`                                                                                                                        | Linux 按账号离线关系型数据库（[`src/offline.ts`](../src/offline.ts)）                                                                                                 | **迁入 `ext/` `nshm`（P1）**    | 引入 `rusqlite`（bundled）后可在 Linux / macOS / Windows 三平台统一提供关系型离线库，不再依赖系统 CLI，且免去每次查询创建子进程（与官方 `Disktree` 范例一致）。        |
-| `/usr/bin/secret-tool`                                                                                                                    | Linux Secret Service 登录令牌安全存储（[`src/nativeTools.ts`](../src/nativeTools.ts)）                                                                                | **迁入 `ext/` `nshm`（P1）**    | 在 `nshm` 中封装跨平台凭据库（Linux Secret Service、macOS Keychain、Windows Credential Manager），一次补齐三平台系统密钥环并消除 `secret-tool` 子进程依赖。            |
-| `/usr/bin/curl`、`curl.exe`                                                                                                               | 大于 8 MiB 附件断点续传与证书回退（[`src/transfers.ts`](../src/transfers.ts)）                                                                                        | **迁入 `ext/` `nshm`（P1）**    | 与企业 TLS `nshm` 共用同一套 `rustls` 流式下载器，天然支持企业自签 CA/mTLS/代理下的大文件断点续传，同时移除外部 `curl` 依赖。                                          |
-| `/usr/bin/gdbus`                                                                                                                          | Linux 锁屏/休眠监听（[`src/idle.ts`](../src/idle.ts)）与桌面监控（[`src/tray.ts`](../src/tray.ts)）                                                                   | **迁入 `ext/` `nshm`（P2）**    | 用 `zbus`（Linux）+ macOS `NSWorkspace` + Windows 电源事件替换常驻 `gdbus` 子进程，把锁屏/休眠自动离开能力扩展至三平台。                                               |
-| `/usr/bin/ffmpeg`、`/usr/bin/pactl`、`/usr/bin/paplay`                                                                                    | 音视频设备枚举、采集与试听（[`src/devices.ts`](../src/devices.ts)、`rc-native`）                                                                                      | **视媒体栈演进评估（P2）**      | 后续可逐步引入纯 Rust 音频/摄像头采集（如 `cpal` 等）降低外部二进制依赖，避免影响跨平台稳定性。                                                                        |
-| `/usr/bin/hunspell`                                                                                                                       | 输入框拼写检查（[`src/composerTools.ts`](../src/composerTools.ts)）                                                                                                   | **可选迁入 `nshm`（P2）**       | 可按平台对接 macOS `NSSpellChecker` / Windows `ISpellChecker` 或内嵌词典。                                                                                             |
-| `pdfinfo`、`pdftoppm`                                                                                                                     | PDF 逐页预览（[`src/pdfPreview.ts`](../src/pdfPreview.ts)）                                                                                                           | **暂保留 CLI（P3）**            | 缺工具时已有优雅降级另存为；若未来去除 Poppler 依赖，可在 `nshm` 按平台对接 PDFKit / WinRT PDF 或纯 Rust 渲染器。                                                      |
-| `/usr/bin/xrandr`、`/usr/bin/xprop`、`xdg-mime`、`update-desktop-database`、`/usr/bin/plutil`、`reg.exe`、`/usr/bin/gio`、`/usr/bin/open` | 协议注册、默认浏览器启动与低频桌面查询（[`src/phone.ts`](../src/phone.ts)、[`src/ExternalLinks.tsx`](../src/ExternalLinks.tsx)、[`src/screen.ts`](../src/screen.ts)） | **保留系统调用**                | 属低频 OS 集成操作，直接调系统工具最稳妥；其中 `xrandr`/`xprop` 在 `rc-native` 的 `x11rb` 中已有替代基础。                                                             |
+| 外部工具                                                                                                                                  | 现有用途与源码                                                                                                                                                        | 建议归属                     | 理由                                                                                                                                                            |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/usr/bin/sqlite3`                                                                                                                        | Linux 按账号离线关系型数据库（[`src/offline.ts`](../src/offline.ts)）                                                                                                 | **迁入 `ext/` `nshm`（P1）** | 引入 `rusqlite`（bundled）后可在 Linux / macOS / Windows 三平台统一提供关系型离线库，不再依赖系统 CLI，且免去每次查询创建子进程（与官方 `Disktree` 范例一致）。 |
+| `/usr/bin/secret-tool`                                                                                                                    | Linux Secret Service 登录令牌安全存储（[`src/nativeTools.ts`](../src/nativeTools.ts)）                                                                                | **迁入 `ext/` `nshm`（P1）** | 在 `nshm` 中封装跨平台凭据库（Linux Secret Service、macOS Keychain、Windows Credential Manager），一次补齐三平台系统密钥环并消除 `secret-tool` 子进程依赖。     |
+| `/usr/bin/curl`、`curl.exe`                                                                                                               | 大于 8 MiB 附件断点续传与证书回退（[`src/transfers.ts`](../src/transfers.ts)）                                                                                        | **迁入 `ext/` `nshm`（P1）** | 与企业 TLS `nshm` 共用同一套 `rustls` 流式下载器，天然支持企业自签 CA/mTLS/代理下的大文件断点续传，同时移除外部 `curl` 依赖。                                   |
+| `/usr/bin/gdbus`                                                                                                                          | Linux 锁屏/休眠监听（[`src/idle.ts`](../src/idle.ts)）与桌面监控（[`src/tray.ts`](../src/tray.ts)）                                                                   | **迁入 `ext/` `nshm`（P2）** | 用 `zbus`（Linux）+ macOS `NSWorkspace` + Windows 电源事件替换常驻 `gdbus` 子进程，把锁屏/休眠自动离开能力扩展至三平台。                                        |
+| `/usr/bin/ffmpeg`、`/usr/bin/pactl`、`/usr/bin/paplay`                                                                                    | 音视频设备枚举、采集与试听（[`src/devices.ts`](../src/devices.ts)、`rc-native`）                                                                                      | **视媒体栈演进评估（P2）**   | 后续可逐步引入纯 Rust 音频/摄像头采集（如 `cpal` 等）降低外部二进制依赖，避免影响跨平台稳定性。                                                                 |
+| `/usr/bin/hunspell`                                                                                                                       | 输入框拼写检查（[`src/composerTools.ts`](../src/composerTools.ts)）                                                                                                   | **可选迁入 `nshm`（P2）**    | 可按平台对接 macOS `NSSpellChecker` / Windows `ISpellChecker` 或内嵌词典。                                                                                      |
+| `pdfinfo`、`pdftoppm`                                                                                                                     | PDF 逐页预览（[`src/pdfPreview.ts`](../src/pdfPreview.ts)）                                                                                                           | **暂保留 CLI（P3）**         | 缺工具时已有优雅降级另存为；若未来去除 Poppler 依赖，可在 `nshm` 按平台对接 PDFKit / WinRT PDF 或纯 Rust 渲染器。                                               |
+| `/usr/bin/xrandr`、`/usr/bin/xprop`、`xdg-mime`、`update-desktop-database`、`/usr/bin/plutil`、`reg.exe`、`/usr/bin/gio`、`/usr/bin/open` | 协议注册、默认浏览器启动与低频桌面查询（[`src/phone.ts`](../src/phone.ts)、[`src/ExternalLinks.tsx`](../src/ExternalLinks.tsx)、[`src/screen.ts`](../src/screen.ts)） | **保留系统调用**             | 属低频 OS 集成操作，直接调系统工具最稳妥；其中 `xrandr`/`xprop` 在 `rc-native` 的 `x11rb` 中已有替代基础。                                                      |
 
 ---
 
 ## 五、当前暂不立即切换为 `ext/` `nshm` 的工程原因
 
-虽然 `nshm` 是中长期最契合 NSH 架构的方向，但当前（NSH `0.11.1`）**保持独立伴随进程 `native/rc-native` + 官方预构建运行器**仍是更稳妥的工程选择：
+虽然 `nshm` 是中长期最契合 NSH 架构的方向，但当前（NSH `0.12.0`）**保持独立伴随进程 `native/rc-native` + 官方预构建运行器**仍是更稳妥的工程选择：
 
 1. **打包链路与 macOS 双架构跨编译约束**：一旦在 `nsh.json` 引入任何 Rust `nshm`，`nsh package` / `nsh run` / `nsh test` 将脱离官方预构建运行器，改为在开发机和 CI 中从源码编译整个 NSH 宿主二进制。本项目当前发布工作流（[`.github/workflows/release.yml`](../.github/workflows/release.yml)）在单台 `macos-15-intel` 上通过官方预构建 `nsh-macos-arm64.tar.gz` + `NSH_RUNTIME` 同时产出 `macos-arm64` 与 `macos-x64`（避开 GitHub 托管 macOS ARM64 runner 配额与超时），改用 `nshm` 前必须先单独验证单机跨架构链接整个 NSH 宿主或重新评估 macOS ARM64 runner 方案。
-2. **与 NSH 稳定小版本升级同步**。Rust `nshm` 的 `nsh-core` 依赖版本与运行器绑定。按[发布约定](../AGENTS.md#发布约定)使用稳定版，在包含通知操作按钮与图标的版本上评估迁入 `ext/` 的成本。托盘恢复修复 [#8675](https://github.com/longbridge/nsh/pull/8675) 单独跟踪，升级时核对实际发行说明。
+2. **与 NSH 稳定版同步**。Rust `nshm` 的 `nsh-core` 依赖版本与运行器绑定。NSH 0.12.0 已通过原生接口覆盖通知头像与操作按钮。自定义 Rust 扩展的编译成本和跨平台构建仍需独立验证。
 3. **当前已预留平滑迁移边界**：所有原生调用已统一收敛在 [`src/nativeBridge.ts`](../src/nativeBridge.ts) 的 `NativeTransport` 接口之后；未来切入 `ext/rc-native` 时，可先提供进程内 `nshm` 传输实现再逐步替换为强类型直接调用，TS 业务代码改造成本低。
 
 ---
 
 ## 六、分阶段落地计划
 
-1. **阶段 0（当前 · NSH `0.11.1`，已完成）**
-   - NSH `0.11.1` 已验证 `#7808` 输入法控件释放、`#8005` 弹层隐藏与 `#8041` 普通托盘恢复。最小化后再隐藏的情况仍需[单独复测](../TODO.md#窗口与托盘)。
+1. **阶段 0（NSH `0.11.1`，已完成）**
+   - NSH `0.11.1` 已验证 `#7808` 输入法控件释放、`#8005` 弹层隐藏与 `#8041` 普通托盘恢复。
    - `#8110`：通过 `process.logFile`（含 `app.1.log` 轮转）落地运行时未捕获异常、未处理 Promise 拒绝与 Rust panic 的脱敏采集、匿名计数和「定位运行日志」按钮。
    - `#8111` & `#7722`：继续通过 `native/rc-native` 伴随进程交付企业 TLS/mTLS/代理、无 GJS 屏幕采集与 WebRTC/LiveKit，维持预构建运行器与三平台 CI 稳定。
-2. **阶段 1（稳定版包含通知操作按钮与图标后）**
-   - 核对 [#7798](https://github.com/longbridge/nsh/pull/7798) 和 [#7834](https://github.com/longbridge/nsh/pull/7834) 的接口。在无 GJS 的 Linux 环境和 Windows 上完成[通知验收](../README.zh-CN.md#linux-上的-gjs-运行依赖)，确认无关闭回调时仍能清理目标，再替换通知桥接并移除 `/usr/bin/gjs` 执行许可。
+2. **阶段 1（当前 · NSH `0.12.0`）**
+   - [通知按钮](https://github.com/longbridge/nsh/pull/7798)和[头像](https://github.com/longbridge/nsh/pull/7834)已接入 [NSH 原生通知](../README.zh-CN.md#原生桌面通知)。Linux 已移除 GJS 及其执行许可，托盘恢复和通知功能已在隔离桌面验证。Windows 实机通知验收见 [`NOTIFY-04`](../TODO.md#未读与通知)。
    - 在独立分支做 `ext/rc-native` `nshm` PoC，验证 Linux / Windows / macOS（arm64 + x64）构建耗时、产物体积与 `nsh test` 表现；若遇到 `nshm` 能力或跨平台打包阻碍，按维护者在 `#8111` 的指引向上游提 Issue。
 3. **阶段 2（PoC 验证通过后）**
    - **P0**：将 `rc-native`（TLS/mTLS/代理、屏幕采集、WebRTC/LiveKit）与 `log::set_logger` 实时异常捕获迁入 `ext/rc-native` `nshm`，移除伴随进程 IPC 与 Base64 帧拷贝。

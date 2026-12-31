@@ -11,6 +11,14 @@ export function fixtureFile(name: string) {
   return `${homedir()}/.rc-nsh-test-${crypto.randomUUID()}-${name}`;
 }
 
+// NSH 0.12 supplies writable app directories in headless tests. Opt in to
+// desktop services per test so fixtures never use the host's keyring or tools.
+const headlessProcess = {
+  "default.env": {},
+  "default.dataDir": null,
+  "default.cacheDir": null,
+};
+
 export const desktop = (options: OpenOptions = {}) =>
   open("../App.tsx", {
     platform: hostPlatform,
@@ -18,6 +26,10 @@ export const desktop = (options: OpenOptions = {}) =>
     width: 1170,
     height: 780,
     ...options,
+    modules: {
+      ...options.modules,
+      process: { ...headlessProcess, ...options.modules?.process },
+    },
   });
 
 export async function preferences(app: App) {
@@ -208,6 +220,7 @@ export async function searchDesktop(
 ) {
   const app = await open("./SearchApp.fixture.tsx", {
     platform: hostPlatform,
+    modules: { process: headlessProcess },
     locale: "zh-CN",
     width: 1170,
     height: 780,

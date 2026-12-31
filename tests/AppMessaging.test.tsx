@@ -1730,7 +1730,7 @@ test("downloads a stable NSH update, preserves drafts and retries an install fai
     clock: {},
     modules: {
       "nsh/updater": {
-        shellInfo: { version: config.version, nshVersion: "0.11.1", packages: false },
+        shellInfo: { version: config.version, nshVersion: "0.12.0", packages: false },
         checkForUpdate: (options: unknown) => {
           checks.push(options);
 
@@ -1769,7 +1769,7 @@ test("downloads a stable NSH update, preserves drafts and retries an install fai
   await preferences(app);
   await app.press("id:settings-diagnostics");
   await app.press("id:diag-tab-about");
-  expect(app.texts().some((text) => text.includes("NSH 0.11.1"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("NSH 0.12.0"))).toBe(true);
   await app.press("id:update-check");
   await app.waitFor("text:New stable release");
   expect(checks).toEqual([{ locale: "zh-CN" }]);
@@ -1794,7 +1794,7 @@ test("keeps prerelease checks and older releases available as manual downloads",
     clock: {},
     modules: {
       "nsh/updater": {
-        shellInfo: { version: config.version, nshVersion: "0.11.1", packages: false },
+        shellInfo: { version: config.version, nshVersion: "0.12.0", packages: false },
         checkForUpdate: () => {
           nativeChecks++;
           throw new Error("Manifest not found");
@@ -1837,7 +1837,7 @@ test("checks updates silently in background, shows sidebar circular progress ico
     clock: {},
     modules: {
       "nsh/updater": {
-        shellInfo: { version: config.version, nshVersion: "0.11.1", packages: false },
+        shellInfo: { version: config.version, nshVersion: "0.12.0", packages: false },
         checkForUpdate: () => {
           checks++;
           return {
@@ -1907,12 +1907,12 @@ test("checks updates silently in background, shows sidebar circular progress ico
   // Failed background download resets to retryable state and reveals error when reopened.
   rejectDownload(new Error("network drop"));
   await app.waitUntil(() => !app.shows("id:sidebar-update-ring-indeterminate"));
+  await app.type("id:composer", "Draft kept before sidebar update restart");
   await app.press("id:sidebar-update-button");
   await app.waitFor("id:changelog-update-error");
   expect(attempt).toBe(1);
 
   // Retrying download closes dialog, downloads in background, and transitions icon to checkmark when complete.
-  await app.type("id:composer", "Draft kept before sidebar update restart");
   await app.press("id:changelog-update-start");
   await app.waitUntil(() => !app.shows("id:update-changelog-dialog"));
   expect(app.shows("id:sidebar-update-ring-indeterminate")).toBe(true);
@@ -1959,7 +1959,7 @@ test("a newer release refreshes the open update card and the checkmark downloads
     clock: {},
     modules: {
       "nsh/updater": {
-        shellInfo: { version: config.version, nshVersion: "0.11.1", packages: false },
+        shellInfo: { version: config.version, nshVersion: "0.12.0", packages: false },
         checkForUpdate: () => {
           selected = latest;
           return { version: selected, notes: "Changes in " + selected, canInstall: true };
@@ -2023,7 +2023,7 @@ test("a checkmark click waits for an in-flight refresh and never installs a supe
     clock: {},
     modules: {
       "nsh/updater": {
-        shellInfo: { version: config.version, nshVersion: "0.11.1", packages: false },
+        shellInfo: { version: config.version, nshVersion: "0.12.0", packages: false },
         checkForUpdate: async () => {
           checks++;
           if (checks === 2) {
@@ -2075,7 +2075,7 @@ test("a failed recheck preserves the ready update, and About offers a newer one 
     clock: {},
     modules: {
       "nsh/updater": {
-        shellInfo: { version: config.version, nshVersion: "0.11.1", packages: false },
+        shellInfo: { version: config.version, nshVersion: "0.12.0", packages: false },
         checkForUpdate: () => {
           if (!latest) {
             throw new Error("Offline");
@@ -2120,7 +2120,7 @@ test("a direct checkmark click refreshes without hovering and respects a withdra
     clock: {},
     modules: {
       "nsh/updater": {
-        shellInfo: { version: config.version, nshVersion: "0.11.1", packages: false },
+        shellInfo: { version: config.version, nshVersion: "0.12.0", packages: false },
         checkForUpdate: () => {
           selected = latest;
           return selected ? { version: selected, canInstall: true } : null;
@@ -2159,7 +2159,7 @@ test("skipping an update from the changelog dialog hides the sidebar icon across
     clock: {},
     modules: {
       "nsh/updater": {
-        shellInfo: { version: config.version, nshVersion: "0.11.1", packages: false },
+        shellInfo: { version: config.version, nshVersion: "0.12.0", packages: false },
         checkForUpdate: () => {
           checks++;
           return {

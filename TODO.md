@@ -2,7 +2,7 @@
 
 [使用说明](README.zh-CN.md) · [English README](README.md) · [桌面端 CI](.github/workflows/ci.yml) · [发布工作流](.github/workflows/release.yml)
 
-参考 Rocket.Chat Desktop 4.20.0 的布局与 Rocket.Chat 9.1 的协议，基于 Native Shell（NSH 0.11.1）原生渲染，目标平台为 Linux、macOS 和 Windows，应用主程序纯 TS/TSX 实现并随包附带独立纯 Rust 原生伴随程序 [`native/rc-native`](native/rc-native)，服务端无需改动。
+参考 Rocket.Chat Desktop 4.20.0 的布局与 Rocket.Chat 9.1 的协议，基于 Native Shell（NSH 0.12.0）原生渲染，目标平台为 Linux、macOS 和 Windows，应用主程序纯 TS/TSX 实现并随包附带独立纯 Rust 原生伴随程序 [`native/rc-native`](native/rc-native)，服务端无需改动。
 
 **每实现并核对一项，就把对应行的 `[ ]` 改为 `[x]`**，在同次提交中补测试或更新下方验证记录。勾选只覆盖这一行描述的行为。真实工作区、跨设备和安装包验收另行勾选。[已执行的验证](#已执行的验证)
 
@@ -18,14 +18,14 @@
 
 ## 待办核对
 
-### 2026-12-30 进度
+### 2026-12-31 进度
 
-共 **451 条**，已勾选 **434 条**，剩余 **17 条**。本次新增 3 项 [NSH 稳定版升级](#nsh-稳定版升级)验收，分别覆盖 Linux 启动器与协议注册、菜单图标和线程多行输入。上游已合并相关修复，待本项目升级并验证后勾选。
+共 **451 条**，已勾选 **438 条**，剩余 **13 条**。本轮完成 Linux 托盘恢复、菜单图标、线程输入和协议注册 4 项验收。[原生通知](#nsh-0120-升级与-linux-专项复测)已通过 Linux 隔离验证，Windows 实机验收仍保留在 `NOTIFY-04`。
 
 | 范围                             | 未勾选 | 后续重点                                                                                           |
 | -------------------------------- | -----: | -------------------------------------------------------------------------------------------------- |
-| 账号、日常聊天、文件、偏好与通知 |      2 | 在 Windows 和无 GJS 的 Linux 上验证通知头像与快捷回复，复测 Linux 线程多行输入                     |
-| 窗口、链接、启动、存储与诊断     |      3 | 复测 KDE Wayland 托盘恢复、跨窗口边界的菜单图标及 Linux 启动器与协议注册                           |
+| 账号、日常聊天、文件、偏好与通知 |      1 | 在 Windows 实机验证通知头像、点击定位和快捷回复                                                    |
+| 窗口、链接、启动、存储与诊断     |      0 | [NSH 0.12.0 桌面回归](#nsh-0120-升级与-linux-专项复测)已通过                                       |
 | 应用、管理与客服                 |      2 | 客服排班例外日期（9.1 缺接口）、许可站点的访客隐私验收                                             |
 | 会议、电话、屏幕共享与日历       |      0 | 功能已通过自动化与隔离环境验收，Linux 电话链接注册的升级验证计入[链接与证书](#链接与证书)          |
 | 更新、构建与分发                 |      4 | Windows 交互安装及其他架构、macOS 首次启动、干净系统验收、正式签名和公证                           |
@@ -35,25 +35,26 @@
 
 **后续顺序**
 
-1. 对照 [NSH 发行说明](https://github.com/longbridge/nsh/releases)和发布标签源码逐项核对[下方改动](#nsh-稳定版升级)。待稳定版包含通知按钮和头像接口后，同步升级本机、桌面 CI 和发布工作流，重新生成类型。优先验证托盘恢复、通知路由和 Linux 协议注册。
+1. 在 Windows 实机验证原生通知，覆盖已有通知、账号切换和管理员禁用快捷回复。
 2. 在 NSH 稳定小版本升级时，按 [`nshm` 能力映射与演进计划](docs/nshm-plan.md)验证进程内 `ext/rc-native` 的可行性。
 3. 跟进发行版输入法更新、企业许可与服务端接口，补齐实机验收、安装测试和正式签名。
 
 ### NSH 稳定版升级
 
-截至 2026-12-30，最新稳定版仍为 [NSH 0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1)（12 月 26 日发布）。Rocket Chat NSH [v0.3.24](https://github.com/ywenhao/rocket-chat-nsh/releases/tag/v0.3.24)、开发环境、[桌面 CI](.github/workflows/ci.yml) 和[发布工作流](.github/workflows/release.yml)继续使用该版本，正式发布不切换到 Nightly。
+2026-12-31，Rocket Chat NSH v0.3.25、开发环境、[桌面 CI](.github/workflows/ci.yml) 和[发布工作流](.github/workflows/release.yml)统一升级到 [NSH 0.12.0](https://github.com/longbridge/nsh/releases/tag/v0.12.0)（`7b4d3a7`）。[本次验证记录](#nsh-0120-升级与-linux-专项复测)
 
 - **NSH 0.11.1 已包含**
   - [#7808 Linux 文本控件释放](https://github.com/longbridge/nsh/pull/7808)与 [#8032 画布图片内存回收](https://github.com/longbridge/nsh/pull/8032) — 已在 X11 与 Wayland 下加载未打补丁的 `fcitx5-gtk4 5.1.8` / `ibus-gtk4 1.5.35` 实测 500 轮 `<Input>`+`<RichEditor>`，详见[NSH 0.11.1 升级与 Linux 专项复测](#nsh-0111-升级与-linux-专项复测)。
   - [#8015 Linux Wayland 托盘激活顺序](https://github.com/longbridge/nsh/issues/8015)（[#8041](https://github.com/longbridge/nsh/pull/8041)）与 [#8005 隐藏窗口期间的 popover/tooltip 处理](https://github.com/longbridge/nsh/pull/8005) — 已在隔离 KWin Wayland 经 `WAYLAND_DEBUG=client` 验证 `xdg_popup` 先于 `xdg_toplevel` 销毁且首次激活直接聚焦，已移除 [src/tray.ts](src/tray.ts) 中针对 `0.11.0` 的 Linux 16ms `win.hide()` 延迟规避。
   - 多文字段落排版提速（[#7605](https://github.com/longbridge/nsh/pull/7605)/[#7690](https://github.com/longbridge/nsh/pull/7690)）、超长行编辑提速（[#7814](https://github.com/longbridge/nsh/pull/7814)）、富文本未占用快捷键透传（[#7917](https://github.com/longbridge/nsh/pull/7917)/[#7990](https://github.com/longbridge/nsh/pull/7990)）、Linux 字母快捷键修复（[#7962](https://github.com/longbridge/nsh/pull/7962)）、同路径图片覆写重载（[#8002](https://github.com/longbridge/nsh/pull/8002)/[#8074](https://github.com/longbridge/nsh/pull/8074)）、菜单打开弹窗保持 `autoFocus`（[#8008](https://github.com/longbridge/nsh/pull/8008)）、更新器中断回滚保护（[#7878](https://github.com/longbridge/nsh/pull/7878)/[#7920](https://github.com/longbridge/nsh/pull/7920)）以及 SVG/Markdown/RichEditor/JS 崩溃与安全加固。
-- **已合入 NSH 主分支，等待稳定版**
+- **NSH 0.12.0 已包含**
   - **托盘恢复**。12 月 28 日合入的 [#8675](https://github.com/longbridge/nsh/pull/8675) 关闭了 [#8647](https://github.com/longbridge/nsh/issues/8647)。此前最小化过的窗口隐藏后再次显示时，GTK 会重新请求最小化。修复在窗口重新显示前清除该状态，并新增了回归测试。[复现与验证记录](#linux-wayland-托盘恢复分析与上游缺陷)
-  - **通知按钮与头像**。12 月 24 日合入的 [#7798](https://github.com/longbridge/nsh/pull/7798) 和 [#7834](https://github.com/longbridge/nsh/pull/7834) 分别支持[通知操作按钮](https://github.com/longbridge/nsh/issues/7720)和[单条通知图片](https://github.com/longbridge/nsh/issues/7719)。升级时核对 `Notifications.show` 的 `actions`、`icon` 及点击事件的 `action`，按 `NOTIFY-04` 验证后再替换 [Linux GJS 通知桥接](README.zh-CN.md#linux-上的-gjs-运行依赖)。
-  - **Linux 启动器**。[#8757](https://github.com/longbridge/nsh/pull/8757) 让 NSH 在系统级 `.desktop` 已正确注册协议时复用该文件，并清理遮挡它的旧用户级启动器。[#8921](https://github.com/longbridge/nsh/pull/8921) 和 [#8956](https://github.com/longbridge/nsh/pull/8956) 保留用户选择的默认程序。当前 [`desktopCommand()`](src/phone.ts) 仅读取带 `X-NSH-Generated=true` 的用户级文件。若只剩系统级文件，电话链接注册和检测可能失败，见[链接与证书](#链接与证书)。上游仍未提供自定义 `Comment`，保留[打包时的描述](scripts/package-linux.ts)和[用户级启动器的元数据补全](src/phone.ts)。
-  - **Linux 菜单与输入**。12 月 29 日合入的 [#8741](https://github.com/longbridge/nsh/pull/8741) 修复了弹出菜单超出主窗口时 [SVG 图标缺失](https://github.com/longbridge/nsh/issues/8733)的问题。[#8730](https://github.com/longbridge/nsh/pull/8730) 修复了多行 `Input` 的[行高测量](https://github.com/longbridge/nsh/issues/8641)和[快速输入时首行滚出可视区](https://github.com/longbridge/nsh/issues/8642)的问题。本项目此前未复现，升级后分别在[窗口与托盘](#窗口与托盘)和[输入与发送](#输入与发送)中验证。
+  - **通知按钮与头像**。[#7798](https://github.com/longbridge/nsh/pull/7798) 和 [#7834](https://github.com/longbridge/nsh/pull/7834) 提供 `Notifications.show` 的 `actions` 和 `icon`，点击事件通过 `action` 区分快捷回复与普通点击。[客户端](src/notifications.ts)已切换到原生接口并移除 GJS 和对应执行许可。
+  - **Linux 启动器**。[#8757](https://github.com/longbridge/nsh/pull/8757) 让 NSH 复用匹配的系统级启动器，[#8921](https://github.com/longbridge/nsh/pull/8921) 和 [#8956](https://github.com/longbridge/nsh/pull/8956) 保留用户的默认程序。[电话链接](src/phone.ts)按 XDG 顺序查找入口。保留[打包时的描述](scripts/package-linux.ts)，仅对 NSH 生成的用户级入口补充图标、描述和分类。
+  - **Linux 菜单与输入**。12 月 29 日合入的 [#8741](https://github.com/longbridge/nsh/pull/8741) 修复了弹出菜单超出主窗口时 [SVG 图标缺失](https://github.com/longbridge/nsh/issues/8733)的问题。[#8730](https://github.com/longbridge/nsh/pull/8730) 修复了多行 `Input` 的[行高测量](https://github.com/longbridge/nsh/issues/8641)和[快速输入时首行滚出可视区](https://github.com/longbridge/nsh/issues/8642)的问题。已用跨窗口菜单和[线程回复框](src/ThreadPanel.tsx)验证。
+  - **窗口尺寸**。[#8902](https://github.com/longbridge/nsh/pull/8902) 统一了 Linux 窗口外框尺寸。[窗口恢复](src/desktop.ts)直接使用保存的 `placement`，移除 GTK 额外补偿。
 - **上游明确不计划加入核心**
-  - [#7720](https://github.com/longbridge/nsh/issues/7720#issuecomment-8023868277) 仅接受操作按钮。各平台对通知关闭的定义不同，NSH 不计划提供统一的用户关闭事件。迁移后需验证[通知目标缓存](src/notifications.ts)在已读、退出账号和超出容量时能独立清理。
+  - [#7720](https://github.com/longbridge/nsh/issues/7720#issuecomment-8023868277) 仅接受操作按钮。各平台对通知关闭的定义不同，NSH 不计划提供统一的用户关闭事件。已验证[通知目标缓存](src/notifications.ts)在已读、退出账号和超出容量时能独立清理。
   - [#8110](https://github.com/longbridge/nsh/issues/8110#issuecomment-8113359155) 的异常采集已通过 `process.logFile` 接入。[#8111](https://github.com/longbridge/nsh/issues/8111) 的逐站点证书与代理配置、[#7722](https://github.com/longbridge/nsh/issues/7722) 的屏幕采集由 [`rc-native`](native/rc-native) 提供。[原生扩展计划](docs/nshm-plan.md)
 
 ### 已有能力与限制
@@ -215,7 +216,7 @@ Linux 上反复缩放含大量文字的弹窗仍有额外内存增长，当前[�
 - [x] 原生所见即所得编辑，支持粗体、斜体、删除线、行内代码、代码块、有序和无序列表、引用段落及网页链接。
 - [x] 输入时使用 NSH 的 `CodeBlockHighlight`。支持选择代码语言、输入或粘贴带语言的代码块，切换房间、编辑与发送会保留语言。测试校验 SQL 和 JavaScript 编辑区的实际语法颜色。
 - [x] Enter 发送，Shift+Enter 换行或续写列表。发送前去除首尾空白，保留正文内部空格和换行。
-- [ ] 在含 [#8730](https://github.com/longbridge/nsh/pull/8730) 的稳定版上，使用 Linux [线程回复框](src/ThreadPanel.tsx)的多行 `Input` 快速输入并换行。确认文字不被裁切，内容仍能完整显示时首行不会提前滚出。单独回归[主聊天框](src/ChatComposer.tsx)的 `RichEditor`。
+- [x] [#8730](https://github.com/longbridge/nsh/pull/8730) 已通过 Linux [线程回复框](src/ThreadPanel.tsx)快速输入和换行验证。另已回归[主聊天框](src/ChatComposer.tsx)的富文本、发送和草稿恢复。
 - [x] 无附件时，空文本、纯空白或空格式块禁用发送按钮，按 Enter 不提交。输入法组合输入期间不发送。
 - [x] 按房间保留内存中的格式草稿，支持插入常用 Unicode 表情。
 - [x] 私聊、群组及频道收发正在输入和上传状态，输入框下方合并人名，排除本人和其他线程。同一人同时输入和上传时优先显示上传，结束或 15 秒无更新后清除。
@@ -398,11 +399,11 @@ Linux 上反复缩放含大量文字的弹窗仍有额外内存增长，当前[�
 - [x] 订阅 `stream-notify-user` 的 `notification` 实时通知流，覆盖后台房间与窗口隐藏期间的新消息和提及并按通知 ID 去重，加密消息不泄露密文。
 - [x] 断线补齐时筛选最近一条符合订阅条件的未读消息，与实时推送共用按账号、房间和消息编号去重的通知队列。
 - [x] `NOTIFY-02` 消息编辑、删除和已读后关闭对应系统提醒。
-- [x] `NOTIFY-02` 安全加载通知图标。Linux 通过 GJS 和会话总线发送经过类型、长度和像素检查的本地头像，隐藏正文或加密会话不显示头像。缺少依赖时回退 NSH 通知。
+- [x] `NOTIFY-02` 仅向 NSH 传入经过类型、文件头和大小检查的本地头像。隐藏预览或消息加密时不附带头像和回复按钮。
 - [x] `NOTIFY-03` 点击系统通知恢复主窗口并切换到对应工作区、房间与已加载线程；退出账号自动关闭该账号残留通知。
 - [x] 点击通知后按账号和房间定位未加载的目标消息及线程。
-- [x] Linux GJS 通知桥接收到关闭事件后清理对应目标。快捷回复动作只消费一次，发送前复核账号、房间、线程和权限。
-- [ ] `NOTIFY-04` 在包含[按钮](https://github.com/longbridge/nsh/pull/7798)和[图标](https://github.com/longbridge/nsh/pull/7834)的稳定版上，用 Windows 和未安装 GJS 的 Linux 复测首条通知头像、隐藏预览、点击定位、快捷回复、发言权限和账号隔离。覆盖[管理员禁用策略](README.zh-CN.md#桌面配置与分发)、旧通知及无关闭回调时的目标清理。现有 Linux GJS 路径已验证首条头像、管理员策略和多账号路由。
+- [x] 无关闭回调时，按已读、退出账号、关闭通知和容量上限清理跳转目标。快捷回复只消费一次，发送前复核账号、房间、线程和权限。
+- [ ] `NOTIFY-04` 在 Windows 实机复测首条通知头像、隐藏预览、点击定位、快捷回复、发言权限和账号隔离。覆盖[管理员禁用策略](README.zh-CN.md#桌面配置与分发)、旧通知及无关闭回调时的目标清理。[Linux 原生通知已验证](#nsh-0120-升级与-linux-专项复测)。
 - [x] `NOTIFY-05` 处理通知中心延迟点击、冷启动和重复激活，已退出的账号不能误跳或重复回复。
 - [x] `NOTIFY-06` 多路来电分别计数，最后一通结束后停止持续提醒。 按工作区、账号、房间和会议编号处理视频会议事件，支持停止提醒，不接听通话。
 
@@ -410,10 +411,10 @@ Linux 上反复缩放含大量文字的弹窗仍有额外内存增长，当前[�
 
 [主窗口](App.tsx) · [工作区导航](src/Navigation.tsx) · [托盘](src/tray.ts)
 
-- [x] `SHELL-02` 使用 NSH 0.11 隐藏标题栏与自绘窗口按钮（`titleBar.controls: "app"`），三平台统一最小化、最大化、还原和关闭样式，同时保留原生窗口阴影、圆角、边缘缩放与 Windows 分屏布局，支持拖动、双击和退出全屏。
+- [x] `SHELL-02` 使用 NSH 0.12 隐藏标题栏与自绘窗口按钮（`titleBar.controls: "app"`），三平台统一最小化、最大化、还原和关闭样式，同时保留原生窗口阴影、圆角、边缘缩放与 Windows 分屏布局，支持拖动、双击和退出全屏。
 - [x] `STATUS-04` 主界面按 Esc 或点击关闭按钮隐藏窗口并保持运行，普通隐藏后单击托盘恢复。菜单提供状态、显示和退出，Esc 优先关闭菜单或弹窗。右键「显示」在主窗口已显示且未最小化时直接返回。隐藏时关闭悬浮提示和弹层。NSH 0.11.1 的 [#8041](https://github.com/longbridge/nsh/pull/8041) 和 [#8005](https://github.com/longbridge/nsh/pull/8005) 已通过隔离 KWin Wayland 验证。
-- [ ] 在含 [#8675](https://github.com/longbridge/nsh/pull/8675) 的稳定版上实机复测 [#8647](https://github.com/longbridge/nsh/issues/8647)。在 KDE Wayland 上最小化主窗口，单击托盘恢复，再点 `×` 隐藏。确认之后每次单击托盘或选择「显示」都能一次恢复并聚焦窗口。
-- [ ] 在含 [#8741](https://github.com/longbridge/nsh/pull/8741) 的稳定版上，缩小 Linux 主窗口并在边缘打开菜单，确认落在窗口外的 SVG 图标仍完整显示。
+- [x] 使用 [#8675](https://github.com/longbridge/nsh/pull/8675) 所在的稳定版，在隔离 KWin Wayland 中复测 [#8647](https://github.com/longbridge/nsh/issues/8647)。最小化、恢复、关闭隐藏后，单击托盘或选择「显示」均能一次恢复并聚焦。
+- [x] [#8741](https://github.com/longbridge/nsh/pull/8741) 已在启用合成的 Xwayland 中验证。弹出菜单超出主窗口时，SVG 和画布图标均完整显示。
 - [x] `STATUS-03` 按平台区分未读指示与设置项：Windows 与 Linux 托盘默认小红点，可选数字、整个图标闪烁（交替原图与透明图、保留点击占位、清零后停止）或不显示；macOS 顶部菜单栏保持静态不加角标也不闪烁，偏好设置隐藏托盘四选一并改显 Dock 未读角标开关。
 - [x] 按平台验证断线、离线、未读同时出现时的提示优先级，托盘宿主重启后恢复图标和菜单。 已在 Linux 隔离会话中更换 StatusNotifierWatcher 并回读图标与菜单。Windows 和 macOS 实机验收见平台清单。
 - [x] `SHELL-03` 横向工作区标签栏与标题栏合并，窄窗可收起会话侧栏。
@@ -429,7 +430,7 @@ Linux 上反复缩放含大量文字的弹窗仍有额外内存增长，当前[�
 - [x] `SHELL-09` 设置、下载、诊断与目录弹窗支持单实例复用，Esc 优先关闭当前弹窗。
 - [x] `SHELL-10` 诊断中心与帮助菜单提供版本信息、服务器兼容性、脱敏日志、反馈入口及更新检查。
 - [x] `SHELL-11` 在支持透明度的系统验证外观变更，保留辅窗尺寸、位置和前后台状态。
-- [x] `SHELL-12` 通过全局 LIFO 优先级 Esc 注册栈（`src/overlay.ts`）管理多层弹窗、侧栏与浮层关闭顺序，并配备全局 `ErrorBoundary` 兜底与 NSH 0.11 原生 UI 线程微动效体系（`src/motion.tsx`，含弹窗/侧栏/浮层入场、错误抖动、弹簧缩放与布局过渡、多点输入动效、平滑滚轮与 `reduceMotion` 适配）。
+- [x] `SHELL-12` 通过全局 LIFO 优先级 Esc 注册栈（`src/overlay.ts`）管理多层弹窗、侧栏与浮层关闭顺序，并配备全局 `ErrorBoundary` 兜底与 NSH 0.12 原生 UI 线程微动效体系（`src/motion.tsx`，含弹窗/侧栏/浮层入场、错误抖动、弹簧缩放与布局过渡、多点输入动效、平滑滚轮与 `reduceMotion` 适配）。
 - [x] `SHELL-13` 设置、下载和日志的查找各自独立，关闭后恢复原内容焦点。
 - [x] 常用按钮提供随界面语言切换的悬停提示。
 - [x] `SHELL-14` 验证跨窗口、快速换按钮、滚动和离开时悬停提示能更新或及时消失。
@@ -439,7 +440,7 @@ Linux 上反复缩放含大量文字的弹窗仍有额外内存增长，当前[�
 ### `D17` 深链接与导航
 
 - [x] `LINK-01` 在 `nsh.json` 启用 `singleInstance: true` 与 `schemes: ["rocketchat"]`，监听 `UrlScheme.on("open")` 与 `Application.on("secondInstance")` 并识别 `rocketchat://` 和 `https://go.rocket.chat/` 链接（拒绝不安全 HTTP/内嵌凭据）。
-- [ ] 在含 [#8757](https://github.com/longbridge/nsh/pull/8757) 的稳定版上，核对[启动器和电话链接注册](src/phone.ts)。覆盖仅有系统级入口、旧用户级入口被清理、便携包与 AppImage 自建入口。检查图标、`Categories`、`Comment` 和 `rocketchat://` 唤起，验证 `tel:`、`callto:` 可按需注册、检测和撤销，保留用户的默认程序。按结果调整启动命令读取并补充[桌面测试](tests/Desktop.test.ts)。
+- [x] [#8757](https://github.com/longbridge/nsh/pull/8757) 已适配[启动器与电话链接](src/phone.ts)，覆盖系统级入口、旧用户级入口清理、便携包和模拟 AppImage 挂载。验证 `rocketchat://` 唤起、电话链接注册与撤销、保留默认拨号程序。[桌面测试](tests/Desktop.test.ts)
 - [x] `LINK-02` 按站点和子路径匹配已登录工作区；陌生站点先弹确认对话框再预填登录页地址。
 - [x] `LINK-03` OAuth 与 SAML 回流仅在发起登录的五分钟内接收，校验站点与回调参数，拦截重复使用并确认返回的账号。请求始终发送至发起时的工作区路径。
 - [x] `LINK-04` 路由深链接到已登录工作区的目标房间（按 `rid` 或路径名匹配），并支持消息锚点定位。
@@ -475,21 +476,21 @@ Linux 上反复缩放含大量文字的弹窗仍有额外内存增长，当前[�
 
 ### 原生媒体扩展方案
 
-**已通过独立纯 Rust 原生伴随程序 [`native/rc-native`](native/rc-native) 落地接入（随包以 `asset:/rc-native[.exe]` 分发，同时保持 NSH 0.11.1 稳定版预构建运行器与三平台 CI）。** 通过 JSON-RPC 桥接 [nativeBridge.ts](src/nativeBridge.ts) 与应用 TS/TSX 交互，覆盖以下三部分并已通过 Rust 单元/实连测试、339 项 NSH 自动化测试及隔离 Xwayland 无 GJS 实测：
+**已通过独立纯 Rust 原生伴随程序 [`native/rc-native`](native/rc-native) 落地接入（随包以 `asset:/rc-native[.exe]` 分发，同时保持 NSH 0.12.0 稳定版预构建运行器与三平台 CI）。** 通过 JSON-RPC 桥接 [nativeBridge.ts](src/nativeBridge.ts) 与应用 TS/TSX 交互，覆盖以下三部分并已通过 Rust 单元/实连测试、339 项 NSH 自动化测试及隔离 Xwayland 无 GJS 实测：
 
-1. **零 GJS 屏幕与窗口采集**（[native/rc-native/src/screen.rs](native/rc-native/src/screen.rs)、[src/screen.ts](src/screen.ts)）：Linux X11 使用纯 Rust `x11rb` 枚举与抓帧（自动裁剪离屏区域并适配 16/24/30/32-bit 像素掩码），Wayland 使用 `zbus` 调用 XDG ScreenCast 门户并由 Drop 守卫关闭会话，macOS/Windows 走系统原生采集。关闭窗口、取消请求或来源消失时立即释放资源。
-2. **原生视频会议与音视频传输**（[native/rc-native/src/media.rs](native/rc-native/src/media.rs)、[native/rc-native/src/livekit.rs](native/rc-native/src/livekit.rs)、[src/conference.ts](src/conference.ts)、[src/Meeting.tsx](src/Meeting.tsx)）：通过纯 Rust `str0m` WebRTC 栈与 LiveKit protobuf 信令实现会议发现、发起、加入、离会、断线心跳恢复、设备同步、远端视频与屏幕帧渲染及活动通话栏。
+1. **零 GJS 屏幕与窗口采集**（[native/rc-native/src/screen/mod.rs](native/rc-native/src/screen/mod.rs)、[src/screen.ts](src/screen.ts)）：Linux X11 使用纯 Rust `x11rb` 枚举与抓帧（自动裁剪离屏区域并适配 16/24/30/32-bit 像素掩码），Wayland 使用 `zbus` 调用 XDG ScreenCast 门户并由 Drop 守卫关闭会话，macOS/Windows 走系统原生采集。关闭窗口、取消请求或来源消失时立即释放资源。
+2. **原生视频会议与音视频传输**（[native/rc-native/src/media/mod.rs](native/rc-native/src/media/mod.rs)、[native/rc-native/src/livekit.rs](native/rc-native/src/livekit.rs)、[src/conference.ts](src/conference.ts)、[src/Meeting.tsx](src/Meeting.tsx)）：通过纯 Rust `str0m` WebRTC 栈与 LiveKit protobuf 信令实现会议发现、发起、加入、离会、断线心跳恢复、设备同步、远端视频与屏幕帧渲染及活动通话栏。
 3. **内部语音、SIP 通话与跨平台电话协议**（[src/mediaCall.ts](src/mediaCall.ts)、[src/VoiceCallPanel.tsx](src/VoiceCallPanel.tsx)、[src/phone.ts](src/phone.ts)）：支持多设备 `signedContractId` 振铃同步、全局来电防打断、音频设备切换、DTMF 按键音、网络切换 ICE 重建与离线挂断释放，以及 Linux / Windows / macOS 的 `tel:`/`callto:` 注册、撤销与诊断。
 
 ### `D18` 视频会议
 
-- [x] `WA-007` 通过 NSH 面板浏览当前房间会议记录（`video-conference.list`）。[应用测试](tests/App.test.tsx)
+- [x] `WA-007` 通过 NSH 面板浏览当前房间会议记录（`video-conference.list`）。[应用测试](tests/AppMessaging.test.tsx)
 - [x] `WA-029` & `VIDEO-01` 确认目标工作区的会议服务商及其原生接入方式，在 NSH 界面发起、加入和退出会议，处理断线重连。
 - [x] `WR-017` / `VIDEO-02..09` 通过独立原生伴随程序接入原生音视频，覆盖麦克风与摄像头采集、远端媒体渲染、设备检查和多路通话控制。
 
 ### 屏幕共享
 
-- [x] 将 [Linux 屏幕与窗口单帧预览](src/screen.ts)迁移到独立原生伴随程序 [`rc-native`](native/rc-native/src/screen.rs)。已在无 GJS 的隔离 Xwayland 环境验证窗口列举、JPEG 采帧与关闭窗口 `source-gone` 清理，Wayland 门户会话守卫与取消逻辑已覆盖测试。通知桥接单独跟踪。
+- [x] 将 [Linux 屏幕与窗口单帧预览](src/screen.ts)迁移到独立原生伴随程序 [`rc-native`](native/rc-native/src/screen/mod.rs)。已在无 GJS 的隔离 Xwayland 环境验证窗口列举、JPEG 采帧与关闭窗口 `source-gone` 清理，Wayland 门户会话守卫与取消逻辑已覆盖测试。
 - [x] `BRIDGE-08` 区分工作区和会议使用的摄像头、麦克风与屏幕，准确标明占用来源。
 - [x] `SHARE-01` 按实际需要请求录音、摄像及录屏权限，拒绝时说明系统设置入口。
 - [x] `SHARE-02` 按系统能力选择原生屏幕选择器，覆盖 Linux Wayland 门户和 X11。 X11 已实测单帧预览。Wayland 已验证门户请求与取消，真实授权和远端显示仍需实机验收。
@@ -628,7 +629,7 @@ Linux 上反复缩放含大量文字的弹窗仍有额外内存增长，当前[�
 
 ## 更新与分发
 
-Linux 屏幕采集已由 `rc-native` 提供。升级 NSH 时，按 [GJS 依赖与升级核对项](README.zh-CN.md#linux-上的-gjs-运行依赖)验证剩余的通知功能。
+Linux 屏幕采集由 `rc-native` 提供，[桌面通知](README.zh-CN.md#原生桌面通知)由 NSH 提供，均无需 GJS。
 
 ### 应用更新
 
@@ -659,7 +660,7 @@ Linux 屏幕采集已由 `rc-native` 提供。升级 NSH 时，按 [GJS 依赖�
 
 详细测试矩阵与边界见下文[已执行的验证](#已执行的验证)。以下保留跨平台或跨版本验收缺口。
 
-- [x] Linux 本地运行 [应用测试](tests/App.test.tsx)与[活动测试](tests/Activity.test.ts)，验证合成收发、图片、导出、房间活动和异常处理。
+- [x] Linux 本地运行 [应用测试](tests)与[活动测试](tests/Activity.test.ts)，验证合成收发、图片、导出、房间活动和异常处理。
 - [x] 在 rootless Podman 部署真实 Rocket.Chat 9.1.0 + MongoDB 8.0 + Mailpit 后端，通过 P0（9 组）与 P1（3 组）全量实时端到端验收：覆盖登录/会话持久化/401清理、多账号 DDP 实时消息/输入提示/删除/通知与头像推送、带 `rc_uid`/`rc_token` Cookie 的他人真实 PNG 头像、状态/资料/头像上传/SHA-256 改密、私聊与频道/口令加入、PNG 大图另存与 PDF 下载、引用回跳/线程/`@`/`#`补全、Mailpit 真实 HTML/ZIP 邮件与 JSON 导出，以及 P1 表情回应、置顶/星标/转发/复制链接、服务端全文搜索、成员列表与用户资料卡、未读跳转/标为未读、粘贴与拖放上传、离线消息缓存和 SSO 服务探测。
 - [x] Linux 原生窗口验证自绘标题栏、Esc 隐藏、托盘恢复和退出。KDE 验证图标透明时保留占位且仍可点击。
 - [x] [bffddb5 的 CI](https://github.com/ywenhao/rocket-chat-nsh/actions/runs/49803079732) 的质量检查、Linux 和 Windows 作业通过。
@@ -746,6 +747,15 @@ Linux 屏幕采集已由 `rc-native` 提供。升级 NSH 时，按 [GJS 依赖�
 - 关闭最后一个 WebRTC 会话后约 60 秒，原进程退出。下一次 `ping` 自动启动新进程并成功返回。测试未接入外部会议，也未开启麦克风、摄像头或实际屏幕采集。
 - [进程生命周期测试](tests/NativeBridge.test.ts)另覆盖多会话、LiveKit、共享、长下载、取消和超时、管道阻塞及旧进程回调。345 项 NSH 测试和 7 项 Rust 测试通过。
 
+### NSH 0.12.0 升级与 Linux 专项复测
+
+2026-12-31，Fedora 45，NSH `0.12.0 (7b4d3a7)`。使用独立的 HOME、XDG 目录、会话 D-Bus 和虚拟 KWin 桌面。NSH 无界面测试 355 项、Rust 测试 11 项通过。Linux 包已启动，桌面文件通过 `desktop-file-validate`。
+
+- **通知**。打包测试入口调用实际的 `setupNotifications`，以测试 D-Bus 服务记录通知并模拟操作。首条收到本地头像和回复按钮，普通点击与回复分别进入两个账号中对应的消息和线程。管理员禁用回复时仅保留普通点击。隐藏预览和加密消息不含头像及回复按钮。加载期间读完消息会取消提醒，划掉通知后再发点击信号不会跳转。另用[自动化测试](tests/Workspace.test.ts)核对 200 条内存上限、每账号最近 50 条持久化及已读、退出账号清理。
+- **托盘**。Linux 包通过 KWin 最小化，另用测试构建调用窗口 `minimize()`。通过 D-Bus 模拟单击和菜单「显示」，KWin 连续 3 次请求关闭隐藏后都能一次恢复。测试构建的 Wayland 日志只在主动最小化时出现一次 `set_minimized`，每次恢复都收到了键盘焦点。
+- **菜单与输入**。在 Xwayland 启用合成后将弹层置于主窗口左侧，截图确认线程、发送和 SVG 图标完整可见。用测试键盘在实际线程面板快速输入 4 行，首尾均可见，草稿内容一致。[窗口恢复测试](tests/AppDesktop.test.tsx)确认保存的 940×610 不再被放大成 942×612。
+- **启动器**。使用真实 NSH 运行器和隔离的 XDG 目录验证系统安装布局、旧用户入口清理、便携布局和模拟 AppImage 路径。4 种布局均保留描述、图标和分类，`gio launch` 能将 `rocketchat://` 交给运行中的应用。启用电话链接后，已指定的 `tel:` 默认程序不变，`callto:` 检测通过，禁用后附加入口移除。
+
 ### NSH 0.11.1 升级与 Linux 专项复测
 
 2026-12-26，Fedora 45、GTK 4.24.2、NSH `0.11.1 (9b9260c)` 预构建运行器，发行版未更新输入法模块 `fcitx5-gtk4 5.1.8`、`ibus-gtk4 1.5.35`。在独立 `dbus-run-session` + `kwin_wayland --virtual --xwayland --no-lockscreen`、隔离 `$HOME`/`$XDG_RUNTIME_DIR` 中对打包后的 `0.11.1` 运行器执行以下专项对照实测（全程未触碰宿主机桌面与运行中的客户端）：
@@ -782,9 +792,9 @@ Linux 屏幕采集已由 `rc-native` 提供。升级 NSH 时，按 [GJS 依赖�
 - **已随 NSH 0.11.1 发布**
   - [#8015](https://github.com/longbridge/nsh/issues/8015) 的修复 [#8041](https://github.com/longbridge/nsh/pull/8041) 直接在 `GdkToplevel` 设置面板提供的激活令牌，仅发送一次 `activate`。在 KWin 6.8.4 的对照测试中，旧版发送的无效请求本身不会阻断首次激活。
   - [#8005](https://github.com/longbridge/nsh/pull/8005) 让弹出菜单和悬浮提示只在所属窗口显示时出现，避免隐藏和恢复时残留的 `GtkPopover` 造成卡死。
-- **最小化后再次隐藏，修复已合入主分支，待稳定版复测**
+- **最小化后再次隐藏，已随 NSH 0.12.0 发布并复测**
   - 2026-12-28，在 KDE Plasma 6.8.4、KWin Wayland、GTK 4.24.2 和 NSH 0.11.1 上复现 [#8647](https://github.com/longbridge/nsh/issues/8647)。Wayland、D-Bus 和 KWin 日志显示，最小化过一次后，GTK 仍保留 `minimize_initially`。隐藏后首次点击托盘，新建的 `xdg_toplevel` 会立刻重发 `set_minimized()`。KWin 以最小化状态加入任务栏并跳过激活，第二次点击才恢复。
-  - 在隔离 KWin 上，隐藏时先调用 `window.unminimize()` 再显示窗口，未再观察到该请求。上游于同日合入 [#8675](https://github.com/longbridge/nsh/pull/8675) 并添加回归测试。实际发行包的验证步骤见[窗口与托盘](#窗口与托盘)。
+  - 在隔离 KWin 上，隐藏时先调用 `window.unminimize()` 再显示窗口，未再观察到该请求。上游于同日合入 [#8675](https://github.com/longbridge/nsh/pull/8675) 并添加回归测试。[0.12.0 复测记录](#nsh-0120-升级与-linux-专项复测)
 
 ### 日常桌面回归
 
@@ -868,9 +878,9 @@ Linux 屏幕采集已由 `rc-native` 提供。升级 NSH 时，按 [GJS 依赖�
 | 客服管理 · Rocket.Chat 9.1       | 实测部门新建、分配与移除坐席、修改接待规则、归档与恢复。                                                                                                                                                                                                                                                                         | 业务单位、监督人员、结案标签、排队咨询的服务水平和优先级通过模拟接口验证。                                                                                                                                                                      |
 | Rocket.Chat 9.1.0 · NSH 0.10.1   | Linux 隔离站点上用两个 NSH 客户端验证同站账号切换、重启恢复、邀请与移除、频道和团队互转、双向转让所有权、附件重命名和说明、双向上传下载及逐字节比对。另已验证导入 ZIP、排除未选行、角色变更、封禁和解封、自定义状态与管理邮件收件范围。                                                                                          | 仅使用本机测试账号和 Mailpit。企业许可功能使用模拟接口，未覆盖官方客户端与跨平台安装。                                                                                                                                                          |
 | 站点管理与客服 · Rocket.Chat 9.1 | 通过原生界面上传、改名、删除表情和 WAV，创建、修改、启用及删除 OAuth 应用，配置坐席与主管，新增和修改客服字段，创建、删除触发规则，修改后还原访客组件标题，读取站点统计和客服报表。                                                                                                                                              | 测试站暂无真实咨询数据，已另测模拟记录。未核对实际音频输出。客服 PDF 使用模拟许可。                                                                                                                                                             |
-| Linux · NSH 0.10.0               | `v0.3.4` 本地通过 `pnpm run check`、`pnpm test` 和 `pnpm build`。之前已用 NSH 预构建运行器验证 `pnpm package:linux`。                                                                                                                                                                                                            | [应用测试](tests/App.test.tsx)、[活动与协议测试](tests/Activity.test.ts)和[工作区测试](tests/Workspace.test.ts)共 135 项，覆盖测试通知、图片下载与整窗预览、消息重试、未读和滚动等。网络响应由测试模拟。                                        |
-| 全局搜索与离线恢复               | 在临时 Podman Rocket.Chat 9.1.0 站点实测默认隐藏开关，启用后显示且默认关闭，房间和全局查询均通过 DDP 返回。站点限制发消息，跨房间结果、线程定位、延迟响应和分页使用模拟数据验证。                                                                                                                                                | 之前的 Podman 联调已验证重启恢复行内偏移、断线期间新增 75 条消息及编辑、删除补齐。见[应用测试](tests/App.test.tsx)。                                                                                                                            |
-| NSH 应用更新                     | 在 Linux 隔离环境使用本地签名清单验证更新检查、下载进度、校验、原地替换和新版重启，核对本地存储在升级后仍可读取。另验证四个发布目标的清单地址、大小和 SHA-256。                                                                                                                                                                  | [应用测试](tests/App.test.tsx)覆盖旧版手动下载、预发布通道、下载失败和安装重试。macOS 和 Windows 的更新安装待实机核对。                                                                                                                         |
+| Linux · NSH 0.10.0               | `v0.3.4` 本地通过 `pnpm run check`、`pnpm test` 和 `pnpm build`。之前已用 NSH 预构建运行器验证 `pnpm package:linux`。                                                                                                                                                                                                            | [应用测试](tests/AppMessaging.test.tsx)、[活动与协议测试](tests/Activity.test.ts)和[工作区测试](tests/Workspace.test.ts)共 135 项，覆盖测试通知、图片下载与整窗预览、消息重试、未读和滚动等。网络响应由测试模拟。                               |
+| 全局搜索与离线恢复               | 在临时 Podman Rocket.Chat 9.1.0 站点实测默认隐藏开关，启用后显示且默认关闭，房间和全局查询均通过 DDP 返回。站点限制发消息，跨房间结果、线程定位、延迟响应和分页使用模拟数据验证。                                                                                                                                                | 之前的 Podman 联调已验证重启恢复行内偏移、断线期间新增 75 条消息及编辑、删除补齐。见[应用测试](tests/AppMessaging.test.tsx)。                                                                                                                   |
+| NSH 应用更新                     | 在 Linux 隔离环境使用本地签名清单验证更新检查、下载进度、校验、原地替换和新版重启，核对本地存储在升级后仍可读取。另验证四个发布目标的清单地址、大小和 SHA-256。                                                                                                                                                                  | [应用测试](tests/AppMessaging.test.tsx)覆盖旧版手动下载、预发布通道、下载失败和安装重试。macOS 和 Windows 的更新安装待实机核对。                                                                                                                |
 | Podman 真实后端验收              | rootless Podman 部署 Rocket.Chat 9.1.0 + MongoDB 8.0 + Mailpit，完成 P0（9 组）+ P1（3 组）+ v0.3.0 全量实时 E2E（3 组）验收；实测真实 E2EE 初始化/密文收发（核验服务端仅存 `rc.v2.aes-sha2` 密文）/锁定重解锁、注册与 Mailpit 密码找回邮件、目录/团队/讨论/文件/提及/房间设置/斜杠命令、Markdown 预览、9.1 服务器兼容性与管理台 | 实测定位并修复 4 处真实服务端协议差异：`channels.join` `error-code-required`、`/avatar/` 同源 Cookie、`attachments` 纯附件消息误标系统消息、以及 Rocket.Chat 9.1 `/api/v1/directory` 扁平查询参数（废弃旧 JSON `query`）；验收完毕已停止 Podman |
 | GitHub Actions CI/Release        | [v0.3.4 对应的 Desktop CI](https://github.com/ywenhao/rocket-chat-nsh/actions/runs/50213571993) 三平台通过。[v0.3.1 Release](https://github.com/ywenhao/rocket-chat-nsh/releases/tag/v0.3.1) 包含四个架构的发行包及校验列表。                                                                                                    | CI 验证自动化测试与归档，Windows 和 macOS 安装体验待实机验收。                                                                                                                                                                                  |
 

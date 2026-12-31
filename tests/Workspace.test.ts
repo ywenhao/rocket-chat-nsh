@@ -977,14 +977,15 @@ test("desktop actions keep both draft variants until the editor decides, indepen
   w.close();
 });
 
-test("desktop actions consume dismissal and reply ids exactly once without touching other rooms", () => {
+test("reading a room clears its notifications once without a platform dismissal callback", () => {
   const w = workspace();
   const opened: string[] = [];
+  const closed: string[] = [];
   const targets = notificationRoutes({
     spaces: () => [w],
     openTarget: (t) => opened.push(t.id),
     saveTargets: () => {},
-    close: () => {},
+    close: (id) => closed.push(id),
   });
 
   targets.finishRestore();
@@ -999,12 +1000,37 @@ test("desktop actions consume dismissal and reply ids exactly once without touch
   const b = { ...a, id: "rc-other", rid: "other" };
   targets.remember(a);
   targets.remember(b);
-  expect(targets.take(a.id)).toEqual(a);
-  expect(targets.take(a.id)).toBe(undefined);
+  targets.clearRoom(w.key, a.rid);
+  targets.clearRoom(w.key, a.rid);
+  expect(closed).toEqual([a.id]);
   targets.openNotification(a.id);
   expect(opened).toEqual([]);
   expect(targets.has(b.id)).toBe(true);
+  targets.clearWorkspace(w.key);
+  expect(closed).toEqual([a.id, b.id]);
+  expect(targets.savedTargets(w.key)).toBe(undefined);
   w.close();
+});
+
+test("unread notification targets are bounded even when every toast is dismissed by the OS", () => {
+  const closed: string[] = [];
+  const router = notificationRoutes({
+    spaces: () => [],
+    openTarget: () => {},
+    saveTargets: () => {},
+    close: (id) => closed.push(id),
+  });
+  for (let i = 0; i < 202; i++) {
+    router.remember({ workspaceKey: "a", rid: room.id, id: "rc-" + i, messageId: "msg-" + i });
+  }
+
+  expect(closed).toEqual(["rc-0", "rc-1"]);
+  expect(router.has("rc-0")).toBe(false);
+  expect(router.savedTargets("a")).toHaveLength(50);
+  expect(router.savedTargets("a")?.[0].id).toBe("rc-152");
+  router.closeAll();
+  expect(closed).toHaveLength(202);
+  expect(router.savedTargets("a")).toBe(undefined);
 });
 
 test("desktop actions recheck reply ownership, message thread and grants before sending", async () => {

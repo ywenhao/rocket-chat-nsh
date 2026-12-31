@@ -104,6 +104,17 @@ NSH keeps the old archive until a different download starts and removes the new 
 
 检查更新时保留旧包，开始下载不同的包时清理旧包，安装成功后清理本次更新包。
 {% endif %}
+{% if version == "v0.3.25" %}
+### Native notifications and Linux desktop fixes
+
+Rocket Chat NSH now uses [NSH 0.12.0](https://github.com/longbridge/nsh/releases/tag/v0.12.0) for notification avatars and quick replies. Linux users no longer need GJS. Desktop notification settings and server permissions still apply.
+
+On KDE Wayland, one tray click restores the window even after minimizing and hiding it. This release also fixes window size restoration, icons in menus outside the window, and multiline thread input. Phone links now work with system launchers while preserving your default dialer.
+
+升级至 NSH 0.12.0，桌面通知原生支持头像和快捷回复，Linux 无需安装 GJS。隐藏预览和加密消息不会附带头像或回复按钮。
+
+修复 KDE Wayland 最小化后再次隐藏窗口需要点击两次托盘的问题，同时修复 Linux 窗口恢复尺寸、窗口外菜单图标及线程多行输入。电话链接支持系统级启动器，并保留用户选择的默认拨号程序。
+{% endif %}
 {% if version == "v0.3.7" or version == "v0.3.8" or version == "v0.3.9" or version == "v0.3.10" or version == "v0.3.11" or version == "v0.3.12" or version == "v0.3.13" or version == "v0.3.14" %}
 ### Known issue on Linux
 

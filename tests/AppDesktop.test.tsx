@@ -2020,6 +2020,20 @@ test("desktop preferences survive busy files, cross-device rename and failed wri
   );
 });
 
+test("restores the saved outer window size without adding GTK frame insets", async () => {
+  const size = { width: 940, height: 610 };
+  const placement = { mode: "normal", bounds: { origin: { x: 12, y: 20 }, size } };
+  const app = await desktop({
+    platform: "linux",
+    width: 1168,
+    height: 778,
+    storage: { "windowPlacement:v1": JSON.stringify(placement) },
+  });
+
+  await app.waitFor("id:server");
+  expect(app.window("main").state()?.placement.bounds.size).toEqual(size);
+});
+
 test("desktop preferences retry migrations at the last successful version", async () => {
   const old = JSON.stringify({ x: 10, y: 20, width: 850, height: 650, maximized: true });
   const data: Record<string, string> = {

@@ -1,7 +1,6 @@
 import { managed, readPreference, savePreference } from "./preferences";
-import { platform } from "os";
 import config from "../nsh.json";
-import { batch, cleanup, effect, setFontScale, signal, Storage, type Size } from "nsh";
+import { batch, cleanup, effect, setFontScale, signal, Storage } from "nsh";
 import {
   Application,
   currentWindow,
@@ -354,25 +353,6 @@ export function parsePlacement(raw: string | null): WindowPlacement | null {
   }
 }
 
-// GTK may exclude the thin client-side frame from its reported size but
-// include it in a resize request. Measure it on the untouched initial window.
-// A compositor-constrained or maximized window is not a frame measurement.
-export function gtkRestorePlacement(saved: WindowPlacement, initial: Size): WindowPlacement {
-  const defaults = config.window.defaultSize;
-  const inset = defaults.width - initial.width;
-
-  if (inset <= 0 || inset > 4 || inset !== defaults.height - initial.height) {
-    return saved;
-  }
-
-  const { origin, size } = saved.bounds;
-
-  return {
-    mode: saved.mode,
-    bounds: { origin, size: { width: size.width + inset, height: size.height + inset } },
-  };
-}
-
 let placementRevision = 0;
 let mainWindow: WindowRef | null = null;
 
@@ -415,11 +395,8 @@ export function setupWindowPlacement() {
     pending.set(null);
 
     try {
-      win.setPlacement(
-        platform() === "linux" && state.mode === "normal"
-          ? gtkRestorePlacement(saved, state.bounds.size)
-          : saved,
-      );
+      // NSH 0.12 uses outer frame bounds for both placement and restoration.
+      win.setPlacement(saved);
     } catch {
       // The host can reject a placement after a display change.
     }

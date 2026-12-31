@@ -1,5 +1,4 @@
-import config from "../nsh.json";
-import { desktopAlerts, notificationIcon, Ringing, type RingEvent } from "./desktopAlerts";
+import { notificationIcon, Ringing, type RingEvent } from "./desktopAlerts";
 import { requestWindowAttention } from "./desktop";
 import {
   managed,
@@ -111,6 +110,8 @@ export function notificationRoutes(options: {
   close: (id: string) => void;
   openReply?: (workspace: Workspace, target: NotificationTarget) => void;
 }) {
+  // NSH has no cross-platform dismissal callback. Keep deduplication and
+  // click targets bounded even when the user swipes every notification away.
   const recent = new Map<string, NotificationTarget>();
   const targets = new Map<string, NotificationTarget>();
   const pendingPresses = new Map<string, "default" | "reply">();
@@ -155,17 +156,6 @@ export function notificationRoutes(options: {
     if (removeTarget(id)) {
       options.close(id);
     }
-  }
-
-  function take(id: string) {
-    const target = targets.get(id);
-    if (!target) {
-      return;
-    }
-
-    removeTarget(id);
-    options.saveTargets();
-    return target;
   }
 
   function openNotification(id: string, action: "default" | "reply" = "default") {
@@ -360,7 +350,6 @@ export function notificationRoutes(options: {
   return {
     remember,
     forget,
-    take,
     has: (id: string) => targets.has(id),
     openNotification,
     resumeReply,
@@ -395,17 +384,6 @@ export function setupNotifications(options: {
   // Keep the Dock badge clear until we know whether the user opted out.
   const dockBadge = signal<boolean | null>(null);
   const hasDockBadge = supportsDockBadge();
-  const desktop = desktopAlerts((id, event) => {
-    if (!alive) {
-      return;
-    }
-
-    if (event === "close") {
-      routing.take(id);
-    } else {
-      routing.openNotification(id, event);
-    }
-  });
 
   const routing = notificationRoutes({
     ...options,
@@ -419,9 +397,7 @@ export function setupNotifications(options: {
     },
 
     close: (id) => {
-      if (!desktop.close(id)) {
-        void Notifications.close(id).catch(() => {});
-      }
+      void Notifications.close(id).catch(() => {});
     },
   });
 
@@ -449,7 +425,6 @@ export function setupNotifications(options: {
 
     alive = false;
     stopPress?.();
-    desktop.stop();
     ringing.clear();
     reply.set(null);
 
@@ -580,60 +555,46 @@ export function setupNotifications(options: {
       if (!(await ensurePermission()) || !routing.has(id) || !canShow()) {
         return false;
       }
-      // Resolve presentation at delivery time. The user may hide previews, switch
-      // rooms or read the message while its avatar or the Linux bridge is pending.
-      const presentation = () => {
-        const encrypted = incoming.encrypted || room()?.encrypted;
-        const safe = encrypted ? { ...incoming, encrypted: true } : incoming;
 
-        return {
-          ...formatNotification(safe, workspace.name, preview()),
-          private: encrypted || !preview(),
-        };
-      };
+      const current = room();
+      const avatar =
+        current && preview() && !incoming.encrypted && !current.encrypted
+          ? await workspace.notificationAvatar(current).catch(() => "")
+          : "";
 
-      if (desktop.available()) {
-        const current = room();
-        const avatar =
-          current && preview() && !incoming.encrypted
-            ? await workspace.notificationAvatar(current)
-            : "";
-        if (!routing.has(id) || !canShow()) {
-          return false;
-        }
-
-        const { title, body, private: hidden } = presentation();
-        const latest = room();
-        target.canReply = !hidden && !!incoming.id && workspace.canQuickReply(incoming.rid);
-        shown = await desktop.show({
-          id,
-          title: title.slice(0, 180),
-          body: body.slice(0, 1024),
-          app: config.id,
-          open: t("desk.open"),
-          reply: target.canReply ? t("desk.reply") : "",
-          icon:
-            !hidden && avatar && latest && workspace.roomAvatarOf(latest) === avatar
-              ? notificationIcon(avatar)
-              : "",
-        });
+      // Reading the room, switching accounts or hiding previews can race the avatar.
+      const latest = room();
+      if (!latest || !routing.has(id) || !canShow()) {
+        return false;
       }
 
-      if (!shown && routing.has(id) && canShow()) {
-        target.canReply = false;
-        const { title, body } = presentation();
-        shown = await Notifications.show({ id, title, body });
-      }
+      const encrypted = !!(incoming.encrypted || latest.encrypted);
+      const showPreview = preview();
+      const visible = showPreview && !encrypted;
+      const { title, body } = formatNotification(
+        { ...incoming, encrypted },
+        workspace.name,
+        showPreview,
+      );
+      const icon =
+        visible && avatar && workspace.roomAvatarOf(latest) === avatar
+          ? notificationIcon(avatar)
+          : "";
+      target.canReply = visible && !!incoming.id && workspace.canQuickReply(incoming.rid);
+      shown = await Notifications.show({
+        id,
+        title: title.slice(0, 180),
+        body: body.slice(0, 1024),
+        ...(icon ? { icon } : {}),
+        ...(target.canReply ? { actions: [{ id: "reply", label: t("desk.reply") }] } : {}),
+      });
 
       if (!shown) {
         return false;
       }
 
       if (!routing.has(id) || !canShow()) {
-        if (!desktop.close(id)) {
-          void Notifications.close(id).catch(() => {});
-        }
-
+        void Notifications.close(id).catch(() => {});
         routing.forget(id);
         return false;
       }
@@ -692,14 +653,9 @@ export function setupNotifications(options: {
   });
 
   try {
-    stopPress = Notifications.on("press", (press) => {
-      if (!alive) {
-        return;
-      }
-
-      const action = "action" in press ? press.action : null;
-      if (!action || action === "reply") {
-        openNotification(press.id, action === "reply" ? "reply" : "default");
+    stopPress = Notifications.on("press", ({ id, action }) => {
+      if (alive && (action == null || action === "reply")) {
+        openNotification(id, action ?? "default");
       }
     });
   } catch {

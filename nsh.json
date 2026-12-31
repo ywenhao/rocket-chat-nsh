@@ -1,7 +1,7 @@
 {
   "name": "Rocket Chat NSH",
   "id": "io.github.ywenhao.rocketchatnsh",
-  "version": "0.3.24",
+  "version": "0.3.25",
   "build": 1,
   "updater": { "github": "ywenhao/rocket-chat-nsh" },
   "icon": {
@@ -656,6 +656,7 @@
         "DBUS_SESSION_BUS_ADDRESS",
         "XDG_RUNTIME_DIR",
         "XDG_DATA_HOME",
+        "XDG_DATA_DIRS",
         "XDG_CURRENT_DESKTOP",
         "PULSE_SERVER",
         "DISPLAY",
@@ -669,7 +670,6 @@
         "/usr/bin/secret-tool",
         "/usr/bin/sqlite3",
         "/usr/bin/hunspell",
-        "/usr/bin/gjs",
         "/usr/bin/xrandr",
         "/usr/bin/xprop",
         "/usr/bin/gdbus",

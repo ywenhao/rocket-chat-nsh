@@ -15,11 +15,11 @@ An unofficial desktop client for [Rocket.Chat](https://www.rocket.chat/). It dra
 
 ## Comparison with Official Rocket.Chat Desktop
 
-Measured against official [Rocket.Chat Desktop 4.20.0](https://github.com/RocketChat/Rocket.Chat.Electron/releases/tag/4.20.0) and Rocket Chat NSH (NSH 0.11.1; package sizes from GitHub Releases `v0.3.14` with `v0.3.15` `rc-native` bundled delta noted, RAM measured on Linux KDE System Monitor on the same workspace):
+Measured against official [Rocket.Chat Desktop 4.20.0](https://github.com/RocketChat/Rocket.Chat.Electron/releases/tag/4.20.0) and Rocket Chat NSH (NSH 0.12.0; package sizes from GitHub Releases `v0.3.14` with `v0.3.15` `rc-native` bundled delta noted, RAM measured on Linux KDE System Monitor on the same workspace):
 
 | Metric                         | Official Rocket.Chat Desktop (`4.20.0`)        | Rocket Chat NSH (`0.3.x`)                                                                             | Reduction                                 |
 | ------------------------------ | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| **Tech stack**                 | Electron + Chromium + React Web App            | Native Shell (NSH 0.11.1, GTK4 / AppKit / Win32 native UI) + QuickJS + TS/TSX + pure-Rust `rc-native` | No Chromium / WebView runtime             |
+| **Tech stack**                 | Electron + Chromium + React Web App            | Native Shell (NSH 0.12.0, GTK4 / AppKit / Win32 native UI) + QuickJS + TS/TSX + pure-Rust `rc-native` | No Chromium / WebView runtime             |
 | **Linux x64 package**          | `134.7 MiB` (`.tar.gz`; `.AppImage` 143.2 MiB) | `25.3 MiB` (`v0.3.14`; `v0.3.15` w/ `rc-native` ~`25.1–29 MiB`)                                       | **~78%–81% smaller** (~106–109 MiB saved) |
 | **macOS arm64 package**        | `223.5 MiB` (`.zip`; `.dmg` 231.7 MiB)         | `19.5 MiB` (`v0.3.14`; `v0.3.15` w/ `rc-native` ~`22–23 MiB`)                                         | **~90%–91% smaller** (~200–204 MiB saved) |
 | **macOS x64 package**          | `223.5 MiB` (`.zip`; `.dmg` 231.7 MiB)         | `26.9 MiB` (`v0.3.14`; `v0.3.15` w/ `rc-native` ~`30 MiB`)                                            | **~86%–88% smaller** (~193–197 MiB saved) |
@@ -29,7 +29,7 @@ Measured against official [Rocket.Chat Desktop 4.20.0](https://github.com/Rocket
 
 ## Try it
 
-Install pnpm 12.29.0 and [NSH 0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1) for Linux, macOS or Windows. Run these commands in the repository root. pnpm downloads Node.js 26.15.1 for project scripts if needed.
+Install pnpm 12.29.0 and [NSH 0.12.0](https://github.com/longbridge/nsh/releases/tag/v0.12.0) for Linux, macOS or Windows. Run these commands in the repository root. pnpm downloads Node.js 26.15.1 for project scripts if needed.
 
 ```sh
 nsh --version
@@ -47,7 +47,7 @@ On first launch the app opens directly to the **workspace sign-in** screen with 
    In **Forward**, select several messages to quote in their original order. Public channels can forward to other writable rooms. Private groups, direct messages, discussions and support chats keep multi-message quotes in the original conversation. Encrypted rooms use single-message replies.
 
 5. Save your recovery passphrase when you first set up end-to-end encryption (E2EE). Use it to unlock your account on another device. You can lock or reset your keys under Account Security. The client protects new private keys with the Rocket.Chat 9.1 v2 format, creates room keys with AES-256-GCM and UUIDs, and requests missing keys after an invitation.
-6. The interface uses NSH 0.11.1 native UI-thread animations (`src/motion.tsx`): crisp modal/panel/popover entrances, error-shake feedback on login & E2EE passphrase mismatch, spring zoom in the image lightbox, animated typing dots, pulsing reconnect indicator, loading shimmers, collapsible group layout animations and smooth wheel scrolling, all automatically honoring the system `reduceMotion` setting.
+6. The interface uses NSH 0.12.0 native UI-thread animations (`src/motion.tsx`): crisp modal/panel/popover entrances, error-shake feedback on login & E2EE passphrase mismatch, spring zoom in the image lightbox, animated typing dots, pulsing reconnect indicator, loading shimmers, collapsible group layout animations and smooth wheel scrolling, all automatically honoring the system `reduceMotion` setting.
 
 ## Enterprise sign-in and room access
 
@@ -138,7 +138,7 @@ While composing a message, press **Ctrl+Tab** for the next workspace or **Ctrl+S
 
 In the main view, press **Esc** or close the window to hide it. Connections and drafts stay active. When the account menu or settings dialog is open, **Esc** dismisses it first. Click the tray or menu bar icon once or choose **Show** from its menu to restore the window. Choose **Quit** from the menu to exit. Linux desktops need a StatusNotifierItem host to show the icon. On GNOME, enable AppIndicator support.
 
-**KDE Wayland and NSH 0.11.1.** If you minimize the window, restore it and then hide it with **×**, the first tray click may leave the window minimized. Click again to bring it forward. To avoid this, hide the window with **Esc** or **×** from the start. NSH merged the [fix for #8647](https://github.com/longbridge/nsh/pull/8675) on December 28, 2026. The runtime bundled with Rocket Chat NSH v0.3.24 still has this issue.
+**KDE Wayland.** Starting with v0.3.25, a single tray click or **Show** restores the window even after you minimize it, restore it and then hide it with **×**. [NSH fix](https://github.com/longbridge/nsh/pull/8675)
 
 Unread indicators and settings match each desktop’s conventions:
 
@@ -155,7 +155,7 @@ Unread indicators and settings match each desktop’s conventions:
 
 Changing these settings leaves room and workspace badges unchanged. A hidden window does not mark incoming messages as read.
 
-Tray tooltips prioritize a lost connection over offline presence and can still show the unread count. Linux uses `gdbus` to detect a restarted StatusNotifierWatcher. With GJS, GdkPixbuf and an action-capable notification service, Linux notifications can show a small room avatar and open a native **Quick reply** dialog. The client verifies the original account, room, thread, message and posting rights again before sending. Other configurations keep standard NSH notifications. [GJS dependency](#linux-gjs-runtime-dependency)
+Tray tooltips prioritize a lost connection over offline presence and can still show the unread count. Linux uses `gdbus` to detect a restarted StatusNotifierWatcher. Desktop notifications now use NSH directly. Linux users can use them without installing GJS. Click a notification to open the conversation or choose **Quick reply** to open the native reply dialog. The client verifies the original account, room, thread, message and posting rights again before sending. [Platform support and cleanup](#native-desktop-notifications)
 
 The first notification shares the conversation list’s avatar request and waits up to 600 ms. Slow or unavailable image decoding leaves the text notification usable. Hidden previews and encrypted messages omit the avatar and quick reply button. Messages read while the avatar loads no longer trigger an alert.
 
@@ -200,7 +200,7 @@ Administrators can set `{"isNotificationQuickReplyEnabled":false}` in either pol
 
 Add `"servers":[{"title":"Team","url":"https://chat.example.org/team"}]` to either policy to prefill the sign-in list. The packaged list applies to everyone using that build. The data-directory list applies to the current OS user. A packaged entry takes precedence for the same normalized URL. Neither policy signs users in automatically. Deploy company CA certificates through the operating system’s trust store and restart the app after changes. On managed Linux machines use the distribution’s system CA bundle. Windows and macOS administrators can deploy trusted roots at the machine or user level. Do not put certificates, private keys or passwords in the JSON file.
 
-A distributor can include an HTTPS `errorReportUrl` in the packaged policy to enable **Diagnostics & Logs → Review error counts**. The dialog shows the destination and exact JSON before each send. Only the app version, platform and counts by category are included. There is no default endpoint or automatic upload. Render failures are captured by the app error boundary, and packaged desktop builds automatically ingest and sanitize uncaught exceptions, unhandled rejections and Rust panics from `process.logFile`.
+A distributor can include an HTTPS `errorReportUrl` in the packaged policy to enable **Diagnostics & Logs → Review error counts**. The dialog shows the destination and exact JSON before each send. Only the app version, platform and counts by category are included. There is no default endpoint or automatic upload. Render failures are captured by the app error boundary, and packaged desktop builds automatically ingest and sanitize uncaught exceptions, unhandled rejections and Rust panics from `process.logFile`. Packaged Linux builds write logs under `$XDG_STATE_HOME/io.github.ywenhao.rocketchatnsh/logs/`, with `~/.local/state` as the default state directory.
 
 **Administration → Customer service → Business hours** edits the default weekly schedule in its service time zone. The workspace also needs business hours enabled. Managers can save after a fresh settings check. The editor covers weekly hours only. With `view-logs` and an available `stdout.queue` route, **Server logs** offers a five-second refresh and displays the latest 100 entries. This route is absent on Rocket.Chat 9.1.
 
@@ -279,7 +279,7 @@ The [Linux packaging script](scripts/package-linux.ts) keeps `io.github.ywenhao.
 
 Release builds for Linux x64 use Ubuntu 24.04. The `linuxRunner` section in `quality-linux-x64.json` records direct library dependencies and the highest glibc symbol version required. Local linking can raise that requirement. A test build linked on Fedora 45 required glibc 2.44 and could not start on Ubuntu 26.04 with glibc 2.43. The v0.3.9 GitHub release required glibc 2.39 and started on both systems and on Ubuntu 24.04.
 
-On Linux, the app ensures the `io.github.ywenhao.rocketchatnsh` icon is installed under `$XDG_DATA_HOME/icons/hicolor/256x256/apps/` and runs `update-desktop-database` from `desktop-file-utils` if the user index is missing the NSH-generated `rocketchat://` entry. It preserves explicit default app choices. For local AppImage builds, keep the `.AppImage` extension and launch the file once after moving it to refresh its desktop entry.
+Linux builds reuse a matching system launcher when installed. Portable builds create a user launcher on first run. The client fills in its icon, description and categories and runs `update-desktop-database` if needed. When you enable phone links, the client can find the system launcher through `gio` and keeps your chosen default dialer. For local AppImage builds, keep the `.AppImage` extension and launch the file once after moving it to refresh its path.
 
 [Desktop CI](.github/workflows/ci.yml) uses [native-shell/setup-nsh](https://github.com/native-shell/setup-nsh) to test and build all three desktop platforms. Run [Desktop Release](.github/workflows/release.yml) on a branch to test the installers without publishing. A version tag also generates [release notes](cliff.toml), checksums and GitHub build attestations. Windows Authenticode and Apple Developer ID signing and notarization require [configured certificates](docs/packaging.md#signing). Without them Windows builds are unsigned and macOS builds use ad hoc signatures.
 
@@ -289,7 +289,7 @@ Release assets include `latest.json`, with version-specific URLs and SHA-256 dig
 
 On NSH 0.11.0 with GTK 4.24.2 and `fcitx5-gtk4 5.1.8` or `ibus-gtk4 1.5.35`, closing text fields could retain the widgets in memory across room switches or search toggles on X11 and on Wayland when forcing either GTK input method module.
 
-**Fixed in NSH 0.11.1 ([NSH #7808](https://github.com/longbridge/nsh/pull/7808)):** Rocket Chat NSH now ships with NSH 0.11.1, which releases closed text widgets from Fcitx and IBus directly in the runner. In isolated 500-cycle `<Input>` + `<RichEditor>` tests on GTK 4.24.2 even with unpatched `ibus-gtk4 1.5.35` and `fcitx5-gtk4 5.1.8`, anonymous memory growth over the no-IM baseline dropped to `+16 KiB` / `-48 KiB` for IBus and `+152–212 KiB` for Fcitx5 across 400 post-warmup cycles (~99% reduction from `+31.7 MiB` on NSH 0.11.0).
+**Fixed in NSH 0.11.1 ([NSH #7808](https://github.com/longbridge/nsh/pull/7808)):** The runner releases Fcitx and IBus references when a text widget closes. In isolated 500-cycle `<Input>` + `<RichEditor>` tests on GTK 4.24.2 even with unpatched `ibus-gtk4 1.5.35` and `fcitx5-gtk4 5.1.8`, anonymous memory growth over the no-IM baseline dropped to `+16 KiB` / `-48 KiB` for IBus and `+152–212 KiB` for Fcitx5 across 400 post-warmup cycles (~99% reduction from `+31.7 MiB` on NSH 0.11.0).
 
 If you prefer the compositor's native Wayland input method over a forced GTK IM module, you can still launch from the extracted `rocket-chat-nsh` directory with:
 
@@ -299,20 +299,8 @@ env -u GTK_IM_MODULE GDK_BACKEND=wayland ./RocketChatNSH
 
 Check that typing and candidate selection work before saving the command in a launcher. Both [Fcitx #54](https://github.com/fcitx/fcitx5-gtk/pull/54) and [IBus #3014](https://github.com/ibus/ibus/pull/3014) have merged. Your distribution may ship these fixes separately. NSH 0.11.1 already releases closed text fields with the older modules listed above.
 
-### Linux GJS runtime dependency
+### Native desktop notifications
 
-GJS is an optional Linux runtime dependency of Rocket Chat NSH. Routine development, headless tests, builds, and packaging run without it. The Linux archive uses the host's `/usr/bin/gjs` for the features below. Windows and macOS run without GJS. [GJS Guide](https://gjs.guide/about/) · [Process allowlist](nsh.json)
+Since v0.3.25, the client passes a local avatar and action buttons to [NSH 0.12.0](https://github.com/longbridge/nsh/blob/v0.12.0/website/modules/nsh.md#notifications). The Linux notification service decides whether to show the image and buttons. If buttons are unavailable, you can still click the notification to open the conversation.
 
-| Feature     | How it works on Linux with GJS                                                               | What to verify when upgrading NSH                                                                                                    |
-| ----------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Room avatar | GdkPixbuf scales the image and the [bridge](src/desktopAlerts.ts) sends it as `image-data`.  | Check that the desktop shows `icon` on the first notification and that hidden previews and encrypted rooms omit it.                  |
-| Quick reply | The button opens the native reply dialog for the original account, room, thread and message. | Check that `actions` buttons report the correct notification ID and `press.action`. Recheck posting rights and administrator policy. |
-| Dismissal   | The bridge receives `NotificationClosed` and removes that notification’s destination.        | Check that [saved destinations](src/notifications.ts) are cleared on read, sign-out and cache eviction without a dismissal event.    |
-
-The three notification features share a session D-Bus connection, GdkPixbuf, and a notification service that advertises action buttons. If the bridge is unavailable, the app uses standard NSH notifications and clicking still opens the target conversation. Linux screen preview and sharing now run through the standalone pure-Rust [`rc-native`](native/rc-native) helper with zero GJS dependency. [Notification fallback](src/notifications.ts) · [Screen capture](src/screen.ts)
-
-NSH has merged [notification actions](https://github.com/longbridge/nsh/pull/7798) and [icons](https://github.com/longbridge/nsh/pull/7834) into `main`. The bundled NSH 0.11.1 runtime lacks both options. NSH [does not plan a cross-platform dismissal event](https://github.com/longbridge/nsh/issues/7720#issuecomment-8023868277). Calling `Notifications.close(id)` removes a notification at the app’s request.
-
-When a [stable release](https://github.com/longbridge/nsh/releases) includes both options, check the declarations generated by `pnpm typecheck` in `.nsh/types/nsh/`. Verify the cases above on Linux without GJS and on Windows, including clicks and replies from older notifications across accounts. Keep the bridge until these checks pass. Remove `/usr/bin/gjs` from the [process allowlist](nsh.json) when the app stops calling it.
-
-[NSH 0.11.1 notifications](https://github.com/longbridge/nsh/blob/v0.11.1/website/modules/nsh.md) · [NSH 0.11.1 desktop API](https://github.com/longbridge/nsh/blob/v0.11.1/website/modules/nsh-desktop.md)
+Dismissing a notification leaves the message unread. NSH removes its Linux notification record and [provides no cross-platform dismissal event](https://github.com/longbridge/nsh/issues/7720#issuecomment-8023868277). Reading the message, signing out or disabling notifications clears the corresponding [click targets](src/notifications.ts). The app keeps at most 200 targets in memory and saves the latest 50 per account for clicks after a restart.

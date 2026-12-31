@@ -5,7 +5,12 @@ import { mentionGroups, spellings } from "../src/composerTools";
 import { filterButton, safeComponentUrl, supportLink, validForm } from "../src/appActions";
 import { parseDeepLink } from "../src/deeplink";
 import { MediaUse } from "../src/devices";
-import { appImageEntry, needsDesktopIndex, withDesktopMetadata } from "../src/phone";
+import {
+  appImageEntry,
+  needsDesktopIndex,
+  phoneLaunchCommand,
+  withDesktopMetadata,
+} from "../src/phone";
 import { Ringing, decodeRing, notificationIcon } from "../src/desktopAlerts";
 import { appBadgeCount, supportsDockBadge } from "../src/notifications";
 import { parsePreferences } from "../src/preferences";
@@ -250,7 +255,8 @@ test("conference links require a matching path, host and call id", () => {
 test("alert icons require small local raster bytes and a matching media type", () => {
   const image =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-  expect(notificationIcon("data:image/png;base64," + image)).toBe(image);
+  const url = "data:image/png;base64," + image;
+  expect(notificationIcon(url)).toBe(url);
 
   for (const input of [
     "https://other.example.org/pic",
@@ -552,6 +558,34 @@ test("Linux menu comments and categories follow the package only on NSH-generate
   expect(withDesktopMetadata(custom)).toBe(custom);
 });
 
+test("Linux phone links use the installed or portable launcher and reject unrelated commands", () => {
+  const header = "[Desktop Entry]\nType=Application\nMimeType=x-scheme-handler/rocketchat;\n";
+  const system = header + "StartupWMClass=io.github.ywenhao.rocketchatnsh\n";
+  const generated = header + "X-NSH-Generated=true\n";
+  for (const command of [
+    "RocketChatNSH %u",
+    "/usr/bin/RocketChatNSH %U",
+    '"/opt/Rocket Chat NSH/RocketChatNSH" %u',
+  ]) {
+    expect(phoneLaunchCommand(system + "Exec=" + command)).toBe(command);
+    expect(phoneLaunchCommand(generated + "Exec=" + command)).toBe(command);
+  }
+
+  const exec = "Exec=RocketChatNSH %u";
+  for (const entry of [
+    header + exec,
+    system + "Hidden=true\n" + exec,
+    system + "Exec=other %u",
+    system + "Exec=RocketChatNSH --extra %u",
+    system + "Exec=RocketChatNSH %f",
+    system + "[Desktop Action Open]\n" + exec,
+    generated + "X-NSH-Development=true\n" + exec,
+    system.replace("handler/rocketchat", "handler/other") + exec,
+  ]) {
+    expect(phoneLaunchCommand(entry)).toBe("");
+  }
+});
+
 test("Linux protocol registration indexes only an unindexed NSH desktop entry", () => {
   const entry = "X-NSH-Generated=true\nMimeType=x-scheme-handler/rocketchat;\n";
   const other = "[MIME Cache]\nx-scheme-handler/rocketchat=other.desktop;";
@@ -583,6 +617,10 @@ test("AppImage links survive unmount without changing other launchers or accepti
     prefix +
     "io.github.ywenhao.rocketchatnsh.png\n";
   const fixed = appImageEntry(entry, image, mount);
+  const header = "[Desktop Entry]\nType=Application\nMimeType=x-scheme-handler/rocketchat;\n";
+  for (const launcher of [entry, fixed]) {
+    expect(phoneLaunchCommand(header + launcher, image, mount)).toBe('"' + image + '" %u');
+  }
 
   expect(fixed).toBe(
     'X-NSH-Generated=true\nExec="' +
