@@ -15,17 +15,35 @@
 
 ## 与官方桌面端对比
 
-基于官方 [Rocket.Chat Desktop 4.20.0](https://github.com/RocketChat/Rocket.Chat.Electron/releases/tag/4.20.0) 与本项目（基于 NSH 0.12.0；发布包大小取自 GitHub Releases `v0.3.14` 实测值并标注 `v0.3.15` 内置 `rc-native` 后的体积变化，内存取自 Linux KDE 系统监视器同工作区实测）：
+[Rocket Chat NSH v0.3.26](https://github.com/ywenhao/rocket-chat-nsh/releases/tag/v0.3.26) 使用 NSH 0.12.0 和 QuickJS，官方 [Rocket.Chat Desktop 4.20.0](https://github.com/RocketChat/Rocket.Chat.Electron/releases/tag/4.20.0) 使用 Electron 和 Chromium。
 
-| 对比项                    | 官方 Rocket.Chat Desktop (`4.20.0`)             | Rocket Chat NSH (`0.3.x`)                                                                         | 差值 / 降低幅度                       |
-| ------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| **技术栈**                | Electron + Chromium + React Web 应用            | Native Shell（NSH 0.12.0，GTK4 / AppKit / Win32 原生 UI）+ QuickJS + TS/TSX + 纯 Rust `rc-native` | 无需内嵌 Chromium / WebView           |
-| **Linux x64 包大小**      | `134.7 MiB`（`.tar.gz`；`.AppImage` 143.2 MiB） | `25.3 MiB`（`v0.3.14`；`v0.3.15` 含 `rc-native` 约 `25.1–29 MiB`）                                | **小约 78%–81%**（减少 ~106–109 MiB） |
-| **macOS arm64 包大小**    | `223.5 MiB`（`.zip`；`.dmg` 231.7 MiB）         | `19.5 MiB`（`v0.3.14`；`v0.3.15` 含 `rc-native` 约 `22–23 MiB`）                                  | **小约 90%–91%**（减少 ~200–204 MiB） |
-| **macOS x64 包大小**      | `223.5 MiB`（`.zip`；`.dmg` 231.7 MiB）         | `26.9 MiB`（`v0.3.14`；`v0.3.15` 含 `rc-native` 约 `30 MiB`）                                     | **小约 86%–88%**（减少 ~193–197 MiB） |
-| **Windows x64 包大小**    | `113.7 MiB`（`.exe`；`.msi` 124.8 MiB）         | `21.9 MiB`（`v0.3.14` `.zip`；`v0.3.15` 含 `rc-native` 约 `25 MiB`）                              | **小约 78%–81%**（减少 ~89–92 MiB）   |
-| **日常运存占用（Linux）** | `881.3 MiB`（主进程 + 渲染进程合计）            | `182.1 MiB`（实测 `182–209 MiB RSS`，私有匿名内存 `92–106 MiB`）                                  | **低约 76%–79%**（减少 ~670–699 MiB） |
-| **长时 / 多工作区运存**   | 最高约 `1.6 GiB`（`~1,638 MiB`）                | `~182–215 MiB`（600 轮切站/切房/预览压测峰值 `215.1 MiB RSS`）                                    | **低约 87%–89%**（减少 ~1.4 GiB）     |
+### 下载包大小
+
+| 平台与格式             | 官方桌面端 | Rocket Chat NSH | 减少比例 |
+| :--------------------- | ---------: | --------------: | -------: |
+| Linux x64 · tar.gz     |  134.7 MiB |        30.4 MiB |    77.4% |
+| Linux x64 · Snap       |  120.7 MiB |        25.8 MiB |    78.6% |
+| macOS Apple 芯片 · ZIP |  223.5 MiB |        22.5 MiB |    89.9% |
+| macOS Apple 芯片 · DMG |  231.7 MiB |        25.1 MiB |    89.2% |
+| macOS Intel · ZIP      |  223.5 MiB |        31.9 MiB |    85.7% |
+| macOS Intel · DMG      |  231.7 MiB |        36.5 MiB |    84.2% |
+| Windows x64 · EXE      |  113.7 MiB |        17.6 MiB |    84.6% |
+| Windows x64 · MSI      |  124.8 MiB |        20.1 MiB |    83.9% |
+
+大小和降幅均按 GitHub Releases 的原始字节数计算，NSH 发布包已包含 `rc-native`。官方 macOS 通用包同时支持两种芯片，NSH 按芯片分别打包。NSH 另提供 Linux x64 Flatpak（21.9 MiB）和 Windows x64 便携 ZIP（24.3 MiB）。
+
+### Linux 内存占用
+
+在同一台 Fedora 45 电脑上，两个客户端分别打开同一个含 50 条纯文本消息的频道。每次采样汇总整个进程树的内存，取一分钟内 13 次采样的中位数。
+
+| 内存指标                    | 官方桌面端 | Rocket Chat NSH | 减少比例 |
+| :-------------------------- | ---------: | --------------: | -------: |
+| 按比例分摊的常驻内存（PSS） |  559.0 MiB |       169.8 MiB |    69.6% |
+| 独占的常驻内存（USS）       |  381.5 MiB |       142.2 MiB |    62.7% |
+
+PSS 将共享内存按使用它的进程数分摊，USS 只统计进程独占的内存。采样期间两个客户端均未使用交换空间。
+
+另一次采样中，本机构建的 Rocket Chat NSH 运行 3 个多小时后，PSS 为 92.1 MiB，另有 30.6 MiB 已换出。实际占用随工作负载和系统状态变化。[查看测试条件和跨版本对比](TODO.md#包大小与内存实测)
 
 ## 开始使用
 

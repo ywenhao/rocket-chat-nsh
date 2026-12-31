@@ -762,6 +762,29 @@ Linux 屏幕采集由 `rc-native` 提供，[桌面通知](README.zh-CN.md#原生
 
 ## 已执行的验证
 
+### 包大小与内存实测
+
+2026-12-31，对比官方 [Rocket.Chat Desktop 4.20.0](https://github.com/RocketChat/Rocket.Chat.Electron/releases/tag/4.20.0) 和 [Rocket Chat NSH v0.3.26](https://github.com/ywenhao/rocket-chat-nsh/releases/tag/v0.3.26)。[各平台下载大小和内存对照表](README.zh-CN.md#与官方桌面端对比)使用以下口径。
+
+- **下载大小**取 GitHub Releases 同格式附件的 `size`，1 MiB 等于 1,048,576 字节。按原始字节数计算降幅，最后四舍五入到一位小数。官方 macOS [构建脚本](https://github.com/RocketChat/Rocket.Chat.Electron/blob/4.20.0/package.json)使用 `--universal`，对照表中 Apple 芯片和 Intel 的官方数据取自同一份通用 ZIP 或 DMG。
+- **Linux 本地包与发布包**均包含 `rc-native`。v0.3.26 的 x64 tar.gz 发布包为 30.4 MiB，解压后文件合计 69.5 MiB。本地包为 24.9 MiB，解压后文件合计 56.0 MiB。两份 `bundle.nshc` 的 SHA-256 一致，主要差异在主程序，发布版为 56.6 MiB，本地版为 43.2 MiB。
+- **同频道测试**使用 Fedora 45、KWin 虚拟桌面、XWayland 和软件渲染。官方 RPM 与 NSH 发布包分别使用独立配置，窗口均设为 1170 × 780。用同一测试账号打开本地 Rocket.Chat 9.1.0 的同一频道，加载 50 条中英文纯文本消息后保持静置。每次只运行一个受测客户端，未发起通话或预览附件。
+- **内存采样**每隔 5 秒读取主进程与全部子进程的 `/proc/<pid>/smaps_rollup`，先按进程树求和，再取 60 秒内 13 个读数的中位数。PSS 按比例分摊共享页，USS 取 `Private_Clean + Private_Dirty`。官方和 NSH 分别有 10 和 5 个进程，`SwapPss` 均为零。直接累加 RSS 会重复计入共享页。
+- **本机长时运行**另做了一次独立采样。程序运行约 3 小时 17 分钟后，连续采样 60 秒，进程树 PSS 为 92.1 MiB，USS 为 89.4 MiB，`SwapPss` 为 30.6 MiB。工作负载和换页情况与同频道测试不同，单独列出。历史连续操作的峰值见[日常桌面回归](#日常桌面回归)。
+
+以升级到 NSH 0.12.0 之前的 [v0.3.24](https://github.com/ywenhao/rocket-chat-nsh/releases/tag/v0.3.24) 为基准，分别核对发布包和 Linux 启动后的短时内存占用。
+
+| 指标                 |   v0.3.24 |   v0.3.26 |  变化 |
+| :------------------- | --------: | --------: | ----: |
+| Linux x64 tar.gz     |  29.3 MiB |  30.4 MiB | +3.7% |
+| macOS Apple 芯片 ZIP |  23.1 MiB |  22.5 MiB | −2.4% |
+| macOS Intel ZIP      |  30.9 MiB |  31.9 MiB | +3.5% |
+| Windows x64 EXE      |  18.3 MiB |  17.6 MiB | −4.1% |
+| Linux 进程树 PSS     | 125.7 MiB | 132.2 MiB | +5.2% |
+| Linux 进程树 USS     | 111.2 MiB | 117.0 MiB | +5.2% |
+
+跨版本内存测试在 Wayland 下使用模拟工作区，包含 10 个房间，当前房间有 50 条文本消息。每个 Linux 发布包独立启动 3 次。模拟服务器收到历史记录和订阅请求后等待 5 秒，每秒采样一次。每轮取 11 次采样的中位数，最后取 3 轮的中位数。这组数据仅用于比较两个版本启动后的短时占用。
+
 ### Windows 安装包验证
 
 2026-12-29，[Windows x64 托管运行器](https://github.com/ywenhao/rocket-chat-nsh/actions/runs/52441668423)对 v0.3.21 和 v0.3.22 的便携包核对摘要后，分别生成 EXE 和 MSI。使用[自动化脚本](scripts/test-windows.ps1)验证以下行为。

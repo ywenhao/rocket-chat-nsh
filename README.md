@@ -15,17 +15,35 @@ An unofficial desktop client for [Rocket.Chat](https://www.rocket.chat/). It dra
 
 ## Comparison with Official Rocket.Chat Desktop
 
-Measured against official [Rocket.Chat Desktop 4.20.0](https://github.com/RocketChat/Rocket.Chat.Electron/releases/tag/4.20.0) and Rocket Chat NSH (NSH 0.12.0; package sizes from GitHub Releases `v0.3.14` with `v0.3.15` `rc-native` bundled delta noted, RAM measured on Linux KDE System Monitor on the same workspace):
+[Rocket Chat NSH v0.3.26](https://github.com/ywenhao/rocket-chat-nsh/releases/tag/v0.3.26) uses NSH 0.12.0 and QuickJS. [Rocket.Chat Desktop 4.20.0](https://github.com/RocketChat/Rocket.Chat.Electron/releases/tag/4.20.0) uses Electron and Chromium.
 
-| Metric                         | Official Rocket.Chat Desktop (`4.20.0`)        | Rocket Chat NSH (`0.3.x`)                                                                             | Reduction                                 |
-| ------------------------------ | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| **Tech stack**                 | Electron + Chromium + React Web App            | Native Shell (NSH 0.12.0, GTK4 / AppKit / Win32 native UI) + QuickJS + TS/TSX + pure-Rust `rc-native` | No Chromium / WebView runtime             |
-| **Linux x64 package**          | `134.7 MiB` (`.tar.gz`; `.AppImage` 143.2 MiB) | `25.3 MiB` (`v0.3.14`; `v0.3.15` w/ `rc-native` ~`25.1–29 MiB`)                                       | **~78%–81% smaller** (~106–109 MiB saved) |
-| **macOS arm64 package**        | `223.5 MiB` (`.zip`; `.dmg` 231.7 MiB)         | `19.5 MiB` (`v0.3.14`; `v0.3.15` w/ `rc-native` ~`22–23 MiB`)                                         | **~90%–91% smaller** (~200–204 MiB saved) |
-| **macOS x64 package**          | `223.5 MiB` (`.zip`; `.dmg` 231.7 MiB)         | `26.9 MiB` (`v0.3.14`; `v0.3.15` w/ `rc-native` ~`30 MiB`)                                            | **~86%–88% smaller** (~193–197 MiB saved) |
-| **Windows x64 package**        | `113.7 MiB` (`.exe`; `.msi` 124.8 MiB)         | `21.9 MiB` (`v0.3.14` `.zip`; `v0.3.15` w/ `rc-native` ~`25 MiB`)                                     | **~78%–81% smaller** (~89–92 MiB saved)   |
-| **Typical RAM (Linux)**        | `881.3 MiB` (main + renderer processes)        | `182.1 MiB` (`182–209 MiB RSS`; `92–106 MiB` private anon)                                            | **~76%–79% lower** (~670–699 MiB saved)   |
-| **Long / multi-workspace RAM** | Up to `~1.6 GiB` (`~1,638 MiB`)                | `~182–215 MiB` (peak `215.1 MiB RSS` after 600 switch/preview rounds)                                 | **~87%–89% lower** (~1.4 GiB saved)       |
+### Download size
+
+| Platform and format       |  Official | Rocket Chat NSH | Reduction |
+| :------------------------ | --------: | --------------: | --------: |
+| Linux x64 · tar.gz        | 134.7 MiB |        30.4 MiB |     77.4% |
+| Linux x64 · Snap          | 120.7 MiB |        25.8 MiB |     78.6% |
+| macOS Apple silicon · ZIP | 223.5 MiB |        22.5 MiB |     89.9% |
+| macOS Apple silicon · DMG | 231.7 MiB |        25.1 MiB |     89.2% |
+| macOS Intel · ZIP         | 223.5 MiB |        31.9 MiB |     85.7% |
+| macOS Intel · DMG         | 231.7 MiB |        36.5 MiB |     84.2% |
+| Windows x64 · EXE         | 113.7 MiB |        17.6 MiB |     84.6% |
+| Windows x64 · MSI         | 124.8 MiB |        20.1 MiB |     83.9% |
+
+Sizes and percentages use the original byte counts from GitHub Releases. NSH packages include `rc-native`. The official macOS downloads are universal binaries, while NSH ships a separate build for each CPU. NSH also offers a Linux x64 Flatpak (21.9 MiB) and a portable Windows x64 ZIP (24.3 MiB).
+
+### Linux RAM usage
+
+Both clients opened the same channel with 50 text messages on Fedora 45. Each value is the median of 13 readings over one minute across the entire process tree.
+
+| Memory metric               |  Official | Rocket Chat NSH | Reduction |
+| :-------------------------- | --------: | --------------: | --------: |
+| Proportional set size (PSS) | 559.0 MiB |       169.8 MiB |     69.6% |
+| Unique set size (USS)       | 381.5 MiB |       142.2 MiB |     62.7% |
+
+PSS divides shared memory among the processes that use it. USS counts only private memory. Neither client used swap during sampling.
+
+In a separate session, a local build of Rocket Chat NSH used 92.1 MiB PSS after more than three hours, with another 30.6 MiB in swap. Memory use varies with workload and system conditions. [Test setup and version comparisons (中文)](TODO.md#包大小与内存实测)
 
 ## Try it
 
