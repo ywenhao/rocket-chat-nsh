@@ -41,7 +41,7 @@
 
 ### NSH 稳定版升级
 
-升级时先核对[上游问题跟踪表](#nsh-上游问题跟踪)中的修复是否已进入目标稳定版，再按表中场景复测，记录版本、平台和结果。
+升级时先核对[上游问题跟踪表](#nsh-上游问题跟踪)中的修复是否已进入目标稳定版，再按表中场景复测，记录版本、平台和结果。同步检查[两套 NSH 官方 Skills](AGENTS.md#nsh-官方-skills) 是否有更新。
 
 2026-12-31，Rocket Chat NSH v0.3.25、开发环境、[桌面 CI](.github/workflows/ci.yml) 和[发布工作流](.github/workflows/release.yml)统一升级到 [NSH 0.12.0](https://github.com/longbridge/nsh/releases/tag/v0.12.0)（`7b4d3a7`）。[本次验证记录](#nsh-0120-升级与-linux-专项复测)
 

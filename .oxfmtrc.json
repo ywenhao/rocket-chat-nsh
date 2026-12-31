@@ -10,6 +10,8 @@
   "endOfLine": "lf",
   "insertFinalNewline": true,
   "ignorePatterns": [
+    ".agents/skills/nsh/",
+    ".agents/skills/nsh-design-guides/",
     ".nsh/",
     "node_modules/",
     "dist/",

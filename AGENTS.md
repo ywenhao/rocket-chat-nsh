@@ -4,6 +4,13 @@
 
 v1.0 之前是全力开发阶段。功能和交互以官方 Rocket.Chat 客户端为准，协议和数据格式以对应版本的官方服务端为准。无需为旧版 Rocket Chat NSH 额外保留兼容逻辑。官方当前支持的格式仍按官方行为处理。
 
+## NSH 官方 Skills
+
+- 开发、调试、测试或打包 NSH 应用前，先读 [nsh](.agents/skills/nsh/SKILL.md)，按任务查阅其中的 TSX 和工具指南。涉及界面、交互、动效或文案时，先读 [nsh-design-guides](.agents/skills/nsh-design-guides/SKILL.md) 及其[设计指南](.agents/skills/nsh-design-guides/references/design-guides.md)，沿用项目现有组件、主题和 Rocket.Chat 交互约定。
+- 两套 Skills 已随仓库提交。若当前会话未自动发现，直接按上面的路径读取。指南可能包含未发布的 API，先核对 `nsh --version` 和项目生成的 `.nsh/types`，再用当前稳定版验证。
+- Skills 跟随 [longbridge/nsh 的 main 分支](https://github.com/longbridge/nsh/tree/main/skills)，可独立于运行时更新。升级 NSH 时在仓库根目录执行 `npx skills check -p nsh nsh-design-guides`。有更新时执行 `npx skills update -p nsh nsh-design-guides`，审阅变更并一并提交两个技能目录和 [skills-lock.json](skills-lock.json)。锁文件记录本次同步的提交和内容摘要。
+- 保持上游文件原样，项目特有约定写在本文件。两套 Skills 适用 [Apache-2.0 许可证](.agents/skills/LICENSE-APACHE)。
+
 ## 新增或修改 rc-native 功能
 
 - 先更新[命令清单](src/nativeCommands.json)。一次性请求用 `"reply"`，持续到显式关闭的任务用 `{"until":"关闭命令名"}`，对应关闭命令用 `"close"`。`"control"` 只用于读取循环直接处理的进程控制命令。
