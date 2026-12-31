@@ -2534,6 +2534,54 @@ test("supports sign-in register/forgot/legal docs, security sessions/PATs/email2
   await app.press("id:admin-close");
 });
 
+test("hides read receipts in the message menu when the workspace omits the settings", async () => {
+  const app = await signedIn();
+  await app.hover("id:message-a");
+  await app.press("id:message-more");
+  await app.waitFor("id:copy-text");
+  expect(app.shows("id:read-receipts")).toBe(false);
+  expect(app.requests().some((req) => req.url.includes("chat.getMessageReadReceipts"))).toBe(
+    false,
+  );
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("id:message-more-menu"));
+});
+
+test("closes read receipts when the refreshed room requires federated receipt support", async () => {
+  let federated = false;
+  const app = await signedIn({
+    clock: {},
+    network: {
+      ...routes,
+      [v1 + "rooms.get"]: () => ({
+        body: { update: [{ _id: "one", t: "c", name: "Lobby", federated }] },
+      }),
+      [v1 + "settings.public?*"]: {
+        body: {
+          settings: [
+            { _id: "Message_Read_Receipt_Enabled", value: true },
+            { _id: "Message_Read_Receipt_Store_Users", value: true },
+          ],
+        },
+      },
+      [v1 + "chat.getMessageReadReceipts?messageId=a"]: { body: { receipts: [] } },
+    },
+  });
+
+  await app.hover("id:message-a");
+  await app.press("id:message-more");
+  await app.press("id:read-receipts");
+  await app.waitFor("id:receipts-dialog");
+  await app.setNetworkState({ kind: "none" });
+  federated = true;
+  await app.setNetworkState({ kind: "wifi" });
+  await app.waitUntil(() => !app.shows("id:receipts-dialog"));
+  await app.hover("id:message-a");
+  await app.press("id:message-more");
+  await app.waitFor("id:copy-text");
+  expect(app.shows("id:read-receipts")).toBe(false);
+});
+
 test("queues failed outgoing sends for lossless retry and supports report, read receipts and reply-in-DM", async () => {
   let sendAttempts = 0;
   const sentIds: string[] = [];
@@ -2544,6 +2592,14 @@ test("queues failed outgoing sends for lossless retry and supports report, read 
   const app = await desktop({
     network: {
       ...routes,
+      [v1 + "settings.public?*"]: (req) => {
+        const ids = new URL(req.url).searchParams.get("_id")?.split(",");
+        const settings = ["Message_Read_Receipt_Enabled", "Message_Read_Receipt_Store_Users"]
+          .filter((id) => ids?.includes(id))
+          .map((_id) => ({ _id, value: true }));
+        return { body: { settings } };
+      },
+
       [v1 + "rooms.history?*"]: {
         body: {
           messages: [{ _id: "m1", rid: "one", msg: "Hello from Bob", ts: 100, u: bob }],
@@ -2567,10 +2623,10 @@ test("queues failed outgoing sends for lossless retry and supports report, read 
         return { body: { success: true } };
       },
 
-      [v1 + "chat.getMessageReadReceipts?*"]: {
+      [v1 + "chat.getMessageReadReceipts?messageId=m1"]: {
         body: {
           receipts: [
-            { _id: "r1", ts: 150, user: { _id: "u-bob", username: "bob", name: "Bob" } },
+            { _id: "r1", ts: 150, user: { _id: "reader", username: "reader", name: "Reader" } },
           ],
         },
       },
@@ -2609,9 +2665,12 @@ test("queues failed outgoing sends for lossless retry and supports report, read 
   // Read receipts dialog
   await app.hover("id:message-m1");
   await app.press("id:message-more");
+  expect(app.requests().some((req) => req.url.includes("chat.getMessageReadReceipts"))).toBe(
+    false,
+  );
   await app.press("id:read-receipts");
   await app.waitFor("id:receipts-dialog");
-  await app.waitFor("text:Bob");
+  await app.waitFor("id:receipts-dialog >> text:Reader");
   await app.press("id:receipts-close");
 
   // Reply in DM opens DM with Bob

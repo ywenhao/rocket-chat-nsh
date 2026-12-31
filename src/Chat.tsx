@@ -231,6 +231,13 @@ export function Chat(p: {
   });
 
   effect(() => {
+    const message = receiptsFor();
+    if (message && !p.w.canViewReadReceipts(message)) {
+      receiptsFor.set(null);
+    }
+  });
+
+  effect(() => {
     if (p.current() === owner && p.tool() !== "threads" && owner.activeThread()) {
       owner.closeThread();
     }

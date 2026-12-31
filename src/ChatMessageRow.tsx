@@ -568,7 +568,7 @@ export function Row(p: {
       });
     }
 
-    if (!p.message.placeholder) {
+    if (p.w.canViewReadReceipts(p.message)) {
       duplication.push({
         id: "read-receipts",
         label: t("message.readReceipts"),
@@ -624,8 +624,9 @@ export function Row(p: {
     );
   }
 
+  // Keep the menu items mounted when the pointer leaves the row to click one.
   const menuSections = computed(() =>
-    hover() || moreOpen() ? buildMenuSections() : EMPTY_MENU_SECTIONS,
+    moreOpen() || hover() ? buildMenuSections() : EMPTY_MENU_SECTIONS,
   );
 
   let timeout: number | undefined;

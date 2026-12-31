@@ -514,6 +514,9 @@ export const messageBoolSettings = [
   "E2E_Enable_Encrypt_Files",
   "Message_AllowPinning",
   "Message_AllowStarring",
+  "Message_Read_Receipt_Enabled",
+  "Message_Read_Receipt_Store_Users",
+  "Federation_Service_EDU_Process_Receipt",
 ] as const;
 export const messageNumberSettings = [
   "FileUpload_MaxFileSize",

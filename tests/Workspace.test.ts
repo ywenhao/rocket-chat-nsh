@@ -482,6 +482,34 @@ test("a removal received after a failed delete identifies the server actor and s
   w.close();
 });
 
+test("read receipt details require user storage, room access and federated receipt support", () => {
+  const w = workspace();
+  const enabled = {
+    Message_Read_Receipt_Enabled: true,
+    Message_Read_Receipt_Store_Users: true,
+  };
+
+  w.policy.set({ ...enabled, Message_Read_Receipt_Enabled: false });
+  expect(w.canViewReadReceipts(root)).toBe(false);
+  w.policy.set({ ...enabled, Message_Read_Receipt_Store_Users: false });
+  expect(w.canViewReadReceipts(root)).toBe(false);
+  w.policy.set(enabled);
+  expect(w.canViewReadReceipts(root)).toBe(true);
+  expect(w.canViewReadReceipts({ ...root, rid: "other" })).toBe(false);
+  expect(w.canViewReadReceipts({ ...root, placeholder: "message.encrypted" })).toBe(false);
+
+  w.rooms.set([{ ...room, federated: true }]);
+  expect(w.canViewReadReceipts(root)).toBe(false);
+  w.policy.set({ ...enabled, Federation_Service_EDU_Process_Receipt: true });
+  expect(w.canViewReadReceipts(root)).toBe(true);
+  w.accessChanging.set(true);
+  expect(w.canViewReadReceipts(root)).toBe(false);
+  w.accessChanging.set(false);
+  w.rooms.set([]);
+  expect(w.canViewReadReceipts(root)).toBe(false);
+  w.close();
+});
+
 test("editing rights are checked again at submission", async () => {
   const w = workspace();
   let edits = 0;

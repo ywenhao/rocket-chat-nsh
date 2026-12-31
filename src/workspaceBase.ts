@@ -1145,6 +1145,23 @@ export class WorkspaceBase {
     return canStarMessage(room, message, this.policy(), this.roomE2EReady(room));
   }
 
+  canViewReadReceipts(message: Message) {
+    const room = this.roomAccessContext();
+    const policy = this.policy();
+    return (
+      !this.disposed &&
+      this.status() !== "expired" &&
+      !this.cachedOffline() &&
+      !this.accessChanging() &&
+      !!room &&
+      room.id === message.rid &&
+      !message.placeholder &&
+      policy.Message_Read_Receipt_Enabled === true &&
+      policy.Message_Read_Receipt_Store_Users === true &&
+      (!room.federated || policy.Federation_Service_EDU_Process_Receipt === true)
+    );
+  }
+
   canPrune(room = this.room()) {
     if (this.disposed || this.status() === "expired" || this.accessChanging()) {
       return false;
